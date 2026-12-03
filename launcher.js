@@ -6,6 +6,7 @@
  * Optional attributes on the script tag:
  *   data-position="bottom-left" | "bottom-right" | "top-left" | "top-right"   (default bottom-left)
  *   data-here="messenger"   marks the current app in the list
+ *   data-button="none"      no floating button; open it from your own UI with FreeCoreLauncher.open()
  *
  * Self-contained: Shadow DOM (no CSS leaks either way), no globals except
  * window.FreeCoreLauncher, nothing loaded until the panel is opened.
@@ -17,9 +18,11 @@
   const BASE = new URL(".", (me && me.src) || "https://a-hackers-guide.github.io/FreeCore/launcher.js");
   const pos = (me && me.dataset.position) || "bottom-left";
   const here = me && me.dataset.here;
-  const KEY = "freecore.launcher.hidden";
-  const store = { get: () => { try { return localStorage.getItem(KEY) === "1"; } catch { return false; } },
-                  set: (v) => { try { v ? localStorage.setItem(KEY, "1") : localStorage.removeItem(KEY); } catch {} } };
+  const noButton = !!me && me.dataset.button === "none"; // host page opens it from its own menu via FreeCoreLauncher.open()
+  // Every A-Hackers-Guide site shares one origin, so remember "hidden" per site (first path segment).
+  const KEY = "freecore.launcher.hidden:" + (location.pathname.split("/")[1] || "/");
+  const store = { get: () => { try { return localStorage.getItem(KEY) === "1"; } catch (e) { return false; } },
+                  set: (v) => { try { v ? localStorage.setItem(KEY, "1") : localStorage.removeItem(KEY); } catch (e) {} } };
 
   const P = {
     apps: "M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z",
@@ -42,7 +45,7 @@
   let apps = null;
   const loadApps = async () => {
     if (apps) return apps;
-    try { apps = (await import(new URL("core/apps.js", BASE).href)).APPS; } catch { apps = FALLBACK; }
+    try { apps = (await new Function("u", "return import(u)")(new URL("core/apps.js", BASE).href)).APPS; } catch (e) { apps = FALLBACK; }
     return apps;
   };
 
@@ -76,10 +79,11 @@
     .foot a, .foot button { color: inherit; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; text-decoration: underline; }
     @media (prefers-color-scheme: dark) { .panel { background: #1d2028; color: #eceef3; } }
     @media (prefers-reduced-motion: reduce) { .fab, .panel.open { transition: none; animation: none; } }
+    ${noButton ? ".fab { display: none; }" : ""}
     @media print { :host { display: none !important; } }
   </style>
   <div class="panel" role="dialog" aria-label="Free apps"><div class="head">Free apps<button class="x" type="button" aria-label="Close">${svg("close")}</button></div><div class="list"></div>
-  <div class="foot"><a href="https://a-hackers-guide.github.io/" target="_top">More from A Hacker's Guide</a><button type="button" class="hide" title="Alt+Shift+F shows it again">Hide button</button></div></div>
+  <div class="foot"><a href="https://a-hackers-guide.github.io/" target="_top">More from A Hacker's Guide</a>${noButton ? "" : '<button type="button" class="hide" title="Alt+Shift+F shows it again">Hide button</button>'}</div></div>
   <button class="fab" type="button" aria-label="Free apps" title="Free apps" aria-expanded="false">${svg("apps")}</button>`;
 
   const fab = root.querySelector(".fab"), panel = root.querySelector(".panel"), list = root.querySelector(".list");
@@ -89,7 +93,7 @@
       <span class="ic" style="background:${esc(a.color)}">${svg(a.icon)}</span><span><div class="t">${esc(a.name)}</div><div class="d">${esc(a.desc)}</div></span></a>`).join("");
   };
   const open = async (on) => {
-    on = on ?? !panel.classList.contains("open");
+    if (on === undefined) on = !panel.classList.contains("open");
     if (on) { render(await loadApps()); }
     panel.classList.toggle("open", on);
     fab.setAttribute("aria-expanded", String(on));
@@ -97,7 +101,7 @@
   };
   fab.addEventListener("click", () => open());
   root.querySelector(".x").addEventListener("click", () => { open(false); fab.focus(); });
-  root.querySelector(".hide").addEventListener("click", () => { store.set(true); open(false); host.remove(); });
+  if (!noButton) root.querySelector(".hide").addEventListener("click", () => { store.set(true); open(false); host.remove(); });
   root.addEventListener("keydown", (e) => { if (e.key === "Escape") { open(false); fab.focus(); } });
   document.addEventListener("pointerdown", (e) => { if (panel.classList.contains("open") && !e.composedPath().includes(host)) open(false); }, true);
   document.addEventListener("keydown", (e) => {
@@ -112,6 +116,6 @@
 
   const mount = () => (document.body || document.documentElement).appendChild(host);
   window.FreeCoreLauncher = { open: () => { if (!host.isConnected) mount(); open(true); }, close: () => open(false), show: () => { store.set(false); mount(); } };
-  if (store.get()) return;
+  if (store.get() && !noButton) return;
   if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount, { once: true });
 })();
