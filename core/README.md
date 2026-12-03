@@ -64,3 +64,17 @@ node tools/serve.mjs            # http://localhost:8420/FreeCore/
 
 The dev server mirrors GitHub Pages (`/FreeCore/...`, and `/FreeMessenger/`
 from `../FreeMessenger-pages/client` if it's there).
+
+## The launcher on other sites
+
+`launcher.js` (repo root) is a self-contained "Free apps" button for any page,
+including sites outside FreeCore. It reads the same registry (`core/apps.js`),
+renders in Shadow DOM, skips iframes, hides in fullscreen, and can be hidden per
+site (Alt+Shift+F brings it back).
+
+```html
+<script src="https://a-hackers-guide.github.io/FreeCore/launcher.js" defer></script>
+<!-- optional: data-position="bottom-right" data-here="messenger" -->
+```
+
+Adding an app to `core/apps.js` updates the launcher on every site at once.
