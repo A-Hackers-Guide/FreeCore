@@ -1,0 +1,121 @@
+// FreeMaps storage: saved places + lists + tracks in IndexedDB, small
+// preferences and recent searches in localStorage (core makeStore).
+import { openDB, makeStore, uid } from "../core/core.js";
+
+export const store = makeStore("freemaps");
+export const db = openDB("freemaps", ["places", "lists", "tracks", "state"]);
+
+export const DEFAULT_LISTS = [
+  { id: "favourites", name: "Favourites", icon: "star", color: "#e8a317", builtin: true },
+  { id: "want", name: "Want to go", icon: "flag", color: "#1f9d6b", builtin: true },
+];
+export const LIST_ICONS = ["star", "flag", "bookmark", "heart", "restaurant", "cafe", "hotel", "home", "work", "cart", "place", "route"];
+export const LIST_COLORS = ["#e8a317", "#1f9d6b", "#2f6fed", "#e0405e", "#7a4dff", "#00a3bf", "#f06a00", "#6b7280"];
+
+/* ------------------------------------------------ change events */
+const subs = new Set();
+export const onData = (f) => { subs.add(f); return () => subs.delete(f); };
+const changed = (what) => subs.forEach((f) => f(what));
+
+/* ------------------------------------------------ lists */
+export async function getLists() {
+  const stored = await db.all("lists");
+  const map = new Map(DEFAULT_LISTS.map((l) => [l.id, { ...l }]));
+  for (const l of stored) map.set(l.id, { ...(map.get(l.id) || {}), ...l });
+  return [...map.values()].sort((a, b) => (b.builtin ? 1 : 0) - (a.builtin ? 1 : 0) || (a.created || 0) - (b.created || 0));
+}
+export async function saveList(list) {
+  const l = { id: list.id || uid(), name: list.name || "List", icon: list.icon || "bookmark", color: list.color || LIST_COLORS[2], created: list.created || Date.now(), builtin: list.builtin };
+  await db.put("lists", l.id, l);
+  changed("lists");
+  return l;
+}
+export async function deleteList(id) {
+  const places = (await db.all("places")).filter((p) => p.list === id);
+  await db.putMany("places", places.map((p) => [p.id, { ...p, list: "favourites" }]));
+  await db.del("lists", id);
+  changed("lists"); changed("places");
+}
+
+/* ------------------------------------------------ places */
+// place: { id, name, lat, lon, address, type, icon, osm, list, kind: "home"|"work"|undefined, note, created }
+export async function getPlaces() { return (await db.all("places")).sort((a, b) => (b.created || 0) - (a.created || 0)); }
+export async function savePlace(p) {
+  const rec = { id: p.id || uid(), name: p.name || "Saved place", lat: +p.lat, lon: +p.lon, address: p.address || "", type: p.type || "",
+    icon: p.icon || "place", osm: p.osm || null, list: p.list || (p.kind ? null : "favourites"), kind: p.kind || null, note: p.note || "", created: p.created || Date.now() };
+  if (rec.kind) {
+    // only one home and one work
+    for (const o of await db.all("places")) if (o.kind === rec.kind && o.id !== rec.id) await db.del("places", o.id);
+  }
+  await db.put("places", rec.id, rec);
+  changed("places");
+  return rec;
+}
+export async function deletePlace(id) { await db.del("places", id); changed("places"); }
+export async function findSaved(place) {
+  const all = await db.all("places");
+  return all.filter((s) => !s.kind && ((place.osm && s.osm === place.osm) || (Math.abs(s.lat - place.lat) < 1e-5 && Math.abs(s.lon - place.lon) < 1e-5)));
+}
+export async function getKind(kind) { return (await db.all("places")).find((p) => p.kind === kind) || null; }
+
+export function placesToGeoJSON(places, lists) {
+  const ln = Object.fromEntries(lists.map((l) => [l.id, l.name]));
+  return {
+    type: "FeatureCollection",
+    features: places.map((p) => ({
+      type: "Feature",
+      properties: { name: p.name, address: p.address || undefined, type: p.type || undefined, list: p.kind ? undefined : ln[p.list] || p.list, kind: p.kind || undefined,
+        note: p.note || undefined, osm: p.osm || undefined, created: new Date(p.created || Date.now()).toISOString() },
+      geometry: { type: "Point", coordinates: [+p.lon.toFixed(7), +p.lat.toFixed(7)] },
+    })),
+  };
+}
+// Imports Point features; lists named in properties.list are created when missing.
+export async function importPlacesGeoJSON(gj) {
+  const feats = gj.type === "FeatureCollection" ? gj.features : gj.type === "Feature" ? [gj] : [];
+  const lists = await getLists();
+  const byName = new Map(lists.map((l) => [l.name.toLowerCase(), l]));
+  const existing = await db.all("places");
+  let n = 0;
+  for (const f of feats) {
+    if (!f || !f.geometry || f.geometry.type !== "Point") continue;
+    const [lon, lat] = f.geometry.coordinates;
+    if (!isFinite(lat) || !isFinite(lon)) continue;
+    const pr = f.properties || {};
+    let listId = "favourites";
+    if (pr.list) {
+      let l = byName.get(String(pr.list).toLowerCase());
+      if (!l) { l = await saveList({ name: String(pr.list).slice(0, 60) }); byName.set(l.name.toLowerCase(), l); }
+      listId = l.id;
+    }
+    const dup = existing.find((e) => Math.abs(e.lat - lat) < 1e-6 && Math.abs(e.lon - lon) < 1e-6 && e.name === (pr.name || pr.title));
+    if (dup) continue;
+    await savePlace({ name: pr.name || pr.title || "Imported place", lat, lon, address: pr.address || pr.description || "", type: pr.type || "", osm: pr.osm || null,
+      list: pr.kind ? null : listId, kind: pr.kind === "home" || pr.kind === "work" ? pr.kind : null, note: pr.note || "", created: Date.parse(pr.created) || Date.now() });
+    n++;
+  }
+  return n;
+}
+
+/* ------------------------------------------------ recent searches */
+export function getRecent() { return store.get("recent", []); }
+export function addRecent(place) {
+  if (!place || !isFinite(place.lat)) return;
+  const item = { id: place.id, name: place.name, address: place.address || "", lat: place.lat, lon: place.lon, icon: place.icon || "place", osm: place.osm || null, type: place.type || "", t: Date.now() };
+  store.update("recent", [], (list) => [item, ...list.filter((r) => r.id !== item.id && !(r.name === item.name && Math.abs(r.lat - item.lat) < 1e-5))].slice(0, 25));
+  changed("recent");
+}
+export function removeRecent(id) { store.update("recent", [], (l) => l.filter((r) => r.id !== id)); changed("recent"); }
+export function clearRecent() { store.set("recent", []); changed("recent"); }
+
+/* ------------------------------------------------ tracks */
+// track: { id, name, created, points: [[lon, lat, ele, time]], stats, source: "recorded"|"imported", waypoints, color }
+export async function getTracks() { return (await db.all("tracks")).sort((a, b) => (b.created || 0) - (a.created || 0)); }
+export async function getTrack(id) { return db.get("tracks", id); }
+export async function saveTrack(t) { const rec = { ...t, id: t.id || uid(), created: t.created || Date.now() }; await db.put("tracks", rec.id, rec); changed("tracks"); return rec; }
+export async function deleteTrack(id) { await db.del("tracks", id); changed("tracks"); }
+
+/* ------------------------------------------------ misc state (recording in progress) */
+export const getState = (k) => db.get("state", k);
+export const setState = (k, v) => db.put("state", k, v);
+export const delState = (k) => db.del("state", k);

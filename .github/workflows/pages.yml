@@ -1,0 +1,45 @@
+# Publishes FreeCore (the hub + every Free app) to GitHub Pages on each push to main.
+# There's no build step: the repo is served as-is.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check every script parses
+        run: |
+          echo '{"type":"module"}' > package.json
+          for f in $(git ls-files '*.js'); do node --check "$f" || { echo "Syntax error in $f"; exit 1; }; done
+          rm package.json
+      - name: Stamp service-worker versions so installed apps pick up this release
+        run: |
+          v="${GITHUB_SHA::8}"
+          for sw in $(git ls-files '*sw.js' | grep -v sw-lib); do
+            sed -i -E "s/version: *[0-9]+/version: \"$v\"/" "$sw"
+          done
+      - name: Leave dev-only files out
+        run: rm -rf tools .github
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: .
+      - id: pages
+        uses: actions/deploy-pages@v4

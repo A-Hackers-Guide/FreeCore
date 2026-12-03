@@ -1,0 +1,22 @@
+{
+  "id": "./",
+  "name": "FreeMusic",
+  "short_name": "FreeMusic",
+  "description": "Live radio, free legal music, your own library, lyrics and an equalizer. Free, no ads, no account.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f1115",
+  "theme_color": "#e0405e",
+  "categories": ["music", "entertainment"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Radio", "url": "./#/radio" },
+    { "name": "Your library", "url": "./#/library" },
+    { "name": "Now playing", "url": "./#/now" }
+  ]
+}

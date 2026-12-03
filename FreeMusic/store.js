@@ -1,0 +1,123 @@
+// Shared state: settings store, IndexedDB, an event bus and small track
+// helpers used by every FreeMusic module.
+import { makeStore, openDB } from "../core/core.js";
+
+export const store = makeStore("freemusic");
+// tracks: local library records    files: { blob } or { handle } per local track
+// art: cover Blobs by hash          dirs: folder handles    playlists    lyrics cache
+export const db = openDB("freemusic", ["tracks", "files", "art", "dirs", "playlists", "lyrics"]);
+
+/* ---------------------------------------------------------------- events */
+const bus = new EventTarget();
+export const emit = (type, detail) => bus.dispatchEvent(new CustomEvent(type, { detail }));
+export function on(type, fn) {
+  const f = (e) => fn(e.detail);
+  bus.addEventListener(type, f);
+  return () => bus.removeEventListener(type, f);
+}
+// Listener that unsubscribes itself once `node` has left the document.
+export function onWhile(node, type, fn) {
+  let seen = false;
+  const off = on(type, (d) => {
+    if (node.isConnected) { seen = true; fn(d); }
+    else if (seen) off();
+  });
+  setTimeout(() => { if (!seen && !node.isConnected) off(); }, 20000);
+  return off;
+}
+
+/* ------------------------------------------------------------ preferences */
+export const prefs = {
+  get quality() { return store.get("quality", "high"); },
+  get autoSkip() { return store.get("autoSkip", true); },
+  get fade() { return store.get("fade", 0); },
+  get showInsecure() { return store.get("showInsecure", location.protocol !== "https:"); },
+};
+
+/* ----------------------------------------------------------------- tracks */
+// Every playable thing is a plain "track" object:
+//   { id, kind: "local" | "archive" | "radio" | "url", title, artist, album, duration, art?, artId?, ... }
+const KEEP = ["id", "kind", "title", "artist", "album", "albumArtist", "duration", "art", "artId", "src", "ident", "file",
+  "uuid", "station", "path", "name", "track", "disc", "year", "dirId"];
+export function snapshot(t) {
+  const o = {};
+  for (const k of KEEP) if (t[k] != null && t[k] !== "") o[k] = t[k];
+  return o;
+}
+export const isStream = (t) => !!t && (t.kind === "radio" || t.kind === "url");
+export const trackSub = (t) => t.kind === "radio" ? t.artist || "Live radio" : [t.artist, t.album].filter(Boolean).join(" · ");
+
+export function compactStation(s) {
+  return {
+    stationuuid: s.stationuuid, name: (s.name || "").trim() || "Unnamed station", url_resolved: s.url_resolved || s.url, url: s.url,
+    favicon: s.favicon || "", tags: s.tags || "", country: s.country || "", countrycode: s.countrycode || "",
+    language: s.language || "", codec: s.codec || "", bitrate: s.bitrate || 0, homepage: s.homepage || "",
+    hls: s.hls || 0, votes: s.votes || 0, clickcount: s.clickcount || 0, lastcheckok: s.lastcheckok,
+  };
+}
+export function stationTrack(s) {
+  s = compactStation(s);
+  const firstTags = s.tags.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 2).join(", ");
+  return {
+    id: "r:" + s.stationuuid, kind: "radio", uuid: s.stationuuid, title: s.name,
+    artist: [s.country, firstTags].filter(Boolean).join(" · ") || "Live radio",
+    art: s.favicon || "", src: s.url_resolved, station: s,
+  };
+}
+
+/* ------------------------------------------------------------ liked songs */
+let likedCache = null;
+const likedList = () => likedCache || (likedCache = store.get("liked", []));
+export const liked = {
+  all: () => likedList(),
+  has: (id) => likedList().some((t) => t.id === id),
+  toggle(t) {
+    const list = likedList().slice();
+    const i = list.findIndex((x) => x.id === t.id);
+    if (i >= 0) list.splice(i, 1); else list.unshift({ ...snapshot(t), likedAt: Date.now() });
+    likedCache = list; store.set("liked", list); emit("liked", t.id);
+    return i < 0;
+  },
+  set(list) { likedCache = list; store.set("liked", list); emit("liked"); },
+};
+store.on("liked", (v) => { likedCache = v || []; });
+
+/* ------------------------------------------------------ favourite stations */
+export const favStations = {
+  all: () => store.get("favStations", []),
+  has: (uuid) => store.get("favStations", []).some((s) => s.stationuuid === uuid),
+  toggle(s) {
+    s = compactStation(s);
+    const list = favStations.all();
+    const i = list.findIndex((x) => x.stationuuid === s.stationuuid);
+    if (i >= 0) list.splice(i, 1); else list.unshift(s);
+    store.set("favStations", list); emit("favs");
+    return i < 0;
+  },
+};
+
+/* ---------------------------------------------------------------- history */
+export const history = {
+  tracks: () => store.get("history", []),
+  stations: () => store.get("radioHistory", []),
+  add(t) {
+    if (t.kind === "radio") {
+      store.update("radioHistory", [], (l) => [{ ...t.station, playedAt: Date.now() }, ...l.filter((s) => s.stationuuid !== t.uuid)].slice(0, 50));
+    } else {
+      store.update("history", [], (l) => [{ ...snapshot(t), playedAt: Date.now() }, ...l.filter((x) => x.id !== t.id)].slice(0, 100));
+    }
+    emit("history");
+  },
+  clear() { store.set("history", []); store.set("radioHistory", []); store.set("searches", []); emit("history"); },
+};
+
+/* ------------------------------------------------------------- misc utils */
+export function hashStr(s) {
+  let h1 = 0x811c9dc5, h2 = 0x1b873593;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 2246822507); }
+  return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
+}
+export const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+export const norm = (s) => String(s || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").trim();
+export const pageIsHttps = () => location.protocol === "https:";
+export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;

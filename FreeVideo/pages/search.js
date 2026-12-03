@@ -1,0 +1,95 @@
+import { h, debounce } from "../../core/core.js";
+import { store, jf, archiveSearch, nasaSearch } from "../ctx.js";
+import * as local from "../local.js";
+import { tile, skeletonTiles, emptyBox, errorText, SOURCES } from "../ui.js";
+import { pagedGrid } from "./browse.js";
+
+const SRCS = [["all", "All"], ["archive", "Films & TV"], ["nasa", "NASA"], ["local", "My videos"], ["jellyfin", "My server"]];
+const SUGGEST = ["Charlie Chaplin", "Buster Keaton", "Popeye", "Superman", "Night of the Living Dead", "Hitchcock", "Apollo 11", "Mars rover", "Hubble", "Twilight", "Western", "Sherlock Holmes"];
+
+async function localSearch(q) {
+  const t = q.toLowerCase();
+  const recs = await local.list();
+  return recs.filter((r) => (r.title + " " + r.name + " " + (r.folder || "")).toLowerCase().includes(t)).map(local.toCard);
+}
+
+export function searchPage(_, query) {
+  let q = (query.q || "").trim();
+  let src = SRCS.some(([k]) => k === query.src) ? query.src : "all";
+  if (src === "jellyfin" && !jf()) src = "all";
+  const input = h("input.input", { type: "search", value: q, placeholder: "Search films, TV, NASA, your videos…", "aria-label": "Search", enterkeyhint: "search", autocomplete: "off" });
+  const form = h("form.search.big-search", { role: "search", onsubmit: (e) => { e.preventDefault(); input.blur(); run(input.value.trim(), true); } },
+    h("span", { html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>', style: "display:contents" }), input);
+  const chips = h("div.chips", { role: "tablist", "aria-label": "Source" });
+  const results = h("div.results", { "aria-live": "polite" });
+  const root = h("div.page", h("h1.sr-only", "Search"), form, chips, results);
+
+  const drawChips = () => chips.replaceChildren(...SRCS.filter(([k]) => k !== "jellyfin" || jf()).map(([k, l]) =>
+    h("button.chip" + (k === src ? ".on" : ""), { type: "button", role: "tab", "aria-selected": String(k === src), onclick: () => { src = k; drawChips(); run(input.value.trim(), false); } }, l)));
+
+  const setURL = () => {
+    const qs = new URLSearchParams();
+    if (q) qs.set("q", q);
+    if (src !== "all") qs.set("src", src);
+    const s = qs.toString();
+    history.replaceState(null, "", "#/search" + (s ? "?" + s : ""));
+  };
+
+  function suggestions() {
+    const recent = store.get("recentSearches", []);
+    return h("div.suggest",
+      recent.length ? h("div", h("div.section", h("h2", "Recent searches"), h("button.btn.sm.ghost", { type: "button", onclick: () => { store.set("recentSearches", []); results.replaceChildren(suggestions()); } }, "Clear")),
+        h("div.chips.wrap", recent.map((r) => h("button.chip", { type: "button", onclick: () => { input.value = r; run(r, true); } }, r)))) : null,
+      h("div.section", h("h2", "Try")),
+      h("div.chips.wrap", SUGGEST.map((r) => h("button.chip", { type: "button", onclick: () => { input.value = r; run(r, true); } }, r))));
+  }
+
+  let token = 0;
+  function run(text, remember) {
+    q = text;
+    setURL();
+    const my = ++token;
+    if (!q) { results.replaceChildren(suggestions()); return; }
+    if (remember) store.update("recentSearches", [], (l) => [q, ...l.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 10));
+    if (src === "all") {
+      const sections = [
+        ["archive", () => archiveSearch({ q, rows: 18 })],
+        ["nasa", () => nasaSearch({ q, pageSize: 18 })],
+        ["local", async () => ({ items: await localSearch(q) })],
+        ...(jf() ? [["jellyfin", () => jf().items({ search: q, limit: 18, types: "Movie,Series,Episode,Video" })]] : []),
+      ];
+      const nodes = sections.map(([k, load]) => {
+        const grid = h("div.shelf", skeletonTiles(6));
+        const sec = h("section.shelf-sec", h("div.section", h("h2", SOURCES[k].label), h("button.btn.sm.ghost", { type: "button", onclick: () => { src = k; drawChips(); run(q, false); } }, "See all")), grid);
+        load().then((res) => {
+          if (my !== token) return;
+          const items = (res && res.items) || [];
+          if (!items.length) { grid.replaceChildren(h("p.muted.small.none", "No matches.")); sec.classList.add("dim"); return; }
+          grid.replaceChildren(...items.map((c) => tile(c)));
+        }).catch((e) => { if (my === token) grid.replaceChildren(h("p.muted.small.none", errorText(e))); });
+        return sec;
+      });
+      results.replaceChildren(...nodes);
+      return;
+    }
+    if (src === "local") {
+      results.replaceChildren(h("div.grid.vgrid", skeletonTiles(6)));
+      localSearch(q).then((items) => {
+        if (my !== token) return;
+        results.replaceChildren(items.length ? h("div.grid.vgrid", items.map((c) => tile(c))) : emptyBox("folder", "No matches in your videos", "Search looks at titles, file names and folders."));
+      });
+      return;
+    }
+    const empty = () => emptyBox("search", "No results", `Nothing matched “${q}”. Try fewer or different words.`);
+    if (src === "archive") results.replaceChildren(pagedGrid((page) => archiveSearch({ q, rows: 36, page }), { empty }));
+    else if (src === "nasa") results.replaceChildren(pagedGrid((page) => nasaSearch({ q, page, pageSize: 36 }), { empty }));
+    else if (src === "jellyfin") results.replaceChildren(pagedGrid(async (page) => { const r = await jf().items({ search: q, start: (page - 1) * 48, limit: 48, types: "Movie,Series,Episode,Video" }); return r; }, { empty, ratio: "2/3" }));
+  }
+
+  const live = debounce(() => { const v = input.value.trim(); if (v !== q && (v.length >= 3 || !v)) run(v, false); }, 650);
+  input.addEventListener("input", live);
+  drawChips();
+  run(q, false);
+  setTimeout(() => { if (!q) input.focus(); }, 50);
+  return root;
+}

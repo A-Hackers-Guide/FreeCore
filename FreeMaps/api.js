@@ -1,0 +1,296 @@
+// FreeMaps network layer: Photon (suggestions), Nominatim (search, reverse,
+// details; max 1 request/second), Overpass (categories) and OSRM (routes).
+// Every function returns normalised objects and throws ApiError with a
+// human-readable message on failure.
+import { fetchJSON, sleep } from "../core/core.js";
+import { cumulative, bboxOf, maneuverIcon, instruction, haversine } from "./geo.js";
+
+export const PHOTON = "https://photon.komoot.io/api/";
+export const NOMINATIM = "https://nominatim.openstreetmap.org";
+export const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
+export const OSRM = {
+  car: "https://routing.openstreetmap.de/routed-car/route/v1/driving/",
+  bike: "https://routing.openstreetmap.de/routed-bike/route/v1/driving/",
+  foot: "https://routing.openstreetmap.de/routed-foot/route/v1/driving/",
+};
+
+export class ApiError extends Error {
+  constructor(message, { retryable = true, cause } = {}) { super(message); this.retryable = retryable; this.cause = cause; }
+}
+const offline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+function explain(e, what) {
+  if (e instanceof ApiError) return e;
+  if (e && e.name === "AbortError") return e;
+  if (offline()) return new ApiError(`You're offline, so ${what} isn't available right now.`, { cause: e });
+  const m = String(e && e.message || "");
+  if (/429/.test(m)) return new ApiError(`The ${what} service is busy (too many requests). Wait a few seconds and try again.`, { cause: e });
+  if (/HTTP 5\d\d/.test(m)) return new ApiError(`The ${what} service is having trouble right now. Try again in a moment.`, { cause: e });
+  if (/HTTP 4\d\d/.test(m)) return new ApiError(`The ${what} service rejected the request.`, { cause: e, retryable: false });
+  return new ApiError(`Couldn't reach the ${what} service. Check your connection and try again.`, { cause: e });
+}
+
+/* ------------------------------------------------ helpers */
+
+const titleCase = (s) => String(s || "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+const TYPE_NAMES = { yes: "", house: "Address", residential: "Street", primary: "Road", secondary: "Road", tertiary: "Road", unclassified: "Road",
+  service: "Road", trunk: "Highway", motorway: "Motorway", fast_food: "Fast food", fuel: "Fuel station", charging_station: "EV charging",
+  atm: "ATM", cafe: "Café", administrative: "Area", bus_stop: "Bus stop", station: "Station", aerodrome: "Airport", supermarket: "Supermarket" };
+export const typeName = (key, value) => (value in TYPE_NAMES ? TYPE_NAMES[value] : titleCase(value)) || titleCase(key);
+
+// Picks a map icon for an OSM key/value.
+export function placeIcon(key, value) {
+  const v = value || "", k = key || "";
+  if (/restaurant|fast_food|food_court|bar|pub|biergarten/.test(v)) return "restaurant";
+  if (/cafe|ice_cream/.test(v)) return "cafe";
+  if (v === "fuel") return "fuel";
+  if (v === "charging_station") return "ev";
+  if (/parking/.test(v)) return "parking";
+  if (/hospital|clinic|doctors|dentist/.test(v)) return "hospital";
+  if (v === "pharmacy" || v === "chemist") return "pharmacy";
+  if (/supermarket|convenience|mall|department_store/.test(v) || k === "shop") return "cart";
+  if (v === "atm" || v === "bank") return "atm";
+  if (/hotel|motel|hostel|guest_house/.test(v)) return "hotel";
+  if (/house|residential|building|apartments/.test(v)) return "home";
+  if (k === "highway") return "route";
+  if (k === "place" || k === "boundary") return "map";
+  if (/station|bus_stop|aerodrome|tram_stop|halt/.test(v)) return "directions";
+  if (k === "natural" || k === "leisure") return "terrain";
+  return "place";
+}
+
+const joinAddr = (parts) => parts.filter((x, i, a) => x && a.indexOf(x) === i).join(", ");
+
+// A normalised place: { id, name, lat, lon, address, type, icon, osm: "N123"|null, bbox, tags, source }
+export function placeFromPhoton(f) {
+  const p = f.properties || {}, [lon, lat] = f.geometry.coordinates;
+  const street = [p.housenumber, p.street].filter(Boolean).join(" ");
+  const name = p.name || street || p.city || p.county || p.state || p.country || "Unnamed place";
+  const locality = p.city || p.town || p.village || p.locality || p.district || p.county;
+  const address = joinAddr([p.name ? street : "", p.name !== locality ? locality : "", p.postcode, p.state !== name ? p.state : "", p.country !== name ? p.country : ""]);
+  const osm = p.osm_type && p.osm_id ? p.osm_type + p.osm_id : null;
+  let bbox = null;
+  if (p.extent) bbox = [Math.min(p.extent[0], p.extent[2]), Math.min(p.extent[1], p.extent[3]), Math.max(p.extent[0], p.extent[2]), Math.max(p.extent[1], p.extent[3])];
+  return { id: osm ? "osm:" + osm : `pt:${lat.toFixed(6)},${lon.toFixed(6)}`, name, lat, lon, address, type: typeName(p.osm_key, p.osm_value),
+    icon: placeIcon(p.osm_key, p.osm_value), osm, bbox, tags: {}, source: "photon" };
+}
+
+const OSM_T = { node: "N", way: "W", relation: "R", N: "N", W: "W", R: "R" };
+export function placeFromNominatim(j) {
+  const a = j.address || {};
+  const lat = +j.lat, lon = +j.lon;
+  const road = [a.house_number, a.road || a.pedestrian || a.footway || a.path].filter(Boolean).join(" ");
+  const locality = a.city || a.town || a.village || a.hamlet || a.suburb || a.municipality || a.county;
+  const first = (j.display_name || "").split(",")[0].trim();
+  const name = j.name || (road && j.category !== "place" ? road : "") || first || "Unnamed place";
+  const address = j.address
+    ? joinAddr([name !== road ? road : "", a.suburb && a.suburb !== locality ? a.suburb : "", locality !== name ? locality : "", a.postcode, a.state, a.country !== name ? a.country : ""])
+    : (j.display_name || "").split(",").slice(1).join(",").trim();
+  const osm = j.osm_type && j.osm_id ? OSM_T[j.osm_type] + j.osm_id : null;
+  const bb = j.boundingbox ? j.boundingbox.map(Number) : null;
+  return { id: osm ? "osm:" + osm : `pt:${lat.toFixed(6)},${lon.toFixed(6)}`, name, lat, lon, address,
+    type: typeName(j.category || j.class, j.type), icon: placeIcon(j.category || j.class, j.type), osm,
+    bbox: bb ? [bb[2], bb[0], bb[3], bb[1]] : null, tags: j.extratags || {}, source: "nominatim", display: j.display_name };
+}
+
+export function placeFromOverpass(el) {
+  const t = el.tags || {};
+  const lat = el.lat ?? el.center?.lat, lon = el.lon ?? el.center?.lon;
+  const key = ["amenity", "shop", "tourism", "leisure", "healthcare"].find((k) => t[k]) || "amenity";
+  const street = [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" ");
+  const address = joinAddr([street, t["addr:city"], t["addr:postcode"]]);
+  const osm = OSM_T[el.type] + el.id;
+  return { id: "osm:" + osm, name: t.name || t.brand || t.operator || typeName(key, t[key]), lat, lon, address,
+    type: typeName(key, t[key]), icon: placeIcon(key, t[key]), osm, bbox: null, tags: t, source: "overpass" };
+}
+
+/* ------------------------------------------------ Photon suggestions */
+
+export async function suggest(q, { lat, lon, signal, limit = 8 } = {}) {
+  const u = new URL(PHOTON);
+  u.searchParams.set("q", q);
+  u.searchParams.set("limit", limit);
+  if (isFinite(lat) && isFinite(lon)) { u.searchParams.set("lat", (+lat).toFixed(4)); u.searchParams.set("lon", (+lon).toFixed(4)); }
+  const lang = (typeof navigator !== "undefined" && navigator.language || "en").slice(0, 2);
+  if (["en", "de", "fr", "it"].includes(lang)) u.searchParams.set("lang", lang);
+  try {
+    const j = await fetchJSON(u.href, { signal, timeout: 10000, retries: 0 });
+    return (j.features || []).map(placeFromPhoton);
+  } catch (e) { throw explain(e, "search"); }
+}
+
+/* ------------------------------------------------ Nominatim (throttled) */
+
+let nomiQueue = Promise.resolve(), nomiLast = 0;
+// Serialises Nominatim calls with at least 1.1 s between them (usage policy: max 1/s).
+function nominatim(path, params, signal) {
+  const run = async () => {
+    const wait = nomiLast + 1100 - Date.now();
+    if (wait > 0) await sleep(wait);
+    if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
+    nomiLast = Date.now();
+    const u = new URL(NOMINATIM + path);
+    for (const [k, v] of Object.entries(params)) if (v != null) u.searchParams.set(k, v);
+    return fetchJSON(u.href, { signal, timeout: 15000, retries: 0 });
+  };
+  const p = nomiQueue.then(run, run);
+  nomiQueue = p.catch(() => {});
+  return p;
+}
+
+export async function search(q, { viewbox, signal } = {}) {
+  try {
+    const j = await nominatim("/search", { format: "jsonv2", q, limit: 15, addressdetails: 1, extratags: 1, viewbox: viewbox ? viewbox.join(",") : null }, signal);
+    return j.map(placeFromNominatim);
+  } catch (e) { throw explain(e, "search"); }
+}
+
+export async function reverse(lat, lon, { signal, zoom = 18 } = {}) {
+  try {
+    const j = await nominatim("/reverse", { format: "jsonv2", lat: (+lat).toFixed(6), lon: (+lon).toFixed(6), zoom, addressdetails: 1, extratags: 1 }, signal);
+    if (j.error) return null;
+    return placeFromNominatim(j);
+  } catch (e) { throw explain(e, "address lookup"); }
+}
+
+// Full OSM details (opening hours, phone, website...) for "N123"/"W123"/"R123".
+const detailCache = new Map();
+export async function details(osm, { signal } = {}) {
+  if (detailCache.has(osm)) return detailCache.get(osm);
+  try {
+    const j = await nominatim("/lookup", { format: "jsonv2", osm_ids: osm, addressdetails: 1, extratags: 1 }, signal);
+    const p = j && j[0] ? placeFromNominatim(j[0]) : null;
+    detailCache.set(osm, p);
+    return p;
+  } catch (e) { throw explain(e, "place details"); }
+}
+
+/* ------------------------------------------------ Overpass categories */
+
+export const CATEGORIES = [
+  { id: "restaurant", label: "Restaurants", icon: "restaurant", q: ['nwr["amenity"~"^(restaurant|fast_food)$"]'] },
+  { id: "fuel", label: "Fuel", icon: "fuel", q: ['nwr["amenity"="fuel"]'] },
+  { id: "parking", label: "Parking", icon: "parking", q: ['nwr["amenity"="parking"]["access"!~"^(private|no|customers)$"]'] },
+  { id: "hospital", label: "Hospitals", icon: "hospital", q: ['nwr["amenity"~"^(hospital|clinic)$"]'] },
+  { id: "supermarket", label: "Supermarkets", icon: "cart", q: ['nwr["shop"="supermarket"]'] },
+  { id: "atm", label: "ATMs", icon: "atm", q: ['nwr["amenity"="atm"]', 'nwr["amenity"="bank"]["atm"="yes"]'] },
+  { id: "hotel", label: "Hotels", icon: "hotel", q: ['nwr["tourism"~"^(hotel|motel|guest_house|hostel)$"]'] },
+  { id: "cafe", label: "Cafés", icon: "cafe", q: ['nwr["amenity"="cafe"]'] },
+  { id: "pharmacy", label: "Pharmacies", icon: "pharmacy", q: ['nwr["amenity"="pharmacy"]'] },
+  { id: "ev", label: "EV charging", icon: "ev", q: ['nwr["amenity"="charging_station"]'] },
+];
+
+export function overpassQuery(cat, bbox, max = 200) {
+  const [w, s, e, n] = bbox;
+  const b = `${s.toFixed(5)},${w.toFixed(5)},${n.toFixed(5)},${e.toFixed(5)}`;
+  return `[out:json][timeout:25];(${cat.q.map((f) => `${f}(${b});`).join("")});out center tags ${max};`;
+}
+
+// POIs of a category inside bbox, nearest to `near` first, at most `limit`.
+const abortableSleep = (ms, signal) => new Promise((res, rej) => {
+  const t = setTimeout(res, ms);
+  if (signal) signal.addEventListener("abort", () => { clearTimeout(t); rej(new DOMException("Aborted", "AbortError")); }, { once: true });
+});
+export async function category(cat, bbox, near, { signal, limit = 60 } = {}) {
+  const body = "data=" + encodeURIComponent(overpassQuery(cat, bbox));
+  let lastErr;
+  // The public servers ask for exponential backoff when they're at capacity.
+  for (const wait of [0, 2500, 6000]) {
+   if (wait) await abortableSleep(wait, signal);
+   for (const url of OVERPASS) {
+    try {
+      const r = await fetch(url, { method: "POST", body, signal, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const text = await r.text();
+      if (!text.trim().startsWith("{")) throw new Error("HTTP 503"); // mirrors answer errors as HTML with status 200
+      const j = JSON.parse(text);
+      if (j.remark && /runtime error|timed out/i.test(j.remark) && !(j.elements || []).length) throw new Error("HTTP 503");
+      const list = (j.elements || []).map(placeFromOverpass).filter((p) => isFinite(p.lat) && isFinite(p.lon));
+      for (const p of list) p.dist = haversine([near[0], near[1]], [p.lon, p.lat]);
+      list.sort((a, b) => a.dist - b.dist);
+      return list.slice(0, limit);
+    } catch (e) {
+      if (e.name === "AbortError") throw e;
+      lastErr = e;
+      if (/HTTP 4(0\d|1\d)/.test(e.message)) break;
+    }
+   }
+  }
+  if (lastErr && /HTTP (429|5\d\d)/.test(lastErr.message) && !offline())
+    throw new ApiError("OpenStreetMap's places server (Overpass) is overloaded right now. Try again in a minute.", { cause: lastErr });
+  throw explain(lastErr, "places");
+}
+
+/* ------------------------------------------------ OSRM routing */
+
+export const MODES = {
+  car: { id: "car", label: "Drive", icon: "car", speed: 13 },
+  bike: { id: "bike", label: "Cycle", icon: "bike", speed: 5 },
+  foot: { id: "foot", label: "Walk", icon: "walk", speed: 1.4 },
+};
+
+// Turns an OSRM route into the model used by directions + navigation:
+// one polyline (coords + cumulative metres) and steps that index into it.
+export function normalizeRoute(r, mode = "car") {
+  const coords = [], steps = [];
+  r.legs.forEach((leg, li) => {
+    leg.steps.forEach((s) => {
+      const g = (s.geometry && s.geometry.coordinates) || [s.maneuver.location];
+      let idx;
+      const last = coords[coords.length - 1];
+      if (last && last[0] === g[0][0] && last[1] === g[0][1]) { idx = coords.length - 1; for (let i = 1; i < g.length; i++) coords.push(g[i]); }
+      else { idx = coords.length; for (const c of g) coords.push(c); }
+      const m = s.maneuver;
+      const step = {
+        type: m.type, modifier: m.modifier, exit: m.exit, location: m.location, bearing_after: m.bearing_after, bearing_before: m.bearing_before,
+        name: s.name || "", ref: s.ref || "", destinations: s.destinations || "", rotary_name: s.rotary_name || "",
+        distance: s.distance, duration: s.duration, idx, leg: li,
+      };
+      const isLastLeg = li === r.legs.length - 1;
+      step.text = instruction({ ...step, maneuver: m }, { stop: m.type === "arrive" && !isLastLeg ? li + 1 : 0 });
+      const ic = maneuverIcon(m.type, m.modifier);
+      step.icon = ic.icon; step.rot = ic.rot;
+      // Later legs start with a "depart" at the stop we just announced; exits of roundabouts are covered by the entry instruction.
+      step.silent = (m.type === "depart" && li > 0) || m.type === "exit roundabout" || m.type === "exit rotary";
+      // Minor steps (the road just changes name, "continue straight") are listed but not announced or shown as the next turn.
+      step.minor = step.silent || m.type === "new name" || m.type === "notification" ||
+        ((m.type === "continue" || m.type === "use lane") && (!m.modifier || m.modifier === "straight"));
+      steps.push(step);
+    });
+  });
+  // Remove consecutive duplicate points (zero-length segments) while keeping step indices valid.
+  const cum = cumulative(coords);
+  return {
+    mode, coords, cum, steps, distance: r.distance, duration: r.duration,
+    legs: r.legs.map((l) => ({ distance: l.distance, duration: l.duration, summary: l.summary || "" })),
+    summary: r.legs.map((l) => l.summary).filter(Boolean).join(", "),
+    bbox: bboxOf(coords),
+  };
+}
+
+// points: [[lon, lat], ...] (2..25). Returns an array of routes (first = best).
+export async function route(mode, points, { alternatives = true, bearing = null, signal } = {}) {
+  const base = OSRM[mode] || OSRM.car;
+  const coords = points.map((p) => `${(+p[0]).toFixed(6)},${(+p[1]).toFixed(6)}`).join(";");
+  const u = new URL(base + coords);
+  u.searchParams.set("overview", "full");
+  u.searchParams.set("geometries", "geojson");
+  u.searchParams.set("steps", "true");
+  u.searchParams.set("alternatives", alternatives && points.length === 2 ? "true" : "false");
+  if (bearing != null && isFinite(bearing)) u.searchParams.set("bearings", `${Math.round(bearing) % 360},60` + ";".repeat(points.length - 1));
+  let j;
+  try {
+    const r = await fetch(u.href, { signal });
+    if (r.status === 429) throw new Error("HTTP 429");
+    j = await r.json().catch(() => { throw new Error("HTTP " + (r.ok ? 502 : r.status)); });
+  } catch (e) { throw explain(e, "routing"); }
+  if (j.code !== "Ok") {
+    const msg = {
+      NoRoute: "No route found between these places with this mode of travel.",
+      NoSegment: "One of the points is too far from any road or path. Try a point closer to a road.",
+      TooBig: "Too many stops for one route.",
+      InvalidValue: "The routing service didn't accept one of the points.",
+    }[j.code] || j.message || "The routing service couldn't plan this route.";
+    throw new ApiError(msg, { retryable: !["NoRoute", "NoSegment", "TooBig", "InvalidValue"].includes(j.code) });
+  }
+  return j.routes.map((r) => normalizeRoute(r, mode));
+}

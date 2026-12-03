@@ -1,0 +1,221 @@
+// Navigation mode UI: maneuver banner, next-next preview, remaining
+// time/distance/ETA, speed, voice, overview, re-routing and arrival.
+// Real GPS and "Simulate" use the same path: both arrive as Loc "position".
+import { h, clear, toast, dialog, keepAwake, fmt, settings } from "../core/core.js";
+import * as api from "./api.js";
+import { Loc } from "./location.js";
+import { NavEngine, Simulator, Voice, remainingWaypoints } from "./nav.js";
+import { bboxOf } from "./geo.js";
+import { app, ico, ibtn, maneuverIcon, distText, durText } from "./ui.js";
+import { mi } from "./icons.js";
+
+let S = null;
+export const navigating = () => !!S;
+export function initNavUI() {
+  app.onFollowChange = () => { if (S) S.dom.recenter.hidden = app.follow === "nav"; };
+  app.stopNavigation = stopNavigation;
+}
+
+function buildDom(simulate) {
+  const man = h("div.fm-bman");
+  const dist = h("div.fm-bdist");
+  const instr = h("div.fm-binstr");
+  const thenEl = h("div.fm-bthen", { hidden: true });
+  const banner = h("div.fm-banner", { role: "status", "aria-live": "polite", "aria-atomic": "true" }, man, h("div.fm-btext", dist, instr), thenEl);
+  const time = h("b.fm-ntime");
+  const sub = h("span.fm-nsub");
+  const voiceBtn = ibtn(Voice.enabled ? "volume" : "volumeOff", "Voice guidance", () => {
+    app.store.set("voice", !Voice.enabled);
+    Voice.enabled = app.store.get("voice");
+    voiceBtn.innerHTML = mi(Voice.enabled ? "volume" : "volumeOff");
+    voiceBtn.classList.toggle("on", Voice.enabled);
+    if (!Voice.enabled) Voice.stop(); else Voice.speak("Voice guidance on.", 2);
+    toast(Voice.enabled ? "Voice guidance on" : "Voice guidance muted");
+  }, Voice.enabled ? "on" : "");
+  const overviewBtn = ibtn("route", "Route overview", () => overview());
+  const stepsBtn = ibtn("listView", "Steps", () => stepsDialog());
+  const exitBtn = h("button.btn.danger.sm.fm-exit", { type: "button", onclick: () => stopNavigation() }, ico("close"), "Exit");
+  const bottom = h("div.fm-navbottom", h("div.fm-nstats", time, sub), voiceBtn, overviewBtn, stepsBtn, exitBtn);
+  const speed = h("div.fm-speed", { "aria-label": "Current speed" }, h("b", "–"), h("span", settings.get("units") === "imperial" ? "mph" : "km/h"));
+  const recenter = h("button.btn.fm-recenter", { type: "button", hidden: true, onclick: () => { app.follow = "nav"; app.updateLocateBtn(); recenter.hidden = true; app.map.redraw(); } }, ico("navigation"), "Re-centre");
+  const status = h("div.fm-navstatus", { hidden: true });
+  let simbar = null;
+  if (simulate) {
+    simbar = h("div.fm-simbar", ico("play"), h("span", "Simulated drive"),
+      ...[1, 2, 4, 8].map((r) => h("button.chip" + (r === 1 ? ".on" : ""), { type: "button", "aria-label": `Speed ×${r}`, onclick: (e) => {
+        if (!S || !S.sim) return;
+        S.sim.rate = r; app.gps.dur = Math.min(900, 950 / r);
+        simbar.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c === e.currentTarget));
+      } }, r + "×")));
+  }
+  const arrive = h("div.fm-arrive", { hidden: true });
+  const root = h("div.fm-nav", h("div.fm-navtop", banner, status, simbar), speed, recenter, bottom, arrive);
+  return { root, banner, man, dist, instr, thenEl, time, sub, speed, recenter, status, arrive, voiceBtn };
+}
+
+export async function startNavigation({ route, waypoints, mode, destName, simulate = false }) {
+  if (S) stopNavigation({ quiet: true });
+  if (!simulate && !Loc.supported) { dialog({ title: "No GPS", body: "This browser can't share your location, so live navigation isn't possible. Try Simulate to preview the drive." }); return; }
+  const dom = buildDom(simulate);
+  S = { route, waypoints: waypoints.slice(), mode, destName, simulate, dom, off: [], sim: null, state: null };
+  app.root.dataset.nav = simulate ? "sim" : "live";
+  app.navLayer.append(dom.root);
+  app.navRoute = { route, along: 0, snapped: null, next: null };
+  app.follow = "nav";
+  app.updateLocateBtn();
+  keepAwake.want = true;
+  keepAwake(true);
+  dom.dist.textContent = "Starting…";
+  dom.instr.textContent = destName ? "to " + destName : "";
+  dom.man.append(ico("navigation"));
+  dom.time.textContent = durText(route.duration);
+  dom.sub.textContent = `${distText(route.distance)} · ${fmt.clock(new Date(Date.now() + route.duration * 1000))}`;
+  S.engine = new NavEngine(route, {
+    units: () => settings.get("units"),
+    speak: (t, p) => Voice.speak(t, p),
+    reroute: (pos, eng) => reroute(pos, eng),
+    destName,
+  });
+  S.off.push(Loc.on("position", onPos));
+  app.map.easeTo({ zoom: 17, duration: 600 });
+  if (simulate) {
+    const sim = S.sim = new Simulator(route, { rate: 1 });
+    app.gps.dur = 900;
+    Loc.simulate((push) => sim.start(push));
+    return;
+  }
+  dom.status.hidden = false;
+  dom.status.textContent = "Waiting for GPS…";
+  try {
+    const p = await app.locate();
+    if (!S) return;
+    dom.status.hidden = true;
+    if (Loc.last && S.state == null) onPos(p);
+  } catch {
+    stopNavigation({ quiet: true });
+  }
+}
+
+function zoomFor(st, mode) {
+  const v = st.speed || 0;
+  let z = v > 25 ? 15.4 : v > 15 ? 16.1 : v > 7 ? 16.8 : v > 2.5 ? 17.3 : 17.8;
+  if (mode === "foot") z = 18;
+  if (st.distToNext < 250 && v > 7) z = Math.max(z, 17);
+  return z;
+}
+
+function onPos(p) {
+  if (!S) return;
+  const eng = S.engine;
+  const st = eng.update(p);
+  S.state = st;
+  const dom = S.dom;
+  app.navRoute = { route: eng.route, along: st.along, snapped: st.onRoute ? st.snapped : null, next: st.next };
+  app.gpsTarget(st.snapped[0], st.snapped[1]);
+  const moving = (st.speed || 0) > 0.7;
+  const heading = st.onRoute ? st.routeBearing : p.heading;
+  if (heading != null && (moving || app.navHeading == null)) app.navHeading = heading;
+  app.navCamera = { bearing: moving || !Loc.compass ? app.navHeading : Loc.compass, zoom: zoomFor(st, S.mode) };
+  dom.status.hidden = !(st.rerouting || !st.onRoute) || st.arrived;
+  if (!dom.status.hidden) dom.status.textContent = st.rerouting ? "Rerouting…" : "You're off the route";
+  dom.banner.classList.toggle("off", !st.onRoute && !st.arrived);
+
+  // Banner
+  clear(dom.man);
+  const next = st.next;
+  if (next) {
+    dom.man.append(maneuverIcon(next, "big"));
+    dom.dist.textContent = distText(st.distToNext);
+    dom.instr.textContent = next.text;
+  } else {
+    dom.man.append(ico("flag"));
+    dom.dist.textContent = distText(st.remainingDist);
+    dom.instr.textContent = S.destName ? "to " + S.destName : "to your destination";
+  }
+  clear(dom.thenEl);
+  const nn = st.nextNext;
+  if (nn && st.gapToNextNext < 1000) { dom.thenEl.hidden = false; dom.thenEl.append(h("span", "Then"), maneuverIcon(nn)); }
+  else dom.thenEl.hidden = true;
+
+  // Bottom bar
+  dom.time.textContent = durText(st.remainingTime);
+  dom.sub.textContent = `${distText(st.remainingDist)} · ${fmt.clock(st.eta)}`;
+  const units = settings.get("units");
+  const sp = st.speed != null ? (units === "imperial" ? st.speed * 2.23694 : st.speed * 3.6) : null;
+  dom.speed.firstChild.textContent = sp != null ? Math.round(sp) : "–";
+  dom.speed.lastChild.textContent = units === "imperial" ? "mph" : "km/h";
+  app.map.redraw();
+  if (st.justArrived) showArrival();
+}
+
+async function reroute(pos, eng) {
+  if (!S) return null;
+  const rest = remainingWaypoints(S.waypoints, eng.waypointsPassed).filter(Boolean);
+  if (!rest.length) return null;
+  try {
+    const routes = await api.route(S.mode, [[pos.lon, pos.lat], ...rest], { alternatives: false, bearing: pos.speed > 2 ? pos.heading : null });
+    if (!S) return null;
+    const nr = routes[0];
+    S.waypoints = [null, ...rest];
+    eng.waypointsPassed = 0;
+    S.route = nr;
+    if (S.sim) S.sim.retarget(nr, pos);
+    toast("Route updated");
+    return nr;
+  } catch (e) {
+    if (S) toast("Couldn't re-route: " + e.message);
+    return null;
+  }
+}
+
+function overview() {
+  if (!S) return;
+  app.follow = "navfree";
+  app.updateLocateBtn();
+  S.dom.recenter.hidden = false;
+  const st = S.state, r = S.engine.route;
+  const rest = st ? r.coords.slice(Math.max(0, S.engine.lastIdx)) : r.coords;
+  const pts = Loc.last ? rest.concat([[Loc.last.lon, Loc.last.lat]]) : rest;
+  app.map.fitBounds(bboxOf(pts), { padding: { ...app.padding(), top: 140, bottom: 120 }, maxZoom: 17 });
+}
+
+function stepsDialog() {
+  if (!S) return;
+  const r = S.engine.route, st = S.state;
+  const from = st ? st.stepIndex + 1 : 0;
+  const steps = r.steps.slice(from);
+  dialog({ title: "Remaining steps", body: h("ol.fm-steps", steps.map((s) => h("li", h("div.fm-step", maneuverIcon(s), h("span.grow", s.text), s.type !== "arrive" && s.distance > 0 ? h("span.muted.small", distText(s.distance)) : null)))) });
+}
+
+function showArrival() {
+  const a = S.dom.arrive;
+  clear(a).append(h("div.fm-arrivecard", ico("flag"),
+    h("div.grow", h("h2", "You've arrived"), S.destName ? h("div.muted", S.destName) : null),
+    h("button.btn.primary", { type: "button", onclick: () => stopNavigation() }, "Done")));
+  a.hidden = false;
+  if (S.sim) S.sim.stop();
+}
+
+export function stopNavigation({ quiet = false } = {}) {
+  if (!S) return;
+  const s = S;
+  S = null;
+  s.off.forEach((f) => f());
+  if (s.sim) { s.sim.stop(); Loc.stopSimulation(); }
+  Voice.stop();
+  if (app.recording && app.recording()) { keepAwake.want = true; keepAwake(true); }
+  else { keepAwake(false); keepAwake.want = false; }
+  s.dom.root.remove();
+  delete app.root.dataset.nav;
+  app.navRoute = null; app.navHeading = null; app.navCamera = null;
+  app.gps.dur = 900;
+  app.follow = s.simulate ? "off" : "follow";
+  app.updateLocateBtn();
+  app.map.easeTo({ bearing: 0, duration: 500 });
+  if (app.root.dataset.view === "directions") {
+    app.sheet.set("half");
+    if (s.route && s.route.bbox) setTimeout(() => app.fitBounds(s.route.bbox), 50);
+  }
+  app.map.redraw();
+  if (!quiet && !s.state?.arrived) toast("Navigation ended");
+}

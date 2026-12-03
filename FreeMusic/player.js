@@ -1,0 +1,614 @@
+// FreeMusic playback engine.
+//
+// Elements: two <audio crossorigin="anonymous"> elements (A/B) for songs whose
+// hosts allow CORS (archive.org, local blobs). They alternate so the next song
+// can be preloaded (near-gapless) and crossfaded, and both feed the Web Audio
+// graph (10-band EQ + analyser) once it's needed. Radio streams and other web
+// URLs usually lack CORS, so they play on a separate plain <audio> (R) that is
+// never routed through Web Audio (routing it would make them silent).
+import { toast, clamp, shuffleArray, uid, throttle } from "../core/core.js";
+import { store, emit, history, isStream, pageIsHttps, prefs, snapshot } from "./store.js";
+import { registerClick } from "./sources.js";
+import { localFile, artURL, fixDuration } from "./library.js";
+
+export const BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+export const PRESETS = {
+  flat: { name: "Flat", g: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  bass: { name: "Bass boost", g: [7, 6, 5, 3, 1, 0, 0, 0, 0, 0] },
+  vocal: { name: "Vocal", g: [-2, -3, -2, 1, 4, 5, 4, 2, 0, -1] },
+  rock: { name: "Rock", g: [5, 4, 2, -1, -2, -1, 2, 3, 4, 4] },
+  electronic: { name: "Electronic", g: [5, 4, 1, 0, -2, 2, 1, 2, 4, 5] },
+  classical: { name: "Classical", g: [4, 3, 2, 1, -1, -1, 0, 2, 3, 4] },
+  treble: { name: "Treble", g: [0, 0, 0, 0, 0, 1, 3, 5, 6, 7] },
+};
+
+function mk(cors) {
+  const a = new Audio();
+  a.preload = "auto";
+  if (cors) a.crossOrigin = "anonymous";
+  a.setAttribute("aria-hidden", "true");
+  a.style.display = "none";
+  a._mul = 1;
+  document.body.append(a);
+  return a;
+}
+const A = mk(true), B = mk(true), R = mk(false);
+const EL = [A, B, R];
+
+let queue = [];   // tracks, each with a unique `qid`
+let index = -1;
+let orig = null;  // qids in pre-shuffle order
+let shuffle = store.get("shuffle", false);
+let repeat = store.get("repeat", "off"); // off | all | one
+let volume = store.get("volume", 0.9);
+let muted = store.get("muted", false);
+let rate = store.get("rate", 1);
+let cur = null;   // element in use
+let pre = null;   // { el, qid } next song preloaded on the idle element
+let fading = null; // { el, t0, dur } element fading out during a crossfade
+let loadTok = 0;
+let pendingPos = 0;
+let errors = 0;
+let played = false;
+let stallTimer = null;
+let sleep = null, sleepTimer = null, sleepMul = 1;
+const state = { playing: false, buffering: false };
+
+const withQid = (t) => ({ ...snapshot(t), qid: uid() });
+const current = () => queue[index] || null;
+const nextIndex = () => (index + 1 < queue.length ? index + 1 : repeat === "all" && queue.length ? 0 : -1);
+const emitState = () => {
+  emit("state", { ...state });
+  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = state.playing ? "playing" : current() ? "paused" : "none";
+};
+
+/* ------------------------------------------------------------- web audio */
+let ctx = null, preamp, eqNodes = [], analyser, master;
+const eqDefault = { enabled: false, preset: "flat", gains: PRESETS.flat.g.slice() };
+let eq = { ...eqDefault, ...store.get("eq", {}) };
+const eqActive = () => eq.enabled && eq.gains.some((g) => g !== 0);
+
+export function ensureGraph() {
+  if (ctx) return true;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return false;
+  try {
+    ctx = new AC();
+    preamp = ctx.createGain();
+    eqNodes = BANDS.map((f, i) => {
+      const b = ctx.createBiquadFilter();
+      b.type = i === 0 ? "lowshelf" : i === BANDS.length - 1 ? "highshelf" : "peaking";
+      b.frequency.value = f;
+      b.Q.value = 1.1;
+      b.gain.value = 0;
+      return b;
+    });
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.82;
+    master = ctx.createGain();
+    let n = preamp;
+    for (const f of eqNodes) { n.connect(f); n = f; }
+    n.connect(analyser);
+    analyser.connect(master);
+    master.connect(ctx.destination);
+    for (const el of [A, B]) {
+      el._gain = ctx.createGain();
+      ctx.createMediaElementSource(el).connect(el._gain);
+      el._gain.connect(preamp);
+    }
+    ctx.addEventListener("statechange", () => { if (ctx.state !== "running" && state.playing && cur !== R) ctx.resume().catch(() => {}); });
+    applyEQ();
+    applyLevels();
+    if (state.playing || ctx.state !== "running") ctx.resume().catch(() => {});
+    return true;
+  } catch (e) {
+    console.warn("Web Audio unavailable", e);
+    ctx = null;
+    return false;
+  }
+}
+function applyEQ() {
+  if (!ctx) return;
+  const g = eq.enabled ? eq.gains : PRESETS.flat.g;
+  const t = ctx.currentTime;
+  eqNodes.forEach((n, i) => n.gain.setTargetAtTime(g[i] || 0, t, 0.05));
+  const peak = Math.max(0, ...g);
+  preamp.gain.setTargetAtTime(Math.pow(10, (-peak * 0.6) / 20), t, 0.05);
+}
+export const getEQ = () => ({ ...eq, gains: eq.gains.slice() });
+export function setEQ(patch) {
+  eq = { ...eq, ...patch };
+  if (patch.preset && PRESETS[patch.preset] && !patch.gains) eq.gains = PRESETS[patch.preset].g.slice();
+  store.set("eq", eq);
+  if (eqActive()) ensureGraph();
+  applyEQ();
+  emit("eq", getEQ());
+}
+// The analyser for the visualizer (null for radio / when Web Audio isn't available).
+export function getAnalyser() {
+  const t = current();
+  if (!t || isStream(t)) return null;
+  if (!ensureGraph()) return null;
+  if (ctx.state !== "running" && state.playing) ctx.resume().catch(() => {});
+  return analyser;
+}
+export const processingAvailable = () => { const t = current(); return !!t && !isStream(t); };
+
+function applyLevels() {
+  const base = (muted ? 0 : volume) * sleepMul;
+  for (const el of EL) {
+    const m = el._mul == null ? 1 : el._mul;
+    if (ctx && el._gain) { el.volume = 1; el._gain.gain.value = m; }
+    else el.volume = clamp(base * m, 0, 1);
+  }
+  if (ctx) master.gain.value = base;
+}
+
+/* -------------------------------------------------------------- elements */
+function setSrc(el, url) {
+  if (el._blob && el._blob !== url) URL.revokeObjectURL(el._blob);
+  el._blob = url && url.startsWith("blob:") ? url : null;
+  el.src = url;
+}
+function stopEl(el) {
+  if (!el) return;
+  el.pause();
+  if (el._blob) { URL.revokeObjectURL(el._blob); el._blob = null; }
+  el.removeAttribute("src");
+  el._qid = null;
+  el._mul = 1;
+  try { el.load(); } catch {}
+  if (pre && pre.el === el) pre = null;
+}
+async function srcFor(t, ask) {
+  if (t.kind === "local") return URL.createObjectURL(await localFile(t, ask));
+  if (t.kind === "radio") {
+    const u = t.src || (t.station && t.station.url_resolved) || "";
+    // http streams are blocked on https pages; try the same host over https.
+    return pageIsHttps() && /^http:/i.test(u) ? u.replace(/^http:/i, "https:") : u;
+  }
+  return t.src;
+}
+
+async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true } = {}) {
+  const t = queue[i];
+  if (!t) return;
+  const tok = ++loadTok;
+  index = i;
+  clearTimeout(stallTimer);
+  const old = cur;
+  const plain = isStream(t);
+  let el, ready = false;
+  if (plain) el = R;
+  else if (pre && pre.qid === t.qid && pre.el._qid === t.qid && pre.el !== old) { el = pre.el; ready = true; }
+  else el = old === A ? B : A;
+  pre = null;
+  if (fading && (fading.el === el || !xfade)) { stopEl(fading.el); fading = null; }
+  if (old && old !== el) { if (xfade && !plain) startFade(old); else stopEl(old); }
+  cur = el;
+  played = false;
+  el._mul = xfade ? 0 : 1;
+  state.buffering = autoplay;
+  state.playing = false;
+  emit("track", t);
+  emitState();
+  updateMediaSession();
+  save();
+  if (!ready || el === old) {
+    let url;
+    try { url = await srcFor(t, ask); }
+    catch (e) {
+      if (tok !== loadTok) return;
+      return failed(t, e.message || "Couldn't open this song.", e.code === "permission");
+    }
+    if (tok !== loadTok) { if (url && url.startsWith("blob:")) URL.revokeObjectURL(url); return; }
+    if (!url) return failed(t, `"${t.title}" has no playable address.`);
+    el._upgraded = t.kind === "radio" && url !== (t.src || "");
+    setSrc(el, url);
+    el._qid = t.qid;
+  }
+  el.defaultPlaybackRate = el.playbackRate = plain ? 1 : rate;
+  applyLevels();
+  if (at > 0 && !plain) seekWhenReady(el, at);
+  if (t.kind === "radio" && t.uuid) registerClick(t.uuid);
+  if (plain) stallTimer = setTimeout(() => { if (cur === el && current() === t && !state.playing && state.buffering) failed(t, `"${t.title}" isn't responding.`); }, 20000);
+  if (autoplay) await doPlay();
+  else { state.buffering = false; emitState(); }
+}
+function seekWhenReady(el, at) {
+  const go = () => { try { el.currentTime = at; } catch {} };
+  if (el.readyState >= 1) go(); else el.addEventListener("loadedmetadata", go, { once: true });
+}
+async function doPlay() {
+  if (!cur) return;
+  if (cur !== R && eqActive()) ensureGraph();
+  if (ctx && cur !== R && ctx.state !== "running") ctx.resume().catch(() => {});
+  try { await cur.play(); }
+  catch (e) {
+    if (e.name === "NotAllowedError") { state.playing = false; state.buffering = false; emitState(); }
+    // AbortError: a newer load replaced this one. NotSupportedError: the error event handles it.
+  }
+}
+
+function startFade(el) {
+  const d = el.duration - el.currentTime;
+  fading = { el, t0: performance.now(), dur: Math.max(0.5, isFinite(d) ? d : prefs.fade) * 1000 };
+  tickFade();
+}
+function tickFade() {
+  if (!fading) return;
+  const k = clamp((performance.now() - fading.t0) / fading.dur, 0, 1);
+  fading.el._mul = 1 - k;
+  if (cur && cur !== fading.el) cur._mul = Math.max(cur._mul, k);
+  applyLevels();
+  if (k >= 1 || fading.el.ended || fading.el.paused && k > 0.2) {
+    stopEl(fading.el);
+    fading = null;
+    if (cur) { cur._mul = 1; applyLevels(); }
+    return;
+  }
+  setTimeout(tickFade, 60);
+}
+
+async function preloadNext() {
+  const ni = nextIndex();
+  if (ni < 0 || ni === index) return;
+  const t = queue[ni];
+  if (isStream(t) || (pre && pre.qid === t.qid)) return;
+  const el = cur === A ? B : A;
+  if (fading && fading.el === el) return;
+  const tok = loadTok;
+  pre = { qid: t.qid, el };
+  try {
+    const url = await srcFor(t, false);
+    if (tok !== loadTok || !pre || pre.qid !== t.qid) { if (url.startsWith("blob:")) URL.revokeObjectURL(url); return; }
+    setSrc(el, url);
+    el._qid = t.qid;
+    el._mul = 1;
+    el.preload = "auto";
+    el.load();
+  } catch { pre = null; }
+}
+
+/* ---------------------------------------------------------------- events */
+const saveSoon = throttle(() => save(), 5000);
+for (const el of EL) {
+  el.addEventListener("playing", () => {
+    if (el !== cur) return;
+    clearTimeout(stallTimer);
+    state.playing = true; state.buffering = false; errors = 0;
+    if (!played) { played = true; const t = current(); if (t) history.add(t); }
+    emitState();
+    positionState();
+  });
+  el.addEventListener("pause", () => { if (el !== cur) return; state.playing = false; emitState(); save(); });
+  el.addEventListener("waiting", () => { if (el !== cur) return; state.buffering = true; emitState(); });
+  el.addEventListener("canplay", () => { if (el !== cur || !state.buffering || el.paused) return; state.buffering = false; emitState(); });
+  el.addEventListener("timeupdate", () => { if (el === cur) onTime(); });
+  el.addEventListener("durationchange", () => {
+    if (el !== cur) return;
+    const t = current();
+    if (t && isFinite(el.duration) && el.duration > 0 && Math.abs((t.duration || 0) - el.duration) > 1) { t.duration = el.duration; if (t.kind === "local") fixDuration(t.id, el.duration); emit("queue"); }
+    emit("time", times());
+    positionState();
+  });
+  el.addEventListener("ratechange", () => { if (el === cur) positionState(); });
+  el.addEventListener("ended", () => { if (el === cur) onEnded(); });
+  el.addEventListener("error", () => {
+    if (el === cur && el.getAttribute("src")) onError(el);
+    else if (pre && pre.el === el) pre = null;
+  });
+}
+
+export function times() {
+  const el = cur;
+  if (!el || !el.getAttribute("src")) { const t = current(); return { time: pendingPos || 0, duration: t && !isStream(t) ? t.duration || 0 : Infinity, live: !!t && t.kind === "radio" }; }
+  const t = current();
+  const live = !!t && t.kind === "radio" || !isFinite(el.duration);
+  return { time: el.currentTime, duration: live ? Infinity : el.duration || (t && t.duration) || 0, live };
+}
+
+function onTime() {
+  const t = current();
+  if (!t) return;
+  emit("time", times());
+  saveSoon();
+  if (isStream(t)) return;
+  const el = cur, d = el.duration, rem = d - el.currentTime;
+  if (!isFinite(d)) return;
+  if (el.currentTime > 3 && (rem < 45 || el.currentTime > d / 2)) preloadNext();
+  const f = prefs.fade;
+  if (f > 0 && !fading && d > f * 2 + 5 && rem <= f && rem > 0.25 && repeat !== "one" && !(sleep && sleep.mode === "track") && !el.paused) {
+    const ni = nextIndex();
+    if (ni >= 0 && ni !== index && !isStream(queue[ni])) startAt(ni, { xfade: true, ask: false });
+  }
+}
+
+function onEnded() {
+  const t = current();
+  if (sleep && sleep.mode === "track") {
+    setSleep(null);
+    state.playing = false; emitState();
+    toast("Sleep timer: playback stopped.");
+    return;
+  }
+  if (t && t.kind === "radio") { failed(t, `"${t.title}" stopped streaming.`); return; }
+  if (repeat === "one") { cur.currentTime = 0; doPlay(); return; }
+  const ni = nextIndex();
+  if (ni >= 0) startAt(ni, { ask: false });
+  else { state.playing = false; emitState(); pendingPos = 0; save(); }
+}
+
+function onError(el) {
+  const t = current();
+  if (!t) return;
+  const code = el.error ? el.error.code : 0;
+  let msg;
+  if (t.kind === "radio") msg = el._upgraded ? `"${t.title}" only streams over insecure HTTP, which browsers block here.` : `Couldn't connect to "${t.title}".`;
+  else if (code === 4) msg = `"${t.title}" is in a format this browser can't play.`;
+  else msg = navigator.onLine === false && t.kind !== "local" ? "You're offline. Songs from your library still play." : `Couldn't play "${t.title}".`;
+  failed(t, msg);
+}
+
+function failed(t, msg, permission = false) {
+  clearTimeout(stallTimer);
+  state.playing = false; state.buffering = false;
+  emitState();
+  errors++;
+  const ni = nextIndex();
+  const canSkip = !permission && (t.kind === "radio" ? prefs.autoSkip : true) && ni >= 0 && ni !== index && errors < Math.min(queue.length, 10);
+  if (permission) toast(msg, { action: "Allow", onAction: () => startAt(index, { ask: true }), ms: 10000 });
+  else toast(msg + (canSkip ? " Skipping to the next one." : ""));
+  if (canSkip) setTimeout(() => { if (current() === t) startAt(nextIndex(), { ask: false }); }, 1400);
+}
+
+/* --------------------------------------------------------- media session */
+const iconURL = () => new URL("icon-512.png", location.href).href;
+async function updateMediaSession() {
+  if (!("mediaSession" in navigator)) return;
+  const t = current();
+  if (!t) { navigator.mediaSession.metadata = null; return; }
+  let art = t.art || "";
+  if (!art && t.artId) art = (await artURL(t.artId)) || "";
+  if (current() !== t) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: t.title || "", artist: t.artist || "", album: t.kind === "radio" ? "Live radio · FreeMusic" : t.album || "",
+      artwork: art ? [{ src: art, sizes: "512x512" }] : [{ src: iconURL(), sizes: "512x512", type: "image/png" }],
+    });
+  } catch {}
+  const seekable = !isStream(t);
+  const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
+  set("seekto", seekable ? (d) => { if (d.fastSeek && "fastSeek" in cur) cur.fastSeek(d.seekTime); else seek(d.seekTime); } : null);
+  set("seekbackward", seekable ? (d) => seekBy(-(d.seekOffset || 10)) : null);
+  set("seekforward", seekable ? (d) => seekBy(d.seekOffset || 10) : null);
+}
+function positionState() {
+  if (!("mediaSession" in navigator) || !navigator.mediaSession.setPositionState) return;
+  const { time, duration } = times();
+  try {
+    if (isFinite(duration) && duration > 0) navigator.mediaSession.setPositionState({ duration, playbackRate: cur ? cur.playbackRate || 1 : 1, position: clamp(time, 0, duration) });
+    else navigator.mediaSession.setPositionState();
+  } catch {}
+}
+if ("mediaSession" in navigator) {
+  const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
+  set("play", () => play());
+  set("pause", () => pause());
+  set("stop", () => pause());
+  set("previoustrack", () => prev());
+  set("nexttrack", () => next());
+}
+
+/* ----------------------------------------------------------- persistence */
+function save() {
+  const t = current();
+  pendingPos = cur && cur.getAttribute("src") && t && !isStream(t) ? cur.currentTime : pendingPos;
+  store.set("session", { queue: queue.map((q) => ({ ...snapshot(q), qid: q.qid })), index, pos: t && !isStream(t) ? pendingPos : 0, orig });
+}
+addEventListener("pagehide", save);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") save(); });
+
+export function restore() {
+  const s = store.get("session");
+  if (!s || !Array.isArray(s.queue) || !s.queue.length) return;
+  queue = s.queue.map((q) => (q.qid ? q : { ...q, qid: uid() }));
+  index = clamp(s.index | 0, 0, queue.length - 1);
+  orig = Array.isArray(s.orig) ? s.orig : null;
+  pendingPos = +s.pos || 0;
+  emit("queue");
+  emit("track", current());
+  emit("time", times());
+  updateMediaSession();
+}
+
+/* ------------------------------------------------------------ public API */
+export function play() {
+  const t = current();
+  if (!t) return;
+  if (!cur || !cur.getAttribute("src") || cur._qid !== t.qid) return startAt(index, { at: pendingPos });
+  if (cur === R && t.kind === "radio" && cur.paused) {
+    // Resume live radio at the live edge instead of a stale buffer.
+    state.buffering = true; emitState();
+    const src = cur.getAttribute("src");
+    cur.src = src;
+    stallTimer = setTimeout(() => { if (current() === t && !state.playing && state.buffering) failed(t, `"${t.title}" isn't responding.`); }, 20000);
+  }
+  return doPlay();
+}
+export function pause() {
+  if (cur) cur.pause();
+  if (fading) { stopEl(fading.el); fading = null; if (cur) { cur._mul = 1; applyLevels(); } }
+  state.playing = false; state.buffering = false; emitState();
+}
+export const toggle = () => (state.playing || state.buffering ? pause() : play());
+export function next() {
+  if (!queue.length) return;
+  const ni = index + 1 < queue.length ? index + 1 : repeat !== "off" || queue.length === 1 ? 0 : -1;
+  if (ni < 0) { toast("That was the last song in the queue."); return; }
+  startAt(ni, { autoplay: true });
+}
+export function prev() {
+  if (!queue.length) return;
+  const t = current();
+  if (cur && t && !isStream(t) && cur.currentTime > 3) { seek(0); return; }
+  const pi = index > 0 ? index - 1 : repeat === "all" ? queue.length - 1 : 0;
+  if (pi === index && t && !isStream(t)) { seek(0); return; }
+  startAt(pi, { autoplay: true });
+}
+export function seek(sec) {
+  const t = current();
+  if (!t || isStream(t)) return;
+  if (!cur || !cur.getAttribute("src") || cur._qid !== t.qid) { pendingPos = Math.max(0, sec); emit("time", times()); return; }
+  const d = isFinite(cur.duration) ? cur.duration : t.duration || 0;
+  try { cur.currentTime = clamp(sec, 0, Math.max(0, d - 0.25)); } catch {}
+  emit("time", times());
+  positionState();
+}
+export const seekBy = (d) => seek(times().time + d);
+
+// opts.shuffle true/false also switches shuffle mode; keepOrder plays in list
+// order without touching the mode (used for radio station lists).
+export function setQueue(tracks, start = 0, { shuffle: sh, autoplay = true, keepOrder = false } = {}) {
+  if (!tracks.length) return;
+  const q = tracks.map(withQid);
+  const useShuffle = keepOrder ? false : sh != null ? sh : shuffle;
+  if (sh != null && sh !== shuffle) { shuffle = sh; store.set("shuffle", shuffle); emit("mode"); }
+  if (useShuffle) {
+    orig = q.map((x) => x.qid);
+    const first = sh === true && start === 0 ? q[(Math.random() * q.length) | 0] : q[start];
+    queue = [first, ...shuffleArray(q.filter((x) => x !== first))];
+    index = 0;
+  } else { orig = null; queue = q; index = clamp(start, 0, q.length - 1); }
+  pendingPos = 0;
+  errors = 0;
+  emit("queue");
+  startAt(index, { autoplay });
+}
+export function playNext(tracks) {
+  if (!queue.length) return setQueue(tracks);
+  const q = tracks.map(withQid);
+  queue.splice(index + 1, 0, ...q);
+  if (orig) { const at = orig.indexOf(current().qid); orig.splice(at + 1, 0, ...q.map((x) => x.qid)); }
+  emit("queue"); save();
+  toast(tracks.length === 1 ? `"${tracks[0].title}" will play next.` : `${tracks.length} songs will play next.`);
+}
+export function addToQueue(tracks) {
+  if (!queue.length) return setQueue(tracks);
+  const q = tracks.map(withQid);
+  queue.push(...q);
+  if (orig) orig.push(...q.map((x) => x.qid));
+  emit("queue"); save();
+  toast(tracks.length === 1 ? `Added "${tracks[0].title}" to the queue.` : `Added ${tracks.length} songs to the queue.`);
+}
+export function jump(i) { if (queue[i]) startAt(i, { autoplay: true }); }
+export function removeAt(i) {
+  if (!queue[i]) return;
+  const [gone] = queue.splice(i, 1);
+  if (orig) orig = orig.filter((q) => q !== gone.qid);
+  if (i < index) index--;
+  else if (i === index) {
+    if (!queue.length) { stopEl(cur); cur = null; index = -1; state.playing = false; emitState(); emit("track", null); updateMediaSession(); }
+    else { index = Math.min(i, queue.length - 1); startAt(index, { autoplay: state.playing }); }
+  }
+  emit("queue"); save();
+}
+export function move(from, to) {
+  if (from === to || !queue[from]) return;
+  const curQ = current();
+  const [t] = queue.splice(from, 1);
+  queue.splice(clamp(to, 0, queue.length), 0, t);
+  index = queue.indexOf(curQ);
+  emit("queue"); save();
+}
+export function clearQueue() {
+  const t = current();
+  queue = t ? [t] : [];
+  index = t ? 0 : -1;
+  orig = null;
+  pre = null;
+  emit("queue"); save();
+}
+export function setShuffle(on) {
+  on = !!on;
+  if (on === shuffle) return;
+  shuffle = on;
+  store.set("shuffle", on);
+  const t = current();
+  if (on && queue.length > 1) {
+    orig = queue.map((q) => q.qid);
+    const rest = shuffleArray(queue.filter((q) => q !== t));
+    queue = t ? [t, ...rest] : rest;
+    index = t ? 0 : -1;
+  } else if (!on && orig) {
+    const byQ = new Map(queue.map((q) => [q.qid, q]));
+    const back = orig.map((id) => byQ.get(id)).filter(Boolean);
+    const extra = queue.filter((q) => !orig.includes(q.qid));
+    queue = [...back, ...extra];
+    index = t ? queue.indexOf(t) : -1;
+    orig = null;
+  }
+  pre = null;
+  emit("mode"); emit("queue"); save();
+}
+export function cycleRepeat() {
+  repeat = repeat === "off" ? "all" : repeat === "all" ? "one" : "off";
+  store.set("repeat", repeat);
+  emit("mode");
+  return repeat;
+}
+export function setVolume(v) {
+  volume = clamp(v, 0, 1);
+  if (volume > 0) muted = false;
+  applyLevels();
+  storeVol();
+  emit("mode");
+}
+const storeVol = throttle(() => { store.set("volume", volume); store.set("muted", muted); }, 500);
+export function toggleMute() { muted = !muted; applyLevels(); storeVol(); emit("mode"); return muted; }
+export function setRate(r) {
+  rate = clamp(+r || 1, 0.5, 2);
+  store.set("rate", rate);
+  const t = current();
+  if (cur && t && !isStream(t)) cur.defaultPlaybackRate = cur.playbackRate = rate;
+  emit("mode");
+}
+
+/* ------------------------------------------------------------ sleep timer */
+export function setSleep(v) {
+  clearInterval(sleepTimer);
+  sleepMul = 1; applyLevels();
+  if (v == null) sleep = null;
+  else if (v === "track") sleep = { mode: "track" };
+  else {
+    sleep = { mode: "time", until: Date.now() + v * 60000 };
+    sleepTimer = setInterval(() => {
+      const left = sleep.until - Date.now();
+      if (left <= 0) {
+        pause();
+        setSleep(null);
+        toast("Sleep timer: playback paused. Good night!");
+        return;
+      }
+      sleepMul = left < 15000 ? left / 15000 : 1; // gentle fade over the last 15 s
+      applyLevels();
+      emit("sleep", sleepInfo());
+    }, 500);
+  }
+  emit("sleep", sleepInfo());
+}
+export const sleepInfo = () => (sleep ? { ...sleep, left: sleep.mode === "time" ? Math.max(0, sleep.until - Date.now()) : null } : null);
+
+export const player = {
+  get queue() { return queue; },
+  get index() { return index; },
+  get current() { return current(); },
+  get playing() { return state.playing; },
+  get buffering() { return state.buffering; },
+  get shuffle() { return shuffle; },
+  get repeat() { return repeat; },
+  get volume() { return volume; },
+  get muted() { return muted; },
+  get rate() { return rate; },
+};
