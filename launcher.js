@@ -116,6 +116,11 @@
 
   const mount = () => (document.body || document.documentElement).appendChild(host);
   window.FreeCoreLauncher = { open: () => { if (!host.isConnected) mount(); open(true); }, close: () => open(false), show: () => { store.set(false); mount(); } };
-  if (store.get() && !noButton) return;
-  if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount, { once: true });
+  // Single-page sites (MkDocs instant navigation, SPAs) may replace <body>'s
+  // children; put the launcher back unless the user hid it.
+  const keepAlive = () => new MutationObserver(() => {
+    if (!host.isConnected && (noButton || !store.get())) mount();
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  const start = () => { if (noButton || !store.get()) mount(); keepAlive(); };
+  if (document.body) start(); else document.addEventListener("DOMContentLoaded", start, { once: true });
 })();
