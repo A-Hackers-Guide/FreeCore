@@ -459,7 +459,8 @@ export function csvToSql(csv, { table = "my_table", dialect = "ansi", create = t
   while (head.length < width) head.push("column" + (head.length + 1));
   // Make column names unique (case-insensitively), never clashing with a name that's already there.
   const used = new Set(), keep = head.map((n) => !used.has(n.toLowerCase()) && !!used.add(n.toLowerCase()));
-  head = head.map((n, j) => { if (keep[j]) return n; let name = n, c = 1; while (used.has(name.toLowerCase())) name = `${n}_${++c}`; used.add(name.toLowerCase()); return name; });
+  const next = new Map(); // per name, the suffix to try next, so 10,000 equal headers stay linear
+  head = head.map((n, j) => { if (keep[j]) return n; const k = n.toLowerCase(); let c = next.get(k) || 1, name = n; while (used.has(name.toLowerCase())) name = `${n}_${++c}`; next.set(k, c); used.add(name.toLowerCase()); return name; });
   const body = header ? rows.slice(1) : rows;
   const types = head.map((_, j) => inferType(body.map((r) => r[j])));
   const q = (n) => sqlIdent(n, dialect), tq = q(String(table || "my_table").trim() || "my_table");

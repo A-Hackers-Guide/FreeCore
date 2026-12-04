@@ -10,6 +10,7 @@ import { FORMATS as ESC, escapeAs, unescapeAs, slugify } from "../lib/escape.js"
 import { diffJSON, toPatch, pointer, dotPath, validateSchema, generateSchema } from "../lib/jsontools.js";
 import { signJWT, verifyJWT, secretBytes, decodeParts, ALGS } from "../lib/jwt.js";
 import { optimizeSVG } from "../lib/svgo.js";
+import { offThread, superseded } from "../lib/guard.js";
 import { btn, field, input, num, textarea, select, seg, toggle, range, kv, kvList, fmtN, copyText, copyBtn, shareRow, errorBox, card, emptyNote, ic, dropZone } from "../ui.js";
 
 const fromInput = (ctx, key, def = "") => (ctx.input && ctx.input.text != null ? ctx.input.text : ctx.pref(key, def));
@@ -64,7 +65,10 @@ export async function recipe(ctx) {
     const my = ++seq;
     ctx.setPref("in", keep(src.value)); save();
     const t0 = performance.now();
-    const r = await runRecipe(src.value, steps);
+    // Regex steps run in a worker that is stopped after a few seconds (a pattern can backtrack for ages).
+    let r;
+    try { r = steps.some((st) => !st.off && (st.op === "regex" || st.op === "extract")) ? await offThread("./recipe.js", "runRecipe", [src.value, JSON.parse(JSON.stringify(steps))], { key: "recipe", timeout: 4000 }) : await runRecipe(src.value, steps); }
+    catch (e) { if (superseded(e) || my !== seq) return; out.value = ""; err.show(e.message); return; }
     if (my !== seq) return;
     results = r.steps;
     out.value = r.output;
@@ -383,14 +387,16 @@ export function jsonschema(ctx) {
     properties: { id: { type: "integer", minimum: 1 }, email: { type: "string", format: "email" }, tags: { type: "array", items: { type: "string" }, uniqueItems: true }, role: { enum: ["admin", "user"] } }, additionalProperties: false }, null, 2)), "aria-label": "JSON Schema" });
   const dataTa = mono({ rows: 14, value: ctx.pref("data", JSON.stringify({ id: 0, email: "not-an-email", tags: ["a", "a"], role: "guest", extra: true }, null, 2)), "aria-label": "JSON data" });
   const err = errorBox(), result = h("div.stack");
-  const run = () => {
+  const run = async () => {
     ctx.setPref("schema", keep(schemaTa.value)); ctx.setPref("data", keep(dataTa.value));
     let s, d;
     try { s = JSON.parse(schemaTa.value); } catch (e) { err.show("The schema isn't valid JSON: " + e.message); result.replaceChildren(); return; }
     try { d = JSON.parse(dataTa.value); } catch (e) { err.show("The data isn't valid JSON: " + e.message); result.replaceChildren(); return; }
     err.show("");
     let r;
-    try { r = validateSchema(d, s); } catch (e) { err.show(e.message); result.replaceChildren(); return; }
+    // In a worker with a time limit: a schema's "pattern" is a regular expression from whoever wrote the schema.
+    try { r = await offThread("./jsontools.js", "validateSchema", [d, s], { key: "jsonschema", timeout: 3000 }); }
+    catch (e) { if (superseded(e)) return; err.show(e.message); result.replaceChildren(); return; }
     result.replaceChildren(
       r.valid ? h("p.good.cdx-verdict", "✓ Valid: the data matches the schema.") : h("div.err.cdx-verdict", `✗ ${r.errors.length} problem${r.errors.length === 1 ? "" : "s"} found`),
       r.errors.length ? h("div.list.cdx-changes", r.errors.slice(0, 300).map((e) => h("div.item", h("span.cdx-op.cdx-del", "!"), h("div.meta", h("div.title", e.message), h("div.sub.mono", `at ${e.path || "(root)"} · rule ${e.schemaPath}`))))) : null,
@@ -412,7 +418,9 @@ export function jwtsign(ctx) {
   const now = () => Math.floor(Date.now() / 1000);
   let alg = ctx.pref("alg", "HS256");
   const head = mono({ rows: 3, value: ctx.pref("head", '{\n  "typ": "JWT"\n}'), "aria-label": "Header JSON" });
-  const pay = mono({ rows: 8, value: ctx.pref("pay", JSON.stringify({ sub: "user-123", name: "Ada Lovelace", admin: true, iat: now() }, null, 2)), "aria-label": "Payload JSON" });
+  // Claims can hold personal data: the payload isn't kept in localStorage (older versions did, so wipe it).
+  ctx.forgetPref?.("pay");
+  const pay = mono({ rows: 8, value: JSON.stringify({ sub: "user-123", name: "Ada Lovelace", admin: true, iat: now() }, null, 2), "aria-label": "Payload JSON" });
   // Secrets are never saved or sent anywhere.
   const secret = input({ type: "password", placeholder: "Secret key", "aria-label": "Secret key", autocomplete: "off" });
   let b64 = false;
@@ -420,7 +428,7 @@ export function jwtsign(ctx) {
   const err = errorBox();
   let token = "";
   const sign = debounce(async () => {
-    ctx.setPref("head", keep(head.value)); ctx.setPref("pay", keep(pay.value)); ctx.setPref("alg", alg);
+    ctx.setPref("head", keep(head.value)); ctx.setPref("alg", alg);
     let H, P;
     try { H = JSON.parse(head.value || "{}"); } catch (e) { err.show("Header isn't valid JSON: " + e.message); return; }
     try { P = JSON.parse(pay.value || "{}"); } catch (e) { err.show("Payload isn't valid JSON: " + e.message); return; }

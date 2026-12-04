@@ -5,6 +5,8 @@ const C = globalThis.crypto;
 // Unbiased random integer in [0, n).
 export function randInt(n) {
   if (n <= 0) return 0;
+  n = Math.floor(n);
+  if (!(n >= 1 && n <= 0x100000000)) throw new RangeError("randInt needs a whole number from 1 to 2^32."); // NaN or huge: would loop forever
   const limit = Math.floor(0x100000000 / n) * n;
   const buf = new Uint32Array(1);
   for (;;) { C.getRandomValues(buf); if (buf[0] < limit) return buf[0] % n; }

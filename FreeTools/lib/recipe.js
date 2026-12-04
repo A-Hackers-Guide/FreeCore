@@ -6,6 +6,7 @@ import * as T from "./text.js";
 import { md5 } from "./md5.js";
 import { parseYAMLAll, stringifyYAML } from "./yaml.js";
 import { formatXML } from "./xml.js";
+import { inflateCapped } from "./guard.js";
 
 const lines = (s) => s.split(/\r?\n/);
 const rotN = (s, n, from, size) => s.replace(new RegExp(`[${from}]`, "g"), (c) => String.fromCharCode(((c.charCodeAt(0) - from.charCodeAt(0) + n) % size + size) % size + from.charCodeAt(0)));
@@ -38,10 +39,14 @@ async function pipeBytes(bytes, stream) {
 }
 const needStreams = () => { if (typeof CompressionStream !== "function") throw new Error("This browser can't compress (no CompressionStream)."); };
 const compress = async (s, fmt) => { needStreams(); return T.b64encode(await pipeBytes(new TextEncoder().encode(s), new CompressionStream(fmt))); };
+export const MAX_UNPACKED = 64 * 1024 * 1024;
 const decompress = async (s, fmt) => {
   needStreams();
-  try { return new TextDecoder().decode(await pipeBytes(T.b64decodeBytes(s.trim()), new DecompressionStream(fmt))); }
-  catch { throw new Error(`That isn't valid Base64 ${fmt} data.`); }
+  // Capped: a few KB of pasted Base64 can expand to gigabytes (a "zip bomb").
+  let bytes;
+  try { bytes = await inflateCapped(T.b64decodeBytes(s.trim()), fmt, MAX_UNPACKED, { what: "The decompressed text" }); }
+  catch (e) { if (e && e.code === "TOO_BIG") throw e; throw new Error(`That isn't valid Base64 ${fmt} data.`); }
+  return new TextDecoder().decode(bytes);
 };
 const titleCase = (s) => s.toLowerCase().replace(/(^|[\s\-_/("'])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
 const swapCase = (s) => [...s].map((c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase())).join("");

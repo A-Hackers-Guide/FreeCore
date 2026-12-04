@@ -5,8 +5,14 @@
 // The pure helpers (fieldKey, encodeState/decodeState, summarize) are tested in
 // tests/ux4.test.mjs.
 
-// Tools whose inputs may be secret: never put them in links or on-device input history.
-export const NO_STATE = new Set(["password", "pwcheck", "jwt", "jwtsign", "totp", "clipboard", "snippets", "qr", "recipe", "pdfsign", "ciphers", "checkdigit", "secretsanta", "encrypt"]);
+import { inflateCapped } from "./lib/guard.js";
+
+// Tools whose inputs may be secret or personal: never put them in links or on-device input history (and
+// their free-text inputs aren't kept in localStorage either; tests/security.test.mjs checks the tools).
+// Net worth, invoices and resumes hold finances, addresses and work history: they keep their own drafts
+// in the on-device database (that's the point of those tools) but never in a link or the input history.
+export const NO_STATE = new Set(["password", "pwcheck", "jwt", "jwtsign", "totp", "clipboard", "snippets", "qr", "recipe", "pdfsign", "ciphers", "checkdigit", "secretsanta", "encrypt",
+  "networth", "invoice", "resume"]);
 const SKIP_TYPES = new Set(["password", "file", "hidden", "button", "submit", "reset", "image"]);
 
 // A stable key for a form field: tag, type and its label, plus how many came before it.
@@ -84,16 +90,20 @@ export async function encodeState(st) {
   if (typeof CompressionStream === "function") { try { return "z" + b64u(await pipe(json, new CompressionStream("deflate-raw"))); } catch {} }
   return "j" + b64u(json);
 }
+// A link comes from anyone: its packed inputs may unpack to at most MAX_STATE bytes (a few KB of deflate can
+// otherwise expand to gigabytes and crash the tab), and like captureState no single value may pass 20,000
+// characters, so a link can't fill a tool with a giant input that makes it slow.
+export const MAX_STATE = 1 << 20, MAX_VALUE = 20000, MAX_FIELDS = 500;
 export async function decodeState(s) {
-  if (!s || s.length < 2) return null;
+  if (!s || s.length < 2 || s.length > 4 * MAX_STATE) return null;
   try {
     const kind = s[0], bytes = unb64u(s.slice(1));
-    const raw = kind === "z" ? await pipe(bytes, new DecompressionStream("deflate-raw")) : kind === "j" ? bytes : null;
-    if (!raw) return null;
+    const raw = kind === "z" ? await inflateCapped(bytes, "deflate-raw", MAX_STATE) : kind === "j" ? bytes : null;
+    if (!raw || raw.length > MAX_STATE) return null;
     const st = JSON.parse(new TextDecoder().decode(raw));
     if (!st || !Array.isArray(st.f)) return null;
-    st.f = st.f.filter((x) => Array.isArray(x) && x.length === 2 && typeof x[0] === "string" && ["string", "boolean", "number"].includes(typeof x[1]));
-    st.g = Array.isArray(st.g) ? st.g.filter((x) => Number.isInteger(x)) : [];
+    st.f = st.f.filter((x) => Array.isArray(x) && x.length === 2 && typeof x[0] === "string" && x[0].length < 300 && ["string", "boolean", "number"].includes(typeof x[1]) && !(typeof x[1] === "string" && x[1].length > MAX_VALUE)).slice(0, MAX_FIELDS);
+    st.g = Array.isArray(st.g) ? st.g.filter((x) => Number.isInteger(x)).slice(0, 100) : [];
     return st;
   } catch { return null; }
 }

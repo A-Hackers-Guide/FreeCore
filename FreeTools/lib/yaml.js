@@ -12,6 +12,24 @@ export class YAMLError extends Error { constructor(msg, line) { super(line ? `${
 
 const setKey = (o, k, v) => Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
 const isSeqItem = (t) => /^-(\s|$)/.test(t);
+// Limits against hostile input: nesting deeper than MAX_DEPTH is refused (it would only exhaust the stack), and
+// so is a document whose aliases expand to more than MAX_NODES values (the "billion laughs" trick: a few lines
+// of nested aliases that become billions of items once converted to JSON).
+export const MAX_DEPTH = 200, MAX_NODES = 1_000_000;
+function checkExpansion(v) {
+  const memo = new Map();
+  const size = (x, depth) => {
+    if (x === null || typeof x !== "object") return 1;
+    if (memo.has(x)) return memo.get(x);
+    if (depth > MAX_DEPTH) throw new YAMLError("This YAML is nested too deeply.");
+    let n = 1;
+    for (const c of Array.isArray(x) ? x : Object.values(x)) { n += size(c, depth + 1); if (n > MAX_NODES) break; }
+    memo.set(x, n);
+    if (n > MAX_NODES) throw new YAMLError(`This YAML's aliases (*name) expand to more than ${MAX_NODES.toLocaleString("en")} values, which is too big to convert safely.`);
+    return n;
+  };
+  size(v, 0);
+}
 
 export function stripComment(s) {
   let q = null;
@@ -89,7 +107,7 @@ function parseFlow(s, line, anchors) {
     ws();
     const c = s[p];
     if (c === '"' || c === "'") { const e = quoteEndAt(s, p); if (e < 0) err("Unclosed quote"); const r = unquote(s.slice(p, e + 1)); p = e + 1; return r; }
-    if (c === "*") { const m = /^\*([^\s,[\]{}]+)/.exec(s.slice(p)); p += m[0].length; if (!(m[1] in anchors)) err(`Unknown alias *${m[1]}`); return anchors[m[1]]; }
+    if (c === "*") { const m = /^\*([^\s,[\]{}]+)/.exec(s.slice(p)); p += m[0].length; if (!anchors.has(m[1])) err(`Unknown alias *${m[1]}`); return anchors.get(m[1]); }
     if (c === "[" || c === "{") return val();
     const start = p;
     while (p < s.length) {
@@ -101,7 +119,12 @@ function parseFlow(s, line, anchors) {
     const raw = s.slice(start, p).trim();
     return isKey ? raw : scalar(raw);
   };
+  let depth = 0;
   const val = () => {
+    if (++depth > MAX_DEPTH) err("This YAML is nested too deeply.");
+    try { return val1(); } finally { depth--; }
+  };
+  const val1 = () => {
     ws();
     const c = s[p];
     if (c === "[") {
@@ -154,13 +177,18 @@ function applyTag(v, tag, raw) {
 }
 
 class Parser {
-  constructor(lines, base) { this.L = lines; this.i = 0; this.base = base; this.anchors = {}; }
+  // anchors is a Map, so "*toString" or "&__proto__" are just names, never Object.prototype members.
+  constructor(lines, base) { this.L = lines; this.i = 0; this.base = base; this.anchors = new Map(); this.depth = 0; }
   ln(i = this.i) { return this.base + i + 1; }
   ind(i) { return /^ */.exec(this.L[i])[0].length; }
   txt(i) { return stripComment(this.L[i].slice(this.ind(i))); }
   blank(i) { return this.txt(i) === ""; }
   skip() { while (this.i < this.L.length && this.blank(this.i)) this.i++; }
   node(min) {
+    if (++this.depth > MAX_DEPTH) { this.depth = 0; throw new YAMLError("This YAML is nested too deeply.", this.ln()); }
+    try { return this.node1(min); } finally { this.depth = Math.max(0, this.depth - 1); }
+  }
+  node1(min) {
     this.skip();
     if (this.i >= this.L.length) return null;
     const ind = this.ind(this.i);
@@ -232,15 +260,15 @@ class Parser {
     else if (/^[|>]/.test(rest)) v = this.blockScalar(rest, ind);
     else if (rest[0] === "*") {
       const name = rest.slice(1).trim();
-      if (!(name in this.anchors)) throw new YAMLError(`Unknown alias *${name}`, this.ln());
-      v = this.anchors[name]; this.i++;
+      if (!this.anchors.has(name)) throw new YAMLError(`Unknown alias *${name}`, this.ln());
+      v = this.anchors.get(name); this.i++;
     } else {
       if (tag === "!!str" && !/^["'[{]/.test(rest)) raw = rest;
       v = this.inline(rest, ind);
       if (raw != null && typeof v === "string") raw = v; // multi-line plain
     }
     v = applyTag(v, tag, raw);
-    if (anchor) this.anchors[anchor] = v;
+    if (anchor) this.anchors.set(anchor, v);
     return v;
   }
   inline(s, ind) {
@@ -322,6 +350,7 @@ export function parseYAMLAll(text) {
       const v = p.node(0);
       p.skip();
       if (p.i < cur.length) throw new YAMLError("Unexpected content: check the indentation", p.ln());
+      checkExpansion(v);
       docs.push(v);
     }
     cur = []; explicit = false;

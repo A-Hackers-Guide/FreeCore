@@ -3,7 +3,7 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freetools",
-  version: 7,
+  version: 8,
   shell: ["./", "index.html", "style.css", "app.js", "registry.js", "data.js", "ui.js", "services.js", "ux4.js",
     "tools/clock.js", "tools/code.js", "tools/convert.js", "tools/dev.js", "tools/device.js", "tools/files.js",
     "tools/hardware.js", "tools/life.js", "tools/math.js", "tools/media.js", "tools/pdf2.js", "tools/science.js",
@@ -21,6 +21,6 @@ freecoreSW({
     "lib/midi.js", "lib/net.js", "lib/numbers.js", "lib/numtheory.js", "lib/pdf.js", "lib/pdfx.js", "lib/qr.js",
     "lib/quantize.js", "lib/recipe.js", "lib/science.js", "lib/secrets.js", "lib/solve.js", "lib/subs.js",
     "lib/sun.js", "lib/svgo.js", "lib/text.js", "lib/units.js", "lib/wav.js", "lib/words.js", "lib/xml.js",
-    "lib/yaml.js", "lib/zip.js",
+    "lib/yaml.js", "lib/zip.js", "lib/guard.js", "lib/offthread-worker.js",
     "manifest.webmanifest", "icon.svg", "icons/calculator.svg", "icons/convert.svg", "icons/timer.svg", "icons/qr.svg"],
 });

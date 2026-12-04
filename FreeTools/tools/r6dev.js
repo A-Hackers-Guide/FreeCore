@@ -240,7 +240,8 @@ export function svgpath(ctx) {
 /* ======================================================== check digits */
 export function checkdigit(ctx) {
   const code = input({ value: ctx.input?.text ?? "978-0-306-40615-7", "aria-label": "Code to check", class: "input mono", inputmode: "text" });
-  keep(ctx, { c: code });
+  // Card and account numbers are checked here: the code is never kept in localStorage (older versions did, so wipe it).
+  ctx.forgetPref?.("c");
   const out = h("div.stack");
   const comp = input({ value: "", placeholder: "e.g. 400638133393", "aria-label": "Code without its check digit", class: "input mono" });
   let kind = ctx.pref("kind", "gtin");

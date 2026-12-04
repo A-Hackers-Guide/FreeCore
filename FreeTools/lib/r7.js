@@ -4,14 +4,22 @@
 import { parseNum } from "./numparse.js";
 
 /* ============================================================ encryption */
-// Format (all big-endian): "FTE1" magic, 1-byte version (1), uint32 PBKDF2 iterations, 16-byte salt,
+// Format (all big-endian): "FTE1" magic, 1-byte version, uint32 PBKDF2 iterations, 16-byte salt,
 // 12-byte IV, then AES-GCM ciphertext + 16-byte tag. The plaintext starts with a uint16 name length and
 // the UTF-8 file name (empty for text), so a decrypted file gets its own name back.
+// Version 2 (written now) also authenticates the 37-byte header as AES-GCM additional data, and turns the
+// password into Unicode NFC first, so "é" typed as one character or as e + accent gives the same key.
+// Version 1 files (no additional data, password as typed) still decrypt.
 const MAGIC = [70, 84, 69, 49]; // "FTE1"
-export const DEFAULT_ITER = 600000;
+export const DEFAULT_ITER = 600000, VERSION = 2;
+// Iterations a file may ask for: fewer than MIN_ITER is refused (the file is damaged or not ours) and so is
+// more than MAX_ITER, so a crafted file can't keep the page busy deriving a key for minutes.
+export const MIN_ITER = 1000, MAX_ITER = 2000000;
+const HEADER = 37;
 const subtle = () => { const s = globalThis.crypto && globalThis.crypto.subtle; if (!s) throw new Error("This browser can't encrypt (it needs a secure https page)."); return s; };
-async function keyFrom(password, salt, iterations) {
-  const base = await subtle().importKey("raw", new TextEncoder().encode(String(password)), "PBKDF2", false, ["deriveKey"]);
+async function keyFrom(password, salt, iterations, version = VERSION) {
+  const pw = version >= 2 ? String(password).normalize("NFC") : String(password);
+  const base = await subtle().importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
   return subtle().deriveKey({ name: "PBKDF2", salt, iterations, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 export async function encryptBytes(data, password, { name = "", iterations = DEFAULT_ITER, salt, iv } = {}) {
@@ -21,22 +29,30 @@ export async function encryptBytes(data, password, { name = "", iterations = DEF
   const plain = new Uint8Array(2 + nm.length + bytes.length);
   plain[0] = nm.length >> 8; plain[1] = nm.length & 255; plain.set(nm, 2); plain.set(bytes, 2 + nm.length);
   salt = salt || crypto.getRandomValues(new Uint8Array(16)); iv = iv || crypto.getRandomValues(new Uint8Array(12));
-  const key = await keyFrom(password, salt, iterations);
-  const ct = new Uint8Array(await subtle().encrypt({ name: "AES-GCM", iv }, key, plain));
-  const out = new Uint8Array(4 + 1 + 4 + 16 + 12 + ct.length);
-  out.set(MAGIC, 0); out[4] = 1; new DataView(out.buffer).setUint32(5, iterations); out.set(salt, 9); out.set(iv, 25); out.set(ct, 37);
+  if (!(Number.isInteger(iterations) && iterations >= MIN_ITER && iterations <= MAX_ITER)) throw new Error(`Iterations must be a whole number from ${MIN_ITER} to ${MAX_ITER}.`);
+  const head = new Uint8Array(HEADER);
+  head.set(MAGIC, 0); head[4] = VERSION; new DataView(head.buffer).setUint32(5, iterations); head.set(salt, 9); head.set(iv, 25);
+  const key = await keyFrom(password, salt, iterations, VERSION);
+  const ct = new Uint8Array(await subtle().encrypt({ name: "AES-GCM", iv, additionalData: head }, key, plain));
+  const out = new Uint8Array(HEADER + ct.length);
+  out.set(head, 0); out.set(ct, HEADER);
   return out;
 }
-export const isEncrypted = (b) => b && b.length >= 37 + 16 && MAGIC.every((m, i) => b[i] === m) && b[4] === 1;
+export const isEncrypted = (b) => !!b && b.length >= HEADER + 16 && MAGIC.every((m, i) => b[i] === m) && (b[4] === 1 || b[4] === 2);
 export async function decryptBytes(data, password) {
   const b = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (!isEncrypted(b)) throw new Error("This isn't something this tool encrypted (or it's incomplete).");
+  const version = b[4];
   const iterations = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(5);
-  if (iterations < 1000 || iterations > 10000000) throw new Error("The encrypted data is damaged.");
-  const key = await keyFrom(password, b.slice(9, 25), iterations);
+  if (iterations < MIN_ITER || iterations > MAX_ITER) throw new Error("The encrypted data is damaged.");
+  const key = await keyFrom(password, b.slice(9, 25), iterations, version);
+  const params = { name: "AES-GCM", iv: b.slice(25, HEADER) };
+  if (version >= 2) params.additionalData = b.slice(0, HEADER);
   let plain;
-  try { plain = new Uint8Array(await subtle().decrypt({ name: "AES-GCM", iv: b.slice(25, 37) }, key, b.slice(37))); }
+  // One message for every failure, whatever the cause: a wrong password and a changed byte look the same.
+  try { plain = new Uint8Array(await subtle().decrypt(params, key, b.slice(HEADER))); }
   catch { throw new Error("Wrong password, or the data was changed or damaged."); }
+  if (plain.length < 2) throw new Error("The encrypted data is damaged.");
   const n = (plain[0] << 8) | plain[1];
   return { name: new TextDecoder().decode(plain.slice(2, 2 + n)), data: plain.slice(2 + n) };
 }

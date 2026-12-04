@@ -3,6 +3,7 @@
 // HTML ⇄ Markdown and text clean-up. Logic lives in lib/text3.js.
 import { h, toast, downloadBlob, debounce, haptic } from "../../core/core.js";
 import * as X from "../lib/text3.js";
+import { offThread } from "../lib/guard.js";
 import { markdown } from "../lib/text.js";
 import { btn, field, input, num, textarea, seg, toggle, kv, kvList, fmtN, copyText, copyBtn, shareRow, card, emptyNote, range, audio, table } from "../ui.js";
 
@@ -28,9 +29,11 @@ export function lines(ctx) {
     info.textContent = ta.value ? `${fmtN(L.length)} lines · ${fmtN(uniq)} different · ${fmtN(L.filter((l) => !l.trim()).length)} empty` : "No text yet";
     undoBtn.disabled = !undo.length;
   };
-  const run = (op, extra = {}) => {
+  const run = async (op, extra = {}) => {
     try {
-      const out = X.lineOp(ta.value, op, { icase, regex, arg: filt.value, ...extra });
+      // Regex filters run in a worker that is stopped after 2 s, so a pattern that backtracks can't freeze the page.
+      const opts = { icase, regex, arg: filt.value, ...extra };
+      const out = regex && (op === "keep" || op === "remove") && filt.value ? await offThread("./text3.js", "lineOp", [ta.value, op, opts], { key: "lines", timeout: 2000 }) : X.lineOp(ta.value, op, opts);
       if (out === ta.value) { toast("No change", { ms: 1200 }); return; }
       undo.push(ta.value); if (undo.length > 50) undo.shift();
       ta.value = out; haptic("tap"); upd();

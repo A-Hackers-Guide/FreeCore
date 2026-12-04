@@ -597,14 +597,18 @@ function zipOpen(ctx) {
   const selCount = h("span.small.muted");
   const selInfo = () => { selCount.textContent = sel.size ? `${sel.size} selected` : ""; };
   const pick = () => (sel.size ? [...sel] : entries.filter((e) => !e.dir));
+  // Everything is unpacked in memory at once: refuse more than 2 GB in one go (each entry is also capped at its declared size).
+  const tooMuch = (list) => { const total = list.reduce((a, e) => a + (e.size || 0), 0); if (total <= 2 ** 31) return false; err.show(`Those files unpack to ${fmt.bytes(total)}: too much to handle at once here. Tick fewer files.`); return true; };
   actions.append(
     btn("download", "Extract all (or selected)", async () => {
       const list = pick();
+      if (tooMuch(list)) return;
       if (list.length > 30 && !(await confirmDialog(`Download ${list.length} files?`, "They download one by one. Ticking files and using “Selected → new ZIP” may be easier.", "Download"))) return;
       try { await downloadAll(await Promise.all(list.map(async (e) => ({ blob: new Blob([await dataOf(e)], { type: mime(e.name) }), name: fileName(e) })))); } catch (x) { err.show(x.message); }
     }, "primary"),
     btn("file", "Selected → new ZIP", async () => {
       if (!sel.size) { toast("Tick some files first."); return; }
+      if (tooMuch([...sel])) return;
       try { const z = await makeZip(await Promise.all([...sel].map(async (e) => ({ name: e.name, data: await dataOf(e), date: e.date })))); downloadBlob(new Blob([z], { type: "application/zip" }), baseName(zname) + "-selection.zip"); } catch (x) { err.show(x.message); }
     }, "ghost"),
     btn("check", "Select all", () => { const all = entries.filter((e) => !e.dir); if (sel.size === all.length) sel.clear(); else all.forEach((e) => sel.add(e)); render(); }, "ghost sm"), selCount);

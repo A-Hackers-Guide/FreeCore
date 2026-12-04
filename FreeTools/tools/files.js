@@ -330,6 +330,7 @@ export function filehash(ctx) {
 }
 
 /* ============================================================ CSV viewer */
+const MAX_COLS = 500;
 export function csv(ctx) {
   let rows = [], header = true, sortCol = -1, sortDir = 1, filter = "", limit = 500;
   const paste = textarea({ rows: 5, placeholder: "…or paste CSV / TSV here", "aria-label": "CSV data" });
@@ -357,12 +358,14 @@ export function csv(ctx) {
   function render() {
     exportRow.hidden = !rows.length;
     if (!rows.length) { table.replaceChildren(); info.textContent = ""; return; }
-    const { head, body } = view();
+    const { head: all, body } = view();
+    // At most MAX_COLS columns are drawn: a line of 1,000,000 commas would otherwise build millions of cells.
+    const head = all.slice(0, MAX_COLS);
     table.replaceChildren(h("table.tbl.csv-tbl",
       h("thead", h("tr", head.map((c, i) => h("th", h("button", { type: "button", onclick: () => { sortDir = sortCol === i ? -sortDir : 1; sortCol = i; render(); } }, c || "(blank)", sortCol === i ? (sortDir > 0 ? " ▲" : " ▼") : ""))))),
       h("tbody", body.slice(0, limit).map((r) => h("tr", head.map((_, i) => h("td", r[i] ?? "")))))),
       body.length > limit ? btn("add", `Show more (${body.length - limit} hidden)`, () => { limit += 1000; render(); }, "ghost sm") : null);
-    info.textContent = `${body.length} row${body.length === 1 ? "" : "s"}${filter ? " match" : ""} · ${head.length} columns`;
+    info.textContent = `${body.length} row${body.length === 1 ? "" : "s"}${filter ? " match" : ""} · ${all.length} columns${all.length > MAX_COLS ? ` (first ${MAX_COLS} shown; Download CSV keeps all)` : ""}`;
   }
   filterIn.oninput = debounce(() => { filter = filterIn.value.trim(); render(); }, 150);
   paste.oninput = debounce(() => load(paste.value), 300);

@@ -7,6 +7,23 @@
 //   const entries = readZip(bytes)          // [{ name, size, csize, method, date, dir, crc }]
 //   const data = await entryData(bytes, entry)
 
+import { inflateCapped } from "./guard.js";
+
+// Limits for archives from elsewhere: an entry may unpack to at most MAX_ENTRY bytes (and never to more than
+// the size its header declares), so a "zip bomb" (a few KB that inflate to gigabytes) is refused instead of
+// filling the memory. Names are cleaned of "..", drive letters and leading slashes.
+export const MAX_ENTRY = 1 << 30; // 1 GB
+export const MAX_ENTRIES = 65534;
+// "a/../../b" → "a/b": no parent-directory steps, no absolute paths, no drive letters, no control characters.
+export function safeEntryName(name) {
+  const s = String(name ?? "").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\\/g, "/");
+  const dir = s.endsWith("/");
+  const parts = s.split("/").map((p) => p.trim()).filter((p) => p && p !== "." && p !== "..");
+  if (parts.length && /^[A-Za-z]:$/.test(parts[0])) parts.shift();
+  const out = parts.join("/");
+  return out ? out + (dir ? "/" : "") : "";
+}
+
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
@@ -33,7 +50,7 @@ async function pipe(bytes, stream) {
   return out;
 }
 export const deflateRaw = (b) => pipe(b, new CompressionStream("deflate-raw"));
-export const inflateRaw = (b) => pipe(b, new DecompressionStream("deflate-raw"));
+export const inflateRaw = (b, max = MAX_ENTRY) => inflateCapped(b, "deflate-raw", max, { what: "This file" });
 
 export function dosDateTime(d = new Date()) {
   const y = Math.max(1980, d.getFullYear());
@@ -48,7 +65,7 @@ export async function makeZip(files, { level = "deflate", onProgress } = {}) {
   const seen = new Map();
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
-    let name = String(f.name || "file").replace(/\\/g, "/").replace(/^\/+/, "");
+    let name = safeEntryName(f.name || "file") || "file";
     // Duplicate names get " (2)", " (3)"…
     if (seen.has(name)) { const n = seen.get(name) + 1; seen.set(name, n); name = name.replace(/(\.[^./]+)?$/, ` (${n})$1`); } else seen.set(name, 1);
     const dir = name.endsWith("/");
@@ -89,7 +106,7 @@ export function readZip(bytes) {
   if (e < 0) throw new Error("That isn't a ZIP file (or it's damaged).");
   const count = dv.getUint16(e + 10, true);
   let p = dv.getUint32(e + 16, true);
-  if (p === 0xffffffff || count === 0xffff) throw new Error("ZIP64 archives (over 4 GB or 65,535 files) aren't supported.");
+  if (p === 0xffffffff || count === 0xffff || count > MAX_ENTRIES) throw new Error("ZIP64 archives (over 4 GB or 65,535 files) aren't supported.");
   const out = [];
   const utf = new TextDecoder("utf-8"), cp437 = new TextDecoder("latin1");
   for (let i = 0; i < count; i++) {
@@ -117,7 +134,12 @@ export async function entryData(bytes, entry) {
   const raw = b.subarray(start, start + entry.csize);
   let data;
   if (entry.method === 0) data = raw.slice();
-  else if (entry.method === 8) data = await inflateRaw(raw);
+  else if (entry.method === 8) {
+    if (entry.size > MAX_ENTRY) throw new Error(`${entry.name} unpacks to over 1 GB, which is too big to open here.`);
+    // Never more than the size the archive declares: anything beyond it is a damaged or hostile entry.
+    try { data = await inflateRaw(raw, entry.size); }
+    catch (e) { if (e && e.code === "TOO_BIG") throw new Error(`${entry.name} unpacks to more than its declared size (damaged, or a "zip bomb"), so it wasn't opened.`); throw e; }
+  }
   else throw new Error(`${entry.name} uses a compression method (${entry.method}) that isn't supported.`);
   if (crc32(data) !== entry.crc) throw new Error(`${entry.name} is damaged (checksum mismatch).`);
   return data;

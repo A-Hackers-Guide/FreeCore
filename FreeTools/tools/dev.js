@@ -7,6 +7,7 @@ import { password as genPassword, passphrase, pin, strength, uuid4, uuid7, nanoi
 import * as C from "../lib/color.js";
 import { explainCron, nextRuns, parseCron } from "../lib/cron.js";
 import { encodeQR, toSVG, wifiPayload, vcardPayload } from "../lib/qr.js";
+import { offThread, superseded } from "../lib/guard.js";
 import { btn, field, input, num, textarea, select, seg, toggle, range, kv, kvList, fmtN, copyText, copyBtn, shareRow, errorBox, card, emptyNote, ic, readBytes, dropZone } from "../ui.js";
 
 const fromInput = (ctx, key, def = "") => (ctx.input && ctx.input.text != null ? ctx.input.text : ctx.pref(key, def));
@@ -214,34 +215,38 @@ export function regex(ctx) {
   const text = textarea({ rows: 7, value: ctx.pref("text", "Write to ada@example.com or grace@navy.mil today."), "aria-label": "Test text" });
   const rep = input({ value: ctx.pref("rep", ""), placeholder: "Replacement (optional): $1, $<name>", "aria-label": "Replacement", class: "input mono" });
   const view = h("div.preview.mono"), matches = h("div.list.matches"), err = errorBox(), info = h("div.small.muted"), repOut = h("div.preview.mono");
-  const run = () => {
+  // Matching runs in a worker that is stopped after 1.5 s, so a pattern that backtracks catastrophically
+  // (like (a+)+$ on a long line, perhaps from a shared link) can't freeze the page.
+  let found = [];
+  const run = async () => {
     ctx.setPref("pat", pat.value); ctx.setPref("flags", flags.value); ctx.setPref("text", text.value.slice(0, 20000)); ctx.setPref("rep", rep.value);
-    let re;
-    try { re = new RegExp(pat.value, flags.value.includes("g") ? flags.value : flags.value + "g"); err.show(""); }
-    catch (e) { err.show(e.message); view.textContent = text.value; matches.replaceChildren(); return; }
-    let html = "", last = 0, n = 0;
-    const rows = [];
+    try { new RegExp(pat.value, flags.value.includes("g") ? flags.value : flags.value + "g"); err.show(""); }
+    catch (e) { err.show(e.message); view.textContent = text.value; matches.replaceChildren(); found = []; return; }
     const t = text.value;
-    if (pat.value) for (const m of t.matchAll(re)) {
-      if (n++ > 1000) break;
-      html += T.escHTML(t.slice(last, m.index)) + `<mark>${T.escHTML(m[0]) || "<i>∅</i>"}</mark>`;
-      last = m.index + m[0].length;
-      rows.push(h("div.item", h("div.meta", h("div.title.mono", m[0] || "(empty)"), h("div.sub", `index ${m.index}` + (m.length > 1 ? " · " + m.slice(1).map((g, i) => `$${i + 1}=${g ?? "∅"}`).join(" ") : "") + (m.groups ? " · " + Object.entries(m.groups).map(([k, v]) => `${k}=${v}`).join(" ") : "")))));
-      if (!flags.value.includes("g")) break;
+    if (!pat.value) { view.textContent = t; matches.replaceChildren(); info.textContent = "0 matches"; repOut.textContent = ""; repOut.hidden = !rep.value; found = []; return; }
+    let r;
+    try { r = await offThread("./guard.js", "regexScan", [pat.value, flags.value, t, { max: 1001, rep: rep.value || null }], { key: "dev-regex" }); }
+    catch (e) { if (superseded(e)) return; err.show(e.message); view.textContent = t; matches.replaceChildren(); info.textContent = ""; repOut.textContent = ""; found = []; return; }
+    let html = "", last = 0;
+    const rows = [];
+    for (const { i, m, g } of r.matches) {
+      html += T.escHTML(t.slice(last, i)) + `<mark>${T.escHTML(m[0]) || "<i>∅</i>"}</mark>`;
+      last = i + m[0].length;
+      rows.push(h("div.item", h("div.meta", h("div.title.mono", m[0] || "(empty)"), h("div.sub", `index ${i}` + (m.length > 1 ? " · " + m.slice(1).map((x, k) => `$${k + 1}=${x ?? "∅"}`).join(" ") : "") + (g ? " · " + Object.entries(g).map(([k, v]) => `${k}=${v}`).join(" ") : "")))));
     }
     view.innerHTML = html + T.escHTML(t.slice(last));
     matches.replaceChildren(...rows);
-    info.textContent = `${rows.length} match${rows.length === 1 ? "" : "es"}`;
-    repOut.textContent = rep.value ? t.replace(new RegExp(pat.value, flags.value), rep.value) : "";
+    found = r.matches.map((x) => x.m[0]);
+    info.textContent = `${rows.length}${r.more ? "+" : ""} match${rows.length === 1 ? "" : "es"}`;
+    repOut.textContent = r.replaced ?? "";
     repOut.hidden = !rep.value;
   };
-  const safeRe = () => { try { const f = flags.value.includes("g") ? flags.value : flags.value + "g"; return pat.value ? new RegExp(pat.value, f) : /(?!)/g; } catch { return /(?!)/g; } };
   for (const i of [pat, flags, text, rep]) i.oninput = run;
   run();
   return h("div.stack",
     h("div.row.regex-row", h("span.mono.muted", "/"), pat, h("span.mono.muted", "/"), flags),
     err, field("Test text", text), info, view, matches,
-    h("div.row.wrap", copyBtn(() => [...text.value.matchAll(safeRe())].slice(0, 1000).map((m) => m[0]).join("\n"), "Copy matches"), copyBtn(() => repOut.textContent, "Copy replaced text")),
+    h("div.row.wrap", copyBtn(() => found.slice(0, 1000).join("\n"), "Copy matches"), copyBtn(() => repOut.textContent, "Copy replaced text")),
     field("Replace with", rep), repOut,
     h("details.card", h("summary", "Cheat sheet"), h("div.cheat.mono.small", ...[[".", "any character"], ["\\d \\w \\s", "digit, word char, space"], ["\\D \\W \\S", "not digit / word / space"], ["[abc] [^abc]", "one of / none of"], ["a* a+ a?", "0+, 1+, 0 or 1"], ["a{2,5}", "2 to 5 times"], ["^ $", "start / end (m: of line)"], ["\\b", "word boundary"], ["(x) (?:x)", "group / non-capturing"], ["(?<name>x)", "named group"], ["x|y", "x or y"], ["(?=x) (?!x)", "followed / not followed by"], ["flags", "g all · i ignore case · m multiline · s dot matches newline · u unicode"]].map(([a, b]) => h("div", h("b", a), " ", b)))));
 }

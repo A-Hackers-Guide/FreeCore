@@ -8,6 +8,7 @@ import * as F from "../lib/datefmt.js";
 import { SYMBOLOGIES, barcodeSVG } from "../lib/barcode.js";
 import { makeZip } from "../lib/zip.js";
 import { escHTML } from "../lib/text.js";
+import { offThread, superseded } from "../lib/guard.js";
 import { prefs } from "../data.js";
 import { btn, field, input, num, textarea, select, seg, toggle, range, kv, kvList, fmtN, copyText, copyBtn, shareRow, errorBox, card, emptyNote, ic, table, makeCanvas, canvasToBlob } from "../ui.js";
 
@@ -436,13 +437,18 @@ export function regexlib(ctx) {
   const list = h("div.list.wbx-rxlist"), detail = h("div.stack");
   const test = textarea({ rows: 4, "aria-label": "Test text" });
   const view = h("div.preview.mono"), info = h("div.small.muted"), extra = h("div");
-  const runTest = () => {
+  // Matching runs in a worker with a time limit, like the regex tester: pasted text can't freeze the page.
+  const runTest = async () => {
     const [, p, f] = N.REGEX_LIB[sel];
-    let re; try { re = new RegExp(p, f.includes("g") ? f : f + "g"); } catch (e) { view.textContent = e.message; return; }
-    let html = "", last = 0, n = 0; const t = test.value, found = [];
-    for (const m of t.matchAll(re)) { if (m[0] === "") continue; n++; found.push(m[0]); html += escHTML(t.slice(last, m.index)) + `<mark>${escHTML(m[0])}</mark>`; last = m.index + m[0].length; if (n > 2000) break; }
+    const t = test.value;
+    let r;
+    try { r = await offThread("./guard.js", "regexScan", [p, f, t, { max: 2001, skipEmpty: true }], { key: "regexlib" }); }
+    catch (e) { if (superseded(e)) return; view.textContent = e.message; info.textContent = ""; extra.replaceChildren(); return; }
+    let html = "", last = 0; const found = [];
+    for (const { i, m } of r.matches) { found.push(m[0]); html += escHTML(t.slice(last, i)) + `<mark>${escHTML(m[0])}</mark>`; last = i + m[0].length; }
+    const n = found.length;
     view.innerHTML = html + escHTML(t.slice(last));
-    info.textContent = `${n} match${n === 1 ? "" : "es"}`;
+    info.textContent = `${n}${r.more ? "+" : ""} match${n === 1 ? "" : "es"}`;
     extra.replaceChildren(N.REGEX_LIB[sel][0].startsWith("Credit card") && found.length ? h("div.stack", ...found.map((x) => h("div.small", h("span.mono", x), " → ", N.luhn(x) ? h("b.good", "passes Luhn check") : h("b", { style: "color:var(--danger,#c62828)" }, "fails Luhn check")))) : null);
   };
   const showDetail = () => {

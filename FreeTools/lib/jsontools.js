@@ -178,6 +178,8 @@ export function validateSchema(data, schema) {
 }
 
 /* ------------------------------------------------------------ generator */
+// Keys from the sample (even "__proto__") become ordinary properties, never the prototype.
+const setOwn = (o, k, v) => Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
 export function generateSchema(sample, { required = true } = {}) {
   const gen = (v) => {
     const t = typeOf(v);
@@ -191,7 +193,7 @@ export function generateSchema(sample, { required = true } = {}) {
     }
     if (t === "array") { if (!v.length) return { type: "array" }; return { type: "array", items: v.map(gen).reduce(merge) }; }
     const props = {};
-    for (const [k, x] of Object.entries(v)) props[k] = gen(x);
+    for (const [k, x] of Object.entries(v)) setOwn(props, k, gen(x));
     const o = { type: "object", properties: props };
     if (required && Object.keys(v).length) o.required = Object.keys(v);
     return o;
@@ -200,7 +202,7 @@ export function generateSchema(sample, { required = true } = {}) {
     if (deepEqual(a, b)) return a;
     if (a.type === "object" && b.type === "object") {
       const props = { ...a.properties };
-      for (const [k, s] of Object.entries(b.properties)) props[k] = props[k] ? merge(props[k], s) : s;
+      for (const [k, s] of Object.entries(b.properties)) setOwn(props, k, Object.prototype.hasOwnProperty.call(props, k) ? merge(props[k], s) : s);
       const o = { type: "object", properties: props };
       const req = (a.required || []).filter((k) => (b.required || []).includes(k));
       if (req.length) o.required = req;

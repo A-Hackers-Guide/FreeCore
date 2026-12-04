@@ -8,6 +8,8 @@
 //   const bytes = await buildPDF([{ doc, index: 0, rotate: 90 }, ...])
 //   const bytes = imagesToPDF([{ jpeg: uint8, width, height }], { page: "a4" })
 
+import { inflateCapped } from "./guard.js";
+
 export class Name { constructor(v) { this.v = v; } }
 export class Ref { constructor(n, g = 0) { this.n = n; this.g = g; } }
 export class Str { constructor(bytes, hex = false) { this.bytes = bytes; this.hex = hex; } text() { return decodePdfString(this.bytes); } }
@@ -126,19 +128,12 @@ export function decodePdfString(b) {
 }
 
 /* ------------------------------------------------------------ inflate */
-export async function inflate(bytes) {
-  const ds = new DecompressionStream("deflate");
-  const w = ds.writable.getWriter();
-  w.write(bytes).catch(() => {});
-  w.close().catch(() => {});
-  const r = ds.readable.getReader();
-  const chunks = [];
-  let total = 0;
-  try { for (;;) { const { done, value } = await r.read(); if (done) break; chunks.push(value); total += value.length; } } catch { /* trailing junk: keep what we got */ }
-  const out = new Uint8Array(total);
-  let o = 0;
-  for (const c of chunks) { out.set(c, o); o += c.length; }
-  return out;
+// One stream may unpack to at most MAX_STREAM bytes, so a tiny "deflate bomb" in a PDF from elsewhere is
+// refused instead of filling the memory (a 600 dpi full-colour scanned page is about 100 MB).
+export const MAX_STREAM = 256 * 1024 * 1024;
+export async function inflate(bytes, max = MAX_STREAM) {
+  // lenient: trailing junk after the deflate data is common in real PDFs, so keep what was decoded.
+  return inflateCapped(bytes, "deflate", max, { what: "A part of this PDF", lenient: true });
 }
 
 /* ------------------------------------------------------------- the reader */
@@ -154,12 +149,24 @@ export class PDFDoc {
   async scan() {
     const b = this.bytes, s = latin1(b);
     if (!s.slice(0, 1024).includes("%PDF-")) throw new Error("That isn't a PDF file.");
-    const re = /(\d+)\s+(\d+)\s+obj\b/g;
+    // Bounded repeats and "not after a digit": a long run of digits in a file can't make this scan quadratic.
+    const re = /(?<!\d)(\d{1,10})\s{1,32}(\d{1,5})\s{1,32}obj\b/g;
     let m;
     const streams = [];
+    // First "endstream" at or after p, remembered: thousands of streams without one can't rescan the file each time.
+    let endFrom = -1, endAt = -1;
+    const nextEnd = (p) => {
+      if (endFrom >= 0 && p >= endFrom && (endAt < 0 || p <= endAt)) return endAt;
+      endFrom = p; endAt = s.indexOf("endstream", p);
+      return endAt;
+    };
+    // Objects that fail to parse are skipped, but the bytes read on them are counted: a file built from
+    // thousands of unterminated objects (each read to the end of the file) stops early instead of hanging.
+    let wasted = 0;
+    const budget = 16 * b.length + (1 << 20);
     while ((m = re.exec(s))) {
+      const lx = new Lexer(b);
       try {
-        const lx = new Lexer(b);
         lx.p = m.index + m[0].length;
         let v = lx.value();
         lx.skip();
@@ -174,7 +181,7 @@ export class PDFDoc {
             if (/^\s*endstream/.test(after)) end = p + len;
           }
           if (end < 0) {
-            end = s.indexOf("endstream", p);
+            end = nextEnd(p);
             if (end < 0) end = b.length;
             let e = end;
             if (b[e - 1] === 10) e--;
@@ -183,17 +190,17 @@ export class PDFDoc {
           }
           v = new Stream(v, b.subarray(p, end));
           lx.p = end;
-          const es = s.indexOf("endstream", end);
+          const es = nextEnd(end);
           if (es >= 0) lx.p = es + 9;
           streams.push(v);
         }
         this.objects.set(+m[1], v);
         re.lastIndex = Math.max(re.lastIndex, lx.p);
-      } catch { /* not a real object here; keep scanning */ }
+      } catch { /* not a real object here; keep scanning */ wasted += Math.max(0, lx.p - m.index); if (wasted > budget) break; }
     }
     // Trailers (classic) and xref streams both carry /Root.
     const tr = /trailer\s*<</g;
-    while ((m = tr.exec(s))) { try { const lx = new Lexer(b); lx.p = m.index + 7; const d = lx.value(); if (d instanceof Dict) for (const [k, v] of d.m) this.trailer.set(k, v); } catch {} }
+    while ((m = tr.exec(s))) { const lx = new Lexer(b); try { lx.p = m.index + 7; const d = lx.value(); if (d instanceof Dict) for (const [k, v] of d.m) this.trailer.set(k, v); } catch { wasted += Math.max(0, lx.p - m.index); if (wasted > budget) break; } }
     for (const st of streams) {
       const t = st.dict.get("Type");
       if (t instanceof Name && t.v === "XRef") for (const k of ["Root", "Info", "Encrypt", "ID"]) if (st.dict.has(k)) this.trailer.set(k, st.dict.get(k));
@@ -275,6 +282,10 @@ export class PDFDoc {
   }
 }
 export function unpredictPNG(data, columns, colors = 1, bpc = 8) {
+  // Values from the file: keep them sane so a bogus /Columns can't allocate gigabytes.
+  columns = Math.max(1, Math.min(Math.floor(Number(columns)) || 1, data.length || 1));
+  colors = Math.max(1, Math.min(Math.floor(Number(colors)) || 1, 32));
+  bpc = [1, 2, 4, 8, 16].includes(Number(bpc)) ? Number(bpc) : 8;
   const bytesRow = Math.ceil((columns * colors * bpc) / 8), bpp = Math.max(1, Math.floor((colors * bpc) / 8));
   columns = bytesRow;
   const rowLen = columns + 1, rows = Math.floor(data.length / rowLen);

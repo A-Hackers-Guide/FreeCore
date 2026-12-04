@@ -12,10 +12,11 @@ test("encryption matches an independent AES-256-GCM / PBKDF2 implementation", as
   // Same bytes from node:crypto
   const key = nodeCrypto.pbkdf2Sync(Buffer.from("pässword", "utf8"), salt, iterations, 32, "sha256");
   const c = nodeCrypto.createCipheriv("aes-256-gcm", key, iv);
+  c.setAAD(Buffer.from(enc.slice(0, 37))); // version 2: the header is authenticated too
   const plain = Buffer.concat([Buffer.from([0, 5]), Buffer.from("a.txt"), Buffer.from("hello")]);
   const ct = Buffer.concat([c.update(plain), c.final(), c.getAuthTag()]);
   assert.deepEqual(Buffer.from(enc.slice(37)), ct);
-  assert.deepEqual([...enc.slice(0, 5)], [70, 84, 69, 49, 1]);
+  assert.deepEqual([...enc.slice(0, 5)], [70, 84, 69, 49, 2]);
   assert.equal(new DataView(enc.buffer).getUint32(5), iterations);
   const back = await R.decryptBytes(enc, "pässword");
   assert.equal(back.name, "a.txt"); assert.equal(new TextDecoder().decode(back.data), "hello");

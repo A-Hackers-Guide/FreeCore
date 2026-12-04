@@ -11,7 +11,8 @@ export function parseNum(s) {
   if (/^[+-]?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, "");
   else if (/^[+-]?[1-9]\d{0,2}(\.\d{3}){2,}(,\d+)?$/.test(s) || /^[+-]?[1-9]\d{0,2}(\.\d{3})+,\d+$/.test(s)) s = s.replace(/\./g, "").replace(",", ".");
   else if (/^[+-]?\d*,\d+$/.test(s)) s = s.replace(",", ".");
-  if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s)) return NaN;
+  // (\d+(\.\d*)? rather than \d+\.?\d*: the latter backtracks quadratically on a long run of digits plus junk.)
+  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i.test(s)) return NaN;
   const n = Number(s) * mult;
   return Number.isFinite(n) ? n : NaN;
 }

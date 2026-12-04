@@ -28,9 +28,11 @@ const wordChips = (list, max = 300) => (list.length ? h("div.r4-words", list.sli
 /* ================================================================ ciphers */
 export function ciphers(ctx) {
   let algo = ctx.pref("algo", "caesar"), dir = ctx.pref("dir", "enc");
-  const ta = textarea({ rows: 6, value: fromInput(ctx, "text", "Meet me by the old oak tree at noon."), "aria-label": "Text" });
+  // Messages and keys may be secret: neither is kept in localStorage (older versions did, so wipe them).
+  ctx.forgetPref?.("text"); ctx.forgetPref?.("key");
+  const ta = textarea({ rows: 6, value: ctx.input?.text ?? "Meet me by the old oak tree at noon.", "aria-label": "Text" });
   const shift = num({ value: ctx.pref("shift", "3"), "aria-label": "Shift", inputmode: "numeric" });
-  const key = input({ value: ctx.pref("key", "LEMON"), "aria-label": "Key" });
+  const key = input({ value: "LEMON", "aria-label": "Key" });
   const aIn = select(W.AFFINE_A.map((x) => [x, String(x)]), ctx.pref("a", 5), () => run(), { "aria-label": "a" }), bIn = num({ value: ctx.pref("b", "8"), "aria-label": "b" });
   const rails = num({ value: ctx.pref("rails", "3"), "aria-label": "Rails" });
   const opts = h("div.row.wrap"), err = errorBox();
@@ -49,8 +51,7 @@ export function ciphers(ctx) {
     }
   };
   const run = () => {
-    keep(ctx, "text", ta.value);
-    for (const [k, el] of [["shift", shift], ["key", key], ["a", aIn], ["b", bIn], ["rails", rails]]) ctx.setPref(k, el.value);
+    for (const [k, el] of [["shift", shift], ["a", aIn], ["b", bIn], ["rails", rails]]) ctx.setPref(k, el.value);
     try { out.textContent = transform(); err.show(""); } catch (e) { err.show(e.message); out.textContent = ""; }
     const c = W.letterCounts(ta.value), n = c.reduce((x, y) => x + y, 0);
     freq.replaceChildren(n ? h("div.r4-freq", c.map((x, i) => h("div.r4-fcol", { title: `${String.fromCharCode(65 + i)}: ${x} (${fmtN((x / n) * 100, { max: 1 })}%; English ${W.EN_FREQ[i]}%)` },

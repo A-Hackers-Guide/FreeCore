@@ -4,6 +4,7 @@
 // checker and speed / distance / time. Logic lives in lib/q5.js (unit-tested).
 import { h, debounce, downloadBlob, settings, toast } from "../../core/core.js";
 import * as Q from "../lib/q5.js";
+import { offThread, superseded } from "../lib/guard.js";
 import { btn, field, input, num, textarea, seg, toggle, kv, kvList, fmtN, money, parseNum, copyBtn, shareRow, card, emptyNote, errorBox, select, range, table, disclaimer } from "../ui.js";
 
 const pn = (el) => parseNum(el.value);
@@ -228,11 +229,14 @@ export function jsonpath(ctx) {
   const out = h("div.stack"), err = errorBox(), count = h("div.small.muted");
   let last = [];
   let parsedText = null, parsed;
-  const run = () => {
+  const run = async () => {
     out.replaceChildren(); count.textContent = ""; last = [];
     if (!src.value.trim()) { err.show(""); out.append(emptyNote("Paste JSON above.")); return; }
     if (parsedText !== src.value) { try { parsed = JSON.parse(src.value); parsedText = src.value; } catch (e) { parsedText = null; err.show("That isn't valid JSON: " + e.message); return; } }
-    try { last = Q.jsonPath(parsed, path.value); err.show(""); } catch (e) { err.show(e.message); return; }
+    // A =~ /regex/ filter runs in a worker with a time limit (a pattern can backtrack for ages).
+    try { last = /=~/.test(path.value) ? await offThread("./q5.js", "jsonPath", [parsed, path.value], { key: "jsonpath", timeout: 2000 }) : Q.jsonPath(parsed, path.value); err.show(""); }
+    catch (e) { if (superseded(e)) return; err.show(e.message); return; }
+    out.replaceChildren(); count.textContent = "";
     count.textContent = last.length === 1 ? "1 match" : `${last.length.toLocaleString()} matches`;
     if (!last.length) { out.append(emptyNote("No matches.")); return; }
     out.append(h("div.q5-jp", last.slice(0, 300).map((m) => { const v = JSON.stringify(m.value, null, 1) ?? "undefined"; return h("div.q5-jp-row", h("code.q5-jp-path", m.path), h("pre.q5-jp-val", v.length > 2000 ? v.slice(0, 2000) + " …" : v)); })),

@@ -4,6 +4,7 @@
 // data, placeholder SVGs, TOTP/HOTP (RFC 4226/6238) and CSS unit conversion.
 // Tested in tests/dev3.test.mjs. No DOM, no network.
 import { parseYAML, stringifyYAML } from "./yaml.js";
+import { ownGet, ownSet } from "./guard.js";
 
 /* =================================================================== names */
 const words = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean);
@@ -352,13 +353,15 @@ export function parseTOML(src) {
     let o = obj;
     for (let i = 0; i < parts.length - 1; i++) {
       const k = parts[i];
-      if (o[k] === undefined) { o[k] = {}; }
-      else if (typeof o[k] !== "object" || Array.isArray(o[k]) || frozen.has(o[k])) fail(`"${parts.slice(0, i + 1).join(".")}" is already set to a value`, q);
-      o = o[k];
+      // Own keys only: "__proto__" or "constructor" in a file is plain data, never the object's prototype.
+      let n = ownGet(o, k);
+      if (n === undefined) n = ownSet(o, k, {});
+      else if (typeof n !== "object" || Array.isArray(n) || frozen.has(n)) fail(`"${parts.slice(0, i + 1).join(".")}" is already set to a value`, q);
+      o = n;
     }
     const last = parts[parts.length - 1];
     if (Object.prototype.hasOwnProperty.call(o, last)) fail(`Duplicate key "${parts.join(".")}"`, q);
-    o[last] = v;
+    ownSet(o, last, v);
   }
   for (;;) {
     wsnl();
@@ -374,21 +377,23 @@ export function parseTOML(src) {
       let o = root;
       for (let i = 0; i < parts.length - 1; i++) {
         const k = parts[i];
-        if (o[k] === undefined) o[k] = {};
-        let n = o[k];
+        let n = ownGet(o, k);
+        if (n === undefined) n = ownSet(o, k, {});
         if (Array.isArray(n)) { if (frozen.has(n)) fail(`"${k}" is a static array`, q); n = n[n.length - 1]; }
         else if (typeof n !== "object" || frozen.has(n)) fail(`"${parts.slice(0, i + 1).join(".")}" is already set to a value`, q);
         o = n;
       }
       const last = parts[parts.length - 1];
       if (arrT) {
-        if (o[last] === undefined) o[last] = [];
-        if (!Array.isArray(o[last]) || frozen.has(o[last])) fail(`"${parts.join(".")}" isn't an array of tables`, q);
-        const t = {}; o[last].push(t); cur = t;
+        let a = ownGet(o, last);
+        if (a === undefined) a = ownSet(o, last, []);
+        if (!Array.isArray(a) || frozen.has(a)) fail(`"${parts.join(".")}" isn't an array of tables`, q);
+        const t = {}; a.push(t); cur = t;
       } else {
-        if (o[last] === undefined) o[last] = {};
-        else if (typeof o[last] !== "object" || Array.isArray(o[last]) || frozen.has(o[last]) || defined.has(o[last])) fail(`Table [${parts.join(".")}] is defined twice`, q);
-        defined.add(o[last]); cur = o[last];
+        let t = ownGet(o, last);
+        if (t === undefined) t = ownSet(o, last, {});
+        else if (typeof t !== "object" || Array.isArray(t) || frozen.has(t) || defined.has(t)) fail(`Table [${parts.join(".")}] is defined twice`, q);
+        defined.add(t); cur = t;
       }
       continue;
     }
@@ -450,9 +455,10 @@ export function parseINI(src) {
     if ((m = /^\[([^\]]+)\]\s*(?:[;#].*)?$/.exec(t))) {
       cur = root;
       for (const part of m[1].trim().split(".").map((x) => x.trim())) {
-        if (cur[part] === undefined) cur[part] = {};
-        else if (!isTable(cur[part])) throw new ConfigError(`Section "${m[1]}" clashes with a value`, i + 1);
-        cur = cur[part];
+        let n = ownGet(cur, part); // own keys only: a [__proto__] section is plain data
+        if (n === undefined) n = ownSet(cur, part, {});
+        else if (!isTable(n)) throw new ConfigError(`Section "${m[1]}" clashes with a value`, i + 1);
+        cur = n;
       }
       return;
     }
@@ -460,8 +466,8 @@ export function parseINI(src) {
       let k = m[1].trim(), v = m[2];
       if (!/^["']/.test(v.trim())) v = v.replace(/\s+[;#].*$/, "");
       const val = iniScalar(v);
-      if (k.endsWith("[]")) { k = k.slice(0, -2); (Array.isArray(cur[k]) ? cur[k] : (cur[k] = [])).push(val); return; }
-      cur[k] = val;
+      if (k.endsWith("[]")) { k = k.slice(0, -2); const a = ownGet(cur, k); (Array.isArray(a) ? a : ownSet(cur, k, [])).push(val); return; }
+      ownSet(cur, k, val);
       return;
     }
     throw new ConfigError(`Expected "key = value" or [section], got "${t.slice(0, 40)}"`, i + 1);
@@ -511,7 +517,7 @@ export function parseEnv(src) {
       while (!/'\s*(#.*)?$/.test(body)) { if (++i >= lines.length) throw new ConfigError("Unclosed ' quote", start); body += "\n" + lines[i]; }
       v = body.replace(/'\s*(#.*)?$/, "");
     } else v = v.replace(/(^|\s+)#.*$/, "").trim();
-    out[m[1]] = v;
+    ownSet(out, m[1], v);
   }
   return out;
 }

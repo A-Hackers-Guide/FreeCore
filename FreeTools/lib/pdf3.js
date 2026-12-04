@@ -108,13 +108,15 @@ export function wrapLine(line, maxW, font, size) {
     if (/^\s+$/.test(tok)) { out.push(cur); cur = ""; continue; }
     if (cur.trim()) out.push(cur.replace(/\s+$/, ""));
     cur = "";
-    let word = tok;
-    while (fontWidth(font, word, size) > maxW && word.length > 1) {
-      let k = word.length - 1;
-      while (k > 1 && fontWidth(font, word.slice(0, k), size) > maxW) k--;
-      out.push(word.slice(0, k)); word = word.slice(k);
+    // A word wider than the line is cut character by character (widths simply add up), so a long line
+    // without spaces (a pasted key or minified file) stays linear instead of re-measuring every prefix.
+    let piece = "", pw = 0;
+    for (const ch of tok) {
+      const cw = fontWidth(font, ch, size);
+      if (piece && pw + cw > maxW) { out.push(piece); piece = ""; pw = 0; }
+      piece += ch; pw += cw;
     }
-    cur = word;
+    cur = piece;
   }
   out.push(cur.replace(/\s+$/, ""));
   return out;

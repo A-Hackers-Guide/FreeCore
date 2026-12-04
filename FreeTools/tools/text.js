@@ -1,6 +1,7 @@
 // Text tools: word counter, case converter, find & replace, diff, lorem ipsum, Markdown.
 import { h, toast, downloadBlob, debounce } from "../../core/core.js";
 import { countText, topWords, CASES, diff as diffLines, lorem as loremGen, markdown as md, escHTML, findRegex, replaceAllText } from "../lib/text.js";
+import { offThread, superseded } from "../lib/guard.js";
 import { btn, field, input, num, textarea, select, seg, toggle, kv, fmtN, copyText, copyBtn, shareRow, errorBox, card } from "../ui.js";
 
 const fromInput = (ctx, key, def = "") => (ctx.input && ctx.input.text != null ? ctx.input.text : ctx.pref(key, def));
@@ -52,27 +53,29 @@ export function replace(ctx) {
   const info = h("div.small.muted");
   const err = errorBox();
   const build = () => findRegex(find.value, { regex, icase, whole });
-  const calc = () => {
+  // Patterns (perhaps from a shared link) run in a worker stopped after 1.5 s, so one that backtracks
+  // for ages, like (a+)+$, can't freeze the page.
+  const calc = async () => {
     ctx.setPref("find", find.value); ctx.setPref("rep", rep.value); ctx.setPref("regex", regex); ctx.setPref("icase", icase);
     let re;
     try { re = build(); err.show(""); } catch (e) { err.show(e.message); preview.textContent = ""; return; }
     if (!re) { preview.textContent = ta.value.slice(0, 20000); info.textContent = ""; return; }
-    let n = 0, html = "", last = 0;
     const text = ta.value.slice(0, 200000);
-    for (const m of text.matchAll(re)) {
-      if (m[0] === "" ) { re.lastIndex++; continue; }
-      n++;
-      html += escHTML(text.slice(last, m.index)) + `<mark>${escHTML(m[0])}</mark>`;
-      last = m.index + m[0].length;
-      if (n > 5000) break;
-    }
+    let r;
+    try { r = await offThread("./guard.js", "regexScan", [re.source, re.flags, text, { max: 5001, skipEmpty: true }], { key: "text-replace" }); }
+    catch (e) { if (superseded(e)) return; err.show(e.message); preview.textContent = text.slice(0, 20000); info.textContent = ""; return; }
+    let html = "", last = 0;
+    for (const { i, m } of r.matches) { html += escHTML(text.slice(last, i)) + `<mark>${escHTML(m[0])}</mark>`; last = i + m[0].length; }
     html += escHTML(text.slice(last));
     preview.innerHTML = html;
-    info.textContent = `${n} match${n === 1 ? "" : "es"}`;
+    const n = r.matches.length;
+    info.textContent = `${n}${r.more ? "+" : ""} match${n === 1 ? "" : "es"}`;
   };
-  const doReplace = () => {
-    let r; try { r = replaceAllText(ta.value, find.value, rep.value, { regex, icase, whole }); } catch { return; }
+  const doReplace = async () => {
     if (!find.value) return;
+    let r;
+    try { r = await offThread("./text.js", "replaceAllText", [ta.value, find.value, rep.value, { regex, icase, whole }], { key: "text-replace-all" }); }
+    catch (e) { if (!superseded(e)) err.show(e.message); return; }
     ta.value = r.text;
     toast(r.count ? `Replaced ${r.count} match${r.count === 1 ? "" : "es"}` : "Nothing to replace", { ms: 1500 });
     calc();

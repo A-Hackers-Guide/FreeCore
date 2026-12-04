@@ -16,7 +16,8 @@ export function countText(t) {
   // Numbers like 3.14 or 1,000 count as one word; combining accents stay in their word.
   const words = (t.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’_-]*(?:[.,]\p{N}+)*/gu) || []).length;
   // Sentences end in . ! ? … followed by a space or the end; unterminated text after the last one counts too.
-  const sentences = t.split(/[.!?…]+["'”’)\]]*(?=\s|$)/u).filter((p) => /[\p{L}\p{N}]/u.test(p)).length;
+  // (?<![.!?…]): a match may only start where a run of end marks starts, else "!!!!…" takes quadratic time.
+  const sentences = t.split(/(?<![.!?…])[.!?…]+["'”’)\]]*(?=\s|$)/u).filter((p) => /[\p{L}\p{N}]/u.test(p)).length;
   const paragraphs = t.split(/\n\s*\n/).filter((p) => p.trim()).length;
   const lines = t ? t.split(/\r?\n/).length : 0;
   const chars = graphemeCount(t);
@@ -199,10 +200,12 @@ export function jsonToCSV(json, delim = ",") {
   return toCSV([keys, ...flat.map((o) => keys.map((k) => o[k]))], delim);
 }
 function flatten(o, pre = "", out = {}) {
-  if (o === null || typeof o !== "object") { out[pre || "value"] = o; return out; }
+  // Own data properties only, so a "__proto__" key in the JSON stays a column instead of vanishing.
+  const put = (k, v) => Object.defineProperty(out, k, { value: v, enumerable: true, writable: true, configurable: true });
+  if (o === null || typeof o !== "object") { put(pre || "value", o); return out; }
   for (const [k, v] of Object.entries(o)) {
     const key = pre ? pre + "." + k : k;
-    if (v && typeof v === "object" && !Array.isArray(v)) flatten(v, key, out); else out[key] = v;
+    if (v && typeof v === "object" && !Array.isArray(v)) flatten(v, key, out); else put(key, v);
   }
   return out;
 }

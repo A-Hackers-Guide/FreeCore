@@ -215,6 +215,8 @@ function makeCtx(t) {
     key(combo, desc, f, opts) { cleanups.push(shortcut(combo, desc, f, opts)); },
     pref: (k, d) => prefs.get(t.id + "." + k, d),
     setPref: (k, v) => prefs.set(t.id + "." + k, v),
+    // Drop a stored preference (used to wipe secret inputs that older versions kept).
+    forgetPref: (k) => prefs.remove(t.id + "." + k),
     history: { list: () => history.list(t.id), add: (e, max) => history.add(t.id, e, max), clear: () => history.clear(t.id) },
     // Save a result to this tool's on-device history (History button in the header).
     remember: (text, label = "") => { if (text != null && String(text).trim()) history.add(t.id, { text: String(text).slice(0, 4000), label: String(label).slice(0, 200) }, 50); },
@@ -424,7 +426,7 @@ extraSettings.tools = () => h("div.stack",
   h("h3.settings-h", "FreeTools"),
   toggle("Keep the screen on while a timer runs", prefs.get("awakeTimers", true), (v) => prefs.set("awakeTimers", v)),
   toggle("Keep the screen on while an alarm is set", prefs.get("awakeAlarm", true), (v) => prefs.set("awakeAlarm", v), "Browsers can only ring while FreeTools is open."),
-  toggle("Remember recent inputs in each tool", prefs.get("rememberInputs", true), (v) => prefs.set("rememberInputs", v), "Kept on this device only (More menu → Recent inputs). Never for password, 2FA, JWT, clipboard or snippet tools."),
+  toggle("Remember recent inputs in each tool", prefs.get("rememberInputs", true), (v) => prefs.set("rememberInputs", v), "Kept on this device only (More menu → Recent inputs). Never for password, encryption, 2FA, JWT, clipboard, snippet, net worth, invoice or resume tools."),
   h("div.row.wrap",
     h("button.btn.ghost.sm", { type: "button", onclick: async () => { await clearRecent(); toast("Recent tools cleared."); } }, "Clear recent tools"),
     h("button.btn.ghost.sm", { type: "button", onclick: async () => {

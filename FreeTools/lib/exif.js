@@ -38,10 +38,17 @@ function parseTiff(view, start, len) {
     }
     return vals;
   };
+  // A hostile file can declare 65,535 entries per directory, point several sub-directories at the same
+  // place and give every text tag a huge length: each directory is read once, at most MAX_ENTRIES entries
+  // are read in all, and text values stop at MAX_TEXT bytes, so reading stays fast whatever the file says.
+  const MAX_ENTRIES = 2000, MAX_TEXT = 8192, seenIFD = new Set();
+  let entries = 0;
   const readIFD = (off, into, depth = 0) => {
-    if (!off || off + 2 > len || depth > 3) return;
+    if (!off || off + 2 > len || depth > 3 || seenIFD.has(off)) return;
+    seenIFD.add(off);
     const n = u16(off);
     for (let i = 0; i < n; i++) {
+      if (++entries > MAX_ENTRIES) break;
       const e = off + 2 + i * 12;
       if (e + 12 > len) break;
       const tag = u16(e), type = u16(e + 2), count = u32(e + 4);
@@ -52,8 +59,8 @@ function parseTiff(view, start, len) {
       const name = TAGS[tag] || (into === gpsRaw ? "GPS0x" : "0x") + tag.toString(16).padStart(4, "0");
       if (SKIP.has(name)) { into[name] = `(${count} bytes)`; continue; }
       let v;
-      if (type === 2) { const arr = []; for (let k = 0; k < count && vo + k < len; k++) { const c = view.getUint8(start + vo + k); if (!c) break; arr.push(c); } v = new TextDecoder().decode(new Uint8Array(arr)).trim(); }
-      else if (type === 7 && count > 4) v = name === "UserComment" ? new TextDecoder().decode(new Uint8Array(view.buffer, view.byteOffset + start + vo + 8, Math.max(0, Math.min(count - 8, len - vo - 8)))).replace(/\0+$/, "").trim() : `(${count} bytes)`;
+      if (type === 2) { const arr = []; for (let k = 0; k < count && k < MAX_TEXT && vo + k < len; k++) { const c = view.getUint8(start + vo + k); if (!c) break; arr.push(c); } v = new TextDecoder().decode(new Uint8Array(arr)).trim(); }
+      else if (type === 7 && count > 4) v = name === "UserComment" ? new TextDecoder().decode(new Uint8Array(view.buffer, view.byteOffset + start + vo + 8, Math.max(0, Math.min(count - 8, len - vo - 8, MAX_TEXT)))).replace(/\0+$/, "").trim() : `(${count} bytes)`;
       else { const vals = readVal(type, count, vo); v = vals.length === 1 ? vals[0] : vals; }
       into[name] = v;
     }
