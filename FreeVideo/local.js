@@ -11,6 +11,7 @@ import { makeBatcher, makeWorkQueue, chunk } from "./resilience.js";
 import { posterFor, nfoFor, parseNFO, parseEpisode } from "./ownmedia.js";
 import { isQuotaError } from "./robust.js";
 import { thumbURL, revokeThumb } from "./thumbs.js";
+import { objectURL } from "./safe.js"; // blob: URLs of your files never carry an HTML/SVG type
 
 export const db = openDB("freevideo", ["videos", "dirs"]);
 const COPY_LIMIT = 300 * 1024 * 1024;
@@ -300,7 +301,7 @@ export async function fileFor(rec) {
 export async function urlFor(rec) {
   if (urls.has(rec.id)) return urls.get(rec.id);
   const f = await fileFor(rec);
-  const u = URL.createObjectURL(f);
+  const u = objectURL(f);
   urls.set(rec.id, u);
   return u;
 }
@@ -315,7 +316,7 @@ const fin = (d) => (isFinite(d) && d > 0 ? d : 0);
 export function probe(file, { width = 480 } = {}) {
   return new Promise((resolve) => {
     const v = document.createElement("video");
-    const url = URL.createObjectURL(file);
+    const url = objectURL(file);
     let done = false;
     const finish = (out) => {
       if (done) return; done = true;

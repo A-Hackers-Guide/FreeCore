@@ -4,7 +4,7 @@
 import { h, fmt, toast, dialog, menu, promptDialog, confirmDialog, pickFiles, debounce } from "../../core/core.js";
 import { isKids } from "../ctx.js";
 import * as st from "../streams.js";
-import { streamKind, nowNext, guideWindow, guideCells } from "../m3u.js";
+import { streamKind, nowNext, guideWindow, guideCells, MAX_TEXT } from "../m3u.js";
 import { emptyBox, errorBox, vi, pageHead } from "../ui.js";
 
 const KIND_LABEL = { hls: "HLS stream", file: "Video file", dash: "DASH (not supported)", unsupported: "Not supported in browsers", unknown: "Stream" };
@@ -55,6 +55,7 @@ export function streamPage() {
     const f = files[0];
     if (!f) return;
     try {
+      if (f.size > MAX_TEXT) throw new Error(`That file is too big (${Math.round(f.size / 1048576)} MB).`);
       const meta = await st.addList({ text: await f.text(), name: f.name.replace(/\.(m3u8?|txt)$/i, "") });
       toast(`Added “${meta.name}”: ${meta.count} streams`);
       location.hash = `/stream/list/${meta.id}`;

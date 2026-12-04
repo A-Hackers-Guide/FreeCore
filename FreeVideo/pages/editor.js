@@ -9,6 +9,7 @@ import * as local from "../local.js";
 import * as T from "../timeline.js";
 import { EditorEngine, mediaDuration, saveMusicFile, musicURL } from "../editor.js";
 import { canRecord } from "../media.js";
+import { objectURL } from "../safe.js";
 import { emptyBox, vi, pageHead } from "../ui.js";
 import { setPageKeys, comboOf } from "../pagekeys.js";
 import { resultBox } from "./studio.js";
@@ -369,7 +370,7 @@ export function editorPage({ id }) {
         const files = await pickFiles({ accept: "audio/*,.mp3,.m4a,.ogg,.opus,.wav,.flac,.aac" });
         if (!files || !files[0]) return;
         const f = await saveMusicFile(files[0]);
-        await choose(f.id, f.name, URL.createObjectURL(files[0]), true);
+        await choose(f.id, f.name, objectURL(files[0]), true);
       } }, vi("music"), "Pick a music file…"),
       vids.length ? h("details", h("summary", "…or use the sound of a video"), h("div.list.ed-pick", vids.slice(0, 200).map((r) => h("button.item", { type: "button", onclick: async () => choose(r.id, r.title || r.name, await local.urlFor(r)) },
         h("div.meta", h("div.title", r.title || r.name), h("div.sub", r.duration ? fmt.time(r.duration) : "")))))) : null);

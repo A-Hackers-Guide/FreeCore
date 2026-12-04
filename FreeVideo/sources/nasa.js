@@ -91,12 +91,14 @@ const VARIANTS = [
   { tag: "orig", label: "Original (very large)", rank: 5, height: 1080 },
 ];
 
+// A malformed %-escape in a file name must not break the whole item.
+const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
 // asset JSON -> { qualities, subs }
 export function pickAssets(json) {
   const hrefs = [...new Set(((json && json.collection && json.collection.items) || []).map((i) => fixURL(i.href)).filter(Boolean))];
   const qualities = [];
   for (const v of VARIANTS) {
-    const h = hrefs.find((u) => new RegExp(`~${v.tag}\\.(mp4|m4v|webm)$`, "i").test(decodeURIComponent(u)));
+    const h = hrefs.find((u) => new RegExp(`~${v.tag}\\.(mp4|m4v|webm)$`, "i").test(safeDecode(u)));
     if (h) qualities.push({ url: h, label: v.label, rank: v.rank, height: v.height, size: 0, mime: /\.webm$/i.test(h) ? "video/webm" : "video/mp4", tag: v.tag });
   }
   // Some items only have an un-suffixed mp4.
@@ -105,7 +107,7 @@ export function pickAssets(json) {
     if (any) qualities.push({ url: any, label: "Video", rank: 0, height: 0, size: 0, mime: "video/mp4", tag: "video" });
   }
   qualities.sort((a, b) => b.height - a.height);
-  const subs = hrefs.filter((u) => /\.(vtt|srt)$/i.test(u)).map((u) => ({ label: /\.srt$/i.test(u) ? "English (SRT)" : "English", lang: "en", url: u, name: decodeURIComponent(u.split("/").pop()) }));
+  const subs = hrefs.filter((u) => /\.(vtt|srt)$/i.test(u)).map((u) => ({ label: /\.srt$/i.test(u) ? "English (SRT)" : "English", lang: "en", url: u, name: safeDecode(u.split("/").pop()) }));
   return { qualities, subs };
 }
 

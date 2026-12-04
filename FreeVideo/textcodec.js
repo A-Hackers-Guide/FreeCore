@@ -20,8 +20,11 @@ export function decodeSubtitleBytes(input) {
   try { return { text: dec("windows-1252", b), encoding: "windows-1252" }; } catch {}
   return { text: dec("latin1", b), encoding: "latin1" };
 }
+export const MAX_SUB_BYTES = 16 * 1024 * 1024;
 // A File / Blob -> text with the encoding worked out (see above).
 export async function readSubtitleFile(file) {
+  // Real subtitle files are well under 1 MB; refuse a huge one before reading it.
+  if (file && file.size > MAX_SUB_BYTES) throw new Error(`That subtitle file is too big (${Math.round(file.size / 1048576)} MB).`);
   if (file && typeof file.arrayBuffer === "function") return decodeSubtitleBytes(new Uint8Array(await file.arrayBuffer())).text;
   return file && typeof file.text === "function" ? file.text() : "";
 }

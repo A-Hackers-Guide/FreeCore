@@ -3,6 +3,7 @@
 // removed. Its own tiny module so Home can show thumbnails without loading
 // the whole local library code (local.js re-exports these).
 
+import { objectURL } from "./safe.js";
 // id -> { k, url }
 const thumbURLs = new Map();
 export function thumbURL(rec) {
@@ -12,7 +13,7 @@ export function thumbURL(rec) {
   const cur = thumbURLs.get(rec.id);
   if (cur && cur.k === k) return cur.url;
   if (cur) URL.revokeObjectURL(cur.url);
-  const url = URL.createObjectURL(img);
+  const url = objectURL(img);
   thumbURLs.set(rec.id, { k, url });
   return url;
 }

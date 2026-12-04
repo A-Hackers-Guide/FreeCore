@@ -4,7 +4,8 @@ import { S, prefs, jf, jfInfo, archiveItem, nasaItem, commonsItem, peertubeItem,
 import * as streams from "../streams.js";
 import { hasMSE, canNativeHls } from "../hlsplay.js";
 import { chaptersFromText } from "../learn.js";
-import { nowNext, streamKind } from "../m3u.js";
+import { nowNext, streamKind, playableStreamURL } from "../m3u.js";
+import { externalHref, routeHref } from "../safe.js";
 import { guardPlayer, markAutoNext } from "../wbguard.js";
 import { session as party, partyDialog, applySyncedStart } from "../party.js";
 import { learnPanel } from "../learnpanel.js";
@@ -131,7 +132,7 @@ async function resolveArchive(id, query) {
     info: { source: "archive", id, ep: multi ? ep.key : "", title: media.title, sub: multi ? item.title : media.subtitle, poster: item.poster, itemHref: `#/item/archive/${encodeURIComponent(id)}`,
       card: { source: "archive", id, title: item.title, poster: item.poster, year: item.year, sub: [item.year, item.creator].filter(Boolean).join(" · "), ratio: "16/9" },
       meta: [item.year, ep.duration ? fmt.time(ep.duration) : "", item.license || "Public domain / open collection"].filter(Boolean).join(" · "),
-      description: htmlToText(item.description), credit: h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "Internet Archive"),
+      description: htmlToText(item.description), credit: h("a", { href: externalHref(item.pageUrl) || null, target: "_blank", rel: "noopener" }, "Internet Archive"),
       terms: termsOf({ subjects: item.subjects, collections: item.collections, creator: item.creator }), kidsItem: { source: "archive", title: item.title, subjects: item.subjects, collections: item.collections } },
     list: multi ? episodes.map((e, k) => ({ title: e.title, href: href(e), current: k === i, n: k + 1, sub: e.duration ? fmt.time(e.duration) : "", progress: S.resume.progress(resumeKey("archive", id, e.key)), watched: S.resume.watched(resumeKey("archive", id, e.key)) })) : null,
     listTitle: "Episodes",
@@ -157,7 +158,7 @@ async function resolveNasa(id) {
     info: { source: "nasa", id, ep: "", title: item.title, sub: media.subtitle, poster: item.poster, itemHref: `#/item/nasa/${encodeURIComponent(id)}`,
       card: { source: "nasa", id, title: item.title, poster: item.poster, year: item.year, sub: item.sub, ratio: "16/9" },
       meta: [item.date ? new Date(item.date).toLocaleDateString() : "", "Public domain (NASA)"].filter(Boolean).join(" · "),
-      description: htmlToText(item.description), credit: h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "NASA Image and Video Library"),
+      description: htmlToText(item.description), credit: h("a", { href: externalHref(item.pageUrl) || null, target: "_blank", rel: "noopener" }, "NASA Image and Video Library"),
       captions: ep.subs, terms: termsOf({ keywords: item.keywords, creator: item.center }), kidsItem: { source: "nasa" } },
   };
 }
@@ -179,7 +180,7 @@ async function resolveCommons(id) {
     info: { source: "commons", id, ep: "", title: item.title, sub: media.subtitle, poster: item.poster, itemHref: `#/item/commons/${encodeURIComponent(id)}`,
       card: { source: "commons", id, title: item.title, poster: item.poster, year: item.year, sub: item.sub, ratio: "16/9" },
       meta: [item.year, ep.duration ? fmt.time(ep.duration) : "", item.license].filter(Boolean).join(" · "),
-      description: item.description, credit: h("span", item.credit ? item.credit + " · " : "", h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "Wikimedia Commons")),
+      description: item.description, credit: h("span", item.credit ? item.credit + " · " : "", h("a", { href: externalHref(item.pageUrl) || null, target: "_blank", rel: "noopener" }, "Wikimedia Commons")),
       terms: termsOf({ subjects: item.categories }), kidsItem: { source: "commons", title: item.title, categories: item.categories } },
   };
 }
@@ -205,7 +206,7 @@ async function resolvePeertube(id) {
     info: { source: "peertube", id, ep: "", title: item.title, sub: media.subtitle, poster: item.poster, itemHref: `#/item/peertube/${encodeURIComponent(id)}`,
       card: { source: "peertube", id, title: item.title, poster: item.poster, year: item.year, sub: item.sub, ratio: "16/9" },
       meta: [item.year, ep.duration ? fmt.time(ep.duration) : "", item.license].filter(Boolean).join(" · "),
-      description: item.description, credit: h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, item.host),
+      description: item.description, credit: h("a", { href: externalHref(item.pageUrl) || null, target: "_blank", rel: "noopener" }, item.host),
       terms: termsOf({ tags: item.tags, category: item.category != null ? String(item.category) : "" }), kidsItem: { source: "peertube", title: item.title, tags: item.tags, category: item.category, nsfw: item.nsfw } },
   };
 }
@@ -356,7 +357,7 @@ async function resolveLoc(id) {
     info: { source: "loc", id, ep: "", title: item.title, sub: media.subtitle, poster: item.poster, itemHref: `#/item/loc/${encodeURIComponent(id)}`,
       card: { source: "loc", id, title: item.title, poster: item.poster, year: item.year, sub: [item.year, (item.genres || [])[0]].filter(Boolean).join(" · "), ratio: "4/3" },
       meta: [item.year, media.duration ? fmt.time(media.duration) : "", item.license].filter(Boolean).join(" · "),
-      description: item.description, credit: h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "Library of Congress"),
+      description: item.description, credit: h("a", { href: externalHref(item.pageUrl) || null, target: "_blank", rel: "noopener" }, "Library of Congress"),
       terms: termsOf({ subjects: [...(item.subjects || []), ...(item.genres || [])], creator: item.creator }), kidsItem: { source: "loc", title: item.title, subjects: [...(item.subjects || []), ...(item.genres || [])] } },
   };
 }
@@ -367,6 +368,8 @@ async function resolveStream(id) {
   const direct = streams.urlFromId(id);
   const qOf = (url, kind) => {
     if (kind === "unsupported" || kind === "dash") throw notFound(kind === "dash" ? "DASH (.mpd) streams aren't supported. Use an HLS (.m3u8) or MP4 link." : "Browsers can't play this kind of link (rtmp, rtsp, udp…).");
+    // Links in shared / old addresses and playlists: http(s) only (never javascript:, data:, blob:, file:).
+    if (!playableStreamURL(url)) throw notFound("Only http:// and https:// links can be played.");
     return [{ label: kind === "hls" ? "Adaptive (HLS)" : "Direct", url, kind: kind === "hls" ? "hls" : "file", rank: 0, height: 0, transcode: kind === "hls" }];
   };
   const base = { subs: [], hasNext: false, hasPrev: false, cors: false, sourceLabel: "Network stream", errorHint: "Check the link. Streams only play in a browser when their server allows web pages to load them (CORS) and they use H.264/AAC (or VP9/Opus).", qualityIndex: 0 };
@@ -374,7 +377,8 @@ async function resolveStream(id) {
     const kind = streamKind(direct);
     const rec = streams.recent().find((x) => x.url === direct);
     let host = direct; try { host = new URL(direct).hostname; } catch {}
-    const title = (rec && rec.title) || decodeURIComponent(direct.split(/[?#]/)[0].split("/").pop() || host) || host;
+    let title = (rec && rec.title) || "";
+    if (!title) { try { title = decodeURIComponent(direct.split(/[?#]/)[0].split("/").pop() || host) || host; } catch { title = host; } }
     const media = { ...base, key: resumeKey("stream", id), title, subtitle: host, poster: "", qualities: qOf(direct, kind), duration: 0 };
     return { media, info: { source: "stream", id, ep: "", title, sub: host, poster: "", itemHref: "#/stream", card: { source: "stream", id, title, sub: host, poster: "" }, meta: "Network stream · " + host, description: "", credit: null, noShare: true, terms: [], kidsItem: { source: "stream" } } };
   }
@@ -442,7 +446,7 @@ async function resolveChannel(id) {
     info: { source: "channel", id: ch.id, ep: "", title: p.title, sub: `${num} ${ch.name}`, poster: item.poster, itemHref: "#/live", kidsOk: true,
       card: { source: "archive", id: item.id, title: item.title, poster: item.poster, year: item.year, sub: [item.year, item.creator].filter(Boolean).join(" · "), ratio: "16/9" },
       meta: [`Live · ${hhmm(p.start)}–${hhmm(p.stop)}`, nxt[0] ? `Next ${hhmm(nxt[0].start)}: ${nxt[0].title}` : ""].filter(Boolean).join(" · "),
-      description: ch.desc + "\n" + htmlToText(item.description || ""), credit: h("span", h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "Internet Archive"), " · ", h("a", { href: watchHref("archive", item.id, p.item.ep || "") }, "watch from the start")),
+      description: ch.desc + "\n" + htmlToText(item.description || ""), credit: h("span", h("a", { href: externalHref(item.pageUrl) || null, target: "_blank", rel: "noopener" }, "Internet Archive"), " · ", h("a", { href: watchHref("archive", item.id, p.item.ep || "") }, "watch from the start")),
       terms: termsOf({ subjects: item.subjects, collections: item.collections, creator: item.creator }), noHistory: true },
     list: list.map((c) => { const q = programAt(c); return { title: `${channelNumber(list, c.id)} ${c.name}`, href: href(c), current: c.id === ch.id, sub: q.title, thumb: archiveThumb(q.item.id), progress: (Date.now() - q.start) / (q.stop - q.start) }; }),
     listTitle: "Channels",
@@ -616,7 +620,7 @@ export function watchPage({ source, id }, query, isCurrent) {
       onRetune: r.channel ? () => retune() : null,
       onCompanion: () => companionDialog(player),
       onMarksFile: () => marksDialog(player, media, info),
-      onClose: () => { location.hash = nav.lastPage && !nav.lastPage.startsWith("/watch") ? nav.lastPage : info.itemHref.slice(1); },
+      onClose: () => { location.hash = nav.lastPage && !nav.lastPage.startsWith("/watch") ? nav.lastPage : routeHref(info.itemHref).slice(1); },
       onNext: () => r.next && location.replace(r.next.href),
       onPrev: () => r.prev && location.replace(r.prev.href),
       onTheater: (on) => document.documentElement.classList.toggle("theater", on),
@@ -750,10 +754,10 @@ export function watchPage({ source, id }, query, isCurrent) {
         h("button.btn.ghost.sm", { type: "button", onclick: (e) => addToCollection(e, card) }, vi("playlistAdd"), "Save"),
         info.noShare ? null : h("button.btn.ghost.sm", { type: "button", onclick: () => shareDialog(info, nav.player ? nav.player.time : 0) }, vi("share"), "Share"),
         r.media.downloadable && !info.offline ? h("button.btn.ghost.sm", { type: "button", onclick: () => downloadDialog(r) }, vi("download"), "Download") : null,
-        h("a.btn.ghost.sm", { href: info.itemHref }, vi("info"), "Details"),
+        h("a.btn.ghost.sm", { href: routeHref(info.itemHref) }, vi("info"), "Details"),
         info.credit ? h("span.muted.small.watch-credit", "Source: ", info.credit) : null),
       info.captions && info.captions.length ? h("p.muted.small", "Caption file" + (info.captions.length > 1 ? "s" : "") + ": ",
-        ...info.captions.map((s, k) => [k ? ", " : "", h("a", { href: s.url, target: "_blank", rel: "noopener", download: s.name }, s.name)]), " — download, then use Subtitles → Load subtitle file…") : null,
+        ...info.captions.map((s, k) => [k ? ", " : "", h("a", { href: externalHref(s.url) || null, target: "_blank", rel: "noopener", download: s.name }, s.name)]), " — download, then use Subtitles → Load subtitle file…") : null,
       desc,
       lp ? lp.el : null);
   }
@@ -780,7 +784,7 @@ export function watchPage({ source, id }, query, isCurrent) {
     }
     side.hidden = false;
     root.classList.remove("no-side");
-    const cur = h("div.list.episodes.compact", r.list.map((e) => h("a.item.ep" + (e.current ? ".on" : ""), { href: e.href, "aria-current": e.current ? "true" : null, onclick: (ev) => { ev.preventDefault(); location.replace(e.href); } },
+    const cur = h("div.list.episodes.compact", r.list.map((e) => h("a.item.ep" + (e.current ? ".on" : ""), { href: routeHref(e.href), "aria-current": e.current ? "true" : null, onclick: (ev) => { ev.preventDefault(); location.replace(e.href); } },
       e.thumb ? h("div.thumb.wide", h("img", { src: e.thumb, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }), e.progress > 0.01 ? h("span.prog", { style: { width: e.progress * 100 + "%" } }) : null) : h("span.ep-n", String(e.n || "")),
       h("div.meta", h("div.title", e.title), h("div.sub", [e.current ? "Now playing" : "", e.sub, e.watched ? "Watched" : e.progress > 0.01 ? Math.round(e.progress * 100) + "%" : ""].filter(Boolean).join(" · "))))));
     const plTools = r.playlist ? h("div.row.pl-tools",

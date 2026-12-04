@@ -6,6 +6,9 @@
 
 export const CLIENT = { client: "FreeVideo", device: "Browser", version: "1.0.0" };
 export const TICKS = 1e7;
+// Ids come from links (#/watch/jellyfin/<id>) and from server answers: always
+// encoded into paths, so "../" or "?" can never reach another endpoint.
+const P = (v) => encodeURIComponent(String(v ?? ""));
 export const toTicks = (sec) => Math.max(0, Math.round((sec || 0) * TICKS));
 export const fromTicks = (t) => (t || 0) / TICKS;
 
@@ -38,6 +41,15 @@ export function mixedContentProblem(server, pageProtocol) {
   try {
     const u = new URL(server);
     return u.protocol === "http:" && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname);
+  } catch { return false; }
+}
+
+// Plain http:// to anything but this device: the password and the session
+// token travel unencrypted on the network (the UI warns before connecting).
+export function insecureServer(server) {
+  try {
+    const u = new URL(server);
+    return u.protocol === "http:" && !/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(u.hostname);
   } catch { return false; }
 }
 
@@ -114,31 +126,31 @@ export class Jellyfin {
   async logout() { try { await this.post("/Sessions/Logout"); } catch {} }
 
   async views(opts) {
-    const r = await this.getEither("/UserViews", { userId: this.userId }, `/Users/${this.userId}/Views`, {}, opts);
+    const r = await this.getEither("/UserViews", { userId: this.userId }, `/Users/${P(this.userId)}/Views`, {}, opts);
     return ((r && r.Items) || []).map((v) => ({ id: v.Id, name: v.Name, type: v.CollectionType || "", image: v.ImageTags && v.ImageTags.Primary ? this.image(v.Id, v.ImageTags.Primary, { maxWidth: 640 }) : "" }));
   }
 
   static FIELDS = "Overview,PrimaryImageAspectRatio,ProductionYear,RunTimeTicks,UserData,Genres,OfficialRating,CommunityRating";
   async items({ parentId, start = 0, limit = 48, sortBy = "SortName", sortOrder = "Ascending", types = "Movie,Series,Video,MusicVideo", search, recursive = true } = {}, opts) {
     const p = { userId: this.userId, ParentId: parentId, Recursive: recursive, IncludeItemTypes: types, SortBy: sortBy, SortOrder: sortOrder, Fields: Jellyfin.FIELDS, StartIndex: start, Limit: limit, searchTerm: search, ImageTypeLimit: 1, EnableImageTypes: "Primary,Backdrop,Thumb" };
-    const r = await this.getEither("/Items", p, `/Users/${this.userId}/Items`, { ...p, userId: undefined }, opts);
+    const r = await this.getEither("/Items", p, `/Users/${P(this.userId)}/Items`, { ...p, userId: undefined }, opts);
     return { total: (r && r.TotalRecordCount) || 0, items: ((r && r.Items) || []).map((it) => this.card(it)) };
   }
   async item(id, opts) {
-    const it = await this.getEither(`/Items/${id}`, { userId: this.userId }, `/Users/${this.userId}/Items/${id}`, {}, opts);
+    const it = await this.getEither(`/Items/${P(id)}`, { userId: this.userId }, `/Users/${P(this.userId)}/Items/${P(id)}`, {}, opts);
     return this.card(it, true);
   }
   async seasons(seriesId, opts) {
-    const r = await this.get(`/Shows/${seriesId}/Seasons`, { userId: this.userId, Fields: "PrimaryImageAspectRatio,UserData" }, opts);
+    const r = await this.get(`/Shows/${P(seriesId)}/Seasons`, { userId: this.userId, Fields: "PrimaryImageAspectRatio,UserData" }, opts);
     return ((r && r.Items) || []).map((it) => this.card(it));
   }
   async episodes(seriesId, seasonId, opts) {
-    const r = await this.get(`/Shows/${seriesId}/Episodes`, { userId: this.userId, seasonId, Fields: "Overview,PrimaryImageAspectRatio,UserData,RunTimeTicks" }, opts);
+    const r = await this.get(`/Shows/${P(seriesId)}/Episodes`, { userId: this.userId, seasonId, Fields: "Overview,PrimaryImageAspectRatio,UserData,RunTimeTicks" }, opts);
     return ((r && r.Items) || []).map((it) => this.card(it));
   }
   async resume(limit = 16, opts) {
     const p = { userId: this.userId, Limit: limit, MediaTypes: "Video", Fields: Jellyfin.FIELDS, EnableImageTypes: "Primary,Backdrop,Thumb" };
-    const r = await this.getEither("/UserItems/Resume", p, `/Users/${this.userId}/Items/Resume`, { ...p, userId: undefined }, opts);
+    const r = await this.getEither("/UserItems/Resume", p, `/Users/${P(this.userId)}/Items/Resume`, { ...p, userId: undefined }, opts);
     return ((r && r.Items) || []).map((it) => this.card(it));
   }
   async nextUp(limit = 16, opts) {
@@ -147,12 +159,12 @@ export class Jellyfin {
   }
   async latest(parentId, limit = 16, opts) {
     const p = { userId: this.userId, ParentId: parentId, Limit: limit, Fields: Jellyfin.FIELDS };
-    const r = await this.getEither("/Items/Latest", p, `/Users/${this.userId}/Items/Latest`, { ...p, userId: undefined }, opts);
+    const r = await this.getEither("/Items/Latest", p, `/Users/${P(this.userId)}/Items/Latest`, { ...p, userId: undefined }, opts);
     return (Array.isArray(r) ? r : []).map((it) => this.card(it));
   }
 
   image(id, tag, { type = "Primary", maxHeight, maxWidth, quality = 90 } = {}) {
-    return this.url(`/Items/${id}/Images/${type}`, { maxHeight, maxWidth, quality, tag });
+    return this.url(`/Items/${P(id)}/Images/${P(type)}`, { maxHeight, maxWidth, quality, tag });
   }
 
   // Normalised card for the UI.
@@ -197,13 +209,18 @@ export class Jellyfin {
 
   /* ------------------------------------------------------------ playback */
 
+  // The session token rides in the query (api_key) of stream, HLS and subtitle
+  // URLs: a video element can't send an Authorization header. These URLs only
+  // ever go to your own server (whose access log may record them); FreeVideo
+  // never shows, shares, saves or downloads them, and the token is not in
+  // backups (see JF_SECRET_KEY in safe.js). Signing out ends the session.
   // Direct (original file) stream. Plays when the browser supports the container/codecs.
   streamURL(id, { mediaSourceId, playSessionId } = {}) {
-    return this.url(`/Videos/${id}/stream`, { static: "true", mediaSourceId: mediaSourceId || id, playSessionId, deviceId: this.deviceId, api_key: this.token });
+    return this.url(`/Videos/${P(id)}/stream`, { static: "true", mediaSourceId: mediaSourceId || id, playSessionId, deviceId: this.deviceId, api_key: this.token });
   }
   // Transcoded HLS (native HLS players).
   hlsURL(id, { mediaSourceId, playSessionId, bitrate = 8e6, audioStreamIndex, startSec, maxHeight } = {}) {
-    return this.url(`/Videos/${id}/master.m3u8`, {
+    return this.url(`/Videos/${P(id)}/master.m3u8`, {
       mediaSourceId: mediaSourceId || id, playSessionId, deviceId: this.deviceId, api_key: this.token,
       VideoCodec: "h264", AudioCodec: "aac,mp3", TranscodingMaxAudioChannels: 2, SegmentContainer: "ts", MinSegments: 1, BreakOnNonKeyFrames: "true",
       VideoBitrate: Math.round(bitrate - 192000), AudioBitrate: 192000, MaxStreamingBitrate: Math.round(bitrate), AudioStreamIndex: audioStreamIndex, MaxHeight: maxHeight,
@@ -212,14 +229,14 @@ export class Jellyfin {
   }
   // Progressive transcode to fragmented MP4 (any browser; seeking restarts the stream at StartTimeTicks).
   transcodeURL(id, { mediaSourceId, playSessionId, bitrate = 8e6, audioStreamIndex, startSec = 0, maxHeight } = {}) {
-    return this.url(`/Videos/${id}/stream.mp4`, {
+    return this.url(`/Videos/${P(id)}/stream.mp4`, {
       static: "false", mediaSourceId: mediaSourceId || id, playSessionId, deviceId: this.deviceId, api_key: this.token,
       Container: "mp4", VideoCodec: "h264", AudioCodec: "aac", AudioChannels: 2, VideoBitrate: Math.round(bitrate - 192000), AudioBitrate: 192000,
       AudioStreamIndex: audioStreamIndex, MaxHeight: maxHeight, StartTimeTicks: startSec ? toTicks(startSec) : undefined, CopyTimestamps: "false",
     });
   }
   subtitleURL(id, mediaSourceId, index) {
-    return this.url(`/Videos/${id}/${mediaSourceId || id}/Subtitles/${index}/Stream.vtt`, { api_key: this.token });
+    return this.url(`/Videos/${P(id)}/${P(mediaSourceId || id)}/Subtitles/${P(index)}/Stream.vtt`, { api_key: this.token });
   }
 
   progressBody({ itemId, mediaSourceId, playSessionId, positionSec, paused = false, method = "DirectStream", audioStreamIndex, event }) {

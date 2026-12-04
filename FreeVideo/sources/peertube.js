@@ -5,6 +5,7 @@
 // Only Creative Commons / public-domain-licensed, non-NSFW videos are listed,
 // and FreeVideo refuses to play anything whose licence isn't one of those.
 import { getJSON, htmlToText } from "./net.js";
+import { webURL } from "../safe.js";
 
 export const SEPIA = "https://sepiasearch.org/api/v1/search/videos";
 // PeerTube licence ids: 1 CC BY, 2 CC BY-SA, 3 CC BY-ND, 4 CC BY-NC, 5 CC BY-NC-SA, 6 CC BY-NC-ND, 7 Public domain.
@@ -69,7 +70,7 @@ export function parseVideo(json, host) {
   if (!json || !json.uuid) { const e = new Error("This PeerTube video wasn't found."); e.code = "notfound"; throw e; }
   const qualities = [];
   const add = (f, kind) => {
-    if (!f || !f.fileUrl) return;
+    if (!f || !webURL(f.fileUrl)) return; // the instance is untrusted: http(s) files only
     if (f.hasAudio === false || f.hasVideo === false) return; // split audio/video HLS files can't play alone
     const h = (f.resolution && f.resolution.id) || 0;
     if (!h) return; // audio-only
@@ -87,7 +88,7 @@ export function parseVideo(json, host) {
     poster: json.previewPath ? `https://${host}${json.previewPath}` : card.poster,
     description: htmlToText(json.description || json.truncatedDescription || ""),
     license: licenceName(json.licence), freeLicence: isFreeLicence(json.licence),
-    pageUrl: json.url || `https://${host}/w/${json.shortUUID || json.uuid}`,
+    pageUrl: webURL(json.url) || `https://${host}/w/${encodeURIComponent(json.shortUUID || json.uuid)}`,
     host, live: !!json.isLive, channel: (json.channel && json.channel.displayName) || "",
   };
   return { item, episodes: [{ key: "", title: item.title, duration: json.duration || 0, qualities: qs, subs: [], hls: hls ? hls.playlistUrl : "" }] };
@@ -95,7 +96,7 @@ export function parseVideo(json, host) {
 
 export function parseCaptions(json, host) {
   return ((json && json.data) || []).map((c) => {
-    const path = c.fileUrl || (c.captionPath ? `https://${host}${c.captionPath}` : "");
+    const path = webURL(c.fileUrl || (c.captionPath ? `https://${host}${c.captionPath}` : ""));
     return path ? { label: (c.language && c.language.label) || "Subtitles", lang: (c.language && c.language.id) || "", url: path, name: path.split("/").pop() } : null;
   }).filter(Boolean);
 }

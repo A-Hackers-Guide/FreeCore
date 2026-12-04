@@ -4,6 +4,7 @@
 // <video>). Subtitle text is fetched through /cors/<id>/<file>, the only
 // Archive path that sends CORS headers for item files.
 import { getJSON } from "./net.js";
+import { webURL } from "../safe.js";
 
 export const ARCHIVE = "https://archive.org";
 
@@ -227,7 +228,7 @@ export function parseItem(json) {
     description: [].concat(m.description || []).join("\n"),
     runtime: parseRuntime(m.runtime) || (episodes.length === 1 ? episodes[0].duration : 0),
     poster: thumbURL(id), ratio: "16/9",
-    license: licenseName(first(m.licenseurl)), licenseUrl: first(m.licenseurl) || "",
+    license: licenseName(first(m.licenseurl)), licenseUrl: webURL(first(m.licenseurl)), // uploader-supplied: http(s) only
     collections: [].concat(m.collection || []),
     subjects: [].concat(m.subject || []).flatMap((s) => String(s).split(/;\s*/)).filter(Boolean).slice(0, 8),
     pageUrl: `${ARCHIVE}/details/${encodeURIComponent(id)}`,

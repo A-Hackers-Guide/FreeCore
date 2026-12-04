@@ -8,9 +8,12 @@
 
 import { parseSubtitles, formatTimestamp } from "./subs.js";
 
+// Hostile files: at most MAX_CHAPTERS chapters, and a title is cut before the
+// tag-stripping regex runs (a 2 MB title of "<<<<" was quadratic).
+export const MAX_CHAPTERS = 2000;
 const tidy = (list) => {
-  const out = list.filter((c) => c && isFinite(c.start) && c.start >= 0)
-    .map((c) => ({ start: Math.round(c.start * 1000) / 1000, title: String(c.title || "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim().slice(0, 120) }))
+  const out = list.filter((c) => c && isFinite(c.start) && c.start >= 0).slice(0, MAX_CHAPTERS)
+    .map((c) => ({ start: Math.round(c.start * 1000) / 1000, title: String(c.title || "").slice(0, 1000).replace(/<[^<>]*>/g, "").replace(/\s+/g, " ").trim().slice(0, 120) }))
     .sort((a, b) => a.start - b.start);
   return out.filter((c, i) => i === 0 || c.start - out[i - 1].start > 0.05).map((c, i) => ({ ...c, title: c.title || `Chapter ${i + 1}` }));
 };
@@ -137,14 +140,17 @@ export function mp4ChapterInfo(moov) {
       const stts = child(moov, stbl, "stts"), stsz = child(moov, stbl, "stsz"), stsc = child(moov, stbl, "stsc");
       const stco = child(moov, stbl, "stco"), co64 = child(moov, stbl, "co64");
       if (stts && stsz && stsc && (stco || co64)) {
+        // Entry counts come from the file: never loop past what the box can
+        // hold (a count of 0xFFFFFFFF used to spin for many seconds), nor past 1000.
+        const count = (b, at, head, size) => Math.max(0, Math.min(u32(moov, at) || 0, Math.floor((b.end - b.start - head) / size), 1000));
         const times = []; let t = 0;
-        for (let i = 0, n = u32(moov, stts.start + 4); i < n; i++) { const cnt = u32(moov, stts.start + 8 + i * 8), d = u32(moov, stts.start + 12 + i * 8); for (let k = 0; k < cnt && times.length < 1000; k++) { times.push(t / scale); t += d; } }
-        const fixed = u32(moov, stsz.start + 4), nsz = u32(moov, stsz.start + 8);
-        const sizes = []; for (let i = 0; i < nsz && i < 1000; i++) sizes.push(fixed || u32(moov, stsz.start + 12 + i * 4));
+        for (let i = 0, n = count(stts, stts.start + 4, 8, 8); i < n && times.length < 1000; i++) { const cnt = u32(moov, stts.start + 8 + i * 8), d = u32(moov, stts.start + 12 + i * 8); for (let k = 0; k < cnt && times.length < 1000; k++) { times.push(t / scale); t += d; } }
+        const fixed = u32(moov, stsz.start + 4);
+        const sizes = []; for (let i = 0, n = fixed ? Math.min(u32(moov, stsz.start + 8) || 0, 1000) : count(stsz, stsz.start + 8, 12, 4); i < n; i++) sizes.push(fixed || u32(moov, stsz.start + 12 + i * 4));
         const chunks = []; const co = co64 || stco;
-        for (let i = 0, n = u32(moov, co.start + 4); i < n && i < 1000; i++) chunks.push(co64 ? u64(moov, co.start + 8 + i * 8) : u32(moov, co.start + 8 + i * 4));
+        for (let i = 0, n = count(co, co.start + 4, 8, co64 ? 8 : 4); i < n; i++) chunks.push(co64 ? u64(moov, co.start + 8 + i * 8) : u32(moov, co.start + 8 + i * 4));
         // stsc: runs of chunks with the same samples-per-chunk.
-        const runs = []; for (let i = 0, n = u32(moov, stsc.start + 4); i < n; i++) runs.push({ first: u32(moov, stsc.start + 8 + i * 12), per: u32(moov, stsc.start + 12 + i * 12) });
+        const runs = []; for (let i = 0, n = count(stsc, stsc.start + 4, 8, 12); i < n; i++) runs.push({ first: u32(moov, stsc.start + 8 + i * 12), per: u32(moov, stsc.start + 12 + i * 12) });
         const offsets = []; let s = 0;
         for (let c = 0; c < chunks.length && s < sizes.length; c++) {
           const run = runs.filter((r) => r.first <= c + 1).pop();
@@ -196,7 +202,8 @@ export function ebmlElements(b, start = 0, end = b.length) {
   }
   return out;
 }
-const uint = (b, el) => { let v = 0; for (let i = el.start; i < el.end; i++) v = v * 256 + b[i]; return v; };
+// EBML unsigned ints are at most 8 bytes; a longer one is broken (NaN, then skipped).
+const uint = (b, el) => { if (el.end - el.start > 8) return NaN; let v = 0; for (let i = el.start; i < el.end; i++) v = v * 256 + b[i]; return v; };
 export const MKV = { EBML: 0x1a45dfa3, Segment: 0x18538067, SeekHead: 0x114d9b74, Seek: 0x4dbb, SeekID: 0x53ab, SeekPosition: 0x53ac, Chapters: 0x1043a770, Cluster: 0x1f43b675,
   EditionEntry: 0x45b9, EditionFlagDefault: 0x45db, ChapterAtom: 0xb6, ChapterTimeStart: 0x91, ChapterFlagHidden: 0x98, ChapterFlagEnabled: 0x4598, ChapterDisplay: 0x80, ChapString: 0x85 };
 
@@ -206,7 +213,7 @@ export function parseMkvChaptersElement(b, start = 0, end = b.length) {
   if (!eds.length) return [];
   const ed = eds.find((e) => ebmlElements(b, e.start, e.end).some((x) => x.id === MKV.EditionFlagDefault && uint(b, x) === 1)) || eds[0];
   const out = [];
-  for (const atom of ebmlElements(b, ed.start, ed.end).filter((e) => e.id === MKV.ChapterAtom)) {
+  for (const atom of ebmlElements(b, ed.start, ed.end).filter((e) => e.id === MKV.ChapterAtom).slice(0, MAX_CHAPTERS)) {
     const kids = ebmlElements(b, atom.start, atom.end);
     const ts = kids.find((x) => x.id === MKV.ChapterTimeStart);
     if (!ts) continue;
@@ -260,8 +267,11 @@ export async function readEmbeddedChapters(blob, name = "") {
     }
     if (fourcc(head, 4) !== "ftyp" && !/\.(mp4|m4v|mov|m4a)$/i.test(name)) return [];
     // Walk the top-level boxes by their headers to find moov (it can be at the end).
-    let o = 0;
+    // Real files have a handful of top-level boxes (thousands for fragmented
+    // MP4 with moov first); millions of tiny ones would mean millions of reads.
+    let o = 0, boxes = 0;
     while (o + 8 <= blob.size) {
+      if (++boxes > 10000) return [];
       const hb = o + 16 <= head.length ? head.subarray(o, o + 16) : await read(blob, o, Math.min(blob.size, o + 16));
       let size = u32(hb, 0), hdr = 8;
       const type = fourcc(hb, 4);

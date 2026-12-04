@@ -3,6 +3,7 @@
 // files are fetched through its /cors/ path). Played back from a Blob URL.
 import { openDB, persistStorage, toast } from "../core/core.js";
 import { isQuotaError, storageErrorText } from "./robust.js";
+import { objectURL } from "./safe.js"; // a server-chosen Content-Type can't make the copy an HTML page
 
 const db = openDB("freevideo-offline", ["meta", "blobs"]);
 const urls = new Map();        // key -> object URL
@@ -20,7 +21,7 @@ export async function blobURL(key) {
   if (urls.has(key)) return urls.get(key);
   const blob = await db.get("blobs", key);
   if (!blob) return "";
-  const u = URL.createObjectURL(blob);
+  const u = objectURL(blob);
   urls.set(key, u);
   return u;
 }

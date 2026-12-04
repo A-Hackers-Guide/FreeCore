@@ -8,6 +8,7 @@ import { smartCollections, exportCollections, parseCollectionsImport, mergeColle
 import * as dl from "../downloads.js";
 import { qrSVG } from "../qr.js";
 import { kidsAllowed } from "../recs.js";
+import { cssURL } from "../safe.js";
 import { emptyBox, vi, vbtn, pageHead, SOURCES, tile } from "../ui.js";
 
 /* --------------------------------------------------------------- ratings */
@@ -87,7 +88,7 @@ export function collectionsPage() {
     smartBox.replaceChildren(h("div.section", h("h2", "Smart collections"), h("span.muted.small", "Made automatically from what you've saved and started")),
       h("div.cats.collections.smart", smart.map((c) => {
         const first = c.items.find((x) => x.poster && x.source !== "local");
-        return h("a.cat.lib", { href: `#/collection/smart:${c.id}`, style: first ? `--img:url("${String(first.poster).replace(/"/g, "%22")}")` : "--c:#0f766e" },
+        return h("a.cat.lib", { href: `#/collection/smart:${c.id}`, style: first && cssURL(first.poster) ? `--img:${cssURL(first.poster)}` : "--c:#0f766e" },
           h("span.cat-ic", vi(c.id === "in-progress" ? "history" : c.id === "short" ? "timer" : c.id === "unwatched" ? "watchLater" : "movie")), h("strong", c.title), h("span", c.items.length + " · " + c.desc));
       })));
   });
@@ -104,7 +105,7 @@ export function collectionsPage() {
       l.length ? h("div.section", h("h2", "Your collections")) : null,
       l.length ? h("div.cats.collections", l.map((p) => {
         const first = p.items.find((x) => x.poster);
-        return h("a.cat.lib", { href: `#/collection/${p.id}`, style: first ? `--img:url("${String(first.poster).replace(/"/g, "%22")}")` : "--c:#7a4dff" },
+        return h("a.cat.lib", { href: `#/collection/${p.id}`, style: first && cssURL(first.poster) ? `--img:${cssURL(first.poster)}` : "--c:#7a4dff" },
           h("span.cat-ic", vi("playlist")), h("strong", p.name), h("span", p.items.length + " video" + (p.items.length === 1 ? "" : "s")));
       })) : emptyBox("playlist", "No collections yet", "Make your own playlists: use “Save” on any video, or bring in an M3U playlist of your files. Collections play in order, shuffled or on a loop.",
         h("a.btn.primary", { href: "#/browse" }, vi("search"), "Find something to save"), h("a.btn.ghost", { href: "#/library" }, vi("folder"), "My videos")));

@@ -7,6 +7,7 @@
 import { openDB } from "../core/core.js";
 import * as T from "./timeline.js";
 import { recordStream, pickMime } from "./media.js";
+import { objectURL } from "./safe.js";
 
 // Music files picked from the device (not videos): kept out of backups.
 export const filesDB = openDB("freevideo-files", ["blobs"]);
@@ -387,7 +388,7 @@ export async function saveMusicFile(file) {
 export async function musicURL(id) {
   const r = await filesDB.get("blobs", id);
   if (!r || !r.blob) throw new Error("That music file is no longer on this device.");
-  const u = URL.createObjectURL(r.blob);
+  const u = objectURL(r.blob);
   ownURLs.add(u);
   return u;
 }

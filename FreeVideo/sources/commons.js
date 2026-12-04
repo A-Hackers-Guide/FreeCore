@@ -4,6 +4,7 @@
 // so screenshots, audio boost and offline copies work. Subtitles come from
 // TimedText (VTT, also CORS-enabled).
 import { getJSON, htmlToText } from "./net.js";
+import { webURL } from "../safe.js";
 
 export const API = "https://commons.wikimedia.org/w/api.php";
 const VIPROP = "url|size|mime|mediatype|extmetadata|derivatives";
@@ -67,6 +68,7 @@ export function parseSearch(json) {
 export function pickQualities(vi) {
   const q = [];
   for (const d of vi.derivatives || []) {
+    if (!webURL(d.src)) continue;
     const type = String(d.type || "");
     if (/dash|mpegurl/i.test(type) || /\.(mpd|m3u8)$/i.test(d.src)) continue;
     if (/quicktime|mp4v/i.test(type)) continue;
@@ -75,7 +77,7 @@ export function pickQualities(vi) {
     if (!webm && !ogg && !/mp4/i.test(type)) continue;
     q.push({ url: d.src, height: d.height || 0, size: 0, rank: webm ? 0 : ogg ? 3 : 1, mime: type.split(";")[0], label: `${d.height || "?"}p · ${webm ? "WebM" : ogg ? "Ogg" : "MP4"}` });
   }
-  if (vi.url) {
+  if (webURL(vi.url)) {
     const m = String(vi.mime || "");
     const isWebm = /webm/.test(m), isMp4 = /mp4/.test(m);
     if (isWebm || isMp4 || /ogg/.test(m)) q.push({ url: vi.url, height: vi.height || 0, size: vi.size || 0, rank: isWebm || isMp4 ? 2 : 4, mime: m, label: `Original${vi.height ? " · " + vi.height + "p" : ""} · ${isWebm ? "WebM" : isMp4 ? "MP4" : "Ogg"}` });
@@ -92,14 +94,14 @@ export function parseItem(json) {
   const vi = page.videoinfo[0];
   const card = toCard(page);
   const qualities = pickQualities(vi);
-  const subs = (vi.timedtext || []).filter((t) => t.src && /vtt|srt/i.test(t.type || "vtt"))
+  const subs = (vi.timedtext || []).filter((t) => webURL(t.src) && /vtt|srt/i.test(t.type || "vtt"))
     .map((t) => ({ label: String(t.label || t.srclang).replace(/[‪-‮]/g, ""), lang: t.srclang || "", url: t.src, name: (t.srclang || "sub") + ".vtt" }))
     .sort((a, b) => (a.lang === "en" ? -1 : b.lang === "en" ? 1 : a.label.localeCompare(b.label)));
   const item = {
     ...card, type: "video", poster: vi.thumburl || card.poster,
-    license: meta(vi, "LicenseShortName") || "Free licence", licenseUrl: meta(vi, "LicenseUrl") || "",
+    license: meta(vi, "LicenseShortName") || "Free licence", licenseUrl: webURL(meta(vi, "LicenseUrl")),
     credit: htmlToText(meta(vi, "Artist")).slice(0, 160), attribution: htmlToText(meta(vi, "Attribution")).slice(0, 200),
-    pageUrl: vi.descriptionurl || `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(card.id)}`,
+    pageUrl: webURL(vi.descriptionurl) || `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(card.id)}`,
     width: vi.width || 0, height: vi.height || 0,
   };
   return { item, episodes: [{ key: "", title: item.title, duration: Math.round(vi.duration || 0), qualities, subs }] };

@@ -7,6 +7,7 @@ import { buildTaste, topTerms } from "../recs.js";
 import { goalCard } from "./learnhub.js";
 import { prefs } from "../ctx.js";
 import { emptyBox, vi, vbtn, pageHead, SOURCES } from "../ui.js";
+import { routeHref } from "../safe.js";
 import { avatarSVG, AVATARS, AVATAR_LABELS } from "../avatars.js";
 
 const PROFILE_COLORS = ["#7a4dff", "#e0405e", "#0ea5e9", "#16a34a", "#f29d38", "#eab308", "#64748b", "#db2777", "#0d9488"];
@@ -55,8 +56,8 @@ export function downloadsPage() {
           h("button.btn.ghost.sm", { type: "button", onclick: () => dl.cancel(k) }, "Cancel"));
       }),
       ...recs.map((r) => h("div.item",
-        h("a.thumb.wide", { href: r.href, "aria-label": "Play " + r.title }, r.poster ? h("img", { src: r.poster, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : vi(SOURCES[r.source]?.icon || "movie")),
-        h("a.meta", { href: r.href }, h("div.title", r.title), h("div.sub", [SOURCES[r.source]?.short, r.label, fmt.bytes(r.size), "saved " + fmt.ago(r.at), S.resume.watched(r.key) ? "watched" : ""].filter(Boolean).join(" · "))),
+        h("a.thumb.wide", { href: routeHref(r.href), "aria-label": "Play " + r.title }, r.poster ? h("img", { src: r.poster, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : vi(SOURCES[r.source]?.icon || "movie")),
+        h("a.meta", { href: routeHref(r.href) }, h("div.title", r.title), h("div.sub", [SOURCES[r.source]?.short, r.label, fmt.bytes(r.size), "saved " + fmt.ago(r.at), S.resume.watched(r.key) ? "watched" : ""].filter(Boolean).join(" · "))),
         vbtn("delete", "Delete download", async () => { if (await confirmDialog("Delete download?", `“${r.title}” will be removed from this device. You can stream it again any time.`, "Delete", true)) { await dl.remove(r.key); toast("Download deleted"); } }))),
     ];
     listBox.replaceChildren(rows.length ? h("div.list", rows) : emptyBox("download", "No downloads yet", "Use “Download” on a film from the Internet Archive, NASA, Wikimedia Commons or PeerTube to watch it without a connection.", h("a.btn.primary", { href: "#/browse" }, "Browse")));
@@ -88,7 +89,7 @@ export function statsPage() {
       card("Streak", s.streak + " day" + (s.streak === 1 ? "" : "s"), "in a row"),
       card("Ratings", String(ratings.length), `${ratings.filter((x) => x > 0).length} liked · ${ratings.filter((x) => x < 0).length} not for you`)),
     goalCard(),
-    (() => { const top = S.plays.top(10); return top.length ? [h("div.section", h("h2", "Most watched lately")), h("ol.list.top-list", top.map((e) => h("li.item", h("a.meta", { href: e.href || "#/" }, h("div.title", e.title), h("div.sub", [SOURCES[e.source]?.short, hm(e.sec) + " watched"].filter(Boolean).join(" · "))))))] : null; })(),
+    (() => { const top = S.plays.top(10); return top.length ? [h("div.section", h("h2", "Most watched lately")), h("ol.list.top-list", top.map((e) => h("li.item", h("a.meta", { href: routeHref(e.href) || "#/" }, h("div.title", e.title), h("div.sub", [SOURCES[e.source]?.short, hm(e.sec) + " watched"].filter(Boolean).join(" · "))))))] : null; })(),
     h("div.section", h("h2", "Last 7 days")),
     h("div.bars", s.last7.map((d) => h("div.bar", { title: d.day + ": " + hm(d.sec) },
       h("i", { style: { height: Math.max(2, (d.sec / max) * 100) + "%" } }),

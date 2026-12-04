@@ -1,5 +1,6 @@
 // Shared UI pieces for FreeVideo pages: tiles, shelves, skeletons, states.
 import { h, icon, lazyImg, hashColor, fmt, menu } from "../core/core.js";
+import { routeHref, safeRatio, objectURL } from "./safe.js";
 
 // Right-click / long-press menu for every tile (set by app.js: queue actions).
 // tileHooks.menu(card, opts) -> core menu() items or null.
@@ -50,7 +51,7 @@ export function itemHref(c) {
 
 // Video tile. opts: { href, progress (0-1), dur (sec), badge, fit: "contain"|"cover" }
 export function tile(c, opts = {}) {
-  const ratio = opts.ratio || c.ratio || "16/9";
+  const ratio = safeRatio(opts.ratio || c.ratio); // saved lists may come back from a backup: keep it out of the style
   const contain = (opts.fit || (c.source === "archive" ? "contain" : "cover")) === "contain";
   const art = h("div.art" + (contain ? ".fit" : ""), { style: `--ratio:${ratio};` + (c.poster ? "" : `background:${hashColor(c.title || c.id)}`) });
   if (c.poster) {
@@ -65,7 +66,8 @@ export function tile(c, opts = {}) {
   const p = opts.progress ?? c.progress;
   if (p > 0.005) art.append(h("span.prog", { style: { width: Math.min(100, p * 100) + "%" } }));
   if (c.played && !(p > 0.005)) art.append(h("span.seen", { title: "Watched", html: vicon("check") }));
-  const el = h("a.tile", { href: opts.href || itemHref(c), title: c.title },
+  // Saved hrefs (history, downloads, lists) may come from an imported backup: app routes only.
+  const el = h("a.tile", { href: routeHref(opts.href || itemHref(c)), title: c.title },
     art, h("div.title", c.title), (opts.sub ?? c.sub) ? h("div.sub", opts.sub ?? c.sub) : null);
   if (tileHooks.menu && !opts.noMenu) el.addEventListener("contextmenu", (e) => { const items = tileHooks.menu(c, opts); if (items && items.length) { e.preventDefault(); menu(e, items); } });
   return el;
@@ -107,7 +109,7 @@ export function errorBox(e, retry) {
 const owned = new Set();
 export function ownURL(blob, el) {
   for (const o of [...owned]) if (!o.el.isConnected && o.seen) { URL.revokeObjectURL(o.url); owned.delete(o); } else if (o.el.isConnected) o.seen = true;
-  const o = { url: URL.createObjectURL(blob), el, seen: false };
+  const o = { url: objectURL(blob), el, seen: false };
   owned.add(o);
   return { url: o.url, revoke: () => { if (owned.delete(o)) URL.revokeObjectURL(o.url); } };
 }

@@ -3,6 +3,7 @@
 
 import { makeHostGate, backoffDelay, retryAfterMs } from "../resilience.js";
 import { decodeSubtitleBytes } from "../textcodec.js";
+import { safeCodePoint } from "../safe.js";
 
 export class NetError extends Error {
   constructor(message, { status = 0, code = "network", cause } = {}) {
@@ -102,14 +103,15 @@ export async function getText(url, { timeout = 20000, signal } = {}) {
 // cases. The result is always inserted as text, never as HTML.
 export function htmlToText(s) {
   if (!s) return "";
-  return String(s)
-    .replace(/<\s*(script|style)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
+  return String(s).slice(0, 200000) // descriptions are short; bounds the regex work on hostile ones
+    .replace(/<\s*(script|style)[^<>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
     .replace(/<\s*br\s*\/?>/gi, "\n")
     .replace(/<\s*\/\s*(p|div|li|h\d|tr)\s*>/gi, "\n")
-    .replace(/<\s*li[^>]*>/gi, "• ")
-    .replace(/<[^>]*>/g, "")
+    .replace(/<\s*li[^<>]*>/gi, "• ")
+    .replace(/<[^<>]*>/g, "")
     .replace(/&nbsp;/gi, " ").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    // safeCodePoint: "&#99999999;" used to throw and break the whole search page.
+    .replace(/&#(\d+);/g, (_, n) => safeCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => safeCodePoint(parseInt(n, 16)))
     .replace(/&amp;/gi, "&")
     .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }

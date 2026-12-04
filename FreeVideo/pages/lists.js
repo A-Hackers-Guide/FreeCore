@@ -2,6 +2,7 @@ import { h, fmt, confirmDialog, toast } from "../../core/core.js";
 import { S } from "../ctx.js";
 import * as local from "../local.js";
 import { tile, emptyBox, vbtn, vi, pageHead, SOURCES } from "../ui.js";
+import { routeHref } from "../safe.js";
 import { queueHref } from "../queueui.js";
 import { queueKey } from "../queue.js";
 import { resumeTiles } from "./home.js";
@@ -47,8 +48,8 @@ export function historyPage() {
           const r = S.resume.get(e.key);
           const prog = r && r.dur ? r.pos / r.dur : S.resume.watched(e.key) ? 1 : 0;
           return h("div.item.hist",
-            h("a.thumb.wide", { href: e.href, "aria-label": "Play " + e.title }, poster ? h("img", { src: poster, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : vi(SOURCES[e.source]?.icon || "movie"), prog > 0.01 ? h("span.prog", { style: { width: prog * 100 + "%" } }) : null),
-            h("a.meta", { href: e.href }, h("div.title", e.title), h("div.sub", [SOURCES[e.source]?.short, e.sub, fmt.clock(new Date(e.at)), r ? fmt.time(r.pos) + " / " + fmt.time(r.dur) : S.resume.watched(e.key) ? "Watched" : ""].filter(Boolean).join(" · "))),
+            h("a.thumb.wide", { href: routeHref(e.href), "aria-label": "Play " + e.title }, poster ? h("img", { src: poster, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : vi(SOURCES[e.source]?.icon || "movie"), prog > 0.01 ? h("span.prog", { style: { width: prog * 100 + "%" } }) : null),
+            h("a.meta", { href: routeHref(e.href) }, h("div.title", e.title), h("div.sub", [SOURCES[e.source]?.short, e.sub, fmt.clock(new Date(e.at)), r ? fmt.time(r.pos) + " / " + fmt.time(r.dur) : S.resume.watched(e.key) ? "Watched" : ""].filter(Boolean).join(" · "))),
             vbtn("close", "Remove from history", () => { S.history.remove(e.key); draw(); }));
         })))) : emptyBox("history", "No history yet", "Videos you watch show up here, so you can pick up where you left off. History is stored only on this device.",
           h("a.btn.primary", { href: "#/browse" }, "Browse"), h("a.btn.ghost", { href: "#/live" }, "Live TV")));

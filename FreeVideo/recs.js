@@ -60,9 +60,16 @@ export function topTerms(taste, n = 5, { plainOnly = false } = {}) {
   return [...taste.entries()].filter(([t, v]) => v > 0 && (!plainOnly || !t.includes(":"))).sort((a, b) => b[1] - a[1]).slice(0, n).map(([t]) => t);
 }
 
-// The "Because you watched X" seed: the latest item with terms you didn't dislike.
+// Your own files, your own server and pasted links are private: their terms
+// (folder names, server genres / tags / studios) may rank results on this
+// device, but never go into a search sent to an online catalogue.
+export const PRIVATE_SOURCES = new Set(["local", "jellyfin", "stream"]);
+const sourceOf = (e) => (e && (e.source || String(e.key || "").split(":")[0])) || "";
+export const publicHistory = (history = []) => history.filter((e) => e && !PRIVATE_SOURCES.has(sourceOf(e)));
+
+// The "Because you watched X" seed: the latest public item with terms you didn't dislike.
 export function becauseSeed(history = [], ratings = {}) {
-  const e = history.find((x) => x.terms && x.terms.some((t) => !t.startsWith("col:")) && ratings[x.key] !== -1);
+  const e = publicHistory(history).find((x) => x.terms && x.terms.some((t) => !t.startsWith("col:")) && ratings[x.key] !== -1);
   if (!e) return null;
   const plain = e.terms.filter((t) => !t.includes(":"));
   const by = e.terms.filter((t) => t.startsWith("by:")).map((t) => t.slice(3));

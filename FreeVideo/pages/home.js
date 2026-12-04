@@ -6,7 +6,8 @@ import { COLLECTIONS, CURATED } from "../sources/archive.js";
 import { TOPICS as NASA_TOPICS } from "../sources/nasa.js";
 import { TOPICS as WC_TOPICS } from "../sources/commons.js";
 import { TOPICS as PT_TOPICS } from "../sources/peertube.js";
-import { buildTaste, becauseSeed, rankCandidates, cardTerms, topTerms } from "../recs.js";
+import { buildTaste, becauseSeed, rankCandidates, cardTerms, topTerms, publicHistory } from "../recs.js";
+import { cssURL } from "../safe.js";
 import { thumbURL } from "../thumbs.js";
 // The live guide, your TV shows and the local library code load after the
 // first paint (they are big and only fill shelves further down).
@@ -81,7 +82,7 @@ function featured(root) {
     if (!items.length) { box.remove(); return; }
     // A different pick each day, stable within the day.
     const c = items[Math.floor(Date.now() / 86400000) % items.length];
-    box.style.setProperty("--img", `url("${String(c.poster).replace(/"/g, "%22")}")`);
+    box.style.setProperty("--img", cssURL(c.poster) || "none");
     box.replaceChildren(
       device.lowEnd ? null : h("div.feature-bg", { "aria-hidden": "true" }),
       h("div.feature-in",
@@ -180,7 +181,8 @@ export function homePage() {
       : (seed.subjects.length || seed.creators.length) ? () => archiveSearch({ subjects: seed.subjects, creators: seed.creators, rows: 36 })
       : null;
     if (load) root.append(shelf({ title: `Because you watched “${seed.entry.title || "that"}”`, load: () => load().then((r) => ({ items: rank(r) })), tileW: "200px" }));
-    const plain = topTerms(taste, 3, { plainOnly: true });
+    // Search terms only from public sources (never your folder names or server tags).
+    const plain = topTerms(buildTaste(publicHistory(hist), ratings, S.finishedMap()), 3, { plainOnly: true });
     if (plain.length && !(plain.length === seed.subjects.length && plain.every((t) => seed.subjects.includes(t))))
       root.append(shelf({ title: "Picked for you", href: "#/stats", more: "Why?", load: () => archiveSearch({ subjects: plain, rows: 36 }).then((r) => ({ items: rank(r) })), tileW: "200px" }));
   }

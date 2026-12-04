@@ -4,6 +4,7 @@ import { makeStore, uid, shareOrCopy } from "../core/core.js";
 import { staleCached } from "./resilience.js";
 import { makeState, scopedStore, MAIN_PROFILE } from "./state.js";
 import { Jellyfin } from "./sources/jellyfin.js";
+import { JF_SECRET_KEY, splitServerSecret, serverToken } from "./safe.js";
 import * as archive from "./sources/archive.js";
 import * as nasa from "./sources/nasa.js";
 import * as commons from "./sources/commons.js";
@@ -53,18 +54,27 @@ export const deviceId = store.get("deviceId") || (() => { const id = "fv-" + uid
 
 /* ----------------------------------------------------------- media server */
 
+// The server address / user name live in the app's data ("freevideo.jf", in
+// backups); the session token is kept apart under JF_SECRET_KEY, which
+// backups leave out (see safe.js). Older versions kept the token in
+// "freevideo.jf": it is moved on first use.
 let jfClient = null;
+const secretGet = () => { try { return JSON.parse(localStorage.getItem(JF_SECRET_KEY) || "null"); } catch { return null; } };
+const secretSet = (v) => { try { if (v) localStorage.setItem(JF_SECRET_KEY, JSON.stringify(v)); else localStorage.removeItem(JF_SECRET_KEY); } catch {} };
 export function jf() {
-  const c = store.get("jf", null);
-  if (!c || !c.server || !c.token) { jfClient = null; return null; }
-  if (!jfClient || jfClient.server !== c.server || jfClient.token !== c.token) jfClient = new Jellyfin({ server: c.server, token: c.token, userId: c.userId, deviceId });
+  let c = store.get("jf", null);
+  if (c && c.token) { const { pub, secret } = splitServerSecret(c); secretSet(secret); store.set("jf", pub); c = pub; }
+  const token = serverToken(c, secretGet());
+  if (!c || !c.server || !token) { jfClient = null; return null; }
+  if (!jfClient || jfClient.server !== c.server || jfClient.token !== token) jfClient = new Jellyfin({ server: c.server, token, userId: c.userId, deviceId });
   return jfClient;
 }
-export const jfInfo = () => store.get("jf", null);
-export function jfSave(info) { store.set("jf", info); jfClient = null; }
+export const jfInfo = () => { const c = store.get("jf", null); if (!c) return null; const { token, ...pub } = c; return pub; };
+export function jfSave(info) { const { pub, secret } = splitServerSecret(info); secretSet(secret); store.set("jf", pub); jfClient = null; }
 export async function jfDisconnect() {
   const c = jf();
   if (c) await c.logout();
+  secretSet(null);
   store.remove("jf");
   jfClient = null;
   try { Object.keys(sessionStorage).filter((k) => k.startsWith("fc.cache.jf.")).forEach((k) => sessionStorage.removeItem(k)); } catch {}

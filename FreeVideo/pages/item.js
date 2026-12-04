@@ -1,6 +1,7 @@
 import { h, fmt, toast, pickFiles } from "../../core/core.js";
 import { S, archiveItem, nasaItem, commonsItem, peertubeItem, locItem, watchHref, resumeKey } from "../ctx.js";
 import { htmlToText } from "../sources/net.js";
+import { externalHref } from "../safe.js";
 import { collectionTitle } from "../sources/archive.js";
 import * as local from "../local.js";
 import { errorBox, emptyBox, vi, paragraphs, SOURCES } from "../ui.js";
@@ -88,8 +89,8 @@ async function archiveDetail(id) {
     out.push(hero(item, {
       meta,
       actions: [...playButtons("archive", id, firstEp), laterButton(card), ...moreActions(card, { download: episodes.length === 1 })],
-      credit: h("div.credit.small", "Internet Archive", item.license ? [" · ", item.licenseUrl ? h("a", { href: item.licenseUrl, target: "_blank", rel: "noopener" }, item.license) : item.license] : " · Public domain / open collection",
-        " · ", h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "View on archive.org")),
+      credit: h("div.credit.small", "Internet Archive", item.license ? [" · ", item.licenseUrl ? h("a", { href: externalHref(item.licenseUrl) || null, target: "_blank", rel: "noopener" }, item.license) : item.license] : " · Public domain / open collection",
+        " · ", h("a", { href: externalHref(item.pageUrl) || null, target: "_blank", rel: "noopener" }, "View on archive.org")),
     }));
   }
   const desc = htmlToText(item.description);
@@ -121,13 +122,13 @@ async function nasaDetail(id) {
   const out = [hero(item, {
     meta: [date, item.center ? "NASA " + item.center : ""].filter(Boolean).join(" · "),
     actions: ep.qualities.length ? [...playButtons("nasa", id, ""), laterButton(card), ...moreActions(card)] : [laterButton(card)],
-    credit: h("div.credit.small", "NASA Image and Video Library", item.credit ? " · Credit: " + item.credit : "", " · ", h("a", { href: item.licenseUrl, target: "_blank", rel: "noopener" }, "Usage guidelines"), " · ",
-      h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "View on images.nasa.gov")),
+    credit: h("div.credit.small", "NASA Image and Video Library", item.credit ? " · Credit: " + item.credit : "", " · ", h("a", { href: externalHref(item.licenseUrl) || null, target: "_blank", rel: "noopener" }, "Usage guidelines"), " · ",
+      h("a", { href: externalHref(item.pageUrl) || null, target: "_blank", rel: "noopener" }, "View on images.nasa.gov")),
   })];
   if (!ep.qualities.length) out.push(h("div.card.notice", vi("warning"), h("span", "This NASA item has no MP4 file a browser can play.")));
   const desc = htmlToText(item.description);
   if (desc) out.push(paragraphs(desc));
-  if (ep.subs.length) out.push(h("p.muted.small", "Captions: ", ...ep.subs.map((s, i) => [i ? ", " : "", h("a", { href: s.url, target: "_blank", rel: "noopener", download: s.name }, s.name)])));
+  if (ep.subs.length) out.push(h("p.muted.small", "Captions: ", ...ep.subs.map((s, i) => [i ? ", " : "", h("a", { href: externalHref(s.url) || null, target: "_blank", rel: "noopener", download: s.name }, s.name)])));
   if (item.keywords.length) out.push(h("div.chips.wrap.tags", item.keywords.map((k) => h("a.chip", { href: `#/search?q=${encodeURIComponent(k)}&src=nasa` }, k))));
   return out;
 }
@@ -140,7 +141,7 @@ async function locDetail(id) {
   const out = [hero(item, {
     meta: [item.year, item.runtime ? fmt.time(item.runtime) : "", item.creator, item.medium].filter(Boolean).join(" · "),
     actions: playable ? [...playButtons("loc", id, ""), laterButton(card), ...moreActions(card, { download: ep.qualities.length > 0 })] : [laterButton(card)],
-    credit: h("div.credit.small", "Library of Congress, National Screening Room · ", item.license, " · ", h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "View on loc.gov")),
+    credit: h("div.credit.small", "Library of Congress, National Screening Room · ", item.license, " · ", h("a", { href: externalHref(item.pageUrl) || null, target: "_blank", rel: "noopener" }, "View on loc.gov")),
   })];
   if (!playable) out.push(h("div.card.notice", vi("warning"), h("span", "This item has no video file a browser can play.")));
   if (item.description) out.push(paragraphs(item.description));
@@ -157,8 +158,8 @@ async function commonsDetail(id) {
   const out = [hero({ ...item, ratio: item.width && item.height ? `${item.width}/${item.height}` : "16/9" }, {
     meta: [item.year, ep.duration ? fmt.time(ep.duration) : "", item.width ? `${item.width}×${item.height}` : ""].filter(Boolean).join(" · "),
     actions: ep.qualities.length ? [...playButtons("commons", id, ""), laterButton(card), ...moreActions(card)] : [laterButton(card)],
-    credit: h("div.credit.small", "Wikimedia Commons · ", item.licenseUrl ? h("a", { href: item.licenseUrl, target: "_blank", rel: "noopener" }, item.license) : item.license,
-      item.credit ? " · " + item.credit : "", " · ", h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "View on Commons")),
+    credit: h("div.credit.small", "Wikimedia Commons · ", item.licenseUrl ? h("a", { href: externalHref(item.licenseUrl) || null, target: "_blank", rel: "noopener" }, item.license) : item.license,
+      item.credit ? " · " + item.credit : "", " · ", h("a", { href: externalHref(item.pageUrl) || null, target: "_blank", rel: "noopener" }, "View on Commons")),
   })];
   if (!ep.qualities.length) out.push(h("div.card.notice", vi("warning"), h("span", "This file has no version your browser can play.")));
   if (item.description) out.push(paragraphs(item.description));
@@ -176,7 +177,7 @@ async function peertubeDetail(id) {
   const out = [hero(item, {
     meta: [item.channel, item.year, ep.duration ? fmt.time(ep.duration) : ""].filter(Boolean).join(" · "),
     actions: playable ? [...playButtons("peertube", id, ""), laterButton(card), ...moreActions(card, { download: ep.qualities.length > 0 })] : [laterButton(card)],
-    credit: h("div.credit.small", "PeerTube · ", item.license, " · ", h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "View on " + item.host)),
+    credit: h("div.credit.small", "PeerTube · ", item.license, " · ", h("a", { href: externalHref(item.pageUrl) || null, target: "_blank", rel: "noopener" }, "View on " + item.host)),
   })];
   if (!item.freeLicence) out.push(h("div.card.notice", vi("warning"), h("span", `This video isn't under a Creative Commons or public-domain licence, so FreeVideo doesn't play it. You can watch it on ${item.host}.`)));
   else if (item.live) out.push(h("div.card.notice", vi("warning"), h("span", "Live streams aren't supported yet.")));

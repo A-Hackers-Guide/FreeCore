@@ -11,6 +11,7 @@ import { h, toast, dialog, fmt, sendToMessenger, shareOrCopy } from "../core/cor
 import { appURL, watchPath, nav } from "./ctx.js";
 import { syncDecision, clockSkew, syncedStartPos, packSignal, unpackSignal, slimSDP } from "./extras.js";
 import { qrSVG } from "./qr.js";
+import { peerMessage, rateLimiter } from "./safe.js";
 import { vi } from "./ui.js";
 
 const STUN = [{ urls: "stun:stun.l.google.com:19302" }];
@@ -110,7 +111,10 @@ class Session {
       this._pi = setInterval(() => { this.ping(); this.sendState(true); }, 5000);
     };
     dc.onclose = () => { if (dc === this.dc) { toast("Watch together ended."); this.close(); } };
-    dc.onmessage = (e) => { try { this.onMsg(JSON.parse(e.data)); } catch {} };
+    // Every message is untrusted: size-capped, validated and rebuilt by
+    // peerMessage(), rate limited, and only known watch routes can be opened.
+    const allow = rateLimiter(40, 1000);
+    dc.onmessage = (e) => { if (!allow()) return; const m = peerMessage(e.data); if (m) try { this.onMsg(m); } catch {} };
   }
   send(m) { if (this.dc && this.dc.readyState === "open") this.dc.send(JSON.stringify(m)); }
   ping() { this.send({ type: "ping", t0: Date.now() }); }
@@ -123,10 +127,12 @@ class Session {
         this.peerTitle = m.title || "";
         this.emit();
         // The one who isn't watching anything follows the other.
-        if (m.path && !nav.player && m.path.startsWith("/watch/")) location.hash = m.path;
+        if (m.path && !nav.player) location.hash = m.path;
+        else if (m.refused && !nav.player) toast("Watch together: your friend is playing a link. Paste the same link to follow along.");
         break;
       case "open":
-        if (m.path && m.path.startsWith("/watch/") && (!nav.mini || nav.mini.path !== m.path.split("?")[0])) { toast("Watch together: " + (m.title || "opening the next video")); location.hash = m.path; }
+        if (m.path && (!nav.mini || nav.mini.path !== m.path.split("?")[0])) { toast("Watch together: " + (m.title || "opening the next video")); location.hash = m.path; }
+        else if (m.refused) toast("Watch together: your friend opened a link. Paste the same link to follow along.");
         break;
       case "state": {
         if (!p || p.destroyed || !p.media || m.key !== p.media.key) return;

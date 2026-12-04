@@ -1,6 +1,7 @@
 import { h, fmt, toast, confirmDialog, cached } from "../../core/core.js";
 import { S, jf, jfInfo, jfSave, jfDisconnect, deviceId, watchHref, resumeKey } from "../ctx.js";
-import { Jellyfin, normalizeServer, mixedContentProblem } from "../sources/jellyfin.js";
+import { Jellyfin, normalizeServer, mixedContentProblem, insecureServer } from "../sources/jellyfin.js";
+import { cssURL } from "../safe.js";
 import { shelf, errorBox, emptyBox, vi, pageHead, paragraphs, skeletonTiles } from "../ui.js";
 import { pagedGrid } from "./browse.js";
 
@@ -34,6 +35,14 @@ function connectForm(onDone) {
           h("button.btn.sm.ghost", { type: "button", onclick: () => attempt(server, true) }, "Try anyway"));
         return;
       }
+      // Plain http:// to another machine: say clearly that the password and the
+      // session token would cross the network unencrypted; connect only on request.
+      if (insecureServer(server) && confirmedInsecure !== server) {
+        msg.classList.add("bad");
+        msg.append(h("strong", "Not encrypted. "), "This address uses http://, so your password and the session token travel over the network in plain text: anyone on the same network could read them and use your server. Prefer an https:// address (a reverse proxy or FreeMessenger's service gateway). ",
+          h("button.btn.sm.ghost", { type: "button", onclick: () => { confirmedInsecure = server; attempt(server); } }, "Connect anyway (unencrypted)"));
+        return;
+      }
       attempt(server);
     },
   },
@@ -43,6 +52,7 @@ function connectForm(onDone) {
   h("label.field", h("span", "Password"), pw),
   msg, h("div.row", go, h("span.muted.small", "Server version 10.8 or newer")));
 
+  let confirmedInsecure = "";
   async function attempt(server) {
     go.disabled = true; go.replaceChildren(h("span.spinner.sm"), "Connecting…");
     msg.className = "form-msg"; msg.replaceChildren();
@@ -81,12 +91,13 @@ export function serverPage(_, __, isCurrent) {
     root.replaceChildren(
       pageHead(info.serverName || "My server",
         h("span.muted.small", `${info.userName} · ${info.server}`),
+        insecureServer(info.server) ? h("span.badge", { title: "This server uses http://: your session token and what you watch travel unencrypted on the network." }, "Not encrypted") : null,
         h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Disconnect?", "FreeVideo will forget this server's session on this device.", "Disconnect", true)) { await jfDisconnect(); draw(); } } }, "Disconnect")),
       h("div.section", h("h2", "Libraries")), libs);
     const libsP = cached("jf.views." + info.userId, 5 * 60000, () => c.views());
     libsP.then((views) => {
       const vids = views.filter((v) => !["music", "books", "photos", "playlists", "livetv"].includes(v.type));
-      libs.replaceChildren(...(vids.length ? vids.map((v) => h("a.cat.lib", { href: `#/server/lib/${v.id}`, style: v.image ? `--img:url("${v.image.replace(/"/g, "%22")}")` : "--c:#7a4dff" },
+      libs.replaceChildren(...(vids.length ? vids.map((v) => h("a.cat.lib", { href: `#/server/lib/${v.id}`, style: cssURL(v.image) ? `--img:${cssURL(v.image)}` : "--c:#7a4dff" },
         h("span.cat-ic", vi(v.type === "tvshows" ? "tv" : v.type === "movies" ? "movie" : "folder")), h("strong", v.name), h("span", v.type === "tvshows" ? "TV shows" : v.type === "movies" ? "Movies" : "Videos")))
         : [h("p.muted", "No video libraries on this server.")]));
       for (const v of vids.slice(0, 4)) {
@@ -131,7 +142,7 @@ export function serverItemPage({ id }, query) {
     root.replaceChildren(h("div.loading", h("div.spinner")));
     try {
       const it = await c.item(id);
-      if (it.type === "Season" && it.seriesId) { location.replace(`#/server/item/${it.seriesId}?season=${it.id}`); return; }
+      if (it.type === "Season" && it.seriesId) { location.replace(`#/server/item/${encodeURIComponent(it.seriesId)}?season=${encodeURIComponent(it.id)}`); return; }
       root.replaceChildren(...await renderItem(c, it, query));
     } catch (e) { root.replaceChildren(errorBox(e, load)); }
   };

@@ -3,6 +3,41 @@
 // Nothing is bundled: every URL and file comes from the user.
 
 const MAX_CHANNELS = 20000;
+export const MAX_TEXT = 40 * 1024 * 1024;
+const UNSUPPORTED = /^(rtmp|rtsp|rtp|udp|mms|srt|acestream|magnet):/i;
+
+// A direct link the player may load: http(s) only (never javascript:, data:,
+// blob:, file:). -> the link, or "".
+export function playableStreamURL(u) {
+  const s = String(u || "").trim();
+  if (!/^https?:\/\//i.test(s) || /[\u0000-\u001f\u007f]/.test(s)) return "";
+  try { return new URL(s) && s; } catch { return ""; }
+}
+// Picture URLs from a playlist / guide (channel logos): http(s) or a data: image.
+const safeLogo = (u) => (/^https?:\/\//i.test(u) && !/[\u0000-\u001f\u007f\s"]/.test(u)) || /^data:image\/(png|jpe?g|gif|webp);/i.test(u) ? u : "";
+// String.fromCodePoint that never throws ("&#99999999;").
+const cp = (n) => (Number.isInteger(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
+const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+
+// Response -> text, refusing anything over `max` bytes even when the server
+// sends no Content-Length (the body is read in chunks and cancelled).
+export async function readTextCapped(r, max = MAX_TEXT) {
+  const len = +((r.headers && r.headers.get && r.headers.get("content-length")) || 0);
+  const tooBig = (n) => new Error("That file is too big (" + Math.round(n / 1048576) + " MB).");
+  if (len > max) throw tooBig(len);
+  if (!r.body || !r.body.getReader) { const t = await r.text(); if (t.length > max) throw tooBig(t.length); return t; }
+  const reader = r.body.getReader();
+  const parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    got += value.length;
+    if (got > max) { try { await reader.cancel(); } catch {} throw tooBig(got); }
+    parts.push(value);
+  }
+  return new TextDecoder().decode(await new Blob(parts).arrayBuffer());
+}
 
 // What kind of stream a URL points at.
 //   hls: .m3u8 (native where the browser plays HLS, hls.js elsewhere) | file: progressive MP4/WebM/...
@@ -51,7 +86,7 @@ export function parseM3U(text, baseUrl = "") {
     if (!line) continue;
     if (/^#EXTM3U/i.test(line)) {
       const a = parseAttrs(line);
-      epgUrl = a["url-tvg"] || a["x-tvg-url"] || a["tvg-url"] || epgUrl;
+      epgUrl = playableStreamURL(a["url-tvg"] || a["x-tvg-url"] || a["tvg-url"]) || epgUrl;
       continue;
     }
     if (/^#EXTINF:/i.test(line)) {
@@ -78,13 +113,16 @@ export function parseM3U(text, baseUrl = "") {
     if (line.startsWith("#")) continue;
     // A URL line.
     const url = resolveURL(line, baseUrl);
+    // Streams are http(s); rtmp:// and friends stay so the player can say why
+    // they don't play. javascript:, data:, file:, blob:, ... are dropped.
+    if (/^[a-z][\w+.-]*:/i.test(url) && !/^https?:\/\//i.test(url) && !UNSUPPORTED.test(url)) { pending = null; continue; }
     const p = pending || { name: "", logo: "", group: group, tvgId: "", tvgName: "", duration: 0 };
     if (!p.group && group) p.group = group;
-    let name = p.name || decodeURIComponent((url.split(/[?#]/)[0].split("/").pop() || url).replace(/\+/g, " ")).replace(/\.\w{2,4}$/, "") || "Stream";
+    let name = p.name || safeDecode((url.split(/[?#]/)[0].split("/").pop() || url).replace(/\+/g, " ")).replace(/\.\w{2,4}$/, "") || "Stream";
     let id = hashId(url + "|" + name);
     const n = (seen.get(id) || 0) + 1; seen.set(id, n);
     if (n > 1) id += "-" + n;
-    channels.push({ id, name: name.slice(0, 200), url, logo: resolveURL(p.logo, baseUrl), group: p.group.slice(0, 80), tvgId: p.tvgId, tvgName: p.tvgName, duration: p.duration, kind: streamKind(url) });
+    channels.push({ id, name: name.slice(0, 200), url, logo: safeLogo(resolveURL(p.logo, baseUrl)), group: p.group.slice(0, 80), tvgId: p.tvgId, tvgName: p.tvgName, duration: p.duration, kind: streamKind(url) });
     pending = null;
     if (channels.length >= MAX_CHANNELS) break;
   }
@@ -96,7 +134,7 @@ export function parseM3U(text, baseUrl = "") {
 
 const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 export const decodeXml = (s) => String(s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-  .replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) => e[0] === "#" ? String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : +e.slice(1)) : (ENT[e.toLowerCase()] ?? m)).trim();
+  .replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) => e[0] === "#" ? cp(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : +e.slice(1)) : (ENT[e.toLowerCase()] ?? m)).trim();
 
 // "20261203193000 +0100" | "20261203193000" (UTC) -> epoch ms (NaN if bad)
 export function parseXmltvTime(s) {
@@ -127,7 +165,7 @@ export function parseXMLTV(text, { from = -Infinity, to = Infinity, only = null,
     let n;
     while ((n = nRe.exec(m[2]))) names.push(decodeXml(n[1]));
     const icon = (m[2].match(/<icon\b[^>]*\ssrc\s*=\s*"([^"]*)"/i) || [])[1] || "";
-    channels.set(id, { id, names, icon: decodeXml(icon) });
+    channels.set(id, { id, names, icon: safeLogo(decodeXml(icon)) });
   }
   const pRe = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/gi;
   while ((m = pRe.exec(src))) {

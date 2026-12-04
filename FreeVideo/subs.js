@@ -3,7 +3,16 @@
 // makes custom size/background and the +/- offset possible for every source.
 
 const BOM = /^﻿/;
-const norm = (t) => String(t || "").replace(BOM, "").replace(/\r\n?/g, "\n");
+// Limits for hostile or broken files: a film has a few thousand cues, none
+// longer than a few lines, none on screen for more than minutes. Text past
+// MAX_SUB_CHARS is ignored, extra cues are dropped, long cues are cut, and a
+// cue stays on screen at most MAX_CUE_SECONDS (a cue "until hour 99999"
+// would otherwise make every frame scan the whole list).
+export const MAX_CUES = 50000;
+export const MAX_CUE_CHARS = 2000;
+export const MAX_CUE_SECONDS = 3600;
+export const MAX_SUB_CHARS = 16 * 1024 * 1024;
+const norm = (t) => { const s = String(t || ""); return (s.length > MAX_SUB_CHARS ? s.slice(0, MAX_SUB_CHARS) : s).replace(BOM, "").replace(/\r\n?/g, "\n"); };
 
 // "01:02:03,456" | "02:03.4" | "1:02:03.45" -> seconds. Fractions of 1-3 digits
 // are read as a decimal fraction (Archive's auto captions use ",95" = .950).
@@ -94,9 +103,10 @@ export function parseVtt(text) {
     const start = parseTimestamp(m[1]), end = parseTimestamp(m[2]);
     const body = lines.slice(i + 1).join("\n").trim();
     if (!isFinite(start) || !isFinite(end) || !body) continue;
-    const cue = { start, end: Math.max(start, end), text: body };
+    const cue = { start, end: Math.min(Math.max(start, end), start + MAX_CUE_SECONDS), text: body.length > MAX_CUE_CHARS ? body.slice(0, MAX_CUE_CHARS) : body };
     if (cueOnTop(m[3])) cue.top = true;
     cues.push(cue);
+    if (cues.length >= MAX_CUES) break;
   }
   cues.sort((a, b) => a.start - b.start || a.end - b.end);
   return cues;
@@ -133,7 +143,7 @@ export function activeCues(cues, t) {
 }
 
 // Encoding detection lives in textcodec.js (net.js uses it without the parsers).
-export { decodeSubtitleBytes, readSubtitleFile } from "./textcodec.js";
+export { decodeSubtitleBytes, readSubtitleFile, MAX_SUB_BYTES } from "./textcodec.js";
 
 export function detectFormat(text, name = "") {
   const n = name.toLowerCase();
@@ -163,7 +173,8 @@ const safeChar = (n) => (n > 0 && n < 0x110000 ? String.fromCodePoint(n) : "");
 export function cueSegments(text) {
   const out = [];
   const st = { i: 0, b: 0, u: 0 };
-  const re = /<\/?([a-z]+)[^>]*>|<[\d:.]+>|([^<]+)|</gi;
+  // [^<>]* (not [^>]*): a run of unclosed "<a" can't make this quadratic.
+  const re = /<\/?([a-z]+)[^<>]*>|<[\d:.]+>|([^<]+)|</gi;
   let m;
   while ((m = re.exec(text))) {
     if (m[1]) {

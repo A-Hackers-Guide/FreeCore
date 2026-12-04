@@ -3,6 +3,7 @@
 // by you (a file on this device or a link) and kept in sync with the player.
 import { h, pickFiles, toast, dialog, clamp } from "../core/core.js";
 import { vi } from "./ui.js";
+import { objectURL as inertURL } from "./safe.js";
 
 const CORNERS = { br: "Bottom right", bl: "Bottom left", tr: "Top right", tl: "Top left" };
 
@@ -100,7 +101,7 @@ export async function companionDialog(player) {
     return;
   }
   let src = url.value.trim(), objectURL = "", name = "";
-  if (file) { objectURL = src = URL.createObjectURL(file); name = file.name; }
+  if (file) { objectURL = src = inertURL(file); name = file.name; }
   else if (src) { if (!/^https?:\/\//i.test(src)) { toast("Use an http(s) link or pick a file."); return; } try { name = decodeURIComponent(new URL(src).pathname.split("/").pop()); } catch { name = src; } }
   else { toast("Pick a file or paste a link first."); return; }
   attachCompanion(player, { src, objectURL, name, kind: kindSel.value, offset: +offset.value || 0, corner: corner.value, size: +size.value, duck: duck.checked });
