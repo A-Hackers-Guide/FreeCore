@@ -80,6 +80,7 @@ export const LINKS = [
   ["weather", "#/models", "Forecast models", "confidence ensemble"],
   ["weather", "#/year", "This year so far", "climate rain record"],
   ["weather", "#/rules", "My weather alerts", "custom rules frost"],
+  ["books", "#/streak", "Reading streak", "calendar days in a row habit"],
   ["books", "#/library", "Your books", "library epub reading"],
   ["books", "#/search", "Search free ebooks", "gutenberg"],
   ["books", "#/notes", "Highlights & notes"],
