@@ -125,6 +125,7 @@ export const LINKS = [
   ["tools", "#/timers", "Timers & stopwatch", "countdown"],
   ["tools", "#/qr", "QR codes", "scan barcode"],
   ["tools", "#/favourites", "Favourite tools"],
+  ["math", "#/queue", "Review queue", "spaced repetition practise again slipping skills"],
   ["math", "#/", "Learn a subject", "school lessons"],
   ["math", "#/daily", "Daily learning challenge", "streak"],
   ["math", "#/recommend", "Recommended practice", "next"],
