@@ -9,6 +9,7 @@ import { wxIcon, loading, go, rangeBar, updated } from "./ui.js";
 import { dayRange } from "./model.js";
 import * as places from "./places.js";
 import { dayKind, kindLabel } from "./precip.js";
+import { makeCycler } from "./tvcycle.js";
 
 function clockTicker(el, tz, withDate) {
   const tick = () => {
@@ -61,12 +62,18 @@ function toggleBtn(key, def, label, after) {
   const b = h("button.btn.tv-toggle", { type: "button", "aria-pressed": String(store.get(key, def)), onclick: () => { const v = !store.get(key, def); store.set(key, v); b.setAttribute("aria-pressed", String(v)); b.textContent = `${label}: ${v ? "on" : "off"}`; after(); } }, `${label}: ${store.get(key, def) ? "on" : "off"}`);
   return b;
 }
-// Next saved place every minute (if on and there's more than one).
-let cycleT = 0;
+// Next saved place every minute (if on and there's more than one). One
+// deadline per place survives redraws (tvcycle.js); hidden at the deadline →
+// moves on when the screen is visible again.
+let tvEl = null;
+const cycler = makeCycler({
+  visible: () => document.visibilityState === "visible",
+  onVisible: (f) => document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") f(); }),
+  step: () => { if (tvEl?.isConnected) places.step(1); },
+});
 export function tvCycle(el) {
-  clearTimeout(cycleT);
-  if (!store.get("tvCycle", false) || places.all().length < 2) return;
-  cycleT = setTimeout(() => { if (el.isConnected && document.visibilityState === "visible") places.step(1); }, 60e3);
+  tvEl = el;
+  cycler.sync(store.get("tvCycle", false) && places.all().length >= 2, places.current()?.id);
 }
 // Dim between 23:00 and 06:00 at the place (easier on the eyes and the panel).
 export const nightHour = (hr) => hr >= 23 || hr < 6;
@@ -79,7 +86,7 @@ function tvCare(el, tz) {
   tvCycle(el); tvDim(el, tz);
   const inner = el.querySelector(".tv-in");
   const t = setInterval(() => {
-    if (!el.isConnected) { clearInterval(t); clearTimeout(cycleT); return; }
+    if (!el.isConnected) { clearInterval(t); if (tvEl === el) { tvEl = null; cycler.stop(); } return; }
     tvDim(el, tz);
     if (inner) inner.style.transform = `translate(${Math.round(Math.random() * 12 - 6)}px, ${Math.round(Math.random() * 12 - 6)}px)`;
   }, 120e3);

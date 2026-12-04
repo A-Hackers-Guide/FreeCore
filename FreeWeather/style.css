@@ -810,3 +810,47 @@ table.print-table thead th { font-weight: 600; font-size: 12px; color: var(--mut
 .air-strip > div span { overflow: visible; }
 .plant-list .item .meta .title, .plant-list .item .meta .sub { white-space: normal; overflow: visible; }
 .plant-list .item .meta .title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+
+/* =================== round 7 =================== */
+/* "How sure?" dots: shape as well as colour (full, three-quarter, half, ring). */
+.sure { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; box-sizing: border-box; vertical-align: middle; flex: none; }
+.sure-high { color: #1fa463; background: currentColor; }
+.sure-medium { color: #6f9d2a; background: conic-gradient(currentColor 0 75%, transparent 75% 100%); }
+.sure-low { color: #c98a00; background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
+.sure-verylow { color: #d9534f; background: transparent; }
+.day-n { position: relative; }
+.day-n .sure { position: absolute; right: 0; top: 3px; }
+.sure-key { display: none; margin: 8px 4px 0; line-height: 1.8; }
+.has-sure .sure-key { display: block; }
+.sure-key .sure { margin-left: 6px; }
+.sure-head { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 1.1em; }
+.sure-head .sure { width: 14px; height: 14px; }
+/* Radar nowcast */
+.radar-line { margin: 6px 0 0; }
+.radar-line .storm-line, .storm-line { display: block; margin-top: 4px; }
+.nc-bars { gap: 1px; height: 90px; }
+.nc-bars .mb { border-radius: 2px; }
+.nc-bars .mb.hv i { background: #1d4ed8; }
+.storm-card { border-left: 5px solid #e6b800; }
+.nowcast-limits summary { cursor: pointer; }
+.nowcast-limits ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+/* Forecast check */
+.verify-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.verify-tile { background: var(--panel-2); border-radius: 12px; padding: 10px 12px; }
+.verify-tile p { margin: 2px 0; }
+.wx-verify td { white-space: nowrap; }
+/* Why so warm / cold */
+.why-card { border-left: 5px solid #8e9cab; }
+.why-card.warm { border-left-color: #f08c2e; }
+.why-card.cool { border-left-color: #2f86e8; }
+.why-title { margin: 0 0 4px; }
+.why-list { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.otd ul { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+/* Season ahead */
+table.outlook td.warm { color: #c2410c; font-weight: 600; }
+table.outlook td.cool { color: #1d4ed8; font-weight: 600; }
+:root[data-theme="dark"] table.outlook td.warm, :root[data-theme="black"] table.outlook td.warm { color: #ffa45c; }
+:root[data-theme="dark"] table.outlook td.cool, :root[data-theme="black"] table.outlook td.cool { color: #8fb8ff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) table.outlook td.warm { color: #ffa45c; } :root:not([data-theme="light"]) table.outlook td.cool { color: #8fb8ff; } }
+:root[data-theme="contrast"] .verify-tile { border: 1px solid currentColor; }
+:root[data-theme="contrast"] table.outlook td.warm, :root[data-theme="contrast"] table.outlook td.cool { color: #fff; }

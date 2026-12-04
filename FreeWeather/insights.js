@@ -8,7 +8,7 @@ import { T, W, P, S, D, codeLabel, isSnowy, isStorm, tTime, tDay, tempVal, uvInf
 import { hourIndex, dayIndex, nextHours, nowcast } from "./model.js";
 import { offsetFn, localHourAt, localMidnight, atLocal } from "./tz.js";
 import { hourKind } from "./precip.js";
-import { windscreenFrost } from "./roads.js";
+import { windscreenFrost, commuteTrips } from "./roads.js";
 
 /* ------------------------------------------------------ precipitation type */
 export const PTYPE = {
@@ -146,19 +146,13 @@ const hm = (s) => { const [a, b] = String(s || "0:0").split(":").map(Number); re
 // if one exists. With `work` (the second place's forecast) the trip out
 // leaves from `fc` and arrives at `work` `dur` minutes later; the trip back
 // leaves from `work`. Morning trips by car also get a windscreen frost check.
-export function commutePlan(fc, c = commute(), { work = null } = {}) {
+// Two time zones (home and work either side of a zone line): the trip out is
+// at the "out" time on the home clock, the trip back at the "back" time on
+// the WORK clock, and each trip says which zone its times are in (tz /
+// arriveTz) so the card shows local times at each end.
+export function commutePlan(fc, c = commute(), { work = null, now = Date.now() / 1000 } = {}) {
   if (!c.on) return [];
-  const off = offsetFn(fc), now = Date.now() / 1000;
-  const localMid = localMidnight(now, off); // place's local midnight (unix), DST-aware
-  const trips = [];
-  for (let k = 0; k < 3 && trips.length < 2; k++) {
-    const mid = k ? localMidnight(localMid + k * 86400 + 7200, off) : localMid, dow = new Date((mid + off(mid) + 43200) * 1000).getUTCDay();
-    if (!(c.days || []).includes(dow)) continue;
-    for (const [kind, s] of [["out", c.out], ["back", c.back]]) {
-      const t = atLocal(mid, hm(s) / 3600, off);
-      if (t > now - 600 && trips.length < 2) trips.push({ kind, t });
-    }
-  }
+  const trips = commuteTrips(c, offsetFn(fc), work ? offsetFn(work) : null, now);
   const dur = Math.max(5, Math.min(240, +c.dur || 30)) * 60;
   return trips.map((tr) => {
     const dep = tr.kind === "back" && work ? work : fc, arr = work ? (tr.kind === "out" ? work : fc) : null;
@@ -180,7 +174,8 @@ export function commutePlan(fc, c = commute(), { work = null } = {}) {
       const wf = windscreenFrost(rows);
       if (wf.level >= 2) screen = wf;
     }
-    return { ...tr, ...at, better, arrive, screen };
+    const tz = dep.timezone || fc.timezone, arriveTz = arr ? arr.timezone || tz : tz;
+    return { ...tr, ...at, better, arrive, screen, tz, arriveTz };
   });
 }
 function conditionsAt(fc, t) {

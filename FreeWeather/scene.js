@@ -4,7 +4,8 @@
 // saver, or when the user turns animation off in Settings.
 import { device } from "../core/core.js";
 import { codeKind, store } from "./wx.js";
-import { heroInk, scrimCSS } from "./contrast.js";
+import { heroInk, scrimCSS, PARTICLES } from "./contrast.js";
+const rgba = ([c, a]) => `rgba(${c.join(",")},${a})`;
 
 // Text colour + scrim so everything written over the sky meets WCAG AA
 // (contrast.js works out the lightest scrim per sky). `opts.scene: false`
@@ -122,7 +123,7 @@ export function makeScene(code, isDay) {
       while (y < 0.9) { x += rnd(-0.05, 0.05); y += rnd(0.06, 0.14); bolt.push([x, y]); }
     }
     if (drops.length) {
-      ctx.strokeStyle = day ? "rgba(225,235,250,.6)" : "rgba(170,190,220,.55)"; ctx.lineWidth = 1.3; ctx.beginPath();
+      ctx.strokeStyle = rgba(PARTICLES.rain[day ? "day" : "night"]); ctx.lineWidth = 1.3; ctx.beginPath();
       for (const d of drops) {
         d.y += d.v * dt; d.x += 0.08 * dt; if (d.y > 1.05) { d.y = -0.1; d.x = Math.random(); }
         const x = d.x * W, y = d.y * H; ctx.moveTo(x, y); ctx.lineTo(x - d.l * H * 0.12, y - d.l * H);
@@ -130,7 +131,7 @@ export function makeScene(code, isDay) {
       ctx.stroke();
     }
     if (flakes.length) {
-      ctx.fillStyle = "rgba(255,255,255,.9)";
+      ctx.fillStyle = rgba(PARTICLES.snow[day ? "day" : "night"]);
       for (const f of flakes) {
         f.y += f.v * dt; f.p += dt; if (f.y > 1.03) { f.y = -0.03; f.x = Math.random(); }
         ctx.beginPath(); ctx.arc((f.x + Math.sin(f.p) * 0.01) * W, f.y * H, f.r, 0, 6.283); ctx.fill();

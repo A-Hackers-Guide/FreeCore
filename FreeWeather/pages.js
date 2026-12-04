@@ -314,15 +314,18 @@ export async function climatePage(place, s) {
     if (!n) { body.append(empty("info", "No history for this place", "")); return page; }
     const d0 = s ? dayIndex(s.fc) : 0, today = s?.fc.daily;
     const diff = today ? W.tempVal(today.temperature_2m_max[d0]) - W.tempVal(n.hi) : null;
+    const wu = await import("./why-ui.js");
     body.append(
-      today ? h("section.card.clim-hero", h("h2", Math.abs(diff) < 1.5 ? "About normal today" : `${Math.abs(Math.round(diff))}° ${diff > 0 ? "warmer" : "cooler"} than normal`),
-        h("p", `Today's forecast high is ${T(today.temperature_2m_max[d0])}; the 30-year normal for ${dateName} is ${T(n.hi)}.`)) : null,
+      today ? (wu.whyBlock(place, s.fc, clim) || h("section.card.clim-hero", h("h2", Math.abs(diff) < 1.5 ? "About normal today" : `${Math.abs(Math.round(diff))}° ${diff > 0 ? "warmer" : "cooler"} than normal`),
+        h("p", `Today's forecast high is ${T(today.temperature_2m_max[d0])}; the 30-year normal for ${dateName} is ${T(n.hi)}.`))) : null,
       h("div.tiles",
         tile("Normal high / low", "sun", h("p.big", `${T(n.hi)} / ${T(n.lo)}`), h("p.small.muted", `Average of ${n.years} years, ±3 days`)),
         tile("Record high", "sun", h("p.big", n.recHi ? T(n.recHi.v) : "–"), h("p.small.muted", n.recHi ? `Set in ${n.recHi.y}` : "")),
         tile("Record low", "cloud", h("p.big", n.recLo ? T(n.recLo.v) : "–"), h("p.small.muted", n.recLo ? `Set in ${n.recLo.y}` : "")),
         tile("Wet days", "cloud", h("p.big", Math.round(n.wetDays * 100) + "%"), h("p.small.muted", `Chance of 1 mm+ on this date · ${P(n.precip)} average`)),
         n.lastYear ? tile("This day last year", "history", h("div.row", wxIcon(n.lastYear[5], true), h("p.big", `${T(n.lastYear[2])} / ${T(n.lastYear[3])}`)), h("p.small.muted", `${codeLabel(n.lastYear[5])}${n.lastYear[4] ? " · " + P(n.lastYear[4]) : ""}`)) : null));
+    body.append(wu.onThisDayCard(clim, mo, da, dateName) || "",
+      h("div.row.wrap", h("a.btn.ghost.sm", { href: "#/outlook" }, "Season ahead"), h("a.btn.ghost.sm", { href: "#/verify" }, "How good was the forecast?"), h("a.btn.ghost.sm", { href: "#/records" }, "Records & this month")));
     // Next 14 days vs normal.
     if (s) {
       const fc = s.fc, dl = fc.daily, times = dl.time.slice(d0, d0 + 14);
@@ -343,7 +346,8 @@ export async function climatePage(place, s) {
       ] }), h("p.small.muted", "Hover or tap to see each year.")));
     body.append(h("p.small.muted.credit", { html: 'History: <a href="https://open-meteo.com/en/docs/historical-weather-api" target="_blank" rel="noopener">Open-Meteo Historical Weather API</a> (ERA5 reanalysis, CC BY 4.0).' }));
   } catch (e) {
-    clear(body).append(empty("wifiOff", "History isn't available", "This needs a connection the first time; it's saved afterwards."));
+    clear(body).append(empty("wifiOff", "History isn't available", navigator.onLine === false ? "You're offline. History needs a connection the first time; it's saved on this device afterwards."
+      : e?.status === 429 ? "The history service is busy (too many requests). Try again in a few minutes; once loaded it's saved for weeks." : "This needs a connection the first time; it's saved afterwards."));
   }
   return page;
 }

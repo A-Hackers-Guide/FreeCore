@@ -39,7 +39,7 @@ const key = (kind, p) => `${kind}:${(+p.lat).toFixed(3)},${normLon(+p.lon).toFix
 const cool = makeCooldown();
 export const netStats = { requests: 0, retries: 0, rateLimited: 0, failed: 0 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export async function wxFetch(url, { timeout = 15000, retries = 2, headers, signal } = {}) {
+export async function wxFetch(url, { timeout = 15000, retries = 2, headers, signal, as = "json" } = {}) {
   const hostname = new URL(url).hostname;
   for (let attempt = 0; ; attempt++) {
     const wait = cool.left(hostname);
@@ -56,7 +56,7 @@ export async function wxFetch(url, { timeout = 15000, retries = 2, headers, sign
       netStats.requests++;
       const r = await fetch(url, { headers, signal: ctl.signal });
       status = r.status;
-      if (r.ok) return await r.json();
+      if (r.ok) return as === "blob" ? await r.blob() : await r.json();
       ra = parseRetryAfter(r.headers.get("Retry-After"));
       if (status === 429) { netStats.rateLimited++; cool.hit(hostname, ra ?? 20000); }
       if (!retryable(status) || attempt >= retries) throw Object.assign(new Error("HTTP " + status), { status });
@@ -276,11 +276,33 @@ export async function reverse(lat, lon) {
 }
 
 /* ---------------------------------------------------------------- radar */
+// The frame list changes every 10 minutes: one shared copy for 2 minutes
+// (the radar screen and the rain nowcast both ask for it).
+let radarMemo = null;
 export async function radarIndex() {
-  const j = await wxFetch("https://api.rainviewer.com/public/weather-maps.json", { timeout: 10000 });
-  const frames = [...(j.radar?.past || []).map((f) => ({ ...f, kind: "past" })), ...(j.radar?.nowcast || []).map((f) => ({ ...f, kind: "nowcast" }))];
-  return { host: j.host, frames };
+  if (radarMemo && Date.now() - radarMemo.t < 120e3) return radarMemo.v;
+  const p = (async () => {
+    const j = await wxFetch("https://api.rainviewer.com/public/weather-maps.json", { timeout: 10000 });
+    const frames = [...(j.radar?.past || []).map((f) => ({ ...f, kind: "past" })), ...(j.radar?.nowcast || []).map((f) => ({ ...f, kind: "nowcast" }))];
+    return { host: j.host, frames };
+  })();
+  radarMemo = { t: Date.now(), v: p };
+  p.catch(() => { radarMemo = null; });
+  return p;
 }
+// One radar tile as RGBA pixels (decoded to dBZ in nowcast.js).
+// The tile server sends CORS headers, so the pixels can be read.
+export async function radarPixels(host, path, z, x, y) {
+  const blob = await wxFetch(`${host}${path}/256/${z}/${x}/${y}/2/0_0.png`, { timeout: 12000, retries: 1, as: "blob" });
+  const bmp = await createImageBitmap(blob);
+  const c = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(256, 256) : Object.assign(document.createElement("canvas"), { width: 256, height: 256 });
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(bmp, 0, 0);
+  bmp.close?.();
+  return ctx.getImageData(0, 0, 256, 256).data;
+}
+// Cached nowcast result for a place (5 min): see nowcast-ui.js.
+export function radarNowcast(place, fn, opts) { return load("nowc", place, 5 * 60e3, fn, opts); }
 
 /* ------------------------------------------------------------- gardening */
 // Soil temperature / moisture and evapotranspiration (separate light request
@@ -401,6 +423,47 @@ export function previousRuns(place, opts) {
   return load("prev", place, 60 * 60e3, () => wxFetch("https://previous-runs-api.open-meteo.com/v1/forecast?" + qs({
     ...ll(place), hourly: ["temperature_2m", "temperature_2m_previous_day1", "temperature_2m_previous_day2", "precipitation_probability", "precipitation_probability_previous_day1",
       "precipitation", "precipitation_previous_day1"], forecast_days: 5, timezone: "auto", timeformat: "unixtime",
+  }), { timeout: 20000 }), opts);
+}
+
+// Daily ensemble (highs, lows, rain per member) for "how sure is this
+// forecast?": ECMWF's 51-member ensemble, ~20 KB, cached 6 hours (it's
+// updated twice a day). Falls back to NOAA's when ECMWF has no data.
+export function ensembleDaily(place, opts) {
+  return load("ensd", place, 6 * 3600e3, async () => {
+    const q = (model) => "https://ensemble-api.open-meteo.com/v1/ensemble?" + qs({
+      ...ll(place), models: model, daily: ["temperature_2m_max", "temperature_2m_min", "precipitation_sum"], forecast_days: 15, timezone: "auto", timeformat: "unixtime",
+    });
+    let j = await wxFetch(q("ecmwf_ifs025"), { timeout: 25000, retries: 1 });
+    if (!j?.daily?.temperature_2m_max?.some((x) => x != null)) j = await wxFetch(q("gfs025"), { timeout: 25000, retries: 1 });
+    const daily = {};
+    for (const k in j.daily) daily[k] = k === "time" ? j.daily[k] : j.daily[k].map((x) => (x == null ? null : Math.round(x * 10) / 10));
+    return { utc_offset_seconds: j.utc_offset_seconds, timezone: j.timezone, daily };
+  }, opts);
+}
+// Forecast check: the last week hour by hour as forecast 1, 2 and 3 days
+// ahead, next to the newest run's own value (~15 KB, cached 3 h)...
+export function verifyRuns(place, opts) {
+  const v = ["temperature_2m", "precipitation"].flatMap((k) => [k, k + "_previous_day1", k + "_previous_day2", k + "_previous_day3"]);
+  return load("verify", place, 3 * 3600e3, () => wxFetch("https://previous-runs-api.open-meteo.com/v1/forecast?" + qs({
+    ...ll(place), hourly: v, past_days: 8, forecast_days: 1, timezone: "auto", timeformat: "unixtime",
+  }), { timeout: 20000 }), opts);
+}
+// ...and ERA5 reanalysis for the same days (independent of the forecast
+// models; ready ~5 days late, so recent days are null). Cached 12 h.
+export function recentArchive(place, opts) {
+  return load("arch10", place, 12 * 3600e3, () => {
+    const end = new Date(Date.now() - 86400e3), start = new Date(Date.now() - 9 * 86400e3);
+    return wxFetch("https://archive-api.open-meteo.com/v1/archive?" + qs({
+      ...ll(place), daily: ["temperature_2m_max", "temperature_2m_min", "precipitation_sum"], start_date: iso(start), end_date: iso(end), timezone: "auto", timeformat: "unixtime",
+    }), { timeout: 20000, retries: 1 });
+  }, opts);
+}
+// Season ahead: weekly (about 6 weeks) and monthly (about 6 months) anomalies
+// from the seasonal API. Tiny response, cached a day.
+export function seasonal(place, opts) {
+  return load("seas", place, 24 * 3600e3, () => wxFetch("https://seasonal-api.open-meteo.com/v1/seasonal?" + qs({
+    ...ll(place), weekly: ["temperature_2m_mean", "temperature_2m_anomaly", "precipitation_mean", "precipitation_anomaly"], monthly: ["temperature_2m_mean", "temperature_2m_anomaly", "precipitation_mean", "precipitation_anomaly"], timezone: "auto",
   }), { timeout: 20000 }), opts);
 }
 

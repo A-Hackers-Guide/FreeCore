@@ -53,6 +53,14 @@ function tripWarnings(t, c) {
   if ((c.mode === "car" || c.mode === "bike") && (t.temp ?? 5) <= 1 && t.type !== "none") warn.push("icy patches");
   return warn;
 }
+// " (local time)" when a trip's clock differs from the one around it.
+function zoneTag(a, b) {
+  if (!a || !b || a === b) return "";
+  try {
+    const f = (z) => new Intl.DateTimeFormat("en-US", { timeZone: z, hour: "numeric", minute: "numeric", hourCycle: "h23" }).format(new Date());
+    return f(a) === f(b) ? "" : " local time";
+  } catch { return ""; }
+}
 export function commuteCard(s, place = null) {
   const c = commute();
   if (!c.on) return null;
@@ -67,12 +75,12 @@ export function commuteCard(s, place = null) {
       const warn = tripWarnings(t, c), dep = t.kind === "out" ? from : to, arr = t.kind === "out" ? to : from;
       const aw = t.arrive ? tripWarnings(t.arrive, c) : [];
       return h("div.trip",
-        h("div.trip-h", h("strong", t.kind === "out" ? "Leaving" : "Heading home"), h("span.small.muted", ` ${tDay(t.t, tz)} ${tTime(t.t, tz)} · ${MODES[c.mode] || ""}${dep && arr ? ` · ${dep.name} → ${arr.name}` : ""}`)),
+        h("div.trip-h", h("strong", t.kind === "out" ? "Leaving" : "Heading home"), h("span.small.muted", ` ${tDay(t.t, t.tz || tz)} ${tTime(t.t, t.tz || tz)}${zoneTag(t.tz, tz)} · ${MODES[c.mode] || ""}${dep && arr ? ` · ${dep.name} → ${arr.name}` : ""}`)),
         h("div.row", wxIcon(t.code, t.isDay, "sm"), h("strong", T(t.temp)), h("span.small.muted", `feels ${T(t.feels)} · ${codeLabel(t.code).toLowerCase()}${dep && arr ? " at " + dep.name : ""}`)),
         warn.length ? h("p.small.warn", warn.join(", ") + ".") : h("p.small.ok", "Looks fine."),
         t.screen ? h("p.small.warn", `Frost on the windscreen ${t.screen.level >= 3 ? "is likely" : "is possible"}: allow 10 minutes to clear it.`) : null,
-        t.arrive && arr ? h("p.small", h("strong", `Arriving at ${arr.name} ~${tTime(t.arrive.t, tz)}: `), `${T(t.arrive.temp)}, ${codeLabel(t.arrive.code).toLowerCase()}`, aw.length ? h("span.warn", ` · ${aw.join(", ")}`) : "") : null,
-        t.better ? h("p.small", h("strong", t.better.dt < 0 ? "Leave earlier: " : "Leave later: "), `around ${tTime(t.better.t, tz)} should be dry.`) : null);
+        t.arrive && arr ? h("p.small", h("strong", `Arriving at ${arr.name} ~${tTime(t.arrive.t, t.arriveTz || tz)}${zoneTag(t.arriveTz, t.tz || tz)}: `), `${T(t.arrive.temp)}, ${codeLabel(t.arrive.code).toLowerCase()}`, aw.length ? h("span.warn", ` · ${aw.join(", ")}`) : "") : null,
+        t.better ? h("p.small", h("strong", t.better.dt < 0 ? "Leave earlier: " : "Leave later: "), `around ${tTime(t.better.t, t.tz || tz)} should be dry.`) : null);
     }));
   };
   const cur = place;

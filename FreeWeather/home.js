@@ -100,23 +100,25 @@ function hourlyStrip(s) {
 }
 
 // 15-minute precipitation bars for the next 3 hours (only when something falls).
-function minutely(s) {
+function minutely(s, place = null) {
   const m = s.fc.minutely_15;
   if (!m || !m.time) return null;
   const now = Date.now() / 1000;
   const rows = m.time.map((t, i) => ({ t, p: m.precipitation[i] || 0 })).filter((r) => r.t >= now - 900).slice(0, 12);
   if (!rows.some((r) => r.p >= 0.1)) return null;
   const max = Math.max(1, ...rows.map((r) => r.p));
+  const radar = h("p.small.radar-line", { hidden: true, role: "status" });
+  if (place) import("./nowcast-ui.js").then((m) => m.fillRadarLine(radar, place, s)).catch(() => {});
   return h("section.card.wx-card",
-    h("div.card-h", h("h2", "Next 3 hours"), h("a.small", { href: "#/radar" }, "Radar")),
-    h("p.small", nowcast(s.fc) || ""),
+    h("div.card-h", h("h2", "Next 3 hours"), h("a.small", { href: "#/nowcast" }, "Next hour by radar")),
+    h("p.small", nowcast(s.fc) || ""), radar,
     h("div.minutely", { "aria-hidden": "true" }, rows.map((r) => h("div.mb", { title: `${tTime(r.t, s.fc.timezone)}: ${P(r.p)}` }, h("i", { style: { height: Math.max(2, (r.p / max) * 100) + "%" } })))),
     h("p.sr-only", "Every 15 minutes: " + rows.map((r) => `${tTime(r.t, s.fc.timezone)} ${P(r.p)}`).join(", ") + "."),
     h("div.minutely-x.small.muted", h("span", "Now"), h("span", tTime(rows[Math.floor(rows.length / 2)].t, s.fc.timezone)), h("span", tTime(rows.at(-1).t, s.fc.timezone))));
 }
 
 /* ---------------------------------------------------------------- daily */
-function dailyList(s, n = 16) {
+function dailyList(s, n = 16, place = null) {
   const fc = s.fc, tz = fc.timezone, dl = fc.daily, d0 = dayIndex(fc);
   const days = Math.min(n, dl.time.length - d0);
   const { min, max } = dayRange(fc, days);
@@ -124,7 +126,7 @@ function dailyList(s, n = 16) {
   for (let k = 0; k < days; k++) {
     const d = d0 + k, pp = dl.precipitation_probability_max[d] ?? 0;
     const say = `${k === 0 ? "Today" : tDayLong(dl.time[d], tz)}: ${codeLabel(dl.weather_code[d]).toLowerCase()}, high ${T(dl.temperature_2m_max[d])}, low ${T(dl.temperature_2m_min[d])}${pp >= 10 ? `, ${pp}% chance of ${kindWord(dayKind(dl, d))}` : ""}`;
-    list.append(h("a.dayrow", { href: "#/day/" + k, role: "listitem", "aria-label": say },
+    list.append(h("a.dayrow", { href: "#/day/" + k, role: "listitem", "aria-label": say, dataset: { t: String(dl.time[d]) } },
       h("span.day-n", k === 0 ? "Today" : k === 1 && false ? "Tomorrow" : tDay(dl.time[d], tz), h("span.small.muted.day-date", tDate(dl.time[d], tz))),
       wxIcon(dl.weather_code[d], true),
       h("span.day-p" + (pp >= 30 ? ".on" : ""), pp >= 10 ? pp + "%" : ""),
@@ -133,7 +135,10 @@ function dailyList(s, n = 16) {
       h("span.day-hi", T(dl.temperature_2m_max[d]))));
   }
   rovingKeys(list, ".dayrow", { vertical: true });
-  return h("section.card.wx-card", h("div.card-h", h("h2", `${days}-day forecast`), h("a.small", { href: "#/charts?range=16d" }, "Trend")), list);
+  // "How sure?" dots fill in once the daily ensemble is known (cached 6 h).
+  if (place) import("./confidence-ui.js").then((m) => m.decorateDays(place, fc, list)).catch(() => {});
+  return h("section.card.wx-card", h("div.card-h", h("h2", `${days}-day forecast`), h("a.small", { href: "#/charts?range=16d" }, "Trend")), list,
+    place ? h("p.small.muted.sure-key", h("span.sure.sure-high"), " very sure ", h("span.sure.sure-medium"), " fairly sure ", h("span.sure.sure-low"), " not very sure ", h("span.sure.sure-verylow"), " very uncertain · ", h("a", { href: "#/verify" }, "How good has it been?")) : null);
 }
 
 /* ---------------------------------------------------------------- tiles */
@@ -206,10 +211,13 @@ export function homePage(place, s, { onRefresh }) {
   if (place.temp) page.append(h("div.card.wx-save", h("span.grow", `${place.name} isn't in your places.`), h("button.btn.primary.sm", { type: "button", onclick: () => { places.add(place); toast(`Saved ${place.name}.`); } }, "Save place")));
   if (s.alerts && s.alerts.length) page.append(h("div.alerts", s.alerts.slice(0, 3).map((a) => alertBanner(a, { onOpen: () => dialog({ title: a.title, body: alertDetail(a, fc.timezone) }) })),
     s.alerts.length > 3 ? h("a.small", { href: "#/alerts" }, `All ${s.alerts.length} alerts`) : null));
-  const mins = minutely(s);
+  const mins = minutely(s, place);
+  // "Why so warm / cold?" only from history already on the device (no request).
+  const whySlot = h("div.why-slot", { hidden: true });
+  import("./why-ui.js").then((m) => m.whyCardFromCache(place, s)).then((c) => { if (c) whySlot.replaceWith(c); }).catch(() => {});
   page.append(h("div.home-cols",
-    h("div.col-a", hourlyStrip(s), storyCard(s), mins, timelineCard(s), dailyList(s)),
-    h("div.col-b", adviceCard(s), plantsCard(s), changesCard(place, s), commuteCard(s, place), tiles(s),
+    h("div.col-a", hourlyStrip(s), storyCard(s), mins, timelineCard(s), dailyList(s, 16, place)),
+    h("div.col-b", adviceCard(s), whySlot, plantsCard(s), changesCard(place, s), commuteCard(s, place), tiles(s),
       h("div.quick",
         h("a.card.q", { href: "#/radar" }, h("span", { html: icon("map") }), h("strong", "Rain radar"), h("span.small.muted", "Animated, last 2 hours")),
         h("a.card.q", { href: "#/activities" }, h("span", { html: icon("walk") }), h("strong", "Best time to…"), h("span.small.muted", "Run, cycle, BBQ, stars")),
@@ -267,6 +275,8 @@ export function dayPage(place, s, k) {
   const prev = k > 0 ? h("a.btn.ghost.sm", { href: "#/day/" + (k - 1) }, "‹ " + tDay(dl.time[d - 1], tz)) : null;
   const next = d + 1 < dl.time.length ? h("a.btn.ghost.sm", { href: "#/day/" + (k + 1) }, tDay(dl.time[d + 1], tz) + " ›") : null;
   const sd = sunFor(dl, d);
+  const sureSlot = h("div.sure-slot");
+  import("./confidence-ui.js").then((m) => sureSlot.replaceWith(m.sureSection(place, fc, k, start))).catch(() => sureSlot.remove());
   const night = sd.kind === "normal" ? [[start, sd.rise], [sd.set, end]].map(([a, b]) => [a, b, "rgba(90,100,140,.10)"]) : sd.kind === "night" ? [[start, end, "rgba(90,100,140,.10)"]] : [];
   const page = h("div.page.wx-day",
     h("div.page-head", h("a.icon-btn", { href: "#/", title: "Back", html: icon("back") }), h("h1", k === 0 ? "Today" : tDayLong(start, tz)), prev, next),
@@ -281,6 +291,7 @@ export function dayPage(place, s, k) {
         h("dt", "Wind"), h("dd", `${W.W(dl.wind_speed_10m_max[d])} from ${dirName(dl.wind_direction_10m_dominant[d])}, gusts ${W.W(dl.wind_gusts_10m_max[d])}`),
         h("dt", "UV max"), h("dd", `${Math.round(dl.uv_index_max[d] ?? 0)} · ${uvInfo(dl.uv_index_max[d]).label}`),
         h("dt", "Sun"), h("dd", sd.kind === "normal" ? `${tTime(sd.rise, tz)} – ${tTime(sd.set, tz)} (${W.dur(dl.daylight_duration[d])}, ${Math.round((dl.sunshine_duration[d] || 0) / 3600)} h sunshine)` : sd.kind === "day" ? `Midnight sun: up all day (${Math.round((dl.sunshine_duration[d] || 0) / 3600)} h sunshine)` : sd.kind === "night" ? "Polar night: the sun stays below the horizon" : "–"))),
+    sureSlot,
     times.length > 1 ? h("section.card.wx-card", h("h2", "Temperature & rain"), chart({ times, tz, step: "hour", bands: night, title: "Temperature and rain chance by hour", series: [
       { label: "Temperature", values: hv("temperature_2m").map((v) => W.tempVal(v)), color: "#f08c2e", type: "area", fmt: (v) => Math.round(v) + "°" },
       { label: "Feels like", values: hv("apparent_temperature").map((v) => W.tempVal(v)), color: "#b46ae0", dash: [4, 4], fmt: (v) => Math.round(v) + "°" },

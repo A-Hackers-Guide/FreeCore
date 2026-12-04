@@ -1,3 +1,4 @@
+import { localMidnight, atLocal } from "./tz.js";
 // Frost on the windscreen and icy roads. Pure (unit-tested).
 //
 // Car glass facing a clear sky radiates heat away and can frost over with
@@ -46,4 +47,26 @@ export function blackIce(rows) {
     }
   });
   return { ...best, word: ["Low", "Possible", "Likely", "High"][best.level] };
+}
+
+/* ------------------------------------------------------------- commute */
+const hm = (s) => { const [a, b] = String(s || "0:0").split(":").map(Number); return (a || 0) * 3600 + (b || 0) * 60; };
+// The next trip out (c.out on the HOME clock) and the next trip back (c.back
+// on the WORK clock, which may be in another time zone) on the chosen
+// weekdays (c.days, 0 = Sunday, judged on each clock). offH / offW: offset
+// seconds or DST-aware offset functions (tz.js offsetFn); offW null = same zone.
+// → [{ kind: "out"|"back", t }] in time order.
+export function commuteTrips(c, offH, offW = null, now = Date.now() / 1000) {
+  const trips = [];
+  for (const [kind, s, off] of [["out", c.out, offH], ["back", c.back, offW ?? offH]]) {
+    const localMid = localMidnight(now, off);
+    for (let k = 0; k < 4; k++) {
+      const mid = k ? localMidnight(localMid + k * 86400 + 7200, off) : localMid;
+      const dow = new Date((mid + (typeof off === "function" ? off(mid) : off || 0) + 43200) * 1000).getUTCDay();
+      if (!(c.days || []).includes(dow)) continue;
+      const t = atLocal(mid, hm(s) / 3600, off);
+      if (t > now - 600) { trips.push({ kind, t }); break; }
+    }
+  }
+  return trips.sort((a, b) => a.t - b.t);
 }
