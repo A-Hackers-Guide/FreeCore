@@ -45,7 +45,7 @@
   "shortcuts": [
     {
       "name": "FreeMessenger",
-      "url": "/FreeMessenger/",
+      "url": "./?open=messenger",
       "icons": [
         {
           "src": "/FreeMessenger/icon-192.png",

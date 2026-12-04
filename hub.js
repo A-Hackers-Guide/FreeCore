@@ -11,6 +11,9 @@ applyTheme();
 const apps = APPS.filter((a) => a.id !== "hub");
 const byId = Object.fromEntries(APPS.map((a) => [a.id, a]));
 const byName = Object.fromEntries(APPS.map((a) => [a.name, a]));
+// The home-screen shortcut to FreeMessenger: manifest shortcuts must stay in
+// this app's scope (/FreeCore/), so it comes here and goes on.
+if (location.search === "?open=messenger" && byId.messenger) location.replace(byId.messenger.path);
 const ic = (name) => h("span", { html: icon(name), style: "display:contents" });
 const safe = async (fn, fallback = null) => { try { return await fn(); } catch { return fallback; } };
 const safeSync = (fn, fallback = null) => { try { return fn(); } catch { return fallback; } };

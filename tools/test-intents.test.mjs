@@ -288,3 +288,11 @@ test("forecastDay: today to 15 days ahead, on this device's calendar", () => {
   assert.equal(forecastDay("x", NOW), -1);
   assert.ok(CARD_LIMITS.route === 512 && cleanRoute("#/"));
 });
+
+test("a live location card offers no calendar event (it carries no place)", () => {
+  const until = Date.now() + 3600e3;
+  const live = { v: 1, app: "maps", kind: "location", title: "Live location", route: "#/live?sync=abcdefghijklmnop1234&until=" + until, data: { sync: "abcdefghijklmnop1234", live: true, until } };
+  assert.equal(actionsFor(live).some((a) => a.id === "notes:place-event"), false);
+  const place = { v: 1, app: "maps", kind: "place", title: "Big Ben", route: "#/@51.5,-0.12,17z" };
+  assert.ok(actionsFor(place).some((a) => a.id === "notes:place-event"));
+});

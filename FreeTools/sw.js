@@ -3,7 +3,7 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freetools",
-  version: 9,
+  version: 10,
   shell: ["./", "index.html", "style.css", "app.js", "registry.js", "data.js", "ui.js", "services.js", "ux4.js",
     "tools/clock.js", "tools/code.js", "tools/convert.js", "tools/dev.js", "tools/device.js", "tools/files.js",
     "tools/hardware.js", "tools/life.js", "tools/math.js", "tools/media.js", "tools/pdf2.js", "tools/science.js",

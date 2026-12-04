@@ -391,3 +391,14 @@ export function keepPickParams(search) {
   if (q.get("pick") !== "1" || q.get("return") !== "messenger" || !/^[A-Za-z0-9_-]{16,64}$/.test(pid)) return "";
   return "?pick=1&return=messenger&pid=" + pid;
 }
+// What to look up for a place name, in order: the whole name, then without its
+// leading parts ("Cafe Uno, 12 High St, Bath" -> "12 High St, Bath" -> "Bath"),
+// since the place search finds towns, not addresses. At most 4 tries.
+export function searchTries(name) {
+  const t = text(name, 80).trim();
+  if (!t) return [];
+  const parts = t.split(",").map((s) => s.trim()).filter(Boolean);
+  const out = [t];
+  for (let i = 1; i < parts.length && out.length < 4; i++) { const q = parts.slice(i).join(", "); if (!out.includes(q)) out.push(q); }
+  return out;
+}

@@ -28,7 +28,7 @@ self.addEventListener("fetch", (e) => {
 
 freecoreSW({
   name: "freephotos",
-  version: 9,
+  version: 10,
   shell: ["./", "index.html", "style.css", "app.js", "icons.js", "store.js", "library.js", "exif.js", "dates.js", "recipe.js", "pixels.js",
     "render.js", "gif.js", "ui.js", "views.js", "viewer.js", "editor.js", "create.js", "share.js", "batch.js",
     "capture.css", "video.css", "design.css", "geometry.js", "stickers.js", "glpipe.js", "analyze.js", "organize.js", "smart.js",

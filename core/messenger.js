@@ -378,8 +378,19 @@ export function cancelPick() {
 export function pageCard(app = (typeof document !== "undefined" && document.documentElement.dataset.app) || "") {
   const l = loc();
   const route = l && cleanRoute(l.hash) ? l.hash : "#/";
-  const title = cleanText(typeof document !== "undefined" ? String(document.title || "").replace(/\s+[·—-]\s+Free\w+$/, "") : "", CARD_LIMITS.title) || (appById(app) || {}).name || "";
-  return validateCard({ v: 1, app, kind: "link", title, route });
+  const name = (appById(app) || {}).name || "";
+  let title = cleanText(typeof document !== "undefined" ? String(document.title || "").replace(/\s+[·—-]\s+Free\w+$/, "") : "", CARD_LIMITS.title);
+  let subtitle = "";
+  // Many screens leave the tab title as just the app's name: then the screen's
+  // own heading says what it is ("FreeMaps" alone tells the friend nothing).
+  // Not on a home screen, whose heading is a greeting ("Good afternoon").
+  if ((!title || title === name) && route !== "#/" && typeof document !== "undefined") {
+    const shown = (e) => !e.closest("nav, aside, footer, dialog, [role=dialog], [hidden]") && e.getClientRects().length > 0;
+    const head = [...document.querySelectorAll("main h1, [role=main] h1, h1, main h2, [role=main] h2, h2")].find(shown);
+    const t = head ? cleanText(head.textContent || "", CARD_LIMITS.title) : "";
+    if (t && t !== name) { title = t; subtitle = name; }
+  }
+  return validateCard({ v: 1, app, kind: "link", title: title || name, ...(subtitle ? { subtitle } : {}), route });
 }
 
 // Opener side (what FreeMessenger's "Apps" drawer does; also used by tests):
@@ -422,14 +433,24 @@ export function requestPick(appId, { route = "#/", timeoutMs = PICK_TIMEOUT_MS, 
 /* --------------------------------------------- pick banner + palette commands */
 
 let banner = null;
-function removeBanner() { if (banner) { banner.remove(); banner = null; } }
+let bannerTimer = 0;
+function removeBanner() {
+  if (!banner) return;
+  banner.remove(); banner = null;
+  clearInterval(bannerTimer);
+  try { removeEventListener("resize", placeBanner); } catch {}
+  const m = typeof document !== "undefined" && document.querySelector(".shell > main");
+  if (m) m.style.paddingBottom = "";
+}
 function showBanner() {
   if (banner || typeof document === "undefined" || !document.body) return;
   const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); if (text) e.textContent = text; for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
   banner = el("div", "", { class: "fc-pick-banner", role: "region", "aria-label": "Choosing for FreeMessenger" });
   // Centred like syncBar: 16 px from both edges, as wide as its content. (left: 50%
   // + translate gave it only half the screen to lay out in, so it wrapped on phones.)
-  Object.assign(banner.style, { position: "fixed", left: "16px", right: "16px", margin: "0 auto", width: "fit-content", top: "calc(8px + env(safe-area-inset-top, 0px))", zIndex: "9000",
+  // At the bottom like syncBar too: at the top it covered the apps' own header
+  // (search, Settings, Free apps) on phones. placeBanner() lifts it over a tab bar.
+  Object.assign(banner.style, { position: "fixed", left: "16px", right: "16px", margin: "0 auto", width: "fit-content", bottom: "calc(12px + env(safe-area-inset-bottom, 0px))", zIndex: "9000",
     display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", justifyContent: "center", maxWidth: "calc(100vw - 32px)", boxSizing: "border-box", padding: "8px 12px", borderRadius: "14px",
     background: "var(--panel, #fff)", color: "var(--text, inherit)", border: "1px solid var(--line, #8884)", boxShadow: "0 6px 24px #0003", font: "inherit", fontSize: "14px" });
   const send = el("button", "Send this screen", { type: "button", class: "btn primary sm" });
@@ -438,6 +459,35 @@ function showBanner() {
   cancel.addEventListener("click", () => cancelPick());
   banner.append(el("span", "Choose something to send in FreeMessenger"), send, cancel);
   document.body.append(banner);
+  placeBanner();
+  bannerTimer = setInterval(placeBanner, 1000); // tab bars, players and the install banner come and go
+  addEventListener("resize", placeBanner);
+}
+// The shell's tab bar and player dock (phones), or a bar fixed to the bottom of
+// the screen: sit just above them, never over the app's own buttons.
+function placeBanner() {
+  if (!banner || typeof document.elementsFromPoint !== "function") return;
+  let lift = 0;
+  try {
+    for (const e of document.querySelectorAll(".shell > .tabbar, .shell > .dock, .install-banner")) {
+      const r = e.getBoundingClientRect();
+      if (r.height > 0 && r.bottom >= innerHeight - 2 - 400 && r.top > innerHeight / 2) lift = Math.max(lift, innerHeight - r.top);
+    }
+    for (let e of document.elementsFromPoint(innerWidth / 2, innerHeight - 4)) {
+      for (; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+        if (banner.contains(e)) break;
+        const pos = getComputedStyle(e).position;
+        if (pos !== "fixed" && pos !== "sticky") continue;
+        const r = e.getBoundingClientRect();
+        if (r.bottom >= innerHeight - 2 && r.height > 0 && r.height < 160) lift = Math.max(lift, innerHeight - r.top);
+        break;
+      }
+    }
+  } catch {}
+  banner.style.bottom = lift ? `${Math.ceil(lift) + 8}px` : "calc(12px + env(safe-area-inset-bottom, 0px))";
+  // Room to scroll the end of the screen out from under it.
+  const m = document.querySelector(".shell > main");
+  if (m) m.style.paddingBottom = `${Math.ceil(banner.getBoundingClientRect().height) + 24}px`;
 }
 
 // Called once by boot(): `for (const c of initMessenger()) registerCommand(c)`.

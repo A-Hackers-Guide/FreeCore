@@ -349,6 +349,8 @@ export const ACCEPTS = Object.freeze({
       return routes.notesInvite({ title: c.title, start: str(d, "start", 16), end: str(d, "end", 16), allDay: d.allDay === true, where: str(d, "where"), tz: str(d, "tz", 64) });
     }),
     A("notes", "place-event", "Add to calendar as location", "today", ["place", "location"], (c, { now = Date.now() } = {}) => {
+      // A live location card carries no place (its title is just "Live location"): nothing to put in a calendar.
+      if (c.data && c.data.live === true) return null;
       const where = [c.title, c.subtitle].filter(Boolean).join(", ");
       return routes.notesEventDraft({ title: c.title, start: localYmd(now + 864e5) + "T12:00", end: localYmd(now + 864e5) + "T13:00", where });
     }),

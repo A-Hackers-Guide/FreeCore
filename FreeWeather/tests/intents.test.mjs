@@ -4,7 +4,7 @@
 process.env.TZ = "Europe/London";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseHashLaunch, calDay, launchDayIndex } from "../safe.js";
+import { parseHashLaunch, calDay, launchDayIndex, searchTries } from "../safe.js";
 import { bestOutdoorHour, outdoorPlanCard, localParts, weatherCard } from "../msgcard.js";
 import { actionsFor, actionFor, routes } from "../../core/intents.js";
 import { readInvite } from "../../FreeNotes/msgcard.js";
@@ -54,4 +54,13 @@ test("Open on map: coordinates and the place name land on that spot in FreeMaps"
   const r = a.route.slice(2), p = placeFromLink(r.split("?")[0], Object.fromEntries(new URLSearchParams(r.split("?")[1] || "")));
   assert.equal(p.lat, 10.5); assert.equal(p.lon, 20.25); assert.equal(p.q, "Test Town");
   assert.equal(routes.weatherAt({ lat: 10.5, lon: 20.25, name: "Test Town" }), "#/?lat=10.5000&lon=20.2500&name=Test%20Town");
+});
+
+test("a looked-up name falls back from an address to its town (event 'where')", () => {
+  assert.deepEqual(searchTries("Hyde Park, London"), ["Hyde Park, London", "London"]);
+  assert.deepEqual(searchTries("Cafe Uno, 12 High St, Bath, UK"), ["Cafe Uno, 12 High St, Bath, UK", "12 High St, Bath, UK", "Bath, UK", "UK"]);
+  assert.deepEqual(searchTries("Paris"), ["Paris"]);
+  assert.deepEqual(searchTries(""), []);
+  assert.deepEqual(searchTries(null), []);
+  assert.ok(searchTries("a,".repeat(60)).length <= 4);
 });

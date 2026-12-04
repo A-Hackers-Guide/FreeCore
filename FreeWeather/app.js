@@ -14,7 +14,8 @@ import { empty, loading, go } from "./ui.js";
 import { enableNotify, notifyOn } from "./alerts.js";
 import { startNudges } from "./nudges.js";
 import { rulesPage, checkRules } from "./rules-ui.js";
-import { parseLaunch, parseHashLaunch, keepPickParams, launchDayIndex } from "./safe.js";
+import { parseLaunch, parseHashLaunch, keepPickParams, launchDayIndex, searchTries } from "./safe.js";
+import { weatherRoute } from "./msgcard.js";
 import { publishSummary } from "../core/core.js";
 import { T, codeLabel } from "./wx.js";
 import { dayIndex } from "./model.js";
@@ -351,7 +352,13 @@ async function handleLaunch() {
   return handled;
 }
 async function lookUp(name) {
-  try { const { searchPlaces } = await import("./api.js"); const hits = await searchPlaces(name); if (hits[0]) return !!places.setTemp(hits[0]); } catch {}
+  try {
+    const { searchPlaces } = await import("./api.js");
+    // The place search knows towns, not addresses: "Hyde Park, London" (an
+    // event's "where") finds nothing, so drop leading parts until something
+    // does ("London").
+    for (const q of searchTries(name)) { const hits = await searchPlaces(q); if (hits[0]) return !!places.setTemp(hits[0]); }
+  } catch {}
   toast(`Couldn't find “${name}”. Search for it in Places.`);
   return false;
 }
@@ -432,6 +439,9 @@ registerCommand({ id: "wx:open-map", label: "Open this place on the map (FreeMap
 registerCommand({ id: "wx:plan-outdoor", label: "Plan an outdoor event (FreeNotes)", icon: "today", keywords: ["calendar", "picnic", "event", "notes", "plan"],
   when: () => { const p = places.current(); return !!(p && data.get(p)?.fc); },
   run: () => { const p = places.current(), s = p && data.get(p), a = s && s.fc && planAction(p, s, shownDay(s)); if (a) a.run(); else toast("No forecast for this place yet."); } });
+// A place opened from a link isn't saved: "#/" would open the welcome screen
+// (or another place) from the hub, so its link carries the place itself.
+const summaryRoute = (p) => (p && p.temp && weatherRoute({ lat: p.lat, lon: p.lon, name: p.name })) || "#/";
 // The hub's Today strip (core/intents.js publishSummary): the current place,
 // its temperature, sky and today's high / low. Text only.
 function publishWeather(p, s) {
@@ -440,7 +450,7 @@ function publishWeather(p, s) {
     if (!p || !c || c.temperature_2m == null) return;
     const d = dayIndex(s.fc);
     const hiLo = dl && dl.temperature_2m_max?.[d] != null ? `H ${T(dl.temperature_2m_max[d])} L ${T(dl.temperature_2m_min[d])}` : "";
-    publishSummary("weather", [{ title: p.name || "Weather", sub: [T(c.temperature_2m) + " " + codeLabel(c.weather_code), hiLo].filter(Boolean).join(" · "), route: "#/" }]);
+    publishSummary("weather", [{ title: p.name || "Weather", sub: [T(c.temperature_2m) + " " + codeLabel(c.weather_code), hiLo].filter(Boolean).join(" · "), route: summaryRoute(p) }]);
   } catch {}
 }
 data.onData((p, s, kind) => { if (kind !== "status" && places.current()?.id === p.id) publishWeather(p, data.get(p) || s); });
