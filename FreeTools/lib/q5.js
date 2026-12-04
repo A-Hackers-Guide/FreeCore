@@ -12,8 +12,10 @@ export const fToC = (f) => (f - 32) * 5 / 9;
 export function heatIndexF(t, rh) {
   if (!fin(t) || !fin(rh)) return NaN;
   rh = Math.min(100, Math.max(0, rh));
+  // NWS: the simple formula (already the average of T and Steadman's estimate) is used below 80 °F;
+  // it must not be averaged with T a second time.
   const simple = 0.5 * (t + 61 + (t - 68) * 1.2 + rh * 0.094);
-  if ((simple + t) / 2 < 80) return (simple + t) / 2;
+  if (simple < 80) return simple;
   let hi = -42.379 + 2.04901523 * t + 10.14333127 * rh - 0.22475541 * t * rh - 0.00683783 * t * t - 0.05481717 * rh * rh
     + 0.00122874 * t * t * rh + 0.00085282 * t * rh * rh - 0.00000199 * t * t * rh * rh;
   if (rh < 13 && t >= 80 && t <= 112) hi -= ((13 - rh) / 4) * Math.sqrt((17 - Math.abs(t - 95)) / 17);
@@ -85,7 +87,7 @@ export function printSize(wPx, hPx, dpi) {
 }
 export function pixelsFor(wIn, hIn, dpi) {
   if (![wIn, hIn, dpi].every((x) => fin(x) && x > 0)) return null;
-  const w = Math.round(wIn * dpi), h = Math.round(hIn * dpi);
+  const w = Math.max(1, Math.round(wIn * dpi)), h = Math.max(1, Math.round(hIn * dpi));
   return { w, h, mp: (w * h) / 1e6 };
 }
 export function printQuality(dpi) {
@@ -94,14 +96,21 @@ export function printQuality(dpi) {
 
 /* ------------------------------------------------- averages and % errors */
 // Values and weights as arrays; weights ≤ 0 or non-numbers are skipped.
+// If the plain sum overflows (values near 1e308), a running weighted mean (a convex blend) is used instead.
 export function weightedMean(values, weights) {
-  let sw = 0, s = 0, n = 0;
-  for (let i = 0; i < values.length; i++) {
+  let sw = 0, s = 0, mean = 0, n = 0;
+  const len = Math.min(values?.length || 0, weights?.length || 0);
+  for (let i = 0; i < len; i++) {
     const v = values[i], w = weights[i];
-    if (!fin(v) || !fin(w) || w < 0) continue;
+    if (!fin(v) || !fin(w) || w <= 0) continue;
     s += v * w; sw += w; n++;
+    if (!fin(sw)) return null;
+    const k = w / sw;
+    mean = mean * (1 - k) + v * k;
   }
-  return sw > 0 ? { mean: s / sw, totalWeight: sw, count: n } : null;
+  if (!(sw > 0)) return null;
+  const m = fin(s) ? s / sw : mean;
+  return fin(m) ? { mean: m, totalWeight: sw, count: n } : null;
 }
 export const percentError = (measured, actual) => (fin(measured) && fin(actual) && actual !== 0 ? (Math.abs(measured - actual) / Math.abs(actual)) * 100 : NaN);
 export const percentDifference = (a, b) => (fin(a) && fin(b) && a + b !== 0 ? (Math.abs(a - b) / Math.abs((a + b) / 2)) * 100 : NaN);
@@ -110,7 +119,7 @@ export const percentChange = (from, to) => (fin(from) && fin(to) && from !== 0 ?
 export function parseWeightedLines(text) {
   const out = [];
   for (const line of String(text ?? "").split(/\r?\n/)) {
-    const m = line.trim().match(/^(-?[\d.]+(?:e-?\d+)?)\s*(?:[x×*@,;:\s]\s*(-?[\d.]+(?:e-?\d+)?)\s*%?)?$/i);
+    const m = line.trim().match(/^([+-]?[\d.]+(?:e[+-]?\d+)?)\s*(?:[x×*@,;:\s]\s*([+-]?[\d.]+(?:e[+-]?\d+)?)\s*%?)?$/i);
     if (!m) continue;
     const v = Number(m[1]), w = m[2] == null ? 1 : Number(m[2]);
     if (fin(v) && fin(w)) out.push([v, w]);
@@ -235,7 +244,7 @@ function applyToken(tk, n, out) {
   const v = n.value;
   switch (tk.t) {
     case "desc": descendants(n, out); return;
-    case "wild": out.push(...children(n)); return;
+    case "wild": for (const c of children(n)) out.push(c); return; // (no spread: huge arrays overflow the call stack)
     case "keys":
       for (const k of tk.keys) {
         if (Array.isArray(v) && typeof k === "number") { const i = k < 0 ? v.length + k : k; if (i >= 0 && i < v.length) out.push({ path: keyPath(n.path, i), value: v[i] }); }
@@ -244,10 +253,18 @@ function applyToken(tk, n, out) {
       return;
     case "slice": {
       if (!Array.isArray(v)) return;
-      const len = v.length, step = tk.c || 1;
-      const norm = (x, d) => (x == null ? d : x < 0 ? Math.max(0, len + x) : Math.min(len, x));
-      if (step > 0) for (let i = norm(tk.a, 0); i < norm(tk.b, len); i += step) out.push({ path: keyPath(n.path, i), value: v[i] });
-      else for (let i = tk.a == null ? len - 1 : norm(tk.a, len - 1); i > (tk.b == null ? -1 : norm(tk.b, -1)); i += step) if (i < len) out.push({ path: keyPath(n.path, i), value: v[i] });
+      // Python / RFC 9535 slice rules: step 0 selects nothing; with a negative step, out-of-range
+      // bounds clamp to len − 1 and −1 (so [1:-10:-1] gives items 1 and 0, [-10::-1] gives nothing).
+      const len = v.length, step = tk.c == null ? 1 : tk.c;
+      if (!fin(step) || step === 0 || (tk.a != null && !fin(tk.a)) || (tk.b != null && !fin(tk.b))) return;
+      const rel = (x) => (x < 0 ? len + x : x);
+      if (step > 0) {
+        const lo = tk.a == null ? 0 : Math.min(len, Math.max(0, rel(tk.a))), hi = tk.b == null ? len : Math.min(len, Math.max(0, rel(tk.b)));
+        for (let i = lo; i < hi; i += step) out.push({ path: keyPath(n.path, i), value: v[i] });
+      } else {
+        const hi = tk.a == null ? len - 1 : Math.min(len - 1, Math.max(-1, rel(tk.a))), lo = tk.b == null ? -1 : Math.min(len - 1, Math.max(-1, rel(tk.b)));
+        for (let i = hi; i > lo; i += step) out.push({ path: keyPath(n.path, i), value: v[i] });
+      }
       return;
     }
     case "filter":
@@ -256,14 +273,28 @@ function applyToken(tk, n, out) {
 }
 // Filter: @.a.b op literal, joined by && or ||; or just @.a for "exists".
 function compileFilter(src) {
-  const ors = src.split(/\s*\|\|\s*/).map((part) => part.split(/\s*&&\s*/).map(compileCond));
+  const ors = splitOutsideQuotes(src, "||").map((part) => splitOutsideQuotes(part, "&&").map(compileCond));
   return (x) => ors.some((ands) => ands.every((f) => f(x)));
+}
+// Split on && or || but not inside 'text', "text" or /regex/, so [?(@.t == 'a && b')] works.
+function splitOutsideQuotes(s, sep) {
+  const out = []; let cur = "", q = null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { cur += c; if (c === "\\" && i + 1 < s.length) cur += s[++i]; else if (c === q) q = null; continue; }
+    if (c === "'" || c === '"' || (c === "/" && /=~\s*$/.test(cur))) { q = c; cur += c; continue; }
+    if (s.startsWith(sep, i)) { out.push(cur); cur = ""; i += sep.length - 1; continue; }
+    cur += c;
+  }
+  out.push(cur);
+  return out;
 }
 function compileCond(c) {
   const m = /^(!?)\s*@((?:\.[\w$-]+|\[(?:\d+|'[^']*'|"[^"]*")\])*)\s*(?:(==|!=|<=|>=|<|>|=~)\s*([\s\S]+))?$/.exec(c.trim());
   if (!m) throw new Error("Can't read the filter “" + c + "”. Try ?(@.price < 10).");
   const path = [...m[2].matchAll(/\.([\w$-]+)|\[(\d+)\]|\['([^']*)'\]|\["([^"]*)"\]/g)].map((x) => x[1] ?? (x[2] != null ? Number(x[2]) : x[3] ?? x[4]));
-  const get = (x) => { for (const k of path) { if (x == null || typeof x !== "object") return undefined; x = x[k]; } return x; };
+  // Own properties only, so @.constructor or @.length don't "exist" on every object / array.
+  const get = (x) => { for (const k of path) { if (x == null || typeof x !== "object" || (Array.isArray(x) && !/^\d+$/.test(String(k))) || !Object.prototype.hasOwnProperty.call(x, k)) return undefined; x = x[k]; } return x; };
   if (!m[3]) return m[1] ? (x) => get(x) === undefined : (x) => get(x) !== undefined;
   const op = m[3], raw = m[4].trim();
   let lit;
@@ -275,7 +306,11 @@ function compileCond(c) {
   else throw new Error("Can't read the value “" + raw + "” in the filter. Put text in quotes.");
   return (x) => {
     const v = get(x);
-    switch (op) { case "==": return v === lit; case "!=": return v !== lit; case "<": return v < lit; case "<=": return v <= lit; case ">": return v > lit; case ">=": return v >= lit; }
+    if (op === "==") return v === lit;
+    if (op === "!=") return v !== lit;
+    // < <= > >= only compare like with like (number with number, text with text): "9" < 10 is not true.
+    if (typeof v !== typeof lit || (typeof v !== "number" && typeof v !== "string")) return false;
+    switch (op) { case "<": return v < lit; case "<=": return v <= lit; case ">": return v > lit; case ">=": return v >= lit; }
     return false;
   };
 }
@@ -298,38 +333,140 @@ export function foldLine(line) {
 const pad = (n, w = 2) => String(n).padStart(w, "0");
 export const icsUTC = (d) => `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
 const icsDate = (y, m, d) => `${pad(y, 4)}${pad(m)}${pad(d)}`;
-// ev: { title, start: Date, end: Date, allDay, startDate:"YYYY-MM-DD", endDate (inclusive), location, description, url, alarmMin, repeat: ""|"DAILY"|"WEEKLY"|"MONTHLY"|"YEARLY", count, uid, now }
+// ev: { title, start: Date, end: Date, allDay, startDate:"YYYY-MM-DD", endDate (inclusive), location, description, url, alarmMin,
+//       repeat: ""|"DAILY"|"WEEKLY"|"MONTHLY"|"YEARLY", count, uid, now,
+//       tz: IANA zone, startLocal / endLocal: { y, m, d, hh, mm } wall-clock times in tz (used when start/end are not given) }
+// One-off events are written in UTC (right in every calendar). Repeating events with a time zone are written
+// in that zone with a VTIMEZONE, so a weekly 10:00 meeting stays at 10:00 after daylight-saving changes.
 export function buildICS(ev) {
   const title = String(ev.title || "").trim() || "Event";
   const now = ev.now instanceof Date ? ev.now : new Date();
-  const L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//FreeTools//Event maker//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "BEGIN:VEVENT",
-    "UID:" + (ev.uid || Math.random().toString(36).slice(2) + Date.now().toString(36) + "@freetools"), "DTSTAMP:" + icsUTC(now)];
+  const L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//FreeTools//Event maker//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
+  const E = ["BEGIN:VEVENT", "UID:" + (ev.uid || Math.random().toString(36).slice(2) + Date.now().toString(36) + "@freetools"), "DTSTAMP:" + icsUTC(now)];
+  const repeats = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(ev.repeat);
   if (ev.allDay) {
     const s = parseYMD(ev.startDate), e = parseYMD(ev.endDate || ev.startDate);
     if (!s || !e) throw new Error("Pick a start date.");
     const endEx = new Date(Date.UTC(e.y, e.m - 1, e.d + 1));
     if (Date.UTC(e.y, e.m - 1, e.d) < Date.UTC(s.y, s.m - 1, s.d)) throw new Error("The end date is before the start date.");
-    L.push("DTSTART;VALUE=DATE:" + icsDate(s.y, s.m, s.d), "DTEND;VALUE=DATE:" + icsDate(endEx.getUTCFullYear(), endEx.getUTCMonth() + 1, endEx.getUTCDate()));
+    E.push("DTSTART;VALUE=DATE:" + icsDate(s.y, s.m, s.d), "DTEND;VALUE=DATE:" + icsDate(endEx.getUTCFullYear(), endEx.getUTCMonth() + 1, endEx.getUTCDate()));
   } else {
-    if (!(ev.start instanceof Date) || isNaN(ev.start)) throw new Error("Pick a start date and time.");
-    const end = ev.end instanceof Date && !isNaN(ev.end) ? ev.end : new Date(ev.start.getTime() + 3600000);
-    if (end < ev.start) throw new Error("The end is before the start.");
-    L.push("DTSTART:" + icsUTC(ev.start), "DTEND:" + icsUTC(end));
+    const tz = ev.tz && validZone(ev.tz) ? ev.tz : null;
+    if (ev.tz && !tz) throw new Error("Unknown time zone: " + ev.tz);
+    let start = ev.start, end = ev.end;
+    if (!(start instanceof Date) && ev.startLocal && tz) start = new Date(zonedToUTC(ev.startLocal, tz));
+    if (!(end instanceof Date) && ev.endLocal && tz) end = new Date(zonedToUTC(ev.endLocal, tz));
+    if (!(start instanceof Date) || isNaN(start)) throw new Error("Pick a start date and time.");
+    if (!(end instanceof Date) || isNaN(end)) end = new Date(start.getTime() + 3600000);
+    if (end < start) throw new Error("The end is before the start.");
+    if (tz && repeats) {
+      L.push(...vtimezone(tz, zonedParts(start.getTime(), tz).y));
+      E.push(`DTSTART;TZID=${tz}:${icsLocal(start, tz)}`, `DTEND;TZID=${tz}:${icsLocal(end, tz)}`);
+    } else E.push("DTSTART:" + icsUTC(start), "DTEND:" + icsUTC(end));
   }
-  L.push("SUMMARY:" + icsEsc(title));
-  if (ev.location) L.push("LOCATION:" + icsEsc(ev.location));
-  if (ev.description) L.push("DESCRIPTION:" + icsEsc(ev.description));
-  if (ev.url && /^https?:\/\/\S+$/i.test(ev.url)) L.push("URL:" + ev.url);
-  if (["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(ev.repeat)) L.push("RRULE:FREQ=" + ev.repeat + (Number.isInteger(ev.count) && ev.count > 0 ? ";COUNT=" + Math.min(ev.count, 1000) : ""));
-  if (fin(ev.alarmMin) && ev.alarmMin >= 0) L.push("BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:" + icsEsc(title), "TRIGGER:-PT" + Math.round(ev.alarmMin) + "M", "END:VALARM");
-  L.push("END:VEVENT", "END:VCALENDAR");
-  return L.map(foldLine).join("\r\n") + "\r\n";
+  E.push("SUMMARY:" + icsEsc(title));
+  if (ev.location) E.push("LOCATION:" + icsEsc(ev.location));
+  if (ev.description) E.push("DESCRIPTION:" + icsEsc(ev.description));
+  if (ev.url && /^https?:\/\/\S+$/i.test(ev.url)) E.push("URL:" + ev.url);
+  if (repeats) E.push("RRULE:FREQ=" + ev.repeat + (Number.isInteger(ev.count) && ev.count > 0 ? ";COUNT=" + Math.min(ev.count, 1000) : ""));
+  if (fin(ev.alarmMin) && ev.alarmMin >= 0) E.push("BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:" + icsEsc(title), "TRIGGER:-PT" + Math.round(ev.alarmMin) + "M", "END:VALARM");
+  E.push("END:VEVENT");
+  return [...L, ...E, "END:VCALENDAR"].map(foldLine).join("\r\n") + "\r\n";
 }
 function parseYMD(s) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ""));
   if (!m) return null;
   const y = +m[1], mo = +m[2], d = +m[3], t = new Date(Date.UTC(y, mo - 1, d));
   return t.getUTCMonth() === mo - 1 && t.getUTCDate() === d ? { y, m: mo, d } : null;
+}
+
+/* ------------------------------------------------------------ time zones */
+const dtfCache = new Map();
+function zoneFmt(zone) {
+  let f = dtfCache.get(zone);
+  if (!f) { f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }); dtfCache.set(zone, f); }
+  return f;
+}
+export function validZone(zone) { try { zoneFmt(String(zone)); return true; } catch { return false; } }
+// Wall-clock parts of an instant in a zone.
+export function zonedParts(ms, zone) {
+  const p = {};
+  for (const x of zoneFmt(zone).formatToParts(new Date(ms))) p[x.type] = x.value;
+  return { y: +p.year, m: +p.month, d: +p.day, hh: +p.hour % 24, mm: +p.minute, ss: +p.second };
+}
+// Offset of `zone` from UTC at an instant, in minutes (east of UTC positive).
+export function tzOffset(zone, ms) {
+  const t = Math.floor(ms / 1000) * 1000, p = zonedParts(t, zone);
+  return Math.round((Date.UTC(p.y, p.m - 1, p.d, p.hh, p.mm, p.ss) - t) / 60000);
+}
+// A wall-clock time in `zone` → UTC milliseconds. A time repeated when clocks go back is the first one;
+// a time skipped when clocks go forward moves forward by the gap (02:30 → 03:30), as calendars do.
+export function zonedToUTC({ y, m, d, hh = 0, mm = 0 }, zone) {
+  const wall = Date.UTC(y, m - 1, d, hh, mm);
+  if (!Number.isFinite(wall)) return NaN;
+  const before = tzOffset(zone, wall - 86400000), after = tzOffset(zone, wall + 86400000);
+  const cands = [...new Set([wall - before * 60000, wall - after * 60000])].sort((a, b) => a - b);
+  for (const c of cands) if (c + tzOffset(zone, c) * 60000 === wall) return c;
+  return wall - before * 60000;
+}
+const icsLocal = (d, zone) => { const p = zonedParts(d.getTime(), zone); return `${pad(p.y, 4)}${pad(p.m)}${pad(p.d)}T${pad(p.hh)}${pad(p.mm)}${pad(p.ss)}`; };
+const fmtOff = (min) => (min < 0 ? "-" : "+") + pad(Math.floor(Math.abs(min) / 60)) + pad(Math.abs(min) % 60);
+// Clock changes in [from, to): [{ at (UTC ms of the first minute on the new offset), from, to (offset minutes) }].
+export function tzTransitions(zone, from, to) {
+  const out = [];
+  let t = from, o = tzOffset(zone, t);
+  const step = 86400000 * 7;
+  while (t < to && out.length < 200) {
+    const n = Math.min(t + step, to), on = tzOffset(zone, n);
+    if (on !== o) {
+      let lo = t, hi = n; // offset(lo) = o, offset(hi) ≠ o
+      while (hi - lo > 60000) { const mid = lo + Math.max(1, Math.floor((hi - lo) / 120000)) * 60000; if (tzOffset(zone, mid) === o) lo = mid; else hi = mid; }
+      const to2 = tzOffset(zone, hi);
+      out.push({ at: hi, from: o, to: to2 });
+      o = to2; t = hi;
+      continue;
+    }
+    t = n;
+  }
+  return out;
+}
+const DAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+// "2nd Sunday of March" style rule for a transition, from its local (old offset) wall time.
+function ruleOf(tr) {
+  const w = new Date(tr.at + tr.from * 60000), d = w.getUTCDate(), mon = w.getUTCMonth();
+  const last = new Date(Date.UTC(w.getUTCFullYear(), mon + 1, 0)).getUTCDate();
+  const nth = d + 7 > last ? -1 : Math.ceil(d / 7);
+  return { mon: mon + 1, nth, wd: w.getUTCDay(), hh: w.getUTCHours(), mm: w.getUTCMinutes() };
+}
+function ruleDate(r, year) {
+  if (r.nth > 0) { const first = new Date(Date.UTC(year, r.mon - 1, 1)).getUTCDay(); return 1 + ((r.wd - first + 7) % 7) + (r.nth - 1) * 7; }
+  const lastD = new Date(Date.UTC(year, r.mon, 0)), ld = lastD.getUTCDate(), lw = lastD.getUTCDay();
+  return ld - ((lw - r.wd + 7) % 7);
+}
+// VTIMEZONE lines for `zone`, valid from the year before `year`. Uses yearly weekday rules when they
+// reproduce the zone's real clock changes for 13 years; otherwise lists each change for 30 years.
+export function vtimezone(zone, year) {
+  const Y0 = year - 1, start = Date.UTC(Y0, 0, 1);
+  const L = ["BEGIN:VTIMEZONE", "TZID:" + zone];
+  const local = (tr) => { const w = new Date(tr.at + tr.from * 60000); return `${pad(w.getUTCFullYear(), 4)}${pad(w.getUTCMonth() + 1)}${pad(w.getUTCDate())}T${pad(w.getUTCHours())}${pad(w.getUTCMinutes())}00`; };
+  const kind = (tr) => (tr.to > tr.from ? "DAYLIGHT" : "STANDARD");
+  const block = (tr, extra) => [`BEGIN:${kind(tr)}`, "DTSTART:" + local(tr), "TZOFFSETFROM:" + fmtOff(tr.from), "TZOFFSETTO:" + fmtOff(tr.to), ...(extra ? [extra] : []), `END:${kind(tr)}`];
+  const o0 = tzOffset(zone, start);
+  // Offset in force at the start, so times before the first change are defined too.
+  const first = tzTransitions(zone, start, Date.UTC(Y0 + 1, 0, 1));
+  const k0 = first.length && o0 > Math.min(...first.map((t) => Math.min(t.from, t.to))) ? "DAYLIGHT" : "STANDARD";
+  L.push("BEGIN:" + k0, `DTSTART:${pad(Y0, 4)}0101T000000`, "TZOFFSETFROM:" + fmtOff(o0), "TZOFFSETTO:" + fmtOff(o0), "END:" + k0);
+  if (first.length) {
+    const rules = first.map((tr) => ({ tr, r: ruleOf(tr) }));
+    const all = tzTransitions(zone, start, Date.UTC(Y0 + 13, 0, 1));
+    const fits = all.length === first.length * 13 && all.every((tr, i) => {
+      const { tr: t0, r } = rules[i % rules.length], y = new Date(tr.at + tr.from * 60000).getUTCFullYear();
+      return tr.from === t0.from && tr.to === t0.to && Date.UTC(y, r.mon - 1, ruleDate(r, y), r.hh, r.mm) - tr.from * 60000 === tr.at;
+    });
+    if (fits) { for (const { tr, r } of rules) L.push(...block(tr, `RRULE:FREQ=YEARLY;BYMONTH=${r.mon};BYDAY=${r.nth}${DAYS[r.wd]}`)); return [...L, "END:VTIMEZONE"]; }
+  }
+  for (const tr of tzTransitions(zone, start, Date.UTC(Y0 + 31, 0, 1))) L.push(...block(tr));
+  return [...L, "END:VTIMEZONE"];
 }
 
 /* ---------------------------------------------------------- speed reader */
@@ -398,7 +535,10 @@ export function passwordStrength(pw) {
 }
 // Rough time to try half the guesses at a given speed (guesses per second).
 export function crackTime(guesses, perSecond) {
-  if (!fin(guesses) || !fin(perSecond) || perSecond <= 0) return "—";
+  if (!fin(perSecond) || perSecond <= 0) return "—";
+  // 2^bits overflows to Infinity past ~1024 bits (a long random password): that's "forever", not unknown.
+  if (guesses === Infinity) return "millions of years or more";
+  if (!fin(guesses)) return "—";
   const s = guesses / 2 / perSecond;
   if (s < 1) return "instantly";
   const units = [["year", 31557600], ["day", 86400], ["hour", 3600], ["minute", 60], ["second", 1]];
@@ -418,13 +558,16 @@ export function parseHMS(s) {
   if (m) return +m[1] * 3600 + +m[2] * 60 + (m[3] ? +m[3] : 0);
   if (/^\d+(\.\d+)?$/.test(s)) return +s * 3600;
   let total = 0, any = false;
-  const re = /(\d+(?:\.\d+)?)\s*(d|days?|h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?)\b/g;
+  // (?![a-z]) rather than \b, so run-together forms like "1h20m" and "2m30s" read too.
+  const re = /(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])/g;
   let rest = s;
   for (const x of s.matchAll(re)) { any = true; const v = +x[1], u = x[2][0]; total += v * (u === "d" ? 86400 : u === "h" ? 3600 : u === "m" ? 60 : 1); rest = rest.replace(x[0], ""); }
   return any && !rest.trim() ? total : NaN;
 }
 export function fmtHMS(sec) {
   if (!fin(sec) || sec < 0) return "—";
+  // Past a million days (~2,700 years) h:mm:ss means nothing; show years (never "1.2e+295d").
+  if (sec >= 86400 * 1e6) { const y = sec / 31557600; return y >= 1e9 ? "over a billion years" : `about ${Math.round(y).toLocaleString("en")} years`; }
   const t = Math.round(sec), d = Math.floor(t / 86400), h = Math.floor((t % 86400) / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
   return (d ? d + "d " : "") + `${d ? pad(h) : h}:${pad(m)}:${pad(s)}`;
 }

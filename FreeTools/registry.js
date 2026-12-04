@@ -106,7 +106,7 @@ export const TOOLS = [
     "Point your camera at a code, or pick a photo of one. Needs a browser with built-in barcode detection (many phone and desktop browsers have it; the tool tells you if yours doesn't)."),
 
   /* ------------------------------------------------------------------- files */
-  T("image", "files", "files", "🖼", "Image converter", "Convert, resize and compress images in batches.", "image convert resize compress jpg jpeg png webp photo shrink batch",
+  T("image", "files", "files", "🖼", "Image converter", "Convert, resize and compress images in batches.", "image convert resize compress jpg jpeg png webp photo shrink batch svg to png heic",
     "Add images, choose the format, size and quality, then download. Everything happens on your device."),
   T("img2pdf", "files", "files", "⇢PDF", "Images to PDF", "Turn photos or scans into one PDF.", "image to pdf jpg to pdf scan photos document",
     "Add images, drag to reorder, pick a page size and save the PDF."),
@@ -631,7 +631,7 @@ export const TOOLS = [
     "Choose what to find, then fill in the other two. Time can be 1:30, 1:30:15, 90m or 1h 20m. When you find the time it also shows when you'd arrive if you left now."),
   T("ics", "time", "q5", "📆+", "Calendar event maker", "Make an .ics event file with a reminder that any calendar can open.", "ics icalendar calendar event invite appointment meeting reminder file add to calendar vcalendar schedule",
     "Fill in the title, date and time (or tick All day), location, notes, a reminder and how it repeats. Download the .ics file and open it, or send it to others. Nothing is uploaded."),
-  T("speedread", "text", "q5", "⚡", "Speed reader", "Read text one word at a time at the speed you choose.", "speed reading reader rsvp words per minute wpm fast reading focus one word at a time",
+  T("speedread", "text", "q5", "⚡", "Speed reader", "Read text one word at a time at the speed you choose.", "speed reading reader rsvp words per minute wpm fast reading focus one word at a time read faster quicker reading",
     "Paste text and press Play (or Space). Each word appears in the same place with one letter highlighted for your eyes to land on. Raise the speed as it gets comfortable.", { tv: true }),
   T("pwcheck", "dev", "q5", "🔒?", "Password strength checker", "How strong a password is and how to make it stronger.", "password strength checker test how strong secure weak entropy crack time security",
     "Type a password. It's checked on this device only, never saved or sent, and the box is cleared when you leave. Common passwords, sequences and dates make it weaker."),
@@ -641,7 +641,7 @@ export const TOOLS = [
     "Pick what to work out. Bitrates are in kbps (1000 kbps = 1 Mbps). For a target size, a little room is kept for the file's container."),
   T("printsize", "media", "q5", "DPI", "Print size & DPI", "How big a picture prints, and the pixels a print needs.", "print size dpi ppi resolution photo print poster megapixels pixels inches cm quality enlarge",
     "Enter the picture's pixels and a DPI to get the print size and a table of common print sizes, or enter a print size to see the pixels it needs. 300 DPI is photo quality."),
-  T("feelslike", "learn", "q5", "🌡", "Feels-like temperature", "Heat index, wind chill, dew point and humidity comfort.", "feels like temperature heat index wind chill dew point humidity apparent temperature weather comfort humid",
+  T("feelslike", "learn", "q5", "🌡", "Feels-like temperature", "Heat index, wind chill, dew point and humidity comfort.", "feels like temperature heat index wind chill dew point humidity apparent temperature weather comfort humid humidex",
     "Enter the temperature, humidity and wind. Cold and windy uses wind chill, hot uses the heat index; the dew point shows how muggy it feels."),
   /* ------------------------------------------------------- round 6: dev */
   T("regexexplain", "dev", "r6dev", "(?:)", "Regex explainer", "A regular expression explained piece by piece, in plain English.", "regex regexp regular expression explain explainer meaning what does this regex mean pattern breakdown decode tokens groups lookahead",
@@ -658,7 +658,7 @@ export const TOOLS = [
     "Type column and row sizes (fr, px, %, auto, minmax(), repeat()), the gaps and optionally area names, one row per line. The preview updates live; copy the CSS and HTML."),
   T("svgpath", "dev", "r6dev", "M L", "SVG path editor", "Preview, measure, move, scale and tidy SVG path data.", "svg path d attribute editor viewer preview absolute relative convert scale translate bounding box optimise icon",
     "Paste a path's d attribute. See it drawn with its size and bounding box, switch between absolute and relative commands, round the numbers, move or scale it, then copy the path or a complete SVG."),
-  T("checkdigit", "dev", "r6dev", "✓#", "Check digit validator", "Check ISBN, EAN/UPC barcodes, ISSN, IBAN and Luhn numbers, or work out a check digit.", "check digit validator isbn ean upc gtin barcode issn iban bank account luhn mod 10 mod 97 validate verify checksum",
+  T("checkdigit", "dev", "r6dev", "✓#", "Check digit validator", "Check ISBN, EAN/UPC barcodes, ISSN, IBAN and Luhn numbers, or work out a check digit.", "check digit validator isbn ean upc gtin barcode issn iban bank account luhn mod 10 mod 97 validate verify checksum credit card number check card number validator",
     "Type a code: it's recognised and its check digit tested. Below, type a code without its last digit to work that digit out. A valid check digit only means the code is well-formed."),
 
   /* --------------------------------------------------- round 6: everyday */
@@ -694,6 +694,14 @@ export const TOOLS = [
     "Choose an audio file: its tempo is worked out on this device. Or tap the button (or T) in time with the music. Results can be half or double the true tempo.", { hist: true }),
   T("piano", "media", "r6media", "🎹", "Piano & chord finder", "Play a piano, name the chord you tap, and look up chords and scales.", "piano keyboard chord finder identify chord name notes chord dictionary scales music theory major minor seventh",
     "Find a chord: tap keys to select notes and see the chord's name. Chord dictionary and Scales show any chord or scale on the keys and play it."),
+
+  /* ------------------------------------------------- round 7: missing essentials */
+  T("encrypt", "files", "r7", "🔐", "Encrypt with a password", "Lock text or files with a password; only that password opens them.", "encrypt decrypt password protect lock secure private note file encryption aes cipher secret message send safely unlock",
+    "Type a password (twice to encrypt). Text: type a note and tap Encrypt, then send the encrypted text any way you like; paste it back with the same password to read it. Files: choose files to get .enc copies; choose an .enc file to get the original back. Everything happens on this device and there's no way to recover a lost password."),
+  T("papersizes", "time", "r7", "A4", "Paper, envelope & photo sizes", "A4, Letter, envelopes, photo and card sizes in mm, inches, points and pixels.", "paper size a4 a3 a5 letter legal tabloid envelope dl c5 no 10 photo size 4x6 passport photo business card dimensions mm inches pixels dpi iso 216",
+    "Search for a size or browse the groups. Pick mm, cm or inches, and the dpi for pixel sizes (300 for print). Type a width and height to find the nearest standard size."),
+  T("networth", "life", "r7", "Σ±", "Net worth", "Add up what you own and owe, and track it with dated snapshots.", "net worth assets liabilities debts wealth balance sheet personal finance savings tracker snapshot",
+    "List what you own (accounts, savings, home, car) and what you owe (mortgage, loans, cards). The total updates as you type. Save a snapshot now and then to see how it changes. Kept on this device only."),
 ];
 
 export const byId = Object.fromEntries(TOOLS.map((t) => [t.id, t]));
@@ -754,6 +762,7 @@ function wordScore(w, t, name, hay) {
     let s = 0;
     if (t.id === a) s = 40;
     else if (a.length <= 2) s = new RegExp("\\b" + esc(a) + "\\b").test(hay) ? (new RegExp("\\b" + esc(a) + "\\b").test(name) ? 25 : 8) : 0; // "ph", "qr": whole words only
+    else if (a.length === 3 && !new RegExp("\\b" + esc(a)).test(hay)) s = hay.includes(a) ? 1 : 0; // "eta" inside "meta"
     else if (hay.includes(a)) s = name.startsWith(a) ? 30 : name.includes(a) ? 20 : new RegExp("\\b" + esc(a) + "\\b").test(hay) ? 12 : new RegExp("\\b" + esc(a)).test(hay) ? 10 : 2;
     best = Math.max(best, s * pen);
     if (!k && best) break; // the word itself matched: synonyms and singulars are only a fallback
@@ -782,7 +791,8 @@ export function searchTools(q, list = TOOLS) {
     let s = 0;
     for (const w of words) {
       let v = wordScore(w, t, name, hay);
-      if (!v && fuzzy && w.length >= 5 && hay.split(/[^a-z0-9]+/).some((x) => x.length >= 4 && near1(w, x))) v = 3;
+      // A near-miss on the tool's id or name ranks above one buried in the keywords ("invoce" → Invoice).
+      if (!v && fuzzy && w.length >= 5) v = near1(w, t.id) ? 8 : name.split(/[^a-z0-9]+/).some((x) => x.length >= 4 && near1(w, x)) ? 6 : hay.split(/[^a-z0-9]+/).some((x) => x.length >= 4 && near1(w, x)) ? 3 : 0;
       if (!v) return null;
       s += v;
     }

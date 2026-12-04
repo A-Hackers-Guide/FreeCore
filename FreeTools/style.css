@@ -977,3 +977,35 @@ input.input[type="date"], input.input[type="datetime-local"], input.input[type="
 .clock-row > .grow { min-width: 0; }
 .clock-row .cl-city, .clock-row .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-body .stack > * { min-width: 0; }
+
+/* ---------------------------------------------------------- round 7: home & discovery */
+.hub-sec { display: block; margin: 22px 0 8px; }
+.hub-sec-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.hub-sec-h h2 { flex: 1; margin: 0; min-width: 0; }
+.hub-count { margin: 0 0 6px; min-height: 1.2em; }
+.hub-count:empty { min-height: 0; margin: 0; }
+.hub-moreres { justify-content: center; margin: 14px 0; }
+/* Sections below the first screen skip layout until they're scrolled near (fast first paint on phones). */
+.cat-block, .az-group { content-visibility: auto; contain-intrinsic-size: auto 420px; }
+.big-grid { content-visibility: auto; contain-intrinsic-size: auto 1200px; }
+.tt-more { border-style: dashed; background: transparent; }
+.tt-more .glyph { font-size: 15px; }
+.today-tile { max-width: 560px; grid-template-rows: auto auto auto; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.today-tile .tt-cat { grid-column: 2; }
+.hub-cat h1 { display: flex; align-items: center; gap: 10px; }
+.cat-jump .chip { text-decoration: none; display: inline-flex; align-items: center; }
+.hub-all { text-align: center; margin: 26px 0 0; }
+.az-bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 0; background: var(--bg); }
+.az-bar .chip { display: inline-flex; align-items: center; min-width: 34px; justify-content: center; text-decoration: none; padding-inline: 8px; }
+.az-group h2 { font-size: calc(18px * var(--text-scale)); margin: 18px 0 6px; }
+.az-list .item { text-decoration: none; color: var(--text); }
+.az-list .meta { min-width: 0; }
+.az-list .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-others { margin-top: 26px; }
+:root[data-form="tv"] .tt-more, :root[data-form="tv"] .today-tile, :root[data-form="tv"] .hub-cat .ttile { opacity: 1; }
+:root[data-form="tv"] .az-bar { position: static; }
+.az-list { grid-template-columns: minmax(0, 1fr); }
+.az-list .title, .az-list .sub { display: block; }
+.nw-row { flex-wrap: nowrap; gap: 8px; align-items: center; }
+.nw-row > .input:first-child { flex: 2 1 0; min-width: 0; }
+.nw-row > .input.num { flex: 1 1 0; min-width: 0; max-width: 11em; }

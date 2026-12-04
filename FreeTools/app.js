@@ -4,7 +4,8 @@
 // (share target, file handlers, shortcuts) and device adaptations.
 import { h, shell, makeRouter, boot, shortcut, registerCommand, extraSettings, toast, iconBtn, device, gamepadMap, $, haptic, shareOrCopy, confirmDialog, icon, dialog, closeTopDialog, menu, debounce } from "../core/core.js";
 import { CATS, TOOLS, byId, catOf, searchTools, OLD_IDS } from "./registry.js";
-import { initData, favs, isFav, toggleFav, moveFav, recent, touchRecent, clearRecent, onData, prefs, history, saved, pins, isPinned, togglePin, movePin, inputHistory } from "./data.js";
+import { initData, favs, isFav, toggleFav, moveFav, recent, touchRecent, clearRecent, onData, prefs, history, saved, pins, isPinned, togglePin, movePin, inputHistory, mostUsed } from "./data.js";
+import { toolOfTheDay, categoryPreview, previewCount } from "./lib/home.js";
 import { NO_STATE, captureState, applyState, sameState, summarize, encodeState, decodeState } from "./ux4.js";
 import { initServices, state as svc, addTimer } from "./services.js";
 import { ic, toggle, copyText } from "./ui.js";
@@ -19,6 +20,7 @@ const { main } = shell({
   nav: [
     { href: "#/", label: "All tools", short: "Tools", icon: "apps", tab: true },
     { href: "#/favourites", label: "Favourites", short: "Favourites", icon: "star" },
+    { href: "#/all", label: "All tools A–Z", short: "A–Z", icon: "listView" },
     "-",
     { label: "Categories" },
     ...CATS.map((c) => ({ href: "#/cat/" + c.id, label: `${c.name} (${TOOLS.filter((t) => t.cat === c.id).length})`, short: c.name, icon: c.icon })),
@@ -52,53 +54,100 @@ function focusSearch() {
   go("#/");
   setTimeout(() => searchBox && searchBox.focus(), 60);
 }
+// Home: search, then what this person uses (pinned, favourites, recent, most used on this device), a tool
+// of the day, and each category as a short preview with a link to its own page. Rendering all 300+ tiles
+// made the first screen slow on phones (one long layout) and very long to walk with a TV remote.
+// Category pages (#/cat/x) and the A–Z page (#/all) list everything.
+const SEARCH_SHOWN = 48;
+let todayOffset = 0;
 function hubPage(query = {}, onlyCat = null) {
   pinTicks = [];
   saved.get("countdowns", []).then((v) => { const had = pinnedCache.some((x) => x.pin), has = (v || []).some((x) => x.pin); pinnedCache = v || []; if (had !== has || has) { pinTicks = []; render(); } });
   startPinTicker();
-  const page = h("div.page.hub");
-  const results = h("div.hub-body");
-  searchBox = h("input.input", { type: "search", placeholder: `Search ${TOOLS.length} tools…`, "aria-label": "Search tools", value: query.q || "", autocomplete: "off",
-    oninput: () => render(), onkeydown: (e) => { if (e.key === "Enter") { const first = results.querySelector(".ttile"); if (first) first.click(); } } });
+  const page = h("div.page.hub" + (onlyCat ? ".hub-cat" : ""));
+  const results = h("div.hub-body", { "aria-live": "off" });
   const cat = onlyCat && CATS.find((c) => c.id === onlyCat);
+  const scope = cat ? TOOLS.filter((t) => t.cat === cat.id) : TOOLS;
+  const count = h("p.small.muted.hub-count", { role: "status", "aria-live": "polite" });
+  searchBox = h("input.input", { type: "search", placeholder: cat ? `Search ${scope.length} ${cat.name.toLowerCase()} tools…` : `Search ${TOOLS.length} tools…`, "aria-label": cat ? `Search ${cat.name} tools` : "Search tools", value: query.q || "", autocomplete: "off", enterkeyhint: "go",
+    oninput: () => render(), onkeydown: (e) => { if (e.key === "Enter") { const first = results.querySelector(".ttile"); if (first) first.click(); } } });
   page.append(
-    h("div.page-head", cat ? h("h1", cat.name) : h("h1", "FreeTools"),
-      cat ? null : h("span.muted.small.hub-tag", "Free, private, works offline")),
-    h("div.search.hub-search", { html: icon("search") }, searchBox),
+    h("div.page-head", cat ? h("h1", h("span.cat-dot", { style: { background: cat.color } }), cat.name) : h("h1", "FreeTools"),
+      cat ? h("span.muted.small.hub-tag", `${scope.length} tools`) : h("span.muted.small.hub-tag", "Free, private, works offline")),
+    h("div.search.hub-search", { html: icon("search") }, searchBox), count,
     results);
+  const section = (title, extra, ...body) => h("section.section.hub-sec", title || extra ? h("div.hub-sec-h", title ? h("h2", title) : null, extra || null) : null, ...body);
   function render() {
     const q = searchBox.value.trim();
-    results.replaceChildren();
+    results.replaceChildren(); count.textContent = "";
     if (q) {
-      const found = searchTools(q, onlyCat ? TOOLS.filter((t) => t.cat === onlyCat) : TOOLS);
-      results.append(found.length ? tileGrid(found) : h("div.empty", h("h3", "No tool matches"), h("p", `Nothing for "${q}". Try another word, like "convert" or "pdf".`)));
+      const found = searchTools(q, scope);
+      count.textContent = found.length ? `${found.length} tool${found.length === 1 ? "" : "s"} for “${q}”${found.length > SEARCH_SHOWN ? `, best ${SEARCH_SHOWN} shown` : ""}` : "";
+      if (!found.length) { results.append(h("div.empty", h("h3", "No tool matches"), h("p", `Nothing for "${q}". Try another word, like "convert" or "pdf".`), cat ? h("a.btn", { href: "#/?q=" + encodeURIComponent(q) }, "Search all tools") : null)); return; }
+      results.append(tileGrid(found.slice(0, SEARCH_SHOWN)));
+      if (found.length > SEARCH_SHOWN) results.append(h("div.row.hub-moreres", h("button.btn.ghost", { type: "button", onclick: (e) => { e.currentTarget.parentElement.replaceWith(tileGrid(found.slice(SEARCH_SHOWN))); } }, `Show all ${found.length}`)));
       return;
     }
-    if (onlyCat) { results.append(tileGrid(TOOLS.filter((t) => t.cat === onlyCat))); return; }
-    if (device.form === "watch") {
-      results.append(h("div.section", h("h2", "On your wrist")), tileGrid(TOOLS.filter((t) => t.watch)));
-    }
-    if (device.form === "tv") {
-      results.append(h("div.section", h("h2", "Made for the remote")), tileGrid(TOOLS.filter((t) => t.tv)));
-    }
-    results.append(h("div.chips.wrap-chips.cat-jump", CATS.map((c) => h("a.chip", { href: "#/cat/" + c.id }, h("span.cat-dot", { style: { background: c.color } }), c.name, h("span.cat-n", String(TOOLS.filter((t) => t.cat === c.id).length))))));
+    if (cat) { categoryBody(cat, scope); return; }
+    results.append(h("div.chips.wrap-chips.cat-jump", { role: "navigation", "aria-label": "Categories" }, CATS.map((c) => h("a.chip", { href: "#/cat/" + c.id }, h("span.cat-dot", { style: { background: c.color } }), c.name, h("span.cat-n", String(TOOLS.filter((t) => t.cat === c.id).length)))),
+      h("a.chip", { href: "#/all" }, "All A–Z")));
     const pt = pins().map((id) => byId[id]).filter(Boolean);
-    if (pt.length) results.append(h("div.section", h("h2", "Pinned"), h("a.small", { href: "#/favourites" }, "Edit")), h("div.tgrid.r4-pinned", pt.map(tile)));
+    if (pt.length) results.append(section("Pinned", h("a.small", { href: "#/favourites" }, "Edit"), h("div.tgrid.r4-pinned", pt.map(tile))));
     const pinCds = pinnedBox();
     if (pinCds) results.append(pinCds);
     const f = favs().map((id) => byId[id]).filter(Boolean);
-    if (f.length) results.append(h("div.section", h("h2", "Favourites"), h("a.small", { href: "#/favourites" }, "Edit")), tileGrid(f));
-    const r = recent().map((x) => byId[x.id]).filter((t) => t && !favs().includes(t.id)).slice(0, 8);
-    if (r.length) results.append(h("div.section", h("h2", "Recent"), h("button.small.linkish", { type: "button", onclick: async () => { await clearRecent(); render(); } }, "Clear")),
-      h("div.chips.recent", r.map((t) => h("a.chip", { href: "#/" + t.id }, h("span.chip-g", t.glyph), t.name))));
+    if (f.length) results.append(section("Favourites", h("a.small", { href: "#/favourites" }, "Edit"), tileGrid(f)));
+    const r = recent().map((x) => byId[x.id]).filter((t) => t && !favs().includes(t.id) && !pins().includes(t.id)).slice(0, 8);
+    if (r.length) results.append(section("Recent", h("button.small.linkish", { type: "button", onclick: async () => { await clearRecent(); render(); } }, "Clear"),
+      h("div.chips.recent", r.map((t) => h("a.chip", { href: "#/" + t.id }, h("span.chip-g", t.glyph), t.name)))));
+    const shown = new Set([...pt, ...f].map((t) => t.id));
+    const used = mostUsed(12).filter((id) => byId[id] && !shown.has(id)).slice(0, previewCount(device.form, innerWidth) + 2);
+    if (used.length >= 3) results.append(section("Most used on this device", null, tileGrid(used.map((id) => byId[id]))));
+    if (device.form === "watch") results.append(section("On your wrist", null, tileGrid(TOOLS.filter((t) => t.watch))));
+    if (device.form === "tv") results.append(section("Made for the remote", null, tileGrid(TOOLS.filter((t) => t.tv))));
+    const tc = todayCard();
+    if (tc) results.append(tc);
+    const usedAll = mostUsed(60);
+    const n = previewCount(device.form, innerWidth);
     for (const c of CATS) {
-      results.append(h("div.section", { id: "sec-" + c.id }, h("h2", h("span.cat-dot", { style: { background: c.color } }), c.name, h("span.cat-n", String(TOOLS.filter((t) => t.cat === c.id).length))), h("a.small", { href: "#/cat/" + c.id }, "Only these")),
-        tileGrid(TOOLS.filter((t) => t.cat === c.id)));
+      const list = TOOLS.filter((t) => t.cat === c.id), pv = categoryPreview(list, usedAll, n);
+      results.append(h("section.section.hub-sec.cat-block", { id: "sec-" + c.id },
+        h("div.hub-sec-h", h("h2", h("span.cat-dot", { style: { background: c.color } }), c.name, h("span.cat-n", String(list.length))), h("a.small", { href: "#/cat/" + c.id }, "See all")),
+        h("div.tgrid", pv.shown.map(tile), pv.more ? h("a.ttile.tt-more", { href: "#/cat/" + c.id, "aria-label": `All ${list.length} ${c.name} tools` }, h("span.glyph", { style: { "--c": c.color }, "aria-hidden": "true" }, "+" + pv.more), h("span.tt-name", `All ${list.length} tools`), h("span.tt-desc", `${c.name}: see the other ${pv.more}`)) : null)));
     }
-    results.append(h("p.muted.small.hub-foot", "Everything runs on this device: files you open and things you type are never uploaded. Only the currency converter goes online (for exchange rates)."));
+    results.append(h("p.hub-all", h("a.btn.ghost", { href: "#/all" }, ic("listView"), `All ${TOOLS.length} tools, A to Z`)),
+      h("p.muted.small.hub-foot", "Everything runs on this device: files you open and things you type are never uploaded. Only the currency converter goes online (for exchange rates)."));
+  }
+  function todayCard() {
+    const skip = [...favs(), ...pins(), ...mostUsed(20)];
+    const t = toolOfTheDay(TOOLS, { skip, offset: todayOffset, prefer: device.form === "tv" ? (x) => x.tv : device.form === "watch" ? (x) => x.watch : null });
+    if (!t) return null;
+    const c = catOf(t);
+    return h("section.section.hub-sec.hub-today", { "aria-label": "Tool of the day" },
+      h("div.hub-sec-h", h("h2", todayOffset ? "Another idea" : "Tool of the day"), h("button.small.linkish", { type: "button", "aria-label": "Suggest another tool", onclick: () => { todayOffset++; const old = results.querySelector(".hub-today"); const nu = todayCard(); if (old && nu) { old.replaceWith(nu); nu.querySelector(".ttile")?.focus({ preventScroll: true }); } } }, "Another")),
+      h("a.ttile.today-tile", { href: "#/" + t.id, title: t.desc }, glyph(t), h("span.tt-name", t.name), h("span.tt-desc", t.desc), h("span.tt-cat.small.muted", c.name)));
+  }
+  function categoryBody(c, list) {
+    const used = mostUsed(60).filter((id) => byId[id]?.cat === c.id).slice(0, 6);
+    if (used.length >= 2) results.append(section("Most used here", null, tileGrid(used.map((id) => byId[id]))));
+    results.append(section(used.length >= 2 ? `All ${list.length}` : "", null, h("div.tgrid.big-grid", list.map(tile))),
+      h("div.chips.wrap-chips.cat-jump.cat-others", { role: "navigation", "aria-label": "Other categories" }, CATS.filter((x) => x.id !== c.id).map((x) => h("a.chip", { href: "#/cat/" + x.id }, h("span.cat-dot", { style: { background: x.color } }), x.name))));
   }
   render();
   if (!device.touch && device.form !== "tv") setTimeout(() => searchBox && searchBox.focus({ preventScroll: true }), 50);
+  return page;
+}
+
+// Every tool A to Z, grouped by first letter, with a letter bar to jump.
+function allPage() {
+  const page = h("div.page.hub.hub-az");
+  const sorted = TOOLS.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const groups = new Map();
+  for (const t of sorted) { const k = /^[a-z]/i.test(t.name) ? t.name[0].toUpperCase() : "#"; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
+  const letters = [...groups.keys()];
+  page.append(h("div.page-head", h("h1", "All tools A–Z"), h("span.muted.small.hub-tag", `${TOOLS.length} tools`)),
+    h("div.az-bar", { role: "navigation", "aria-label": "Jump to letter" }, letters.map((k) => h("a.chip", { href: "#/all", onclick: (e) => { e.preventDefault(); const el = document.getElementById("az-" + k); el?.scrollIntoView({ block: "start" }); el?.querySelector("a")?.focus({ preventScroll: true }); } }, k))),
+    ...letters.map((k) => h("section.section.az-group", { id: "az-" + k }, h("h2", k), h("div.list.az-list", groups.get(k).map((t) => h("a.item", { href: "#/" + t.id }, glyph(t), h("span.meta", h("span.title", t.name), h("span.sub", t.desc))))))));
   return page;
 }
 
@@ -291,6 +340,7 @@ const router = makeRouter(main, { notFound: () => h("div.page", h("div.empty", h
 router
   .add("/", (p, q) => hubPage(q))
   .add("/favourites", () => favouritesPage())
+  .add("/all", () => allPage())
   .add("/cat/:cat", (p, q) => hubPage(q, p.cat))
   .add("/:id", async (p, q) => (await toolPage(p.id, q)) || h("div.page", h("div.empty", h("h3", "No such tool"), h("p", `There's no tool called "${p.id}".`), h("a.btn.primary", { href: "#/" }, "All tools"))));
 let inAppNav = 0;
@@ -309,6 +359,8 @@ for (const t of TOOLS) {
 }
 registerCommand({ id: "tools:search", label: "Search tools", icon: "search", keywords: ["find"], run: () => focusSearch() });
 registerCommand({ id: "tools:favs", label: "Favourite tools", icon: "star", run: () => go("#/favourites") });
+registerCommand({ id: "tools:az", label: "All tools A–Z", icon: "listView", keywords: ["list", "every", "index", "browse"], run: () => go("#/all") });
+for (const c of CATS) registerCommand({ id: "tools:cat:" + c.id, label: c.name + " tools", hint: `All ${TOOLS.filter((t) => t.cat === c.id).length} tools in this category`, icon: c.icon, keywords: ["category", "browse"], searchOnly: true, run: () => go("#/cat/" + c.id) });
 registerCommand({ id: "tools:timer", label: "Start a timer…", hint: "Type a length after it, e.g. 'timer 10' or '1h 30m'", icon: "timer", keywords: ["countdown", "kitchen"],
   run: (q) => {
     const ms = parseDuration(String(q || "").replace(/^.*?timer\s*/i, "")) || 0;
@@ -317,6 +369,14 @@ registerCommand({ id: "tools:timer", label: "Start a timer…", hint: "Type a le
   } });
 for (const m of [1, 3, 5, 10, 15, 25, 30, 60]) registerCommand({ id: "tools:timer" + m, label: `${m}-minute timer`, icon: "timer", keywords: ["timer", "countdown", String(m)], run: () => { addTimer({ name: `${m} min`, dur: m * 60000 }); go("#/timers"); } });
 
+// The single best FreeTools match for a palette query (cached for the last query: the label is asked often).
+let bestQ = null, bestT = null;
+function bestTool(q) {
+  const s = String(q || "").trim();
+  if (s.length < 2) return null;
+  if (s !== bestQ) { bestQ = s; bestT = searchTools(s)[0] || null; }
+  return bestT;
+}
 // Quick answers from the command palette: "5 km to miles", "15% of 80", "2^10/3", "timer 10 min".
 export function quickAnswer(q) {
   const s = String(q || "").trim().replace(/^=\s*/, "");
@@ -343,11 +403,11 @@ export function quickAnswer(q) {
   return null;
 }
 registerCommand({ id: "tools:quick", input: true, icon: "calc",
-  label: (q) => { const a = quickAnswer(q); return a ? a.label : `Search FreeTools for "${String(q).trim()}"`; },
+  label: (q) => { const a = quickAnswer(q); if (a) return a.label; const best = bestTool(q); return best ? `Open ${best.name} (best match for "${String(q).trim()}")` : `Search FreeTools for "${String(q).trim()}"`; },
   hint: "Quick answer: maths, 15% of 80, 5 km to miles, timer 10 min",
   run: (q) => {
     const a = quickAnswer(q);
-    if (!a) return go("#/?q=" + encodeURIComponent(String(q || "").trim()));
+    if (!a) { const best = bestTool(q); return go(best ? "#/" + best.id : "#/?q=" + encodeURIComponent(String(q || "").trim())); }
     if (a.kind === "timer") { addTimer({ name: "Timer", dur: a.ms }); toast(a.label.replace(/^Start/, "Started")); go("#/timers"); return; }
     copyText(a.text, `${a.label} (copied)`);
   } });

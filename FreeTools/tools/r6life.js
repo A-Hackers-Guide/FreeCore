@@ -39,7 +39,7 @@ export async function secretsanta(ctx) {
     if (people.length < 3) { err.show([...notes, "Add at least 3 people."].join("\n")); return; }
     if (result && !(await confirmDialog("Draw again?", "This replaces the current draw.", "Draw again"))) return;
     const d = L.drawGifts(people, { exclude: rules.pairs, noSwaps });
-    if (!d) { err.show([...notes, "No draw works with these households and rules. Remove a rule or split a household."].join("\n")); return; }
+    if (!d) { err.show([...notes, L.drawProblem(people, rules.pairs) || "No draw works with these households and rules. Remove a rule or split a household."].join("\n")); return; }
     err.show(notes.join("\n"));
     result = d; await ctx.saved.set("santaDraw", d); show(); toast("Drawn. Nobody gets themselves or their own household.");
   };
@@ -115,10 +115,12 @@ export function dice(ctx) {
     stats.replaceChildren();
     if (!t) return;
     const s = L.diceStats(t);
-    const fmt = (x) => (Number.isFinite(x) ? x.toLocaleString(undefined, { maximumFractionDigits: 3 }) : "no limit");
+    const fmt = (x) => (Number.isFinite(x) ? x.toLocaleString(undefined, { maximumFractionDigits: 3 }) : "—");
     const tv = parseNum(target.value);
-    stats.append(kv("Range", `${fmt(s.min)} to ${fmt(s.max)}`), kv(s.exact ? "Average" : "Average (estimated)", fmt(s.mean)),
-      Number.isFinite(tv) && s.dist ? kv(`Chance of ${tv} or more`, `${(L.chanceAtLeast(s.dist, tv) * 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`) : null);
+    const range = s.max === Infinity ? `${fmt(s.min)} or more (no upper limit)` : s.min === -Infinity ? `${fmt(s.max)} or less (no lower limit)` : `${fmt(s.min)} to ${fmt(s.max)}`;
+    stats.append(kv("Range", range), kv(s.meanExact === false ? "Average (estimated)" : "Average", fmt(s.mean)),
+      Number.isFinite(tv) && s.dist ? kv(`Chance of ${tv.toLocaleString()} or more`, `${(L.chanceAtLeast(s.dist, tv) * 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`) : null,
+      Number.isFinite(tv) && !s.dist ? kv("Chance", "Too many combinations to work out exactly", { copy: false }) : null);
   };
   const roll = () => {
     const t = parse();
@@ -194,8 +196,10 @@ export function wordsearch(ctx) {
   const make = () => {
     const n = Math.round(parseNum(size.value));
     const ws = L.wordSearch(words.value.split(/[\n,]/), { size: Number.isFinite(n) ? n : 12, diagonal: diag, backwards: back });
-    if (!ws.placed.length) { err.show("Add some words of 2 letters or more."); puzzle = null; view.replaceChildren(); list.replaceChildren(); return; }
-    err.show(ws.skipped.length ? `Didn't fit: ${ws.skipped.join(", ")}. Make the grid bigger or the words shorter.` : "");
+    if (!ws.placed.length) { err.show(ws.skipped.length ? `None of the words fit in a ${ws.size} × ${ws.size} grid. Make the grid bigger or the words shorter.` : "Add some words of 2 letters or more."); puzzle = null; view.replaceChildren(); list.replaceChildren(); return; }
+    const sizeNote = Number.isFinite(n) && (n < 5 || n > 30) ? `Grids are 5 to 30 squares a side, so this one is ${ws.size} × ${ws.size}. ` : "";
+    const shown = ws.skipped.slice(0, 40).join(", ") + (ws.skipped.length > 40 ? ` and ${ws.skipped.length - 40} more` : "");
+    err.show(sizeNote + (ws.skipped.length ? `Didn't fit: ${shown}. Make the grid bigger, the words shorter or the list shorter (up to 60 words).` : ""));
     puzzle = ws; draw();
   };
   const printIt = (withAns) => {

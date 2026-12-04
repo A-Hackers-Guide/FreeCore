@@ -16,25 +16,47 @@ export function regexexplain(ctx) {
   const sample = textarea({ rows: 3, value: "someone@example.com\nnot an email", "aria-label": "Text to test" });
   keep(ctx, { p: pat, f: flags, s: sample });
   const err = errorBox(), list = h("ol.r6-rx"), flagList = h("div.small.muted"), matches = h("div.small");
-  const plain = () => D.explainRegex(pat.value.replace(/^\/(.*)\/([a-z]*)$/s, "$1"), flags.value).items.map((x) => "  ".repeat(x.depth) + x.src + "  →  " + x.desc).join("\n");
-  const run = () => {
-    let p = pat.value, f = flags.value;
+  let found = [];
+  // "/pattern/flags" pasted whole: its flags are merged with the Flags box.
+  const parts = () => {
+    let p = pat.value, f = flags.value.trim();
     const lit = /^\/(.*)\/([a-z]*)$/s.exec(p);
-    if (lit) { p = lit[1]; f = f || lit[2]; }
+    if (lit) { p = lit[1]; f = [...new Set(f + lit[2])].join(""); }
+    return [p, f];
+  };
+  const plain = () => { const [p, f] = parts(); return D.explainRegex(p, f).items.map((x) => "  ".repeat(x.depth) + x.src + "  →  " + x.desc).join("\n"); };
+  // Matching runs in a worker that is stopped after 1.5 s, so a pattern that backtracks
+  // catastrophically (like (a+)+$ on a long line) can't freeze the page.
+  let worker = null, timer = 0, workerUrl = null;
+  const stopWorker = () => { clearTimeout(timer); if (worker) { worker.terminate(); worker = null; } };
+  const matchInline = (p, f, t) => { const out = []; const re = new RegExp(p, f.includes("g") ? f : f + "g"); let m; while (out.length < 200 && (m = re.exec(t))) { out.push(m[0]); if (m[0] === "") re.lastIndex++; } return { out }; };
+  const findMatches = (p, f, t, done) => {
+    stopWorker();
+    try {
+      workerUrl = workerUrl || URL.createObjectURL(new Blob([`onmessage = (e) => { const { p, f, t } = e.data; const out = []; try { const re = new RegExp(p, f.includes("g") ? f : f + "g"); let m; while (out.length < 200 && (m = re.exec(t))) { out.push(m[0]); if (m[0] === "") re.lastIndex++; } } catch {} postMessage({ out }); };`], { type: "text/javascript" }));
+      worker = new Worker(workerUrl);
+    } catch { try { done(matchInline(p, f, t)); } catch { done({ out: [] }); } return; }
+    worker.onmessage = (e) => { stopWorker(); done(e.data); };
+    worker.onerror = () => { stopWorker(); done({ out: [] }); };
+    timer = setTimeout(() => { stopWorker(); done({ out: [], slow: true }); }, 1500);
+    worker.postMessage({ p, f, t });
+  };
+  const run = () => {
+    const [p, f] = parts();
     const r = D.explainRegex(p, f);
     err.show(r.error ? "This pattern has an error: " + r.error : "");
     list.replaceChildren(...r.items.map((x) => h("li", { style: { "--d": x.depth } }, h("code", x.src), h("span", x.desc))));
     if (!r.items.length) list.append(h("li.muted", "Type a pattern to see it explained piece by piece."));
     flagList.replaceChildren(...r.flags.map((x) => h("div", h("code", x.flag), " ", x.desc)));
-    matches.replaceChildren();
-    if (!r.error && p && sample.value) {
-      try {
-        const re = new RegExp(p, f.includes("g") ? f : f + "g");
-        const found = []; let m, guard = 0;
-        while ((m = re.exec(sample.value)) && guard++ < 200) { found.push(m[0]); if (m[0] === "") re.lastIndex++; }
-        matches.append(h("strong", found.length ? `${found.length}${found.length >= 200 ? "+" : ""} match${found.length === 1 ? "" : "es"}: ` : "No matches in the test text."), found.slice(0, 20).map((x) => h("code.r6-chip", x || "(empty)")));
-      } catch {}
-    }
+    matches.replaceChildren(); found = [];
+    if (r.error || !p || !sample.value) { stopWorker(); return; }
+    matches.append(h("span.muted", "Matching…"));
+    findMatches(p, f, sample.value, ({ out = [], slow }) => {
+      found = out;
+      if (slow) { matches.replaceChildren(h("strong", "Stopped: this pattern takes too long on the test text. Nested repeats like (a+)+ can backtrack for ages; make the inner part more specific.")); return; }
+      matches.replaceChildren(h("strong", out.length ? `${out.length}${out.length >= 200 ? "+" : ""} match${out.length === 1 ? "" : "es"}: ` : "No matches in the test text."), ...out.slice(0, 20).map((x) => h("code.r6-chip", x || "(empty)")),
+        out.length ? h("div.row.wrap", copyBtn(() => found.join("\n"), "Copy matches")) : null);
+    });
   };
   live([pat, flags, sample], run);
   run();
@@ -47,7 +69,7 @@ export function regexexplain(ctx) {
 /* ======================================================= ID inspector */
 const EPOCHS = [["1288834974657", "2010-11-04 01:42:54.657 UTC"], ["1420070400000", "2015-01-01 UTC"], ["0", "1970-01-01 UTC (Unix)"]];
 export function idinspect(ctx) {
-  const id = input({ value: ctx.input?.text ?? "", placeholder: "Paste a UUID, ULID, ObjectId or snowflake ID", "aria-label": "ID to inspect", class: "input mono" });
+  const id = input({ value: ctx.input?.text ?? "", placeholder: "Paste a UUID, ULID, 12-byte object ID or snowflake ID", "aria-label": "ID to inspect", class: "input mono" });
   const epoch = select(EPOCHS, ctx.pref("epoch", EPOCHS[0][0]), (v) => { ctx.setPref("epoch", v); run(); }, { "aria-label": "Snowflake epoch" });
   const out = h("div.stack"), gen = h("div.stack");
   const run = () => {
@@ -121,7 +143,7 @@ export function csvsql(ctx) {
     } else {
       const t = D.sqlToRows(src.value);
       if (!t.length) { out.textContent = ""; err.show("No INSERT INTO … VALUES (…) statements found."); info.textContent = ""; return; }
-      const parts = t.map((x) => { const width = Math.max(x.cols?.length || 0, ...x.rows.map((r) => r.length)); const head = x.cols || Array.from({ length: width }, (_, i) => "column" + (i + 1)); return { name: x.name, csv: [head, ...x.rows].map((r) => r.map((v) => (v === null ? "" : /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v)).join(",")).join("\n") }; });
+      const parts = t.map((x) => { let width = x.cols?.length || 0; for (const r of x.rows) if (r.length > width) width = r.length; const head = x.cols || Array.from({ length: width }, (_, i) => "column" + (i + 1)); return { name: x.name, csv: [head, ...x.rows].map((r) => r.map((v) => (v === null ? "" : /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v)).join(",")).join("\n") }; });
       out.textContent = parts.length === 1 ? parts[0].csv : parts.map((p) => `# ${p.name}\n${p.csv}`).join("\n\n");
       info.textContent = t.map((x) => `${x.name}: ${x.rows.length.toLocaleString()} rows`).join(" · ");
     }
@@ -145,6 +167,7 @@ export function cssgrid(ctx) {
   const tracks = (s) => D.splitTop(s.trim().replace(/\s+/g, " "), " ");
   const run = () => {
     const C = tracks(cols.value), R = tracks(rows.value);
+    const nC = D.trackCount(C), nR = D.trackCount(R); // null with repeat(auto-fill / auto-fit, …)
     const bad = [...C, ...R].filter((t) => !D.validTrack(t));
     const gaps = [cg.value, rg.value].map((g) => g.trim() || "0");
     const badGap = gaps.find((g) => !/^(0|\d*\.?\d+(px|rem|em|%|vw|vh|ch))$/.test(g));
@@ -155,18 +178,19 @@ export function cssgrid(ctx) {
     if (badGap) msgs.push(`Not a gap size: ${badGap}`);
     if (A) {
       if (A.some((r) => r.length !== A[0].length)) msgs.push("Every row of area names needs the same number of names.");
-      else if (!C.some((c) => /repeat/.test(c)) && (A[0].length !== C.length || A.length !== R.length)) msgs.push(`Area names are ${A[0].length}×${A.length} but the grid is ${C.length}×${R.length} (columns × rows).`);
+      else if (nC != null && nR != null && (A[0].length !== nC || A.length !== nR)) msgs.push(`Area names are ${A[0].length}×${A.length} but the grid is ${nC}×${nR} (columns × rows).`);
       else { const chk = D.checkAreas(A); if (!chk.ok) msgs.push(`These areas aren't rectangles: ${chk.bad.join(", ")}.`); }
-      if (A.flat().some((n) => n !== "." && !/^[A-Za-z_][\w-]*$/.test(n))) msgs.push("Area names are letters, digits, - and _ (start with a letter); use . for an empty cell.");
+      if (A.flat().some((n) => !/^\.+$/.test(n) && !/^[A-Za-z_][\w-]*$/.test(n))) msgs.push("Area names are letters, digits, - and _ (start with a letter); use . for an empty cell.");
     }
     err.show(msgs.join("\n"));
     if (msgs.length) { A = null; }
     const opt = { columns: C.length ? C : ["1fr"], rows: R.length ? R : ["auto"], colGap: badGap ? "16px" : gaps[0], rowGap: badGap ? "16px" : gaps[1], areas: A };
     css.textContent = D.gridCSS(opt);
-    html.textContent = D.gridHTML(A, "grid", opt.columns.length * opt.rows.length);
+    const cellCount = (nC || opt.columns.length) * (nR || opt.rows.length);
+    html.textContent = D.gridHTML(A, "grid", cellCount);
     Object.assign(preview.style, { gridTemplateColumns: opt.columns.join(" "), gridTemplateRows: opt.rows.join(" "), columnGap: opt.colGap, rowGap: opt.rowGap, gridTemplateAreas: A ? A.map((r) => `"${r.join(" ")}"`).join(" ") : "none" });
-    const names = A ? [...new Set(A.flat().filter((n) => n !== "."))] : [];
-    const cells = names.length ? names.map((n, i) => h("div", { style: { gridArea: n, "--h": (i * 67) % 360 } }, n)) : Array.from({ length: Math.min(200, opt.columns.length * opt.rows.length) }, (_, i) => h("div", { style: { "--h": (i * 37) % 360 } }, String(i + 1)));
+    const names = A ? [...new Set(A.flat().filter((n) => !/^\.+$/.test(n)))] : [];
+    const cells = names.length ? names.map((n, i) => h("div", { style: { gridArea: n, "--h": (i * 67) % 360 } }, n)) : Array.from({ length: Math.min(200, cellCount) },(_, i) => h("div", { style: { "--h": (i * 37) % 360 } }, String(i + 1)));
     preview.replaceChildren(...cells);
   };
   live([cols, rows, cg, rg, areas], run, 150); run();
@@ -192,7 +216,7 @@ export function svgpath(ctx) {
     const p = Math.max(0, Math.min(8, Math.round(parseNum(prec.value)) || 0));
     const t = { dx: parseNum(dx.value) || 0, dy: parseNum(dy.value) || 0, sx: Number.isFinite(parseNum(sc.value)) && parseNum(sc.value) !== 0 ? parseNum(sc.value) : 1 };
     let res = t.dx || t.dy || t.sx !== 1 ? D.transformPath(cmds, t) : cmds;
-    res = form === "rel" ? D.toRelative(res) : D.toAbsolute(res);
+    res = form === "rel" ? D.toRelative(res, p) : D.toAbsolute(res);
     const d = D.serializePath(res, p);
     out.textContent = d;
     const g = D.pathGeometry(res);
@@ -230,7 +254,7 @@ export function checkdigit(ctx) {
     const v = comp.value;
     if (!v.trim()) { compOut.replaceChildren(); return; }
     const d = kind === "gtin" ? D.gtinDigit(v) : kind === "isbn10" ? D.isbn10Digit(v) : kind === "issn" ? D.issnDigit(v) : D.luhnDigit(v);
-    const need = { gtin: "7, 11, 12 or 13 digits", isbn10: "the first 9 digits", issn: "the first 7 digits", luhn: "digits" }[kind];
+    const need = { gtin: "7, 11, 12, 13 or 17 digits", isbn10: "the first 9 digits", issn: "the first 7 digits", luhn: "digits" }[kind];
     compOut.replaceChildren(d == null ? h("div.err", `Type ${need}.`) : kvList([kv("Check digit", d, { big: true }), kv("Full code", v.replace(/[\s-]/g, "") + d, { mono: true })]));
   };
   live([code], run, 100); live([comp], runComp, 100);

@@ -95,18 +95,8 @@ export const money = (x, cur) => {
   try { return new Intl.NumberFormat(undefined, cur ? { style: "currency", currency: cur } : { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(x); }
   catch { return x.toFixed(2); }
 };
-// Parse a number typed the way people type them: "1,234.5", "1 234,5", "12k".
-export function parseNum(s) {
-  s = String(s ?? "").trim().replace(/[\s_']/g, "");
-  if (!s) return NaN;
-  const mult = /k$/i.test(s) ? 1e3 : /m$/i.test(s) ? 1e6 : 1;
-  s = s.replace(/[km]$/i, "");
-  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, "");
-  else if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, "").replace(",", ".");
-  else if (/^-?\d*,\d+$/.test(s)) s = s.replace(",", ".");
-  const n = Number(s);
-  return Number.isFinite(n) ? n * mult : NaN;
-}
+// Parse a number typed the way people type them ("1,234.5", "1 234,5", "0.125", "12k"): see lib/numparse.js.
+export { parseNum } from "./lib/numparse.js";
 
 /* ------------------------------------------------------------------ files */
 export async function readBytes(file) { return new Uint8Array(await file.arrayBuffer()); }

@@ -39,7 +39,7 @@ export function feelslike(ctx) {
     out.replaceChildren(
       kv("Feels like", show(f.feelsC), { big: true }),
       kv("Based on", f.kind === "air" ? "Air temperature (no wind chill or heat index applies)" : f.kind === "wind chill" ? "Wind chill" : "Heat index"),
-      ok(r) ? kv("Dew point", show(f.dewC)) : null,
+      ok(r) && ok(f.dewC) ? kv("Dew point", show(f.dewC)) : null,
       f.comfort ? kv("How the air feels", f.comfort) : null,
       f.risk ? kv("Warning", f.risk) : null);
   };
@@ -156,9 +156,13 @@ export function weightedavg(ctx) {
     if (mode === "wavg") {
       const rows = Q.parseWeightedLines(lines.value);
       if (!rows.length) return err.show(lines.value.trim() ? "Couldn't read any lines. Write a value and a weight, like 85 x 20." : "");
+      const used = rows.filter((x) => x[1] > 0);
+      const unread = lines.value.split(/\r?\n/).filter((l) => l.trim()).length - rows.length, noWeight = rows.length - used.length;
       const r = Q.weightedMean(rows.map((x) => x[0]), rows.map((x) => x[1]));
-      if (!r) return err.show("The weights add up to 0.");
-      const plain = rows.reduce((s, x) => s + x[0], 0) / rows.length;
+      if (!r) return err.show(used.length ? "Those numbers are too large to average." : "Every weight is 0 or negative: weights must be more than 0.");
+      // Plain average of the same values (a running mean, so huge values can't overflow).
+      const plain = Q.weightedMean(used.map((x) => x[0]), used.map(() => 1))?.mean;
+      err.show([unread > 0 ? `${unread} line${unread === 1 ? "" : "s"} couldn't be read and ${unread === 1 ? "was" : "were"} left out.` : "", noWeight > 0 ? `${noWeight} line${noWeight === 1 ? "" : "s"} with a weight of 0 or less left out.` : ""].filter(Boolean).join(" "));
       out.append(kv("Weighted average", fmtN(r.mean, { max: 4 }), { big: true }), kv("Plain average", fmtN(plain, { max: 4 })), kv("Values used", String(r.count)), kv("Total weight", fmtN(r.totalWeight, { max: 4 })));
       return;
     }
@@ -191,7 +195,7 @@ export function loancompare(ctx) {
   };
   const calc = () => {
     const rows = loans.map((l) => {
-      const amount = parseNum(l.amount), rate = parseNum(l.rate), years = parseNum(l.years), fees = l.fees.trim() ? parseNum(l.fees) : 0;
+      const amount = parseNum(l.amount), rate = parseNum(l.rate), years = parseNum(l.years), fees = String(l.fees ?? "").trim() ? parseNum(l.fees) : 0;
       const valid = ok(amount) && amount > 0 && amount < 1e12 && ok(rate) && rate >= 0 && rate <= 100 && ok(years) && years > 0 && years <= 100 && ok(fees) && fees >= 0;
       return { l, r: valid ? Q.compareLoan({ amount, rate, months: Math.round(years * 12), fees }) : null };
     });
@@ -247,6 +251,10 @@ export function jsonpath(ctx) {
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 export function ics(ctx) {
   const tomorrow = new Date(Date.now() + 86400000);
+  const here = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; } })();
+  const zones = (() => { try { const z = Intl.supportedValuesOf("timeZone"); return z.includes(here) ? z : [here, ...z]; } catch { return [here]; } })();
+  const zoneSel = select(zones.map((z) => [z, z.replace(/_/g, " ") + (z === here ? " (this device)" : "")]), here, () => run(), { "aria-label": "Time zone of the event" });
+  const zoneNote = h("p.small.muted");
   const title = input({ value: "", placeholder: "Dentist, team meeting…", "aria-label": "Event title" });
   const date = input({ type: "date", value: ymd(tomorrow), "aria-label": "Start date" }), endDate = input({ type: "date", value: "", "aria-label": "End date" });
   const start = input({ type: "time", value: "10:00", "aria-label": "Start time" }), end = input({ type: "time", value: "11:00", "aria-label": "End time" });
@@ -256,8 +264,8 @@ export function ics(ctx) {
   let allDay = false;
   const alarm = select([["", "No reminder"], ["0", "At the start"], ["10", "10 minutes before"], ["30", "30 minutes before"], ["60", "1 hour before"], ["1440", "1 day before"]], ctx.pref("alarm", "30"), (v) => { ctx.setPref("alarm", v); run(); }, { "aria-label": "Reminder" });
   const repeat = select([["", "Doesn't repeat"], ["DAILY", "Every day"], ["WEEKLY", "Every week"], ["MONTHLY", "Every month"], ["YEARLY", "Every year"]], "", () => run(), { "aria-label": "Repeat" });
-  const times = h("div.grid2", field("Start time", start), field("End time", end, "If it's earlier than the start, the event ends the next day"));
-  const allDayT = toggle("All day", false, (v) => { allDay = v; times.hidden = v; endField.hidden = !v; run(); });
+  const times = h("div.grid2", field("Start time", start), field("End time", end, "If it's earlier than the start, the event ends the next day"), field("Time zone", zoneSel, "Where the times are meant; calendars show them in each person's own time"));
+  const allDayT = toggle("All day", false, (v) => { allDay = v; times.hidden = v; zoneNote.hidden = v; endField.hidden = !v; run(); });
   const endField = field("Last day", endDate, "Leave empty for a one-day event"); endField.hidden = true;
   const err = errorBox(), preview = h("pre.q5-ics.mono.small");
   let text = "";
@@ -266,26 +274,33 @@ export function ics(ctx) {
     const c = parseNum(count.value); if (ok(c) && c >= 1) ev.count = Math.round(c);
     if (allDay) { ev.startDate = date.value; ev.endDate = endDate.value || date.value; }
     else {
-      if (!date.value || !start.value) throw new Error("Pick a start date and time.");
-      ev.start = new Date(`${date.value}T${start.value}`);
-      let e = new Date(`${date.value}T${end.value || start.value}`);
-      if (!end.value) e = new Date(ev.start.getTime() + 3600000); else if (e <= ev.start) e = new Date(e.getTime() + 86400000);
-      ev.end = e;
+      const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date.value), sm = /^(\d{1,2}):(\d{2})/.exec(start.value), em = /^(\d{1,2}):(\d{2})/.exec(end.value);
+      if (!dm || !sm) throw new Error("Pick a start date and time.");
+      const y = +dm[1], mo = +dm[2], d = +dm[3];
+      ev.tz = zoneSel.value || here;
+      ev.startLocal = { y, m: mo, d, hh: +sm[1], mm: +sm[2] };
+      if (em) {
+        // An end time at or before the start time means the next day (same wall-clock time rules, so DST days are right).
+        const next = +em[1] * 60 + +em[2] <= +sm[1] * 60 + +sm[2] ? new Date(Date.UTC(y, mo - 1, d + 1)) : new Date(Date.UTC(y, mo - 1, d));
+        ev.endLocal = { y: next.getUTCFullYear(), m: next.getUTCMonth() + 1, d: next.getUTCDate(), hh: +em[1], mm: +em[2] };
+      }
+      const st = new Date(Q.zonedToUTC(ev.startLocal, ev.tz));
+      zoneNote.textContent = ev.tz !== here && Number.isFinite(st.getTime()) ? "On this device that starts " + st.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + "." : "";
     }
     return Q.buildICS(ev);
   };
-  const run = () => { try { text = make(); err.show(""); preview.textContent = text; } catch (e) { text = ""; preview.textContent = ""; err.show(e.message); } };
+  const run = () => { try { text = make(); err.show(""); preview.textContent = text; } catch (e) { text = ""; preview.textContent = ""; zoneNote.textContent = ""; err.show(e.message); } };
   for (const el of [title, date, endDate, start, end, where, notes, count]) el.addEventListener("input", debounce(run, 150));
   run();
   const fileName = () => (title.value.trim().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 40) || "event") + ".ics";
   return h("div.stack",
     field("Title", title),
-    h("div.grid2", field("Date", date), endField), allDayT, times,
+    h("div.grid2", field("Date", date), endField), allDayT, times, zoneNote,
     field("Location", where), field("Notes", notes),
     h("div.grid2", field("Reminder", alarm), field("Repeat", repeat), field("How many times", count, "Only used when it repeats")),
     err,
     h("div.row.wrap", btn("download", "Download .ics file", () => { if (!text) return err.show(err.textContent || "Fill in the event first."); downloadBlob(new Blob([text], { type: "text/calendar" }), fileName()); }, "primary"), copyBtn(() => text, "Copy")),
-    h("p.small.muted", "Open the downloaded file to add the event to almost any calendar app. Times are saved in UTC, so they show correctly in every time zone."),
+    h("p.small.muted", "Open the downloaded file to add the event to almost any calendar app. One-off events are saved in UTC; repeating events keep their time zone, so they stay at the same local time when the clocks change."),
     h("details", h("summary", "Show the file"), preview));
 }
 
@@ -376,7 +391,9 @@ export function speeddist(ctx) {
       const arrive = r.time < 86400 * 365 ? new Date(Date.now() + r.time * 1000) : null;
       out.append(kv("Time", Q.fmtHMS(r.time), { big: true }), kv("In hours", fmtN(r.time / 3600, { max: 2 })), arrive ? kv("Leaving now, you'd arrive", arrive.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })) : null);
     } else if (find === "speed") {
-      out.append(kv("Average speed", `${fmtN(r.speed, { max: 2 })} ${unitS}`, { big: true }), kv("Pace", `${Q.fmtHMS(r.time / r.distance).replace(/^0:/, "")} per ${unitD.replace(/s$/, "")}`));
+      // Singular unit for the pace ("per foot", not "per feet"); under a minute, show seconds ("0.4 s").
+      const pace = r.time / r.distance, one = unitD === "feet" ? "foot" : unitD.replace(/s$/, "");
+      out.append(kv("Average speed", `${fmtN(r.speed, { max: 2 })} ${unitS}`, { big: true }), kv("Pace", `${pace < 60 ? fmtN(pace, { max: 2 }) + " s" : Q.fmtHMS(pace).replace(/^0:/, "")} per ${one}`));
     } else {
       out.append(kv("Distance", `${fmtN(r.distance, { max: 3 })} ${unitD}`, { big: true }));
     }

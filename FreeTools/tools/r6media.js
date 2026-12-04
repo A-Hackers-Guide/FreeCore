@@ -1,12 +1,17 @@
 // FreeTools round 6, images & audio: background remover, sprite-sheet slicer, screen
 // recorder, tempo (BPM) finder and piano & chord finder. Logic lives in lib/r6media.js
 // (unit-tested in tests/r6-media.test.mjs). Pictures, sound and video never leave the device.
-import { h, debounce, downloadBlob, toast, keepAwake } from "../../core/core.js";
+import { h, debounce, downloadBlob, toast, keepAwake, device } from "../../core/core.js";
 import * as M from "../lib/r6media.js";
 import { makeZip } from "../lib/zip.js";
-import { btn, field, seg, toggle, kv, kvList, copyBtn, card, emptyNote, errorBox, select, range, num, parseNum, dropZone, loadImage, makeCanvas, canvasToBlob, baseName, audio, fitSize } from "../ui.js";
+import { btn, field, seg, toggle, kv, kvList, copyBtn, card, emptyNote, errorBox, select, range, num, parseNum, dropZone, loadImage, makeCanvas, canvasToBlob, baseName, audio, fitSize, MAX_SIDE } from "../ui.js";
 
 const hex = ([r, g, b]) => "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
+// Pixel budgets: phones have tight canvas limits (16 MP on some) and little memory, so pictures are capped lower there.
+const phoneLike = () => !!(device.lowEnd || device.mobile || device.form === "phone" || device.form === "tv" || device.form === "watch");
+const bgBudget = () => (device.lowEnd ? 4e6 : phoneLike() ? 12.6e6 : 16.8e6);
+const sheetBudget = () => (device.lowEnd ? 8e6 : phoneLike() ? 16.7e6 : 64e6);
+const freeImage = (b) => { try { b?.close?.(); } catch {} };
 const unhex = (s) => { const m = /^#?([0-9a-f]{6})$/i.exec(s || ""); return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : null; };
 
 /* ================================================== background remover */
@@ -17,11 +22,12 @@ export function bgremove(ctx) {
   const colorIn = h("input.r6-color", { type: "color", value: "#ffffff", "aria-label": "Background colour to remove" });
   let autoColor = true;
   const work = h("div.stack", { hidden: true });
-  const MAXPX = 4096 * 4096;
+  let scratch = {}, outBuf = null;
   const process = () => {
     if (!src) return;
     const t0 = performance.now();
-    const r = M.removeBackground(src, { color: autoColor ? null : unhex(colorIn.value), tolerance: tol, feather: fea, mode, seeds: seeds.length ? seeds : null });
+    const r = M.removeBackground(src, { color: autoColor ? null : unhex(colorIn.value), tolerance: tol, feather: fea, mode, seeds: seeds.length ? seeds : null, scratch, out: outBuf });
+    outBuf = r.data;
     if (autoColor && r.color) colorIn.value = hex(r.color);
     result = new ImageData(r.data, src.width, src.height);
     canvas.getContext("2d").putImageData(result, 0, 0);
@@ -32,16 +38,23 @@ export function bgremove(ctx) {
   const load = async (f) => {
     err.show("");
     try {
-      const bmp = await loadImage(f);
-      let { w, h: hh } = fitSize(bmp.width, bmp.height);
-      const k = Math.min(1, Math.sqrt(MAXPX / (w * hh))); w = Math.max(1, Math.round(w * k)); hh = Math.max(1, Math.round(hh * k));
+      info.textContent = "Opening…";
+      src = null; outBuf = null; scratch = {}; // let the previous picture's memory go first
+      const bmp = await loadImage(f), ow = bmp.width, oh = bmp.height;
+      let { w, h: hh } = fitSize(ow, oh);
+      const budget = bgBudget(), k = Math.min(1, Math.sqrt(budget / (w * hh))); w = Math.max(1, Math.round(w * k)); hh = Math.max(1, Math.round(hh * k));
       const c = makeCanvas(w, hh), cx = c.getContext("2d", { willReadFrequently: true });
       cx.drawImage(bmp, 0, 0, w, hh);
+      freeImage(bmp);
       src = cx.getImageData(0, 0, w, hh);
+      c.width = c.height = 0; // free the work canvas
       canvas.width = w; canvas.height = hh;
       name = baseName(f.name || "picture"); seeds = []; autoColor = true;
-      work.hidden = false; process();
-      if (k < 1) toast("Large picture: scaled to 16 megapixels for speed.");
+      work.hidden = false;
+      info.textContent = "Working…";
+      await new Promise((r) => setTimeout(r, 30));
+      process();
+      if (ow * oh > w * hh * 1.01) toast(`Large picture: scaled to ${Math.round(budget / 1e6)} megapixels to fit this device's memory.`);
     } catch (e) { err.show("Couldn't open that picture: " + (e.message || e)); }
   };
   canvas.addEventListener("click", (e) => {
@@ -75,7 +88,7 @@ export function bgremove(ctx) {
 
 /* ======================================================= sprite slicer */
 export function spritesheet(ctx) {
-  let img = null, data = null, name = "sprites", rects = [], mode = ctx.pref("mode", "grid"), playing = true, fps = ctx.pref("fps", 8);
+  let img = null, data = null, name = "sprites", scale = 1, rects = [], mode = ctx.pref("mode", "grid"), playing = true, fps = ctx.pref("fps", 8);
   const cols = num({ value: String(ctx.pref("cols", 4)), "aria-label": "Columns", inputmode: "numeric" }), rows = num({ value: String(ctx.pref("rows", 1)), "aria-label": "Rows", inputmode: "numeric" });
   const fw = num({ value: "", placeholder: "auto", "aria-label": "Frame width in pixels", inputmode: "numeric" }), fh = num({ value: "", placeholder: "auto", "aria-label": "Frame height in pixels", inputmode: "numeric" });
   const margin = num({ value: "0", "aria-label": "Margin in pixels", inputmode: "numeric" }), spacing = num({ value: "0", "aria-label": "Spacing in pixels", inputmode: "numeric" });
@@ -89,16 +102,17 @@ export function spritesheet(ctx) {
     if (!img) return;
     const n = (el, d) => { const v = Math.round(parseNum(el.value)); return Number.isFinite(v) && v >= 0 ? v : d; };
     rects = mode === "grid" ? M.gridRects(img.width, img.height, { cols: n(cols, 1) || 1, rows: n(rows, 1) || 1, margin: n(margin, 0), spacing: n(spacing, 0), frameW: n(fw, 0), frameH: n(fh, 0) })
-      : M.detectSprites(data, { gap: Math.min(64, n(gap, 2)) });
+      : M.detectSprites(pixels(), { gap: Math.min(64, n(gap, 2)) });
     ctx.setPref("cols", n(cols, 4)); ctx.setPref("rows", n(rows, 1));
     const cx = sheet.getContext("2d");
-    cx.clearRect(0, 0, sheet.width, sheet.height); cx.drawImage(img, 0, 0);
-    cx.lineWidth = Math.max(1, Math.round(img.width / 400)); cx.strokeStyle = "#ff2d7a"; cx.fillStyle = "#ff2d7a"; cx.font = `${Math.max(10, Math.round(img.width / 60))}px system-ui`;
+    cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, sheet.width, sheet.height);
+    cx.imageSmoothingEnabled = scale < 1; cx.setTransform(scale, 0, 0, scale, 0, 0); cx.drawImage(img, 0, 0);
+    cx.lineWidth = Math.max(1, Math.round(img.width / 400), 1 / scale); cx.strokeStyle = "#ff2d7a"; cx.fillStyle = "#ff2d7a"; cx.font = `${Math.max(10, Math.round(img.width / 60))}px system-ui`;
     rects.forEach((r, i) => { cx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1); if (rects.length <= 200) cx.fillText(String(i + 1), r.x + 2, r.y + Math.max(10, Math.round(img.width / 60))); });
     err.show(rects.length ? "" : mode === "grid" ? "Those settings leave no room for a frame." : "No separate sprites found. Try the grid mode.");
-    const mw = Math.max(1, ...rects.map((r) => r.w)), mh = Math.max(1, ...rects.map((r) => r.h));
+    const mw = rects.reduce((a, r) => Math.max(a, r.w), 1), mh = rects.reduce((a, r) => Math.max(a, r.h), 1);
     anim.width = mw; anim.height = mh; frame = 0;
-    info.textContent = rects.length ? `${rects.length} frame${rects.length === 1 ? "" : "s"}${mode === "grid" ? ` of ${rects[0].w} × ${rects[0].h} px` : `, up to ${mw} × ${mh} px`}` : "";
+    info.textContent = rects.length ? `${rects.length} frame${rects.length === 1 ? "" : "s"}${mode === "grid" ? ` of ${rects[0].w} × ${rects[0].h} px` : `, up to ${mw} × ${mh} px`}${rects.length >= M.MAX_FRAMES ? ` (the first ${M.MAX_FRAMES}; use bigger frames for the rest)` : ""}${scale < 1 ? " · preview shown smaller" : ""}` : "";
   };
   ctx.raf((ts) => {
     if (!img || !rects.length || !playing || ts - last < 1000 / fps) return;
@@ -111,17 +125,24 @@ export function spritesheet(ctx) {
     err.show("");
     try {
       const bmp = await loadImage(f);
-      if (bmp.width * bmp.height > 8192 * 8192) throw new Error("That sheet is over 67 megapixels.");
-      img = bmp; name = baseName(f.name || "sprites");
-      sheet.width = bmp.width; sheet.height = bmp.height;
-      const c = makeCanvas(bmp.width, bmp.height), cx = c.getContext("2d", { willReadFrequently: true }); cx.drawImage(bmp, 0, 0);
-      data = cx.getImageData(0, 0, c.width, c.height);
+      // Frames must keep every pixel, so a sheet is never scaled down: it has to fit the canvas limits as it is.
+      const budget = sheetBudget();
+      if (bmp.width > MAX_SIDE || bmp.height > MAX_SIDE || bmp.width * bmp.height > budget) { freeImage(bmp); throw new Error(`That sheet is ${bmp.width} × ${bmp.height} px; this device can slice up to ${Math.round(budget / 1e6)} megapixels and ${MAX_SIDE} px a side. Cut it into smaller sheets first.`); }
+      freeImage(img); img = bmp; data = null; name = baseName(f.name || "sprites");
+      // The outlined preview is drawn at most 4 MP; slicing and export use the full picture.
+      scale = Math.min(1, Math.sqrt(4e6 / (bmp.width * bmp.height)));
+      sheet.width = Math.max(1, Math.round(bmp.width * scale)); sheet.height = Math.max(1, Math.round(bmp.height * scale));
       work.hidden = false; slice();
     } catch (e) { err.show("Couldn't open that picture: " + (e.message || e)); }
   };
+  // Pixel data is only read for automatic detection, and only once per sheet.
+  const pixels = () => {
+    if (!data) { const c = makeCanvas(img.width, img.height), cx = c.getContext("2d", { willReadFrequently: true }); cx.drawImage(img, 0, 0); data = cx.getImageData(0, 0, c.width, c.height); c.width = c.height = 0; }
+    return data;
+  };
   const frameBlobs = async () => {
     const out = [];
-    for (let i = 0; i < rects.length; i++) { const r = rects[i], c = makeCanvas(r.w, r.h); c.getContext("2d").drawImage(img, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h); out.push({ name: `${name}-${String(i + 1).padStart(String(rects.length).length, "0")}.png`, data: new Uint8Array(await (await canvasToBlob(c)).arrayBuffer()) }); }
+    for (let i = 0; i < rects.length; i++) { const r = rects[i], c = makeCanvas(r.w, r.h); c.getContext("2d").drawImage(img, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h); out.push({ name: `${name}-${String(i + 1).padStart(String(rects.length).length, "0")}.png`, data: new Uint8Array(await (await canvasToBlob(c)).arrayBuffer()) }); c.width = c.height = 0; if (i % 50 === 49) { info.textContent = `Saving frame ${i + 1} of ${rects.length}…`; await new Promise((res) => setTimeout(res, 0)); } }
     return out;
   };
   for (const el of [cols, rows, fw, fh, margin, spacing, gap]) el.addEventListener("input", debounce(slice, 200));
@@ -138,13 +159,14 @@ export function spritesheet(ctx) {
 /* ======================================================= screen recorder */
 export function screenrec(ctx) {
   const ok = !!(navigator.mediaDevices?.getDisplayMedia) && typeof MediaRecorder !== "undefined";
-  let rec = null, stream = null, chunks = [], t0 = 0, blob = null, mime = "";
+  let rec = null, stream = null, chunks = [], t0 = 0, blob = null, mime = "", bytes = 0;
+  const MAX_BYTES = device.lowEnd ? 400e6 : phoneLike() ? 800e6 : 2e9; // the video is held in memory until it's saved
   let mic = ctx.pref("mic", false), sysAudio = ctx.pref("sys", true), quality = ctx.pref("q", "2500");
   const status = h("div.r6-recstat", { "aria-live": "polite" }, "Ready"), video = h("video.r6-video", { controls: true, playsinline: true, hidden: true }), err = errorBox(), out = h("div.row.wrap");
   const startB = btn("record", "Start recording", () => start(), "primary"), stopB = btn("stop", "Stop", () => stop(), "danger");
   stopB.disabled = true;
   const stopTracks = () => { for (const s of [stream]) s?.getTracks().forEach((t) => t.stop()); stream = null; };
-  ctx.every(500, () => { if (rec?.state === "recording") status.textContent = "● Recording " + fmt((Date.now() - t0) / 1000); });
+  ctx.every(500, () => { if (rec?.state === "recording") status.textContent = "● Recording " + fmt((Date.now() - t0) / 1000) + " · " + (bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0) + " MB"; });
   const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
   async function start() {
     err.show(""); out.replaceChildren();
@@ -165,8 +187,12 @@ export function screenrec(ctx) {
       const allStreams = disp;
       mime = M.pickMime((t) => MediaRecorder.isTypeSupported(t));
       rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: Number(quality) * 1000 });
-      chunks = [];
-      rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+      chunks = []; bytes = 0;
+      rec.ondataavailable = (e) => {
+        if (!e.data?.size) return;
+        chunks.push(e.data); bytes += e.data.size;
+        if (bytes > MAX_BYTES && rec.state === "recording") { rec.stop(); toast(`Stopped at ${Math.round(MAX_BYTES / 1e6)} MB so this device doesn't run out of memory. Save it, then record the next part.`, { ms: 8000 }); }
+      };
       rec.onstop = () => {
         allStreams.getTracks().forEach((t) => t.stop()); stopTracks();
         blob = new Blob(chunks, { type: rec.mimeType || mime || "video/webm" });
@@ -217,10 +243,21 @@ export function bpm(ctx) {
   const analyse = async (f) => {
     err.show(""); out.replaceChildren(); status.textContent = "Decoding…";
     try {
-      if (f.size > 300e6) throw new Error("That file is over 300 MB.");
-      const ac = audio();
+      // Long WAVs: only a 90-second stretch from the middle is read. Other formats are decoded at a low
+      // sample rate (11 kHz is plenty for finding a beat) so a long file doesn't fill the memory.
+      let bytes;
+      const ex = /wav|wave/i.test(f.type) || /\.wave?$/i.test(f.name || "") ? M.wavExcerpt(new Uint8Array(await f.slice(0, 65536).arrayBuffer()), f.size, 90) : null;
+      if (ex) bytes = ex.wrap(new Uint8Array(await f.slice(ex.from, ex.to).arrayBuffer())).buffer;
+      else {
+        const cap = device.lowEnd ? 30e6 : phoneLike() ? 60e6 : 150e6;
+        if (f.size > cap) throw new Error(`That file is over ${Math.round(cap / 1e6)} MB. Trim it, or use a WAV file (any length works).`);
+        bytes = await f.arrayBuffer();
+      }
+      let ac = null;
+      try { ac = new OfflineAudioContext(1, 1, 11025); } catch { ac = audio(); }
       if (!ac) throw new Error("This browser can't decode audio.");
-      const buf = await ac.decodeAudioData(await f.arrayBuffer());
+      const buf = await ac.decodeAudioData(bytes);
+      bytes = null;
       status.textContent = "Listening for the beat…";
       await new Promise((r) => setTimeout(r, 20));
       // Mono mix of up to 90 s from the middle third, downsampled to ~11 kHz.
@@ -231,7 +268,7 @@ export function bpm(ctx) {
       const r = M.detectBPM(mono, rate);
       status.textContent = "";
       if (!Number.isFinite(r.bpm)) { err.show(r.reason || "Couldn't find a steady beat."); return; }
-      out.append(kv("Tempo", `${r.bpm} BPM`, { big: true }), kv("Half / double", `${Math.round(r.bpm / 2 * 10) / 10} / ${Math.round(r.bpm * 20) / 10} BPM`), kv("Confidence", r.confidence > 0.35 ? "High" : r.confidence > 0.15 ? "Medium" : "Low (no strong steady beat)"), kv("Length", `${Math.floor(buf.duration / 60)}:${String(Math.floor(buf.duration % 60)).padStart(2, "0")}`), kv("File", f.name || "audio"));
+      out.append(kv("Tempo", `${r.bpm} BPM`, { big: true }), kv("Half / double", `${Math.round(r.bpm / 2 * 10) / 10} / ${Math.round(r.bpm * 20) / 10} BPM`), kv("Confidence", r.confidence > 0.35 ? "High" : r.confidence > 0.15 ? "Medium" : "Low (no strong steady beat)"), kv(ex ? "Listened to" : "Length", `${Math.floor(buf.duration / 60)}:${String(Math.floor(buf.duration % 60)).padStart(2, "0")}${ex ? " from the middle" : ""}`), kv("File", f.name || "audio"));
       ctx.remember(`${f.name}: ${r.bpm} BPM`, "Tempo");
     } catch (e) { status.textContent = ""; err.show("Couldn't read that audio: " + (e?.message || "unsupported format")); }
   };
@@ -251,6 +288,7 @@ export function piano(ctx) {
   const voices = new Map();
   const noteOn = (m, dur = 0) => {
     const ac = audio(); if (!ac) return;
+    if (!dur && voices.has(m)) noteOff(m); // never leave an older voice for the same key running
     const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
     o.type = wave; o.frequency.value = M.midiFreq(m);
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.01); g.gain.exponentialRampToValueAtTime(0.12, t + 0.3);
@@ -261,20 +299,32 @@ export function piano(ctx) {
   const noteOff = (m) => { const v = voices.get(m); if (!v) return; voices.delete(m); const t = v.o.context.currentTime; v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(Math.max(0.0001, v.g.gain.value), t); v.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25); v.o.stop(t + 0.3); };
   ctx.cleanup(() => { for (const m of [...voices.keys()]) noteOff(m); });
   const lo = () => octave * 12 + 12; // C of the chosen octave
+  // Keys are built once per octave and then only re-marked: rebuilding them under the finger lost the
+  // pointerup, so a tapped note kept sounding for ever.
+  const toggleHeld = (m) => { if (mode === "play") { held.has(m) ? held.delete(m) : held.add(m); update(); } };
   const draw = () => {
     const base = lo(), mark = new Set();
     if (mode === "chord") M.chordMidi(base + root, type).forEach((m) => mark.add(m));
-    if (mode === "scale") M.scalePcs(root, scale).forEach((pc) => { for (let m = base; m < base + 24; m++) if (m % 12 === pc) mark.add(m); });
+    if (mode === "scale") M.scalePcs(root, scale).forEach((pc) => { for (let m = base; m < base + 25; m++) if (m % 12 === pc) mark.add(m); });
     if (mode === "play") held.forEach((m) => mark.add(m));
-    keysBox.replaceChildren(...Array.from({ length: 25 }, (_, i) => {
-      const m = base + i, pc = m % 12, black = !WHITE.includes(pc);
-      const k = h("button.r6-key" + (black ? ".black" : ".white") + (mark.has(m) ? ".on" : ""), { type: "button", "aria-label": M.noteName(m) + (mark.has(m) ? " (selected)" : ""), "aria-pressed": mode === "play" ? String(held.has(m)) : null, dataset: { m: String(m) },
-        style: { "--wi": String(Math.floor(i / 12) * 7 + WHITE.filter((w) => w < pc).length + (black ? 0 : 0)) } }, black ? "" : h("span", pc === 0 ? M.noteName(m) : ""));
-      k.addEventListener("pointerdown", (e) => { e.preventDefault(); noteOn(m); if (mode === "play") { held.has(m) ? held.delete(m) : held.add(m); update(); } });
-      k.addEventListener("pointerup", () => noteOff(m)); k.addEventListener("pointerleave", () => noteOff(m)); k.addEventListener("pointercancel", () => noteOff(m));
-      k.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && !e.repeat) { e.preventDefault(); noteOn(m, 0.6); if (mode === "play") { held.has(m) ? held.delete(m) : held.add(m); update(); } } });
-      return k;
-    }));
+    if (keysBox.dataset.base !== String(base)) {
+      keysBox.dataset.base = String(base);
+      keysBox.replaceChildren(...Array.from({ length: 25 }, (_, i) => {
+        const m = base + i, pc = m % 12, black = !WHITE.includes(pc);
+        const k = h("button.r6-key" + (black ? ".black" : ".white"), { type: "button", dataset: { m: String(m) },
+          style: { "--wi": String(Math.floor(i / 12) * 7 + WHITE.filter((w) => w < pc).length) } }, black ? "" : h("span", pc === 0 ? M.noteName(m) : ""));
+        k.addEventListener("pointerdown", (e) => { e.preventDefault(); try { k.setPointerCapture?.(e.pointerId); } catch {} noteOn(m); toggleHeld(m); });
+        for (const ev of ["pointerup", "pointerleave", "pointercancel", "lostpointercapture"]) k.addEventListener(ev, () => noteOff(m));
+        k.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && !e.repeat) { e.preventDefault(); noteOn(m, 0.6); toggleHeld(m); } });
+        return k;
+      }));
+    }
+    for (const k of keysBox.children) {
+      const m = Number(k.dataset.m), on = mark.has(m);
+      k.classList.toggle("on", on);
+      k.setAttribute("aria-label", M.noteName(m) + (on ? " (selected)" : ""));
+      if (mode === "play") k.setAttribute("aria-pressed", String(held.has(m))); else k.removeAttribute("aria-pressed");
+    }
   };
   const update = () => {
     draw();

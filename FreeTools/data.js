@@ -3,11 +3,12 @@
 // IndexedDB "freetools", which the suite backup includes. Small UI
 // preferences (angle mode, last unit...) use localStorage "freetools.*".
 import { openDB, makeStore } from "../core/core.js";
+import { rankUses } from "./lib/home.js";
 
 export const db = openDB("freetools", ["favs", "recent", "history", "saved"]);
 export const prefs = makeStore("freetools");
 
-const mem = { favs: [], recent: [], pins: [] };
+const mem = { favs: [], recent: [], pins: [], uses: {} };
 const subs = new Set();
 const emit = () => subs.forEach((f) => { try { f(); } catch {} });
 export const onData = (f) => { subs.add(f); return () => subs.delete(f); };
@@ -17,6 +18,8 @@ export async function initData() {
     mem.favs = (await db.get("favs", "list")) || [];
     mem.recent = (await db.get("recent", "list")) || [];
     mem.pins = (await db.get("favs", "pins")) || [];
+    const u = await db.get("recent", "uses");
+    mem.uses = u && typeof u === "object" && !Array.isArray(u) ? u : {};
   } catch { /* private mode / blocked: work in memory */ }
 }
 
@@ -66,10 +69,19 @@ export const inputHistory = {
 
 export const recent = () => mem.recent.slice();
 export async function touchRecent(id) {
-  mem.recent = [{ id, at: Date.now() }, ...mem.recent.filter((r) => r.id !== id)].slice(0, 12);
-  try { await db.put("recent", "list", mem.recent); } catch {}
+  const now = Date.now();
+  mem.recent = [{ id, at: now }, ...mem.recent.filter((r) => r.id !== id)].slice(0, 12);
+  // How often each tool is opened, on this device only: [opens, last opened]. Kept to the 150 most recent tools.
+  const u = mem.uses[id];
+  mem.uses[id] = [Math.min(1e6, (Array.isArray(u) ? Number(u[0]) || 0 : 0) + 1), now];
+  const ids = Object.keys(mem.uses);
+  if (ids.length > 150) for (const k of ids.sort((a, b) => mem.uses[a][1] - mem.uses[b][1]).slice(0, ids.length - 150)) delete mem.uses[k];
+  try { await db.put("recent", "list", mem.recent); await db.put("recent", "uses", mem.uses); } catch {}
 }
-export async function clearRecent() { mem.recent = []; emit(); try { await db.put("recent", "list", []); } catch {} }
+export async function clearRecent() { mem.recent = []; mem.uses = {}; emit(); try { await db.put("recent", "list", []); await db.put("recent", "uses", {}); } catch {} }
+// Most used tools on this device: opens, fading by half every 30 days unused. Only tools opened at least twice.
+export function mostUsed(n = 8, now = Date.now()) { return rankUses(mem.uses, n, now); }
+export const useCount = (id) => (Array.isArray(mem.uses[id]) ? mem.uses[id][0] : 0);
 
 // Per-tool history (calculator results, generated passwords are NOT stored, etc.)
 export const history = {

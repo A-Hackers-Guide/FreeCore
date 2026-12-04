@@ -3,6 +3,7 @@
 // Every builder returns a complete HTML document string with a strict
 // Content-Security-Policy, so printing never loads anything from the network.
 import { markdown, escHTML } from "./text.js";
+import { parseNum } from "./numparse.js";
 
 export const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:">`;
 const esc = (s) => escHTML(String(s ?? ""));
@@ -15,7 +16,12 @@ const slug = (s) => String(s).toLowerCase().replace(/<[^>]+>/g, "").replace(/&[a
 export function markdownPrintHTML(src, { title = "", size = "a4", margin = 18, font = "serif", fontSize = 11, toc = false, pageNumbers = true } = {}) {
   const text = String(src ?? "").slice(0, 2_000_000);
   const chunks = text.split(/^[ \t]*(?:\\pagebreak|<!--\s*pagebreak\s*-->|\+\+\+)[ \t]*$/m);
-  let body = chunks.map((c) => markdown(c)).join('\n<div class="pb"></div>\n');
+  // A pathological chunk (e.g. thousands of nested > quotes) can exhaust the renderer's stack:
+  // fall back to showing that chunk as plain preformatted text rather than failing the page.
+  const render = (c) => { try { return markdown(c); } catch { return `<pre>${esc(c)}</pre>`; } };
+  let body = chunks.map(render).join('\n<div class="pb"></div>\n');
+  // An empty or unreadable margin means the default, not 0 mm.
+  if (margin === "" || margin == null || !Number.isFinite(Number(margin))) margin = 18;
   const heads = [], used = new Map();
   body = body.replace(/<h([1-3])>(.*?)<\/h\1>/g, (all, lvl, inner) => {
     let id = slug(inner); const n = used.get(id) || 0; used.set(id, n + 1); if (n) id += "-" + (n + 1);
@@ -25,7 +31,9 @@ export function markdownPrintHTML(src, { title = "", size = "a4", margin = 18, f
   const tocHTML = toc && heads.length ? `<nav class="toc"><h2>Contents</h2><ol>${heads.map((h) => `<li class="l${h.lvl}"><a href="#${h.id}">${h.text}</a></li>`).join("")}</ol></nav><div class="pb"></div>` : "";
   const fam = font === "sans" ? "system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" : font === "mono" ? "ui-monospace, Consolas, Menlo, monospace" : "Georgia, 'Times New Roman', Times, serif";
   const fs = Math.max(7, Math.min(24, Number(fontSize) || 11));
-  const docTitle = title || heads[0]?.text || "Document";
+  // Heading text is already HTML-escaped; decode it before esc() so "Q&A" isn't shown as "Q&amp;A".
+  const unesc = (s) => String(s).replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]);
+  const docTitle = title || (heads[0] ? unesc(heads[0].text) : "") || "Document";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">${CSP}<title>${esc(docTitle)}</title><style>
 ${pageRule(size, margin)}
 ${pageNumbers ? "@page { @bottom-center { content: counter(page) ' / ' counter(pages); font: 9pt system-ui, sans-serif; color: #666; } }" : ""}
@@ -48,38 +56,47 @@ ${tocHTML}${body}
 }
 
 /* ============================================================ invoice */
-// Money is handled in integer cents throughout. Rounding: half away from zero per line.
-const toCents = (v) => { const n = typeof v === "number" ? v : Number(String(v ?? "").replace(/[\s,]/g, "")); return Number.isFinite(n) ? Math.round(n * 100) : NaN; };
-const roundHalf = (x) => Math.sign(x) * Math.round(Math.abs(x));
-export function invoiceTotals(items, { taxRate = 0, discount = 0, discountType = "percent", shipping = 0, taxIncluded = false } = {}) {
+// Money is handled in whole minor units of the currency (cents; yen have none). Unit prices may have
+// more decimals than the currency (0.125 a unit): each line amount is rounded once, half away from zero.
+// Amounts are typed the way people type them: "1,234.50", "1.234,50", "12,5" (see lib/numparse.js).
+export const minorDigits = (cur) => { try { return new Intl.NumberFormat("en", { style: "currency", currency: cur }).resolvedOptions().maximumFractionDigits; } catch { return 2; } };
+const amount = (v) => (typeof v === "number" ? (Number.isFinite(v) ? v : NaN) : parseNum(v));
+// Half away from zero, after trimming binary noise (1.005 × 100 = 100.4999… is really 100.5).
+const roundHalf = (x) => (Number.isFinite(x) ? Math.sign(x) * Math.round(Number(Math.abs(x).toPrecision(12))) : NaN);
+const toUnits = (v, scale) => { const n = amount(v); return Number.isFinite(n) ? Number((n * scale).toPrecision(12)) : NaN; };
+export function invoiceTotals(items, { taxRate = 0, discount = 0, discountType = "percent", shipping = 0, taxIncluded = false, taxShipping = false, cur = "USD" } = {}) {
   const warnings = [];
   const lines = [];
+  const minor = minorDigits(cur), scale = 10 ** minor;
   for (const [i, it] of (items || []).entries()) {
-    const qty = Number(String(it.qty ?? "").replace(",", "."));
-    const price = toCents(it.price);
+    if (!it) continue;
     const desc = String(it.desc ?? "").trim();
     if (!desc && !String(it.qty ?? "").trim() && !String(it.price ?? "").trim()) continue;
+    const qty = String(it.qty ?? "").trim() === "" ? 1 : amount(it.qty);
+    const price = toUnits(it.price, scale); // may be fractional
     if (!Number.isFinite(qty) || !Number.isFinite(price)) { warnings.push(`Line ${i + 1}: quantity and price must be numbers; it's left out.`); continue; }
-    if (Math.abs(qty) > 1e9 || Math.abs(price) > 1e13) { warnings.push(`Line ${i + 1}: that amount is too large; it's left out.`); continue; }
+    if (Math.abs(qty) > 1e9 || Math.abs(price) > 1e13 || Math.abs(qty * price) > 1e15) { warnings.push(`Line ${i + 1}: that amount is too large; it's left out.`); continue; }
     lines.push({ desc, qty, price, amount: roundHalf(qty * price) });
   }
   const subtotal = lines.reduce((a, l) => a + l.amount, 0);
-  const rate = Number(taxRate); const r = Number.isFinite(rate) && rate >= 0 && rate <= 100 ? rate : 0;
-  if (rate !== r) warnings.push("Tax rate should be between 0 and 100%.");
+  const rate = amount(taxRate); const r = Number.isFinite(rate) && rate >= 0 && rate <= 100 ? rate : 0;
+  if (Number.isFinite(rate) ? rate !== r : String(taxRate ?? "").trim() !== "") warnings.push("Tax rate should be between 0 and 100%.");
   let disc = 0;
-  const d = Number(discount);
-  if (Number.isFinite(d) && d > 0) disc = discountType === "percent" ? roundHalf((subtotal * Math.min(100, d)) / 100) : Math.min(Math.abs(subtotal), toCents(d));
-  const ship = Math.max(0, toCents(shipping) || 0);
-  const taxable = subtotal - disc;
+  const d = amount(discount);
+  if (Number.isFinite(d) && d > 0) disc = discountType === "percent" ? roundHalf((subtotal * Math.min(100, d)) / 100) : Math.min(Math.max(0, subtotal), roundHalf(toUnits(d, scale)));
+  const ship = Math.max(0, roundHalf(toUnits(shipping, scale)) || 0);
+  const base = subtotal - disc + (taxShipping ? ship : 0); // what tax is charged on
   let tax, total;
-  if (taxIncluded) { total = taxable + ship; tax = roundHalf(taxable - taxable / (1 + r / 100)); }
-  else { tax = roundHalf((taxable * r) / 100); total = taxable + tax + ship; }
-  return { lines, subtotal, discount: disc, tax, shipping: ship, total, rate: r, warnings };
+  if (taxIncluded) { tax = roundHalf(base - base / (1 + r / 100)); total = subtotal - disc + ship; }
+  else { tax = roundHalf((base * r) / 100); total = subtotal - disc + tax + ship; }
+  return { lines, subtotal, discount: disc, tax, shipping: ship, total, rate: r, warnings, minor };
 }
-export function fmtMoney(cents, cur = "USD", locale) {
-  if (!Number.isFinite(cents)) return "—";
-  try { return new Intl.NumberFormat(locale, { style: "currency", currency: cur }).format(cents / 100); }
-  catch { return (cents / 100).toFixed(2) + " " + cur; }
+// Minor units → money text. `exact` shows up to 4 extra decimals (unit prices like 0.125).
+export function fmtMoney(units, cur = "USD", locale, { exact = false } = {}) {
+  if (!Number.isFinite(units)) return "—";
+  const minor = minorDigits(cur), v = units / 10 ** minor;
+  try { return new Intl.NumberFormat(locale, { style: "currency", currency: cur, minimumFractionDigits: minor, maximumFractionDigits: exact ? minor + 4 : minor }).format(v); }
+  catch { return v.toFixed(minor) + " " + cur; }
 }
 const nl2br = (s) => esc(s).replace(/\n/g, "<br>");
 export function invoiceHTML(inv, totals, { cur = "USD", locale, size = "a4" } = {}) {
@@ -105,7 +122,7 @@ tr { break-inside: avoid; }
 <table class="meta">${inv.number ? row(kind + " no.", esc(inv.number)) : ""}${inv.date ? row("Date", esc(inv.date)) : ""}${inv.due && kind === "Invoice" ? row("Due", esc(inv.due)) : ""}</table></div>
 <div class="parties"><div><h2>${kind === "Receipt" ? "Received from" : "Bill to"}</h2><div>${nl2br(inv.to) || "&nbsp;"}</div></div>${inv.shipTo ? `<div><h2>Ship to</h2><div>${nl2br(inv.shipTo)}</div></div>` : ""}</div>
 <table class="items"><thead><tr><th>Description</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Amount</th></tr></thead><tbody>
-${totals.lines.map((l) => `<tr><td>${nl2br(l.desc)}</td><td class="n">${esc(String(l.qty))}</td><td class="n">${m(l.price)}</td><td class="n">${m(l.amount)}</td></tr>`).join("\n") || `<tr><td colspan="4">No items</td></tr>`}
+${totals.lines.map((l) => `<tr><td>${nl2br(l.desc)}</td><td class="n">${esc(l.qty.toLocaleString(locale || "en", { maximumFractionDigits: 6 }))}</td><td class="n">${esc(fmtMoney(l.price, cur, locale, { exact: true }))}</td><td class="n">${m(l.amount)}</td></tr>`).join("\n") || `<tr><td colspan="4">No items</td></tr>`}
 </tbody></table>
 <table class="sum">${row("Subtotal", m(totals.subtotal))}${totals.discount ? row("Discount", "−" + m(totals.discount)) : ""}${totals.rate ? row(`${esc(inv.taxName || "Tax")} (${totals.rate}%${inv.taxIncluded ? ", included" : ""})`, m(totals.tax)) : ""}${totals.shipping ? row("Shipping", m(totals.shipping)) : ""}${row(kind === "Receipt" ? "Paid" : "Total", m(totals.total), "total")}</table>
 ${inv.notes ? `<div class="notes"><h2>Notes</h2>${nl2br(inv.notes)}</div>` : ""}
@@ -116,7 +133,9 @@ ${inv.notes ? `<div class="notes"><h2>Notes</h2>${nl2br(inv.notes)}</div>` : ""}
 export const RESUME_LAYOUTS = { classic: "Classic", modern: "Modern (sidebar)", compact: "Compact" };
 const bullets = (t) => String(t ?? "").split(/\r?\n/).map((x) => x.replace(/^\s*[-*•]\s*/, "").trim()).filter(Boolean);
 export function resumeHTML(d, layout = "classic", { size = "a4" } = {}) {
-  d = d || {};
+  d = d && typeof d === "object" ? d : {};
+  // Restored or older saved data may hold non-lists or empty slots: keep only objects.
+  const list = (x) => (Array.isArray(x) ? x.filter((e) => e && typeof e === "object") : []);
   const accent = /^#[0-9a-f]{6}$/i.test(d.color || "") ? d.color : "#2b4c7e";
   const contact = bullets(d.contact);
   const skills = String(d.skills ?? "").split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
@@ -127,9 +146,9 @@ export function resumeHTML(d, layout = "classic", { size = "a4" } = {}) {
     return `<div class="entry"><div class="eh"><div><strong>${esc(head[0] || "")}</strong>${head[1] ? ` <span class="org">· ${esc(head[1])}</span>` : ""}${e.place ? ` <span class="place">· ${esc(e.place)}</span>` : ""}</div>${e.dates ? `<div class="dates">${esc(e.dates)}</div>` : ""}</div>${b.length ? `<ul>${b.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>`;
   };
   const section = (title, html) => (html && html.trim() ? `<section><h2>${esc(title)}</h2>${html}</section>` : "");
-  const exp = (d.experience || []).map(entry).join("");
-  const edu = (d.education || []).map(entry).join("");
-  const extra = (d.extra || []).filter((x) => String(x.title ?? "").trim() && String(x.body ?? "").trim())
+  const exp = list(d.experience).map(entry).join("");
+  const edu = list(d.education).map(entry).join("");
+  const extra = list(d.extra).filter((x) => String(x.title ?? "").trim() && String(x.body ?? "").trim())
     .map((x) => section(x.title, bullets(x.body).length > 1 ? `<ul>${bullets(x.body).map((b) => `<li>${esc(b)}</li>`).join("")}</ul>` : `<p>${esc(x.body)}</p>`)).join("");
   const skillsHTML = skills.length ? (layout === "modern" ? `<ul class="skills">${skills.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : `<p class="skills">${skills.map(esc).join(" · ")}</p>`) : "";
   const head = `<header><h1>${esc(d.name || "Your Name")}</h1>${d.headline ? `<div class="headline">${esc(d.headline)}</div>` : ""}${layout !== "modern" && contact.length ? `<div class="contact">${contact.map(esc).join(" · ")}</div>` : ""}</header>`;
@@ -153,28 +172,37 @@ aside { ${layout === "modern" ? `background: ${accent}12; padding: 10px 12px; bo
 }
 
 /* ========================================================= mail merge */
-// {{field}} and {{field|fallback}} placeholders, matched to CSV headers case-insensitively.
+// {{field}} and {{field|fallback}} placeholders, matched to CSV headers case-insensitively
+// (spaces inside a name are collapsed, and a byte order mark on the first header is ignored).
+const PH = /\{\{\s*([^{}|]+?)\s*(?:\|([^{}]*))?\}\}/g;
+const fieldKey = (s) => String(s ?? "").replace(/^﻿/, "").trim().replace(/\s+/g, " ").toLowerCase();
 export function templateFields(tpl) {
   const out = [];
-  for (const m of String(tpl ?? "").matchAll(/\{\{\s*([^{}|]+?)\s*(?:\|([^{}]*))?\}\}/g)) if (!out.includes(m[1].trim())) out.push(m[1].trim());
+  for (const m of String(tpl ?? "").matchAll(PH)) { const f = m[1].trim().replace(/\s+/g, " "); if (f && !out.includes(f)) out.push(f); }
   return out;
 }
 export function mergeRows(tpl, headers, rows, { max = 5000 } = {}) {
   tpl = String(tpl ?? "");
-  const idx = new Map(headers.map((h, i) => [String(h).trim().toLowerCase(), i]));
+  headers = Array.isArray(headers) ? headers : [];
+  rows = Array.isArray(rows) ? rows : [];
+  // Duplicate column names: every column with that name is kept, and the first non-empty one fills the field.
+  const idx = new Map(), duplicateHeaders = [];
+  headers.forEach((h, i) => { const k = fieldKey(h); if (!k) return; if (idx.has(k)) { idx.get(k).push(i); if (!duplicateHeaders.includes(String(h).trim())) duplicateHeaders.push(String(h).trim()); } else idx.set(k, [i]); });
   const fields = templateFields(tpl);
-  const missingFields = fields.filter((f) => !idx.has(f.toLowerCase()));
+  const missingFields = fields.filter((f) => !idx.has(fieldKey(f)));
   const outputs = [];
   let blanks = 0;
-  for (const r of rows.slice(0, max)) {
+  for (const r0 of rows.slice(0, max)) {
+    const r = Array.isArray(r0) ? r0 : [];
     if (!r.some((c) => String(c ?? "").trim())) continue;
-    const text = tpl.replace(/\{\{\s*([^{}|]+?)\s*(?:\|([^{}]*))?\}\}/g, (all, name, fb) => {
-      const i = idx.get(name.trim().toLowerCase());
-      const v = i === undefined ? "" : String(r[i] ?? "").trim();
+    const text = tpl.replace(PH, (all, name, fb) => {
+      const cols = idx.get(fieldKey(name));
+      let v = "";
+      if (cols) for (const i of cols) { v = String(r[i] ?? "").trim(); if (v) break; }
       if (!v && fb === undefined) blanks++;
       return v || (fb ?? "");
     });
     outputs.push(text);
   }
-  return { outputs, fields, missingFields, blanks, truncated: rows.length > max };
+  return { outputs, fields, missingFields, blanks, truncated: rows.length > max, duplicateHeaders };
 }

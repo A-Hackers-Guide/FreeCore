@@ -1,13 +1,17 @@
 // FreeTools round 6, everyday helpers (pure, unit-tested in tests/r6-life.test.mjs):
 // gift-exchange draw, bingo cards and caller, dice notation, cash counting and
 // word-search puzzles. Every function takes an optional rng() for repeatable tests.
+import { parseNum } from "./numparse.js";
 
 export function mulberry(seed = 1) {
   let a = seed >>> 0;
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 // Secure random in [0, 1) where crypto exists.
-export const secureRandom = () => { try { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] / 4294967296; } catch { return Math.random(); } };
+// Drawn from a buffer refilled 256 values at a time: one crypto call per value made big draws crawl.
+const rbuf = new Uint32Array(256);
+let rpos = rbuf.length;
+export const secureRandom = () => { try { if (rpos >= rbuf.length) { crypto.getRandomValues(rbuf); rpos = 0; } return rbuf[rpos++] / 4294967296; } catch { return Math.random(); } };
 export function shuffle(arr, rng = secureRandom) {
   const a = arr.slice();
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -33,42 +37,105 @@ export function parsePeople(text) {
 export function parseExclusions(text, people) {
   const by = new Map(people.map((p) => [p.name.toLowerCase(), p.name]));
   const out = [], unknown = [];
+  const norm = (s) => s.trim().replace(/\s+/g, " ").toLowerCase();
   for (const line of String(text ?? "").split(/\r?\n/)) {
-    const m = /^\s*(.+?)\s*(?:>|->|→|!=|x)\s*(.+?)\s*$/.exec(line);
+    // The separator "x" needs spaces round it, so names like Alex, Max or Xena aren't split.
+    const m = /^\s*(.+?)\s*(?:->|→|>|!=)\s*(.+?)\s*$/.exec(line) || /^\s*(.+?)\s+x\s+(.+?)\s*$/i.exec(line);
     if (!m) continue;
-    const a = by.get(m[1].toLowerCase()), b = by.get(m[2].toLowerCase());
+    const a = by.get(norm(m[1])), b = by.get(norm(m[2]));
     if (a && b) out.push([a, b]); else unknown.push(line.trim());
   }
   return { pairs: out, unknown };
 }
-// Returns [{ giver, receiver }] or null when no draw is possible. Backtracking over a shuffled order,
-// so every valid draw can come out; one big cycle is preferred (nobody swaps gifts with each other) when possible.
+export const MAX_DRAW = 2000;
+function giftRule(people, exclude) {
+  const low = people.map((p) => String(p.name).toLowerCase());
+  const banned = new Set((exclude || []).map(([a, b]) => String(a).toLowerCase() + "\u0000" + String(b).toLowerCase()));
+  return (g, r) => g !== r && people[g].group !== people[r].group && !banned.has(low[g] + "\u0000" + low[r]);
+}
+// Returns [{ giver, receiver }] or null when no draw is possible. A perfect matching (augmenting paths,
+// so an impossible set of rules is reported straight away instead of searched forever), then mixed by
+// random valid swaps. Pairs giving to each other are avoided whenever a swap can remove them.
 export function drawGifts(people, { exclude = [], noSwaps = true, rng = secureRandom } = {}) {
-  const n = people.length;
-  if (n < 2 || n > 500) return null;
-  const banned = new Set(exclude.map(([a, b]) => a.toLowerCase() + "\u0000" + b.toLowerCase()));
-  const can = (g, r) => g !== r && people[g].group !== people[r].group && !banned.has(people[g].name.toLowerCase() + "\u0000" + people[r].name.toLowerCase());
-  const tryDraw = (avoidSwaps) => {
-    const order = shuffle([...Array(n).keys()], rng);
-    const recv = new Array(n).fill(-1), taken = new Array(n).fill(false);
-    let steps = 0;
-    const go = (k) => {
-      if (++steps > 200000) return false;
-      if (k === n) return true;
-      const g = order[k];
-      for (const r of shuffle([...Array(n).keys()], rng)) {
-        if (taken[r] || !can(g, r)) continue;
-        if (avoidSwaps && n > 2 && recv[r] === g) continue;
-        recv[g] = r; taken[r] = true;
-        if (go(k + 1)) return true;
-        recv[g] = -1; taken[r] = false;
+  const n = people?.length || 0;
+  if (n < 2 || n > MAX_DRAW) return null;
+  const can = giftRule(people, exclude);
+  const adj = [];
+  for (let g = 0; g < n; g++) {
+    const a = [];
+    for (let r = 0; r < n; r++) if (can(g, r)) a.push(r);
+    if (!a.length) return null;
+    adj.push(shuffle(a, rng));
+  }
+  const recv = new Int32Array(n).fill(-1), giver = new Int32Array(n).fill(-1);
+  const order = shuffle([...Array(n).keys()], rng);
+  for (const g of order) for (const r of adj[g]) if (giver[r] < 0) { recv[g] = r; giver[r] = g; break; }
+  // Augmenting paths by breadth-first search (no recursion, so 2,000 people can't overflow the stack).
+  const prev = new Int32Array(n), seen = new Int32Array(n).fill(-1);
+  for (const s of order) {
+    if (recv[s] >= 0) continue;
+    const queue = [s];
+    let found = -1;
+    for (let qi = 0; qi < queue.length && found < 0; qi++) {
+      const g = queue[qi];
+      for (const r of adj[g]) {
+        if (seen[r] === s) continue;
+        seen[r] = s; prev[r] = g;
+        if (giver[r] < 0) { found = r; break; }
+        queue.push(giver[r]);
       }
-      return false;
-    };
-    return go(0) ? recv : null;
-  };
-  const recv = (noSwaps && tryDraw(true)) || tryDraw(false);
-  return recv ? recv.map((r, g) => ({ giver: people[g].name, receiver: people[r].name })) : null;
+    }
+    if (found < 0) return null;
+    for (let r = found; r >= 0;) { const g = prev[r], next = recv[g]; recv[g] = r; giver[r] = g; r = next; }
+  }
+  // Mix: swap two givers' receivers when both still follow the rules.
+  const avoid = noSwaps && n > 2;
+  const swap = (a, b) => { const ra = recv[a], rb = recv[b]; recv[a] = rb; recv[b] = ra; giver[rb] = a; giver[ra] = b; };
+  // People in a give-to-each-other pair among those a swap of a and b can affect.
+  const pairs = (a, b) => { const S = [a, b, giver[a], giver[b]]; let c = 0; for (let i = 0; i < 4; i++) if (S.indexOf(S[i]) === i && recv[recv[S[i]]] === S[i]) c++; return c; };
+  const iters = 30 * n + 200;
+  for (let it = 0; it < iters; it++) {
+    const a = Math.floor(rng() * n), b = Math.floor(rng() * n);
+    if (a === b || !can(a, recv[b]) || !can(b, recv[a])) continue;
+    if (!avoid) { swap(a, b); continue; }
+    const before = pairs(a, b); swap(a, b);
+    if (pairs(a, b) > before) swap(a, b); // swapping back restores the draw exactly
+  }
+  if (avoid) {
+    for (let pass = 0; pass < 6; pass++) {
+      let left = 0;
+      for (let a = 0; a < n; a++) {
+        if (recv[recv[a]] !== a) continue;
+        let fixed = false;
+        const start = Math.floor(rng() * n);
+        for (let k = 0; k < n && !fixed; k++) {
+          const b = (start + k) % n;
+          if (b === a || !can(a, recv[b]) || !can(b, recv[a])) continue;
+          const before = pairs(a, b); swap(a, b);
+          if (pairs(a, b) < before) fixed = true; else swap(a, b);
+        }
+        if (!fixed) left++;
+      }
+      if (!left) break;
+    }
+  }
+  return Array.from(recv, (r, g) => ({ giver: people[g].name, receiver: people[r].name }));
+}
+// Why no draw is possible, in words (or null when one is).
+export function drawProblem(people, exclude = []) {
+  const n = people?.length || 0;
+  if (n < 2) return "Add at least 2 people.";
+  if (n > MAX_DRAW) return `The draw handles up to ${MAX_DRAW.toLocaleString("en")} people; there are ${n.toLocaleString("en")}.`;
+  const sizes = new Map();
+  for (const p of people) sizes.set(p.group, (sizes.get(p.group) || 0) + 1);
+  for (const [g, s] of sizes) if (s * 2 > n) {
+    const names = people.filter((p) => p.group === g).slice(0, 3).map((p) => p.name).join(", ");
+    return `One household (${names}${s > 3 ? ", …" : ""}) has ${s} of the ${n} people. That's more than half, so they can't all give to other households. Split it or add people.`;
+  }
+  const can = giftRule(people, exclude);
+  for (let g = 0; g < n; g++) { let ok = false; for (let r = 0; r < n && !ok; r++) ok = can(g, r); if (!ok) return `${people[g].name} can't give to anyone with these households and rules.`; }
+  for (let r = 0; r < n; r++) { let ok = false; for (let g = 0; g < n && !ok; g++) ok = can(g, r); if (!ok) return `Nobody can give to ${people[r].name} with these households and rules.`; }
+  return drawGifts(people, { exclude, noSwaps: false, rng: mulberry(1) }) ? null : "No draw works with these households and rules. Remove a rule or split a household.";
 }
 
 /* =============================================================== bingo */
@@ -160,14 +227,18 @@ function termDist(t) {
   if (t.explode) return null;
   const faces = t.sides === "F" ? [-1, 0, 1] : Array.from({ length: t.sides }, (_, i) => i + 1);
   if (!t.keep) {
-    if (t.n * faces.length > 20000) return null;
-    let d = new Map([[0, 1]]);
+    // Repeated convolution on a typed array; work ≈ n²·F²/2, capped so typing "1000d20" can't freeze the page.
+    const F = faces.length, lo = faces[0];
+    if (t.n * t.n * F * F / 2 > 3e7) return null;
+    let d = new Float64Array([1]);
     for (let i = 0; i < t.n; i++) {
-      const nd = new Map();
-      for (const [s, p] of d) for (const f of faces) nd.set(s + f, (nd.get(s + f) || 0) + p / faces.length);
+      const nd = new Float64Array(d.length + F - 1);
+      for (let s = 0; s < d.length; s++) { const p = d[s] / F; if (p) for (let f = 0; f < F; f++) nd[s + f] += p; }
       d = nd;
     }
-    return new Map([...d].map(([s, p]) => [t.sign * s, p]));
+    const m = new Map();
+    for (let s = 0; s < d.length; s++) if (d[s]) m.set(t.sign * (s + t.n * lo), d[s]);
+    return m;
   }
   if (faces.length ** t.n > 300000) return null;
   const d = new Map(), idx = new Array(t.n).fill(0), P = 1 / faces.length ** t.n;
@@ -181,31 +252,58 @@ function termDist(t) {
   }
   return d;
 }
+// Exact mean of the sum of the k highest of n fair dice with faces lo..hi (k ≤ n):
+// k·lo + Σ_v E[min(k, number of dice ≥ v)], the count being Binomial(n, P(die ≥ v)). Null when too much work.
+function keepHighMean(n, k, lo, hi) {
+  const F = hi - lo + 1;
+  if (F * (n + 1) > 5e6) return null;
+  const lf = [0];
+  for (let i = 1; i <= n; i++) lf[i] = lf[i - 1] + Math.log(i);
+  let mean = k * lo;
+  for (let v = lo + 1; v <= hi; v++) {
+    const p = (hi - v + 1) / F;
+    if (p >= 1) { mean += k; continue; }
+    const lp = Math.log(p), lq = Math.log1p(-p);
+    let e = 0;
+    for (let m = 1; m <= n; m++) e += Math.min(k, m) * Math.exp(lf[n] - lf[m] - lf[n - m] + m * lp + (n - m) * lq);
+    mean += e;
+  }
+  return Math.min(k * hi, Math.max(k * lo, mean)); // rounding can't push it past the possible range
+}
 export function diceStats(terms) {
-  let min = 0, max = 0, mean = 0, unbounded = false;
+  let min = 0, max = 0, mean = 0, upOpen = false, downOpen = false, meanKnown = true;
   for (const t of terms) {
     if (t.k !== undefined) { min += t.sign * t.k; max += t.sign * t.k; mean += t.sign * t.k; continue; }
     const lo = t.sides === "F" ? -1 : 1, hi = t.sides === "F" ? 1 : t.sides, c = t.keep ? t.keep.n : t.n;
-    if (t.explode) { unbounded = true; t.sign > 0 ? (min += c * lo) : (max -= c * lo); }
+    // Exploding dice have no top; subtracted, they have no bottom.
+    if (t.explode) { if (t.sign > 0) { upOpen = true; min += c * lo; } else { downOpen = true; max -= c * lo; } }
     else if (t.sign > 0) { min += c * lo; max += c * hi; } else { min -= c * hi; max -= c * lo; }
     if (!t.keep) mean += t.sign * t.n * (t.sides === "F" ? 0 : t.explode ? ((t.sides + 1) / 2) * (t.sides / (t.sides - 1)) : (t.sides + 1) / 2);
+    else if (!t.explode) {
+      // Keeping the k lowest is the mirror image of keeping the k highest.
+      const m = keepHighMean(t.n, t.keep.n, lo, hi);
+      if (m == null) meanKnown = false; else mean += t.sign * (t.keep.hi ? m : t.keep.n * (lo + hi) - m);
+    } else meanKnown = false;
   }
   let dist = new Map([[0, 1]]);
   for (const t of terms) {
     const d = termDist(t);
-    if (!d || dist.size * d.size > 4e6) { dist = null; break; }
+    if (!d || dist.size * d.size > 2e6) { dist = null; break; }
     const nd = new Map();
     for (const [a, p] of dist) for (const [b, q] of d) nd.set(a + b, (nd.get(a + b) || 0) + p * q);
     dist = nd;
   }
-  if (dist) mean = [...dist].reduce((a, [s, p]) => a + s * p, 0);
-  else if (terms.some((t) => t.keep)) {
-    // Keep/drop on many dice: estimate the mean by simulation with a fixed seed.
-    const r = mulberry(12345); let s = 0; const N = 20000;
+  if (dist) { mean = [...dist].reduce((a, [s, p]) => a + s * p, 0); meanKnown = true; }
+  else if (!meanKnown) {
+    // Exploding keep/drop, or keep/drop on huge dice: estimate by simulation with a fixed seed,
+    // with fewer runs when there are many dice so it stays quick.
+    const dice = terms.reduce((a, t) => a + (t.n || 0), 0);
+    const N = Math.max(200, Math.min(20000, Math.floor(2e6 / Math.max(1, dice))));
+    const r = mulberry(12345); let s = 0;
     for (let i = 0; i < N; i++) s += rollDice(terms, r).total;
     mean = s / N;
   }
-  return { min, max: unbounded ? Infinity : max, mean, dist: dist ? [...dist].sort((a, b) => a[0] - b[0]) : null, exact: !!dist };
+  return { min: downOpen ? -Infinity : min, max: upOpen ? Infinity : max, mean, dist: dist ? [...dist].sort((a, b) => a[0] - b[0]) : null, exact: !!dist, meanExact: meanKnown };
 }
 export const chanceAtLeast = (dist, x) => (dist ? dist.filter(([s]) => s >= x).reduce((a, [, p]) => a + p, 0) : NaN);
 
@@ -247,16 +345,19 @@ export function fmtMinor(units, cur) {
   const s = major.toLocaleString("en-US") + (c.minor ? "." + String(minor).padStart(c.minor, "0") : "");
   return (neg ? "−" : "") + c.sym + s;
 }
-export const denomLabel = (v, cur) => { const c = CASH[cur]; return v >= 10 ** c.minor ? c.sym + (v / 10 ** c.minor).toLocaleString("en-US") : `${v}${c.minor ? (cur === "EUR" ? " c" : cur === "GBP" ? "p" : "¢") : ""}`; };
+// How small coins are written: 50p, 50 c, 50c, 50 Rp…
+const MINOR_SIGN = { EUR: " c", GBP: "p", ZAR: "c", CHF: " Rp.", AUD: "c", NZD: "c", INR: " p", SEK: " öre" };
+export const denomLabel = (v, cur) => { const c = CASH[cur]; return v >= 10 ** c.minor ? c.sym + (v / 10 ** c.minor).toLocaleString("en-US") : `${v}${c.minor ? (MINOR_SIGN[cur] ?? "¢") : ""}`; };
 // Parse a typed money amount ("1,234.50") to minor units, or NaN.
 export function toMinor(s, cur) {
+  // Same reading rules as every other FreeTools number box ("1,234.50", "1.234,50", "250,00"), then exact
+  // minor units: more decimals than the currency has is an error, not a silent rounding.
   const c = CASH[cur] || { minor: 2 };
-  const t = String(s ?? "").trim().replace(/[\s,_]/g, "").replace(/^[^\d.-]+/, "");
-  if (!/^-?\d*(\.\d*)?$/.test(t) || !/\d/.test(t)) return NaN;
-  const [i, f = ""] = t.replace("-", "").split(".");
-  if (f.length > c.minor) return NaN;
-  const v = Number(i || 0) * 10 ** c.minor + Number((f + "00").slice(0, c.minor) || 0);
-  return Number.isSafeInteger(v) ? (t.startsWith("-") ? -v : v) : NaN;
+  const t = String(s ?? "").trim().replace(/^([+-]?)[^\d.,+-]+/, "$1").replace(/[^\d.,]+$/, "");
+  if (!/\d/.test(t)) return NaN;
+  const n = parseNum(t), v = Math.round(n * 10 ** c.minor);
+  if (!Number.isFinite(n) || Math.abs(n * 10 ** c.minor - v) > 1e-6 * Math.max(1, Math.abs(v))) return NaN;
+  return Number.isSafeInteger(v) ? v || 0 : NaN;
 }
 
 /* ========================================================= word search */
@@ -264,10 +365,12 @@ const DIRS = { E: [0, 1], S: [1, 0], SE: [1, 1], NE: [-1, 1], W: [0, -1], N: [-1
 export const cleanWord = (w) => String(w).toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Z]/g, "");
 export function wordSearch(words, { size = 12, diagonal = true, backwards = false, rng = secureRandom } = {}) {
   size = Math.max(5, Math.min(30, Math.floor(size) || 12));
-  const list = [...new Set(words.map(cleanWord).filter((w) => w.length >= 2))].sort((a, b) => b.length - a.length).slice(0, 60);
+  const all = [...new Set((Array.isArray(words) ? words : []).map(cleanWord).filter((w) => w.length >= 2))].sort((a, b) => b.length - a.length);
+  const list = all.slice(0, 60);
   const dirs = ["E", "S", ...(diagonal ? ["SE", "NE"] : []), ...(backwards ? ["W", "N", ...(diagonal ? ["NW", "SW"] : [])] : [])];
   const grid = Array.from({ length: size }, () => new Array(size).fill(""));
-  const placed = [], skipped = [];
+  // Words past the 60-word limit are reported as skipped, never dropped silently.
+  const placed = [], skipped = all.slice(60);
   for (const w of list) {
     if (w.length > size) { skipped.push(w); continue; }
     let done = false;

@@ -12,6 +12,8 @@ const SIZES = [["a4", "A4"], ["letter", "US Letter"], ["legal", "US Legal"], ["a
 const defSize = () => (/^en-(US|CA)|es-MX/.test(navigator.language || "") ? "letter" : "a4");
 const safeName = (s, d) => (String(s || "").trim().replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, "-").slice(0, 60) || d);
 const htmlBlob = (html) => new Blob([html], { type: "text/html" });
+// Today's date on this device (toISOString would give the UTC date, a day off in the evening or early morning).
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
 /* ====================================================== Markdown → PDF */
 const MD_SAMPLE = `# Trip notes
@@ -63,14 +65,14 @@ export async function mdprint(ctx) {
 }
 
 /* ============================================================ invoice */
-const NEW_INV = () => ({ kind: "invoice", number: "0001", date: new Date().toISOString().slice(0, 10), due: "", from: "Your name or business\nAddress\nemail@example.com", to: "Customer name\nAddress", shipTo: "", notes: "Thank you for your business.\nPayment within 14 days.",
-  taxName: "Tax", taxRate: "0", taxIncluded: false, discount: "", discountType: "percent", shipping: "", cur: "USD", color: "#2b4c7e", items: [{ desc: "Item or service", qty: "1", price: "100" }] });
+const NEW_INV = () => ({ kind: "invoice", number: "0001", date: today(), due: "", from: "Your name or business\nAddress\nemail@example.com", to: "Customer name\nAddress", shipTo: "", notes: "Thank you for your business.\nPayment within 14 days.",
+  taxName: "Tax", taxRate: "0", taxIncluded: false, taxShipping: false, discount: "", discountType: "percent", shipping: "", cur: "USD", color: "#2b4c7e", items: [{ desc: "Item or service", qty: "1", price: "100" }] });
 export async function invoice(ctx) {
   let inv = { ...NEW_INV(), ...((await ctx.saved.get("invoice", null)) || {}) };
   const saved = (await ctx.saved.get("invoices", [])) || [];
   const frame = docFrame("Invoice preview"), out = kvList([]), warn = h("ul.small.r6-warn"), itemsBox = h("div.r6-items"), libBox = h("div.stack");
   const save = debounce(() => ctx.saved.set("invoice", inv), 500);
-  const totals = () => D.invoiceTotals(inv.items, { taxRate: parseNum(inv.taxRate) || 0, discount: parseNum(inv.discount) || 0, discountType: inv.discountType, shipping: parseNum(inv.shipping) || 0, taxIncluded: inv.taxIncluded });
+  const totals = () => D.invoiceTotals(inv.items, { taxRate: String(inv.taxRate ?? "").trim() ? inv.taxRate : 0, discount: inv.discount, discountType: inv.discountType, shipping: inv.shipping, taxIncluded: inv.taxIncluded, taxShipping: inv.taxShipping, cur: inv.cur });
   const html = () => D.invoiceHTML(inv, totals(), { cur: inv.cur, size: ctx.pref("size", defSize()) });
   const update = () => {
     const t = totals();
@@ -105,7 +107,7 @@ export async function invoice(ctx) {
       h("div.grid2", field("From", bind(textarea({ rows: 3, "aria-label": "From" }), "from")), field(inv.kind === "receipt" ? "Received from" : "Bill to", bind(textarea({ rows: 3, "aria-label": "Bill to" }), "to")), field("Ship to (optional)", bind(textarea({ rows: 3, "aria-label": "Ship to" }), "shipTo"))),
       card(h("h3", "Items"), itemsBox, h("div.row.wrap", btn("add", "Add item", () => { inv.items.push({ desc: "", qty: "1", price: "" }); items(); update(); itemsBox.lastElementChild?.querySelector("textarea")?.focus(); }, "ghost sm"))),
       h("div.grid2", field("Tax name", bind(input({ "aria-label": "Tax name", placeholder: "Tax, VAT, GST…" }), "taxName")), field("Tax rate (%)", bind(num({ "aria-label": "Tax rate" }), "taxRate")),
-        toggle("Prices include tax", inv.taxIncluded, (v) => { inv.taxIncluded = v; update(); }), field("Discount", h("div.row.q5-unit", bind(num({ "aria-label": "Discount" }), "discount"), discType)), field("Shipping", bind(num({ "aria-label": "Shipping" }), "shipping"))),
+        toggle("Prices include tax", inv.taxIncluded, (v) => { inv.taxIncluded = v; update(); }), toggle("Charge tax on shipping", !!inv.taxShipping, (v) => { inv.taxShipping = v; update(); }), field("Discount", h("div.row.q5-unit", bind(num({ "aria-label": "Discount" }), "discount"), discType)), field("Shipping", bind(num({ "aria-label": "Shipping" }), "shipping"))),
       field("Notes", bind(textarea({ rows: 3, "aria-label": "Notes" }), "notes")),
       h("div.grid2", field("Paper", size), h("label.field", h("span", "Heading colour"), color)));
     items(); update();
@@ -115,7 +117,7 @@ export async function invoice(ctx) {
   return h("div.stack", kindSeg, form, out, warn,
     h("div.row.wrap", btn("file", "Print / save as PDF", () => printHTML(html()), "primary"), btn("download", "Download HTML", () => downloadBlob(htmlBlob(html()), name() + ".html"), "ghost"),
       btn("check", "Save to list", async () => { const copy = JSON.parse(JSON.stringify(inv)); const k = saved.findIndex((s) => s.kind === copy.kind && s.number === copy.number); if (k >= 0) saved[k] = copy; else saved.unshift(copy); await ctx.saved.set("invoices", saved.slice(0, 200)); lib(); toast("Saved on this device."); }, "ghost"),
-      btn("add", "New", async () => { if (await confirmDialog("Start a new document?", "Your details stay; the items are cleared.", "New")) { const n = String(inv.number || "0").replace(/\d+$/, (d) => String(Number(d) + 1).padStart(d.length, "0")); inv = { ...inv, number: n, date: new Date().toISOString().slice(0, 10), items: [{ desc: "", qty: "1", price: "" }], shipTo: "" }; rebuild(); } }, "ghost")),
+      btn("add", "New", async () => { if (await confirmDialog("Start a new document?", "Your details stay; the items are cleared.", "New")) { const n = String(inv.number || "0").replace(/\d+$/, (d) => String(Number(d) + 1).padStart(d.length, "0")); inv = { ...inv, number: n, date: today(), items: [{ desc: "", qty: "1", price: "" }], shipTo: "" }; rebuild(); } }, "ghost")),
     frame, card(h("h3", "Saved documents"), libBox));
 }
 
@@ -124,7 +126,9 @@ const NEW_CV = () => ({ name: "Alex Example", headline: "Product designer", cont
   experience: [{ title: "Senior designer", org: "Example Studio", place: "Remote", dates: "2021 – now", details: "Led the redesign of the main app\nSet up a shared design system" }],
   education: [{ title: "BA Design", org: "Example University", dates: "2014 – 2017", details: "" }], extra: [{ title: "Languages", body: "English (native)\nSpanish (good)" }], color: "#2b4c7e" });
 export async function resume(ctx) {
-  let cv = { ...NEW_CV(), ...((await ctx.saved.get("resume", null)) || {}) };
+  // Saved data from an older version may hold null or non-list sections: make them lists of objects.
+  const fix = (d) => { for (const k of ["experience", "education", "extra"]) d[k] = Array.isArray(d[k]) ? d[k].filter((e) => e && typeof e === "object") : []; return d; };
+  let cv = fix({ ...NEW_CV(), ...((await ctx.saved.get("resume", null)) || {}) });
   let layout = ctx.pref("layout", "classic");
   const frame = docFrame("Resume preview"), form = h("div.stack");
   const save = debounce(() => ctx.saved.set("resume", cv), 500);
@@ -159,7 +163,7 @@ export async function resume(ctx) {
   return h("div.stack", seg(Object.entries(D.RESUME_LAYOUTS), layout, (v) => { layout = v; ctx.setPref("layout", v); frame.set(html()); }, "Layout"), form,
     h("div.row.wrap", btn("file", "Print / save as PDF", () => printHTML(html()), "primary"), btn("download", "Download HTML", () => downloadBlob(htmlBlob(html()), safeName(cv.name, "resume") + "-resume.html"), "ghost"),
       btn("download", "Back up (.json)", () => downloadBlob(new Blob([JSON.stringify(cv, null, 2)], { type: "application/json" }), "resume.json"), "ghost sm"),
-      btn("upload", "Restore .json", async () => { const [f] = await pickFiles({ accept: ".json,application/json" }); if (!f) return; try { const d = JSON.parse(await f.text()); if (!d || typeof d !== "object") throw 0; cv = { ...NEW_CV(), ...d, experience: Array.isArray(d.experience) ? d.experience : [], education: Array.isArray(d.education) ? d.education : [], extra: Array.isArray(d.extra) ? d.extra : [] }; build(); save(); toast("Restored."); } catch { toast("That isn't a resume backup."); } }, "ghost sm"),
+      btn("upload", "Restore .json", async () => { const [f] = await pickFiles({ accept: ".json,application/json" }); if (!f) return; try { const d = JSON.parse(await f.text()); if (!d || typeof d !== "object") throw 0; cv = fix({ ...NEW_CV(), experience: [], education: [], extra: [], ...d }); build(); save(); toast("Restored."); } catch { toast("That isn't a resume backup."); } }, "ghost sm"),
       btn("delete", "Start over", async () => { if (await confirmDialog("Start over?", "Your resume on this device is replaced by the example.", "Start over", true)) { cv = NEW_CV(); build(); save(); } }, "ghost sm")),
     h("p.small.muted", "Saved on this device as you type. Choose “Save as PDF” in the print window for a PDF."), frame);
 }
@@ -178,7 +182,8 @@ export function mailmerge(ctx) {
     if (!rows.length) { res = null; list.replaceChildren(emptyNote("Paste CSV data with a header row.")); info.replaceChildren(); return; }
     const [head, ...body] = rows;
     res = D.mergeRows(tpl.value, head, body);
-    err.show(res.missingFields.length ? `No column for: ${res.missingFields.join(", ")}. Columns are: ${head.join(", ")}` : "");
+    err.show([res.missingFields.length ? `No column for: ${res.missingFields.join(", ")}. Columns are: ${head.join(", ")}` : "",
+      res.duplicateHeaders?.length ? `Column names used more than once: ${res.duplicateHeaders.join(", ")}. The first non-empty one is used.` : ""].filter(Boolean).join("\n"));
     info.replaceChildren(h("strong", `${res.outputs.length.toLocaleString()} result${res.outputs.length === 1 ? "" : "s"}`), res.blanks ? ` · ${res.blanks} empty value${res.blanks === 1 ? "" : "s"} (add a fallback like {{name|friend}})` : "", res.truncated ? " · only the first 5,000 rows" : "");
     list.replaceChildren(...res.outputs.slice(0, 50).map((o, i) => h("div.r6-merge-item", h("pre.code", o), copyBtn(o, `Copy ${i + 1}`))), res.outputs.length > 50 ? emptyNote(`…and ${res.outputs.length - 50} more: use Copy all or Download.`) : "");
   };

@@ -1,5 +1,5 @@
 // FreeTools round 6, developer helpers (pure, unit-tested in tests/r6-dev.test.mjs):
-// regular-expression explainer, ID inspector (ULID, UUID, ObjectId, snowflake IDs),
+// regular-expression explainer, ID inspector (ULID, UUID, 12-byte object IDs, snowflake IDs),
 // CSS specificity, HTML → JSX, CSV ⇄ SQL INSERT, CSS grid builder, SVG path tools
 // and check digits (Luhn, ISBN, EAN/UPC, IBAN, ISSN).
 import { parseCSV, detectDelimiter } from "./text.js";
@@ -9,7 +9,7 @@ const CLASS_ESC = { d: "a digit (0-9)", D: "any character except a digit", w: "a
 const CTRL_ESC = { n: "a line feed (new line)", r: "a carriage return", t: "a tab", f: "a form feed", v: "a vertical tab", 0: "the NUL character" };
 const FLAGS = { g: "global: find every match, not just the first", i: "ignore case", m: "multiline: ^ and $ match at each line", s: "dotAll: . also matches line breaks", u: "unicode: full Unicode, \\p{…} classes", v: "unicode sets: extended character classes", y: "sticky: match only at lastIndex", d: "indices: report where each group matched" };
 const showChar = (c) => (c === " " ? "a space" : `“${c}”`);
-function escDesc(p, i, inClass) {
+function escDesc(p, i, inClass, uni = true) {
   // Returns [length, description] for an escape starting at p[i] === "\\".
   const c = p[i + 1];
   if (c === undefined) return [1, "a trailing backslash (error)"];
@@ -22,7 +22,7 @@ function escDesc(p, i, inClass) {
   if ((m = /^x([0-9a-fA-F]{2})/.exec(p.slice(i + 1)))) return [4, `the character with code 0x${m[1].toUpperCase()} (${showChar(String.fromCharCode(parseInt(m[1], 16)))})`];
   if ((m = /^u\{([0-9a-fA-F]{1,6})\}/.exec(p.slice(i + 1)))) { const cp = parseInt(m[1], 16); return [m[0].length + 1, `the character U+${m[1].toUpperCase().padStart(4, "0")}${cp <= 0x10ffff ? " (" + showChar(String.fromCodePoint(cp)) + ")" : ""}`]; }
   if ((m = /^u([0-9a-fA-F]{4})/.exec(p.slice(i + 1)))) return [6, `the character U+${m[1].toUpperCase()} (${showChar(String.fromCharCode(parseInt(m[1], 16)))})`];
-  if ((m = /^([pP])\{([^}]*)\}/.exec(p.slice(i + 1)))) return [m[0].length + 1, `${m[1] === "P" ? "any character NOT in" : "a character in"} the Unicode class “${m[2]}”`];
+  if (uni && (m = /^([pP])\{([^}]*)\}/.exec(p.slice(i + 1)))) return [m[0].length + 1, `${m[1] === "P" ? "any character NOT in" : "a character in"} the Unicode class “${m[2]}”`];
   if ((m = /^c([A-Za-z])/.exec(p.slice(i + 1)))) return [3, `the control character Ctrl+${m[1].toUpperCase()}`];
   if (!inClass && (m = /^k<([^>]+)>/.exec(p.slice(i + 1)))) return [m[0].length + 1, `the same text the group “${m[1]}” matched`];
   if (!inClass && (m = /^([1-9]\d*)/.exec(p.slice(i + 1)))) return [m[0].length + 1, `the same text group ${m[1]} matched`];
@@ -40,12 +40,12 @@ function quantDesc(q) {
   if ((m = /^\{(\d+),(\d+)\}$/.exec(b))) return `between ${m[1]} and ${m[2]} times` + lazy;
   return q;
 }
-function classDesc(body) {
+function classDesc(body, uni = true) {
   // body = text between [ and ] (without a leading ^).
   const parts = [];
   let i = 0;
   const atom = () => {
-    if (body[i] === "\\") { const [n, d] = escDesc(body, i, true); const raw = body.slice(i, i + n); i += n; return { raw, d, single: !CLASS_ESC[raw[1]] && !/^\\[pP]/.test(raw) }; }
+    if (body[i] === "\\") { const [n, d] = escDesc(body, i, true, uni); const raw = body.slice(i, i + n); i += n; return { raw, d, single: !CLASS_ESC[raw[1]] && !/^\\[pP]/.test(raw) }; }
     const ch = String.fromCodePoint(body.codePointAt(i)); i += ch.length; return { raw: ch, d: showChar(ch), single: true };
   };
   while (i < body.length) {
@@ -68,6 +68,7 @@ export function explainRegex(pattern, flags = "") {
   if (!pattern) return out;
   const items = out.items;
   let depth = 0, groupNo = 0;
+  const uni = /[uv]/.test(flags);
   const groupStack = [];
   let i = 0;
   const push = (src, desc) => { items.push({ src, desc, depth }); };
@@ -82,7 +83,7 @@ export function explainRegex(pattern, flags = "") {
       i += m[1].length; continue;
     }
     if (c === "\\") {
-      const [n, d] = escDesc(pattern, i, false);
+      const [n, d] = escDesc(pattern, i, false, uni);
       const src = pattern.slice(i, i + n);
       items.push({ src, desc: d[0].toUpperCase() + d.slice(1), depth, anchor: src === "\\b" || src === "\\B" });
       i += n; continue;
@@ -94,7 +95,7 @@ export function explainRegex(pattern, flags = "") {
       while (j < pattern.length && pattern[j] !== "]") j += pattern[j] === "\\" ? 2 : 1;
       const body = pattern.slice(i + 1 + (neg ? 1 : 0), j);
       const src = pattern.slice(i, j + 1);
-      const parts = classDesc(body);
+      const parts = classDesc(body, uni);
       push(src, body === "" ? (neg ? "Any character at all" : "Nothing (an empty set never matches)") : `${neg ? "Any character except" : "One of"}: ${parts.join(", ")}`);
       i = j + 1; continue;
     }
@@ -191,7 +192,7 @@ export function inspectId(raw, { epoch = 1288834974657 } = {}) {
   }
   if (/^[0-9a-f]{24}$/i.test(s)) {
     const sec = parseInt(s.slice(0, 8), 16);
-    return { kind: "Database ObjectId (12 bytes)", canonical: s.toLowerCase(), ms: sec * 1000, fields: [["Created", iso(sec * 1000)], ["Random / machine part", s.slice(8, 18).toLowerCase()], ["Counter", String(parseInt(s.slice(18), 16))]] };
+    return { kind: "Object ID (12 bytes)", canonical: s.toLowerCase(), ms: sec * 1000, fields: [["Created", iso(sec * 1000)], ["Random / machine part", s.slice(8, 18).toLowerCase()], ["Counter", String(parseInt(s.slice(18), 16))]] };
   }
   if (/^\d{15,20}$/.test(s)) {
     const n = BigInt(s);
@@ -201,7 +202,7 @@ export function inspectId(raw, { epoch = 1288834974657 } = {}) {
     }
   }
   if (/^[A-Za-z0-9_-]{21}$/.test(s)) return { kind: "Probably a NanoID (21 characters)", canonical: s, fields: [["Note", "NanoIDs are purely random: there's no date inside."]] };
-  return { kind: "unknown", fields: [["Note", "Not a UUID, ULID, ObjectId, snowflake or NanoID."]] };
+  return { kind: "unknown", fields: [["Note", "Not a UUID, ULID, 12-byte object ID, snowflake or NanoID."]] };
 }
 
 /* ====================================================== CSS specificity */
@@ -223,15 +224,31 @@ export function splitTop(s, sep = ",") {
 }
 const addS = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 export const cmpSpec = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-const maxOf = (list) => list.map(specificityOne).reduce((m, x) => (cmpSpec(x, m) > 0 ? x : m), [0, 0, 0]);
+const maxOf = (list, nest) => list.map((x) => specificityOne(x, nest + 1)).reduce((m, x) => (cmpSpec(x, m) > 0 ? x : m), [0, 0, 0]);
+const IDENT_RE = /(?:\\.|[\w\u00a0-\uffff-])+/y;
 // Specificity [ids, classes/attributes/pseudo-classes, types/pseudo-elements] of one complex selector (Selectors Level 4).
-export function specificityOne(sel) {
+// Nesting deeper than 32 levels of :is()/:not()/\u2026 counts as nothing, so absurd input can't overflow the stack.
+export function specificityOne(sel, nest = 0) {
   let s = String(sel), i = 0, r = [0, 0, 0];
-  const readParen = () => { let depth = 1, j = i + 1; while (j < s.length && depth) { if (s[j] === "(") depth++; else if (s[j] === ")") depth--; j++; } const inner = s.slice(i + 1, j - 1); i = j; return inner; };
-  const ident = () => { const m = /^(?:\\.|[\w\u00a0-\uffff-])+/.exec(s.slice(i)); if (!m) return ""; i += m[0].length; return m[0]; };
+  if (nest > 32) return r;
+  const readParen = () => {
+    let depth = 1, j = i + 1, q = "";
+    while (j < s.length && depth) {
+      const d = s[j];
+      if (d === "\\") j++;
+      else if (q) { if (d === q) q = ""; }
+      else if (d === '"' || d === "'") q = d;
+      else if (d === "(") depth++;
+      else if (d === ")") depth--;
+      j++;
+    }
+    const inner = s.slice(i + 1, depth ? j : j - 1); i = j; return inner;
+  };
+  const ident = () => { IDENT_RE.lastIndex = i; const m = IDENT_RE.exec(s); if (!m) return ""; i += m[0].length; return m[0]; };
+  const maxIn = (arg) => maxOf(splitTop(arg), nest);
   while (i < s.length) {
     const c = s[i];
-    if (/[\s>+~,|]/.test(c) && !(c === "|" && s[i + 1] === "|")) { i++; continue; }
+    if (/[\s>+~,|]/.test(c)) { i++; continue; }
     if (c === "#") { i++; ident(); r = addS(r, [1, 0, 0]); continue; }
     if (c === ".") { i++; ident(); r = addS(r, [0, 1, 0]); continue; }
     if (c === "[") { let depth = 1, j = i + 1, q = ""; while (j < s.length && depth) { const d = s[j]; if (q) { if (d === q) q = ""; } else if (d === '"' || d === "'") q = d; else if (d === "]") depth--; j++; } i = j; r = addS(r, [0, 1, 0]); continue; }
@@ -240,14 +257,18 @@ export function specificityOne(sel) {
       const el = s[i + 1] === ":"; i += el ? 2 : 1;
       const name = ident().toLowerCase();
       const arg = s[i] === "(" ? readParen() : null;
-      if (el || LEGACY_PSEUDO_EL.has(name)) { r = addS(r, [0, 0, 1]); if (arg && name === "slotted") r = addS(r, maxOf(splitTop(arg))); continue; }
+      if (el || LEGACY_PSEUDO_EL.has(name)) { r = addS(r, [0, 0, 1]); if (arg && name === "slotted") r = addS(r, maxIn(arg)); continue; }
       if (name === "where") continue;
-      if (name === "is" || name === "not" || name === "has" || name === "matches" || name === "-webkit-any" || name === "-moz-any") { if (arg) r = addS(r, maxOf(splitTop(arg))); continue; }
-      if ((name === "nth-child" || name === "nth-last-child") && arg && /\sof\s/i.test(arg)) { r = addS(r, [0, 1, 0]); r = addS(r, maxOf(splitTop(arg.split(/\sof\s/i).slice(1).join(" of ")))); continue; }
-      if (name === "host" || name === "host-context") { r = addS(r, [0, 1, 0]); if (arg) r = addS(r, maxOf(splitTop(arg))); continue; }
+      if (name === "is" || name === "not" || name === "has" || name === "matches" || name === "-webkit-any" || name === "-moz-any") { if (arg) r = addS(r, maxIn(arg)); continue; }
+      if ((name === "nth-child" || name === "nth-last-child") && arg && /\sof\s/i.test(arg)) { r = addS(r, [0, 1, 0]); r = addS(r, maxIn(arg.split(/\sof\s/i).slice(1).join(" of "))); continue; }
+      if (name === "host" || name === "host-context") { r = addS(r, [0, 1, 0]); if (arg) r = addS(r, maxIn(arg)); continue; }
       r = addS(r, [0, 1, 0]); continue;
     }
-    if (/[A-Za-z_\u00a0-\uffff-]/.test(c) || c === "\\") { ident(); r = addS(r, [0, 0, 1]); continue; }
+    if (/[A-Za-z_\u00a0-\uffff-]/.test(c) || c === "\\") {
+      ident();
+      if (s[i] === "|" && s[i + 1] !== "|" && s[i + 1] !== "=") { i++; continue; } // "svg|a": a namespace prefix isn't a type
+      r = addS(r, [0, 0, 1]); continue;
+    }
     i++; // stray character: skip
   }
   return r;
@@ -262,7 +283,10 @@ const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input"
 const ATTR_MAP = { class: "className", for: "htmlFor", tabindex: "tabIndex", readonly: "readOnly", maxlength: "maxLength", minlength: "minLength", colspan: "colSpan", rowspan: "rowSpan", contenteditable: "contentEditable",
   crossorigin: "crossOrigin", autocomplete: "autoComplete", autofocus: "autoFocus", autoplay: "autoPlay", enctype: "encType", frameborder: "frameBorder", novalidate: "noValidate", spellcheck: "spellCheck", srcset: "srcSet", usemap: "useMap",
   datetime: "dateTime", accesskey: "accessKey", allowfullscreen: "allowFullScreen", cellpadding: "cellPadding", cellspacing: "cellSpacing", charset: "charSet", formaction: "formAction", inputmode: "inputMode", playsinline: "playsInline",
-  referrerpolicy: "referrerPolicy", "accept-charset": "acceptCharset", "http-equiv": "httpEquiv", viewbox: "viewBox", preserveaspectratio: "preserveAspectRatio", "xlink:href": "xlinkHref", "xml:space": "xmlSpace", "xml:lang": "xmlLang" };
+  referrerpolicy: "referrerPolicy", "accept-charset": "acceptCharset", "http-equiv": "httpEquiv", viewbox: "viewBox", preserveaspectratio: "preserveAspectRatio", "xlink:href": "xlinkHref", "xml:space": "xmlSpace", "xml:lang": "xmlLang",
+  ismap: "isMap", formnovalidate: "formNoValidate", formmethod: "formMethod", formtarget: "formTarget", formenctype: "formEncType", hreflang: "hrefLang", srcdoc: "srcDoc", srclang: "srcLang", nomodule: "noModule",
+  itemprop: "itemProp", itemscope: "itemScope", itemtype: "itemType", itemid: "itemID", itemref: "itemRef", enterkeyhint: "enterKeyHint", fetchpriority: "fetchPriority", autocapitalize: "autoCapitalize",
+  popovertarget: "popoverTarget", popovertargetaction: "popoverTargetAction", marginheight: "marginHeight", marginwidth: "marginWidth", controlslist: "controlsList", disablepictureinpicture: "disablePictureInPicture" };
 const BOOL_ATTR = new Set(["checked", "disabled", "selected", "multiple", "required", "hidden", "readonly", "autofocus", "autoplay", "controls", "loop", "muted", "novalidate", "open", "allowfullscreen", "playsinline", "defer", "async", "reversed", "default", "ismap", "formnovalidate", "itemscope"]);
 const camel = (s) => s.replace(/[-:]([a-z])/g, (_, c) => c.toUpperCase());
 export function styleToObject(css) {
@@ -282,21 +306,44 @@ export function styleToObject(css) {
   return parts.length ? `{{ ${parts.join(", ")} }}` : "{{}}";
 }
 const jsxText = (t) => t.replace(/[{}]/g, (c) => `{"${c}"}`).replace(/</g, "&lt;").replace(/>/g, "&gt;");
+// Event attributes whose JSX names have more than one capital (onmouseover → onMouseOver).
+const EVENTS = new Map("AnimationEnd AnimationIteration AnimationStart AuxClick BeforeInput Blur CanPlay CanPlayThrough Change Click Close CompositionEnd CompositionStart CompositionUpdate ContextMenu Copy Cut Drag DragEnd DragEnter DragExit DragLeave DragOver DragStart Drop DurationChange Emptied Ended Error Focus GotPointerCapture Input Invalid KeyDown KeyPress KeyUp Load LoadedData LoadedMetadata LoadStart LostPointerCapture MouseDown MouseEnter MouseLeave MouseMove MouseOut MouseOver MouseUp Paste Pause Play Playing PointerCancel PointerDown PointerEnter PointerLeave PointerMove PointerOut PointerOver PointerUp Progress RateChange Reset Resize Scroll Seeked Seeking Select Stalled Submit Suspend TimeUpdate Toggle TouchCancel TouchEnd TouchMove TouchStart TransitionEnd VolumeChange Waiting Wheel"
+  .split(" ").map((n) => [n.toLowerCase(), n]).concat([["dblclick", "DoubleClick"], ["focusin", "Focus"], ["focusout", "Blur"]]));
+// SVG element names are case-sensitive in JSX; every other HTML tag is written in lower case.
+const SVG_TAGS = new Map("animateMotion animateTransform clipPath feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence foreignObject linearGradient radialGradient textPath"
+  .split(" ").map((n) => [n.toLowerCase(), n]));
+const RAW_TEXT = new Set(["script", "style", "textarea", "title"]);
+const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
+const decodeEntities = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e) => {
+  if (e[0] === "#") { const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : all; }
+  return ENT[e.toLowerCase()] ?? all;
+});
 // Convert an HTML snippet into JSX. Returns { jsx, warnings }.
 export function htmlToJsx(html, { indent = "  " } = {}) {
   html = String(html ?? "");
   const warnings = [];
   if (html.length > 500000) return { jsx: "", warnings: ["That's over 500,000 characters: paste a smaller part."] };
   const tokens = [];
-  const re = /<!--([\s\S]*?)-->|<!doctype[^>]*>|<\/\s*([A-Za-z][\w:-]*)\s*>|<([A-Za-z][\w:-]*)((?:\s+[^\s"'>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>/gi;
+  const re = /<!--([\s\S]*?)-->|<!doctype[^>]*>|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<\/\s*([A-Za-z][\w:-]*)\s*>|<([A-Za-z][\w:-]*)((?:\s+[^\s"'>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>/gi;
   let last = 0, m;
   while ((m = re.exec(html))) {
     if (m.index > last) tokens.push({ t: "text", v: html.slice(last, m.index) });
-    if (m[1] !== undefined) tokens.push({ t: "comment", v: m[1] });
-    else if (m[2]) tokens.push({ t: "close", name: m[2] });
-    else if (m[3]) tokens.push({ t: "open", name: m[3], attrs: m[4] || "", self: !!m[5] });
-    else warnings.push("Removed the <!doctype>: JSX doesn't use it.");
     last = re.lastIndex;
+    if (m[1] !== undefined) tokens.push({ t: "comment", v: m[1] });
+    else if (m[2] !== undefined) tokens.push({ t: "text", v: m[2], cdata: true });
+    else if (m[3]) tokens.push({ t: "close", name: m[3] });
+    else if (m[4]) {
+      tokens.push({ t: "open", name: m[4], attrs: m[5] || "", self: !!m[6] });
+      // <script>, <style>, <textarea> and <title> hold plain text: a "<b>" inside them isn't a tag.
+      const low = m[4].toLowerCase();
+      if (RAW_TEXT.has(low) && !m[6]) {
+        const endRe = new RegExp("</" + low + "(?![\\w:-])", "gi"); endRe.lastIndex = last;
+        const end = endRe.exec(html) ? endRe.lastIndex - low.length - 2 : -1;
+        const stop = end < 0 ? html.length : end;
+        if (stop > last) tokens.push({ t: "text", v: html.slice(last, stop), raw: low });
+        last = re.lastIndex = stop;
+      }
+    } else warnings.push(/^<\?/.test(m[0]) ? "Removed the <?…?> processing instruction: JSX doesn't use it." : "Removed the <!doctype>: JSX doesn't use it.");
   }
   if (last < html.length) tokens.push({ t: "text", v: html.slice(last) });
   const parseAttrs = (s) => {
@@ -308,51 +355,66 @@ export function htmlToJsx(html, { indent = "  " } = {}) {
   };
   const attrJsx = (name, value, tag) => {
     const low = name.toLowerCase();
-    if (low === "style") return value == null ? "" : `style=${styleToObject(value)}`;
+    if (low === "style") return value == null ? "" : `style=${styleToObject(decodeEntities(value))}`;
     if (/^on[a-z]+$/.test(low)) {
-      const ev = "on" + low.charAt(2).toUpperCase() + low.slice(3);
+      const ev = "on" + (EVENTS.get(low.slice(2)) || low.charAt(2).toUpperCase() + low.slice(3));
       warnings.push(`${name} became ${ev} with an arrow function: check the code inside it.`);
-      return `${ev}={() => { ${String(value ?? "").trim()} }}`;
+      return `${ev}={() => { ${decodeEntities(String(value ?? "")).trim()} }}`;
     }
-    let key = name.startsWith("data-") || name.startsWith("aria-") ? name : ATTR_MAP[low] || (/[-:]/.test(name) ? camel(low) : name);
+    let key = low.startsWith("data-") || low.startsWith("aria-") ? low : ATTR_MAP[low] || (/[-:]/.test(name) ? camel(low) : name === name.toUpperCase() ? low : name);
     if (low === "value" && (tag === "input" || tag === "textarea" || tag === "select")) key = "defaultValue";
     if (low === "checked" && tag === "input") key = "defaultChecked";
     if (value == null || (BOOL_ATTR.has(low) && (value === "" || value.toLowerCase() === low))) return key;
-    return value.includes('"') ? `${key}={${JSON.stringify(value)}}` : `${key}="${value}"`;
+    return value.includes('"') ? `${key}={${JSON.stringify(decodeEntities(value))}}` : `${key}="${value}"`;
   };
   const lines = [];
-  let depth = 0, roots = 0;
+  let depth = 0, roots = 0, loose = false, inPre = 0;
   const stack = [];
-  const pad = () => indent.repeat(depth);
-  for (const tk of tokens) {
+  const isOpenParent = (t) => t && t.t === "open" && !t.self && !VOID.has(t.name.toLowerCase());
+  const close = (t) => { depth--; if (/^pre$/i.test(t)) inPre--; lines.push({ d: depth, s: `</${t}>` }); };
+  for (let k = 0; k < tokens.length; k++) {
+    const tk = tokens[k];
     if (tk.t === "text") {
       const raw = tk.v;
-      if (stack.length && /^(pre|textarea)$/i.test(stack[stack.length - 1])) { lines.push({ d: depth, s: `{${JSON.stringify(raw)}}` }); continue; }
+      if (tk.raw || tk.cdata || inPre) {
+        // Whitespace matters here: keep the text exactly, as a string.
+        if (tk.raw === "script" || tk.raw === "style" || tk.raw === "title" ? raw.trim() : raw) { if (!depth) { roots++; loose = true; } lines.push({ d: depth, s: `{${JSON.stringify(tk.cdata || tk.raw === "script" || tk.raw === "style" ? raw : decodeEntities(raw))}}` }); }
+        continue;
+      }
+      // JSX drops whitespace at line ends, so a space between words and tags becomes {" "}.
       const text = raw.replace(/\s+/g, " ").trim();
-      if (text) { if (!depth) roots++; lines.push({ d: depth, s: jsxText(text) }); }
-    } else if (tk.t === "comment") lines.push({ d: depth, s: `{/* ${tk.v.trim().replace(/\*\//g, "* /")} */}` });
-    else if (tk.t === "open") {
-      const tag = tk.name, low = tag.toLowerCase();
+      const prev = tokens[k - 1], next = tokens[k + 1];
+      const atStart = !prev || isOpenParent(prev), atEnd = !next || next.t === "close";
+      if (!text) { if (depth && !atStart && !atEnd && !/[\n\r]/.test(raw)) lines.push({ d: depth, s: '{" "}' }); continue; }
+      if (!depth) { roots++; loose = true; }
+      const lead = /^\s/.test(raw) && !atStart ? '{" "}' : "", trail = /\s$/.test(raw) && !atEnd ? '{" "}' : "";
+      lines.push({ d: depth, s: lead + jsxText(text) + trail });
+    } else if (tk.t === "comment") {
+      if (!depth) { roots++; loose = true; }
+      lines.push({ d: depth, s: `{/* ${tk.v.trim().replace(/\*\//g, "* /")} */}` });
+    } else if (tk.t === "open") {
+      const low = tk.name.toLowerCase(), tag = SVG_TAGS.get(low) || low;
       const attrs = parseAttrs(tk.attrs).map(([n, v]) => attrJsx(n, v, low)).filter(Boolean);
       const isVoid = VOID.has(low) || tk.self;
       if (!depth) roots++;
-      const open = `<${tag}${attrs.length ? " " + attrs.join(" ") : ""}${isVoid ? " />" : ">"}`;
-      lines.push({ d: depth, s: open });
-      if (!isVoid) { stack.push(tag); depth++; }
+      lines.push({ d: depth, s: `<${tag}${attrs.length ? " " + attrs.join(" ") : ""}${isVoid ? " />" : ">"}` });
+      if (!isVoid) { stack.push(tag); depth++; if (low === "pre") inPre++; }
     } else if (tk.t === "close") {
       const low = tk.name.toLowerCase();
       if (VOID.has(low)) continue;
-      const k = stack.map((x) => x.toLowerCase()).lastIndexOf(low);
-      if (k < 0) { warnings.push(`Ignored a stray </${tk.name}>.`); continue; }
-      while (stack.length > k + 1) { const t = stack.pop(); depth--; lines.push({ d: depth, s: `</${t}>` }); warnings.push(`Closed <${t}>, which wasn't closed.`); }
-      stack.pop(); depth--;
-      lines.push({ d: depth, s: `</${tk.name}>` });
+      let k2 = stack.length - 1;
+      while (k2 >= 0 && stack[k2].toLowerCase() !== low) k2--;
+      if (k2 < 0) { warnings.push(`Ignored a stray </${tk.name}>.`); continue; }
+      while (stack.length > k2 + 1) { const t = stack.pop(); close(t); warnings.push(`Closed <${t}>, which wasn't closed.`); }
+      close(stack.pop());
     }
   }
-  while (stack.length) { const t = stack.pop(); depth--; lines.push({ d: depth, s: `</${t}>` }); warnings.push(`Closed <${t}>, which wasn't closed.`); }
-  const wrap = roots > 1;
-  if (wrap) warnings.push("Wrapped several top-level elements in a fragment <>…</>.");
-  const body = lines.map((l) => indent.repeat(l.d + (wrap ? 1 : 0)) + l.s);
+  while (stack.length) { const t = stack.pop(); close(t); warnings.push(`Closed <${t}>, which wasn't closed.`); }
+  // A JSX expression has exactly one root element: wrap several roots, or loose text / comments, in a fragment.
+  const wrap = roots > 1 || (roots === 1 && loose);
+  if (wrap) warnings.push(roots > 1 ? "Wrapped several top-level elements in a fragment <>…</>." : "Wrapped the text in a fragment <>…</>.");
+  // (Indentation stops growing after 40 levels so deeply nested input can't blow up the output size.)
+  const body = lines.map((l) => indent.repeat(Math.min(40, l.d + (wrap ? 1 : 0))) + l.s);
   return { jsx: (wrap ? ["<>", ...body, "</>"] : body).join("\n"), warnings: [...new Set(warnings)] };
 }
 
@@ -360,59 +422,92 @@ export function htmlToJsx(html, { indent = "  " } = {}) {
 const DIALECTS = { ansi: (s) => '"' + s.replace(/"/g, '""') + '"', backtick: (s) => "`" + s.replace(/`/g, "``") + "`", bracket: (s) => "[" + s.replace(/]/g, "]]") + "]" };
 export function sqlIdent(name, dialect = "ansi") {
   const s = String(name);
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(s) && !/^(select|from|where|table|order|group|user|index|key|primary|default|check|values|insert|update|delete|create|drop|join|limit|desc|asc|by|to|as|and|or|not|null|in|is|on)$/i.test(s) ? s : (DIALECTS[dialect] || DIALECTS.ansi)(s);
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(s) && !/^(select|from|where|table|order|group|user|index|key|primary|default|check|values|insert|update|delete|create|drop|join|limit|desc|asc|by|to|as|and|or|not|null|in|is|on|all|alter|any|between|both|case|cast|column|constraint|cross|current_date|current_time|current_timestamp|current_user|distinct|else|end|except|exists|false|fetch|for|foreign|full|grant|having|inner|intersect|into|left|like|natural|offset|outer|over|references|right|row|rows|set|some|then|true|union|unique|using|when|window|with)$/i.test(s) ? s : (DIALECTS[dialect] || DIALECTS.ansi)(s);
 }
 export function inferType(values) {
   let t = null;
   for (const raw of values) {
     const v = String(raw ?? "").trim();
     if (v === "" || /^null$/i.test(v)) continue;
-    const k = /^-?(0|[1-9]\d{0,17})$/.test(v) ? "INTEGER" : /^-?(0|[1-9]\d*)?\.\d+$|^-?(0|[1-9]\d*)(\.\d+)?e[+-]?\d+$/i.test(v) ? "REAL" : /^(true|false)$/i.test(v) ? "BOOLEAN" : /^\d{4}-\d{2}-\d{2}$/.test(v) ? "DATE" : /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.test(v) ? "TIMESTAMP" : "TEXT";
+    const k = /^-?(0|[1-9]\d{0,17})$/.test(v) ? "INTEGER" : /^-?(0|[1-9]\d*)?\.\d+$|^-?(0|[1-9]\d*)(\.\d+)?e[+-]?\d{1,3}$/i.test(v) && Number.isFinite(Number(v)) ? "REAL" : /^(true|false)$/i.test(v) ? "BOOLEAN" : /^\d{4}-\d{2}-\d{2}$/.test(v) ? "DATE" : /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.test(v) ? "TIMESTAMP" : "TEXT";
     if (t === null) t = k;
     else if (t !== k) t = (t === "INTEGER" && k === "REAL") || (t === "REAL" && k === "INTEGER") ? "REAL" : (t === "DATE" && k === "TIMESTAMP") || (t === "TIMESTAMP" && k === "DATE") ? "TIMESTAMP" : "TEXT";
+    if (t === "TEXT") break;
   }
   return t || "TEXT";
 }
-const sqlLit = (v, type) => {
+// Column types per quoting style: bracket-quoting databases use TIMESTAMP for a row version
+// (not a date), so dates and times become DATETIME2 there, text NVARCHAR(MAX) and booleans BIT.
+const sqlType = (type, dialect) => (dialect === "bracket" ? { BOOLEAN: "BIT", TIMESTAMP: "DATETIME2", TEXT: "NVARCHAR(MAX)" }[type] || type : type);
+const sqlLit = (v, type, dialect) => {
   const s = String(v ?? "");
   if (s === "" || /^null$/i.test(s.trim())) return "NULL";
   if (type === "INTEGER" || type === "REAL") return s.trim();
-  if (type === "BOOLEAN") return /^true$/i.test(s.trim()) ? "TRUE" : "FALSE";
-  return "'" + s.replace(/'/g, "''") + "'";
+  if (type === "BOOLEAN") { const t = /^true$/i.test(s.trim()); return dialect === "bracket" ? (t ? "1" : "0") : t ? "TRUE" : "FALSE"; }
+  // Backtick-quoting databases treat a backslash in a string as an escape by default, so it's doubled too.
+  const body = s.replace(/'/g, "''");
+  if (dialect === "backtick") return "'" + body.replace(/\\/g, "\\\\") + "'";
+  return (dialect === "bracket" && type === "TEXT" ? "N'" : "'") + body + "'";
 };
 // CSV → CREATE TABLE + INSERTs. rowsPer: rows per INSERT statement (1 = one statement per row).
 export function csvToSql(csv, { table = "my_table", dialect = "ansi", create = true, rowsPer = 1, header = true, delim } = {}) {
   const rows = parseCSV(String(csv ?? ""), delim || detectDelimiter(String(csv ?? "")));
   if (!rows.length) return { sql: "", rows: 0, cols: [] };
-  const width = Math.max(...rows.map((r) => r.length));
+  let width = 0;
+  for (const r of rows) if (r.length > width) width = r.length; // (no Math.max(...rows): that overflows the stack on big files)
   let head = header ? rows[0].map((x, i) => x.trim() || "column" + (i + 1)) : Array.from({ length: width }, (_, i) => "column" + (i + 1));
   while (head.length < width) head.push("column" + (head.length + 1));
-  const seen = new Map();
-  head = head.map((n) => { const k = n.toLowerCase(); const c = seen.get(k) || 0; seen.set(k, c + 1); return c ? `${n}_${c + 1}` : n; });
+  // Make column names unique (case-insensitively), never clashing with a name that's already there.
+  const used = new Set(), keep = head.map((n) => !used.has(n.toLowerCase()) && !!used.add(n.toLowerCase()));
+  head = head.map((n, j) => { if (keep[j]) return n; let name = n, c = 1; while (used.has(name.toLowerCase())) name = `${n}_${++c}`; used.add(name.toLowerCase()); return name; });
   const body = header ? rows.slice(1) : rows;
   const types = head.map((_, j) => inferType(body.map((r) => r[j])));
   const q = (n) => sqlIdent(n, dialect), tq = q(String(table || "my_table").trim() || "my_table");
   const out = [];
-  if (create) out.push(`CREATE TABLE ${tq} (\n${head.map((n, j) => `  ${q(n)} ${types[j] === "BOOLEAN" && dialect === "bracket" ? "BIT" : types[j]}`).join(",\n")}\n);`);
+  if (create) out.push(`CREATE TABLE ${tq} (\n${head.map((n, j) => `  ${q(n)} ${sqlType(types[j], dialect)}`).join(",\n")}\n);`);
   const per = Math.max(1, Math.min(1000, Math.floor(Number(rowsPer)) || 1));
   const cols = head.map(q).join(", ");
   for (let i = 0; i < body.length; i += per) {
-    const vals = body.slice(i, i + per).map((r) => "(" + head.map((_, j) => { const lit = sqlLit(r[j], types[j]); return dialect === "bracket" && types[j] === "BOOLEAN" ? lit.replace("TRUE", "1").replace("FALSE", "0") : lit; }).join(", ") + ")");
+    const vals = body.slice(i, i + per).map((r) => "(" + head.map((_, j) => sqlLit(r[j], types[j], dialect)).join(", ") + ")");
     out.push(`INSERT INTO ${tq} (${cols}) VALUES${per > 1 ? "\n  " + vals.join(",\n  ") : " " + vals[0]};`);
   }
   return { sql: out.join("\n") + "\n", rows: body.length, cols: head.map((n, j) => ({ name: n, type: types[j] })) };
 }
+// One identifier: `back ticks`, "double quotes", [brackets] or a bare name.
+const SQL_ID = String.raw`(?:\x60(?:[^\x60]|\x60\x60)*\x60|"(?:[^"]|"")*"|\[(?:[^\]]|\]\])*\]|[^\s(),;.\x60"\[]+)`;
+const SQL_HEAD = new RegExp(String.raw`\binsert\s+into\s+(${SQL_ID}(?:\s*\.\s*${SQL_ID}){0,2})\s*`, "gi");
+const unquoteId = (x) => {
+  x = x.trim();
+  if (/^\x60[\s\S]*\x60$/.test(x)) return x.slice(1, -1).replace(/\x60\x60/g, "`");
+  if (/^"[\s\S]*"$/.test(x)) return x.slice(1, -1).replace(/""/g, '"');
+  if (/^\[[\s\S]*\]$/.test(x)) return x.slice(1, -1).replace(/\]\]/g, "]");
+  return x;
+};
+// Split "a, `b,c`, [d]" on top-level commas, keeping quoted identifiers whole.
+const splitIds = (s) => { const out = []; let cur = "", q = ""; for (let i = 0; i < s.length; i++) { const c = s[i]; if (q) { cur += c; if (c === q) { if (s[i + 1] === q) { cur += s[++i]; } else q = ""; } continue; } if (c === "`" || c === '"') q = c; else if (c === "[") q = "]"; else if (c === ",") { out.push(cur); cur = ""; continue; } cur += c; } out.push(cur); return out.map(unquoteId); };
+const BS_ESC = { n: "\n", r: "\r", t: "\t", 0: "\0", b: "\b", Z: "\x1a" };
 // Read INSERT INTO ... VALUES (...), (...) statements back into rows.
 export function sqlToRows(sql) {
   const s = String(sql ?? "");
   const tables = [];
-  const re = /insert\s+into\s+((?:[`"\[]?[^\s(`"\]]+[`"\]]?\.)?[`"\[]?[^\s(`"\]]+[`"\]]?)\s*(\(([^)]*)\))?\s*values\s*/gi;
+  const re = new RegExp(SQL_HEAD.source, "gi");
   let m;
   while ((m = re.exec(s))) {
-    const unq = (x) => x.trim().replace(/^[`"\[]|[`"\]]$/g, "");
-    const name = m[1].split(".").map(unq).join(".");
-    const cols = m[3] ? splitTop(m[3]).map(unq) : null;
     let i = re.lastIndex;
+    let cols = null;
+    if (s[i] === "(") {
+      // Column list: find its closing ")" outside quoted names.
+      let j = i + 1, q = "";
+      for (; j < s.length; j++) { const c = s[j]; if (q) { if (c === q) q = ""; } else if (c === "`" || c === '"') q = c; else if (c === "[") q = "]"; else if (c === ")") break; }
+      cols = splitIds(s.slice(i + 1, j)).filter((x) => x !== "");
+      i = j + 1;
+    }
+    const kw = /\s*values\s*/iy; kw.lastIndex = i;
+    if (!kw.exec(s)) { re.lastIndex = Math.max(i, m.index + 1); continue; }
+    i = kw.lastIndex;
+    const name = (m[1].match(new RegExp(SQL_ID, "g")) || []).map(unquoteId).join(".");
+    // Statements that quote names with back ticks come from databases where a backslash escapes the next character.
+    const bs = /\x60/.test(m[1]) || /\x60/.test(s.slice(m.index, i));
     const rows = [];
     while (i < s.length) {
       while (/\s/.test(s[i] || "")) i++;
@@ -421,11 +516,20 @@ export function sqlToRows(sql) {
       const row = []; let cur = "", inStr = false, quoted = false, depth = 0;
       for (; i < s.length; i++) {
         const c = s[i];
-        if (inStr) { if (c === "'" && s[i + 1] === "'") { cur += "'"; i++; } else if (c === "\\" && s[i + 1] === "'") { cur += "'"; i++; } else if (c === "'") inStr = false; else cur += c; continue; }
-        if (c === "'") { if (!quoted && !cur.trim()) cur = ""; inStr = true; quoted = true; continue; }
+        if (inStr) {
+          if (c === "'" && s[i + 1] === "'") { cur += "'"; i++; }
+          else if (c === "\\" && bs && i + 1 < s.length) { const n = s[++i]; cur += BS_ESC[n] ?? n; }
+          // Elsewhere a backslash is an ordinary character, but \' inside a value (not right before , or )) reads as a quote.
+          else if (c === "\\" && s[i + 1] === "'" && !/^'\s*[,)]/.test(s.slice(i + 1, i + 40))) { cur += "'"; i++; }
+          else if (c === "'") inStr = false;
+          else cur += c;
+          continue;
+        }
+        if (c === "'") { if (!quoted && /^\s*[NnEe]?\s*$/.test(cur)) cur = ""; inStr = true; quoted = true; continue; }
         if (c === "(") { depth++; cur += c; continue; }
         if (c === ")" && depth) { depth--; cur += c; continue; }
-        if (c === "," || c === ")") { const t = quoted ? cur : cur.trim(); row.push(!quoted && /^null$/i.test(t) ? null : t.replace(/^N(?=')/, "")); cur = ""; quoted = false; if (c === ")") { i++; break; } continue; }
+        if (c === "," || c === ")") { const t = quoted ? cur : cur.trim(); row.push(!quoted && /^null$/i.test(t) ? null : t); cur = ""; quoted = false; if (c === ")") { i++; break; } continue; }
+        if (quoted && /\s/.test(c)) continue;
         cur += c;
       }
       rows.push(row);
@@ -433,49 +537,84 @@ export function sqlToRows(sql) {
       if (s[i] === ",") { i++; continue; }
       break;
     }
-    re.lastIndex = i;
+    re.lastIndex = Math.max(i, m.index + 1);
     let t = tables.find((x) => x.name === name && JSON.stringify(x.cols) === JSON.stringify(cols));
     if (!t) tables.push((t = { name, cols, rows: [] }));
-    t.rows.push(...rows);
+    for (const r of rows) t.rows.push(r); // (not push(...rows): that overflows the stack on huge statements)
   }
   return tables;
 }
 
 /* ========================================================= CSS grid */
+// A grid-template-areas cell token of only dots ("." or "...") is an empty cell.
+const emptyCell = (n) => !n || /^\.+$/.test(n);
 // Rectangle check for grid-template-areas: every name must form one filled rectangle.
 export function checkAreas(grid) {
   const seen = {};
   grid.forEach((row, r) => row.forEach((name, c) => {
-    if (!name || name === ".") return;
-    const b = seen[name] || (seen[name] = { r0: r, r1: r, c0: c, c1: c, n: 0 });
+    if (emptyCell(name)) return;
+    const b = Object.hasOwn(seen, name) ? seen[name] : (seen[name] = { r0: r, r1: r, c0: c, c1: c, n: 0 });
     b.r0 = Math.min(b.r0, r); b.r1 = Math.max(b.r1, r); b.c0 = Math.min(b.c0, c); b.c1 = Math.max(b.c1, c); b.n++;
   }));
   const bad = Object.entries(seen).filter(([, b]) => (b.r1 - b.r0 + 1) * (b.c1 - b.c0 + 1) !== b.n).map(([n]) => n);
   return { ok: !bad.length, bad, areas: seen };
 }
-const TRACK = /^(auto|min-content|max-content|\d*\.?\d+(fr|px|%|em|rem|vw|vh|ch)|0|minmax\([^()]+\)|fit-content\([^()]+\)|repeat\([^()]+(\([^()]*\))?[^()]*\))$/;
-export const validTrack = (t) => TRACK.test(String(t).trim());
+const LEN = /^(?:0|\d*\.?\d+(?:fr|px|%|em|rem|vw|vh|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|ch|ex|lh|rlh|cm|mm|in|pt|pc|q))$/i;
+const LINE_NAMES = /^\[[\w\s-]*\]$/;
+const isLen = (t) => LEN.test(t) && !/fr$/i.test(t);
+const fnArgs = (t, name) => { const m = new RegExp("^" + name + "\\(([\\s\\S]*)\\)$", "i").exec(t); return m ? splitTop(m[1]) : null; };
+const tokensOf = (s) => splitTop(String(s).trim().replace(/\s+/g, " "), " ");
+// One track size (or a [line name] list), as allowed in grid-template-columns / -rows.
+export function validTrack(t, inRepeat = false) {
+  t = String(t).trim();
+  if (/^(auto|min-content|max-content)$/i.test(t) || LEN.test(t) || LINE_NAMES.test(t)) return true;
+  if (/^calc\((?:[^()]|\([^()]*\))+\)$/i.test(t)) return true;
+  let a;
+  if ((a = fnArgs(t, "minmax"))) return a.length === 2 && a.every((x) => /^(auto|min-content|max-content)$/i.test(x) || LEN.test(x) || /^calc\(/i.test(x)) && !/fr$/i.test(a[0]);
+  if ((a = fnArgs(t, "fit-content"))) return a.length === 1 && (isLen(a[0]) || /^calc\(/i.test(a[0]));
+  if (!inRepeat && (a = fnArgs(t, "repeat"))) {
+    if (a.length !== 2 || !(/^[1-9]\d{0,3}$/.test(a[0]) || /^auto-(fill|fit)$/i.test(a[0]))) return false;
+    const inner = tokensOf(a[1]);
+    return inner.length > 0 && inner.every((x) => validTrack(x, true)) && inner.some((x) => !LINE_NAMES.test(x));
+  }
+  return false;
+}
+// How many tracks a track list makes (repeat(3, a b) = 6); null when it depends on the space (auto-fill / auto-fit).
+export function trackCount(list) {
+  let n = 0;
+  for (const t of Array.isArray(list) ? list : tokensOf(list)) {
+    if (LINE_NAMES.test(t)) continue;
+    const a = fnArgs(t, "repeat");
+    if (!a) { n++; continue; }
+    if (!/^\d+$/.test(a[0] || "")) return null;
+    n += Number(a[0]) * tokensOf(a[1] || "").filter((x) => !LINE_NAMES.test(x)).length;
+  }
+  return n;
+}
 export function gridCSS({ columns = ["1fr", "1fr"], rows = ["auto"], colGap = "16px", rowGap = "16px", areas = null, cls = "grid" } = {}) {
   const lines = [`.${cls} {`, "  display: grid;", `  grid-template-columns: ${columns.join(" ")};`, `  grid-template-rows: ${rows.join(" ")};`];
   if (colGap === rowGap) lines.push(`  gap: ${colGap};`); else lines.push(`  gap: ${rowGap} ${colGap};`);
-  const named = areas && areas.some((r) => r.some((n) => n && n !== "."));
+  const named = areas && areas.some((r) => r.some((n) => !emptyCell(n)));
   if (named) lines.push("  grid-template-areas:", ...areas.map((r, i) => `    "${r.map((n) => n || ".").join(" ")}"${i === areas.length - 1 ? ";" : ""}`));
   lines.push("}");
-  if (named) for (const n of [...new Set(areas.flat().filter((n) => n && n !== "."))]) lines.push(`.${n} { grid-area: ${n}; }`);
+  if (named) for (const n of [...new Set(areas.flat().filter((n) => !emptyCell(n)))]) lines.push(`.${n} { grid-area: ${n}; }`);
   return lines.join("\n");
 }
 export function gridHTML(areas, cls = "grid", count = 0) {
-  const names = areas ? [...new Set(areas.flat().filter((n) => n && n !== "."))] : [];
+  const names = areas ? [...new Set(areas.flat().filter((n) => !emptyCell(n)))] : [];
   const kids = names.length ? names.map((n) => `  <div class="${n}">${n}</div>`) : Array.from({ length: Math.max(0, Math.min(50, Math.floor(count) || 0)) }, (_, i) => `  <div>${i + 1}</div>`);
   return `<div class="${cls}">\n${kids.join("\n")}${kids.length ? "\n" : ""}</div>`;
 }
 
 /* ========================================================== SVG path */
 const ARGS = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
+const NUM_RE = /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y;
+export const MAX_PATH = 2000000;
 export function parsePath(d) {
   d = String(d ?? "");
+  if (d.length > MAX_PATH) throw new Error("That path is over 2,000,000 characters: paste a smaller one.");
   const out = [];
-  let cmd = null, nums = [], m;
+  let cmd = null, nums = [];
   const flush = () => {
     if (!cmd) { if (nums.length) throw new Error("A path must start with M (move to)."); return; }
     const U = cmd.toUpperCase(), n = ARGS[U];
@@ -484,16 +623,22 @@ export function parsePath(d) {
     for (let i = 0; i < nums.length; i += n) out.push({ c: i && (cmd === "M" || cmd === "m") ? (cmd === "M" ? "L" : "l") : cmd, a: nums.slice(i, i + n) });
   };
   // Arc flags may be written without separators ("a1 1 0 001 1"); read them digit by digit.
-  const s = d.slice(0, 200000);
+  const s = d;
   let i = 0;
   while (i < s.length) {
     const ch = s[i];
     if (/[MLHVCSQTAZmlhvcsqtaz]/.test(ch)) { flush(); cmd = ch; nums = []; i++; continue; }
     if (/[\s,]/.test(ch)) { i++; continue; }
-    if (cmd && cmd.toUpperCase() === "A") { const k = nums.length % 7; if ((k === 3 || k === 4) && /[01]/.test(ch)) { nums.push(+ch); i++; continue; } }
-    m = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/.exec(s.slice(i));
+    if (cmd && cmd.toUpperCase() === "A") {
+      const k = nums.length % 7;
+      if (k === 3 || k === 4) { if (!/[01]/.test(ch)) throw new Error(`An arc flag must be 0 or 1 (position ${i + 1}).`); nums.push(+ch); i++; continue; }
+    }
+    NUM_RE.lastIndex = i;
+    const m = NUM_RE.exec(s);
     if (!m) throw new Error(`Unexpected “${ch}” at position ${i + 1}.`);
-    nums.push(Number(m[0])); i += m[0].length;
+    const v = Number(m[0]);
+    if (!Number.isFinite(v)) throw new Error(`The number ${m[0].slice(0, 20)} at position ${i + 1} is too big.`);
+    nums.push(v); i += m[0].length;
   }
   flush();
   return out;
@@ -518,95 +663,140 @@ export function toAbsolute(cmds) {
     return { c: U, a: b };
   });
 }
-export function toRelative(cmds) {
+const roundTo = (v, p) => { const r = Number(v.toFixed(p)); return Object.is(r, -0) ? 0 : r; };
+// precision (optional): the decimals the result will be written with. Each relative step is then
+// measured from where the already-rounded steps end up, so rounding errors don't add up along the path.
+export function toRelative(cmds, precision) {
+  const P = Number.isInteger(precision) && precision >= 0 && precision <= 20 ? precision : null;
+  const rd = (v) => (P === null ? v : roundTo(v, P));
   let x = 0, y = 0, sx = 0, sy = 0;
   return toAbsolute(cmds).map(({ c, a }, idx) => {
+    if (idx === 0 && c === "M") { const b = a.map(rd); x = sx = b[0]; y = sy = b[1]; return { c: "M", a: b }; }
     let b;
     if (c === "Z") b = [];
-    else if (c === "H") b = [a[0] - x];
-    else if (c === "V") b = [a[0] - y];
-    else if (c === "A") b = [a[0], a[1], a[2], a[3], a[4], a[5] - x, a[6] - y];
-    else b = a.map((v, i) => v - (i % 2 ? y : x));
+    else if (c === "H") b = [rd(a[0] - x)];
+    else if (c === "V") b = [rd(a[0] - y)];
+    else if (c === "A") b = [rd(a[0]), rd(a[1]), rd(a[2]), a[3], a[4], rd(a[5] - x), rd(a[6] - y)];
+    else b = a.map((v, i) => rd(v - (i % 2 ? y : x)));
     if (c === "Z") { x = sx; y = sy; }
-    else if (c === "H") x = a[0];
-    else if (c === "V") y = a[0];
-    else { x = a[a.length - 2]; y = a[a.length - 1]; }
+    else if (c === "H") x += b[0];
+    else if (c === "V") y += b[0];
+    else { x += b[b.length - 2]; y += b[b.length - 1]; }
     if (c === "M") { sx = x; sy = y; }
-    return { c: idx === 0 && c === "M" ? "M" : c.toLowerCase(), a: idx === 0 && c === "M" ? a : b };
+    return { c: c.toLowerCase(), a: b };
   });
 }
-const fmtNum = (v, p) => { const r = Number(v.toFixed(p)); return (Object.is(r, -0) ? 0 : r).toString().replace(/^(-?)0\./, "$1."); };
+const fmtNum = (v, p) => roundTo(v, p).toString().replace(/^(-?)0\./, "$1.");
 export function serializePath(cmds, precision = 3) {
   let s = "";
   for (const { c, a } of cmds) {
     s += c;
-    a.forEach((v, i) => { const t = fmtNum(v, precision); if (i && !(t.startsWith("-") || (t.startsWith(".") && /\./.test(s.slice(s.search(/[-\d.]+$/)))))) s += " "; s += t; });
+    let prev = "";
+    a.forEach((v, i) => {
+      const t = fmtNum(v, precision);
+      // A separator is needed unless the next number starts with "-", or with "." right after a number that already has a "." (or an exponent).
+      if (i && !(t.startsWith("-") || (t.startsWith(".") && /[.eE]/.test(prev)))) s += " ";
+      s += t; prev = t;
+    });
   }
   return s;
 }
-// Endpoint arc → points (for bounding boxes). From the SVG implementation notes (F.6).
-function arcPoints(x1, y1, rx, ry, phi, fa, fs, x2, y2, n = 48) {
-  if (!rx || !ry) return [[x2, y2]];
+// Endpoint arc → centre form (SVG implementation notes, F.6). null when the arc is a straight line or nothing.
+function arcCenter(x1, y1, rx, ry, phi, fa, fs, x2, y2) {
+  if (x1 === x2 && y1 === y2) return null; // same end point: the arc is left out
   rx = Math.abs(rx); ry = Math.abs(ry);
+  if (!rx || !ry) return null;
   const r = (phi * Math.PI) / 180, cos = Math.cos(r), sin = Math.sin(r);
   const dx = (x1 - x2) / 2, dy = (y1 - y2) / 2;
   const xp = cos * dx + sin * dy, yp = -sin * dx + cos * dy;
   const lam = (xp * xp) / (rx * rx) + (yp * yp) / (ry * ry);
   if (lam > 1) { rx *= Math.sqrt(lam); ry *= Math.sqrt(lam); }
   const num = rx * rx * ry * ry - rx * rx * yp * yp - ry * ry * xp * xp, den = rx * rx * yp * yp + ry * ry * xp * xp;
-  let k = Math.sqrt(Math.max(0, num / den)); if (fa === fs) k = -k;
+  let k = den ? Math.sqrt(Math.max(0, num / den)) : 0; if (!!fa === !!fs) k = -k;
   const cxp = (k * rx * yp) / ry, cyp = (-k * ry * xp) / rx;
   const cx = cos * cxp - sin * cyp + (x1 + x2) / 2, cy = sin * cxp + cos * cyp + (y1 + y2) / 2;
-  const ang = (ux, uy, vx, vy) => { const a = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy); return a; };
+  const ang = (ux, uy, vx, vy) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
   const t1 = ang(1, 0, (xp - cxp) / rx, (yp - cyp) / ry);
   let dt = ang((xp - cxp) / rx, (yp - cyp) / ry, (-xp - cxp) / rx, (-yp - cyp) / ry);
   if (!fs && dt > 0) dt -= 2 * Math.PI; else if (fs && dt < 0) dt += 2 * Math.PI;
-  const pts = [];
-  for (let i = 1; i <= n; i++) { const t = t1 + (dt * i) / n; pts.push([cx + rx * Math.cos(t) * cos - ry * Math.sin(t) * sin, cy + rx * Math.cos(t) * sin + ry * Math.sin(t) * cos]); }
-  return pts;
+  const at = (t) => [cx + rx * Math.cos(t) * cos - ry * Math.sin(t) * sin, cy + rx * Math.cos(t) * sin + ry * Math.sin(t) * cos];
+  return { cx, cy, rx, ry, cos, sin, t1, dt, at };
 }
-// Bounding box { x, y, w, h } and total length (approximate for curves), plus the polyline points.
+// Parameters t in (0, 1) where a quadratic or cubic Bézier is flat in one axis (its extremes).
+const quadRoots = (a, b, c) => {
+  if (Math.abs(a) < 1e-12) return Math.abs(b) < 1e-12 ? [] : [-c / b];
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return [];
+  const sq = Math.sqrt(disc);
+  return [(-b + sq) / (2 * a), (-b - sq) / (2 * a)];
+};
+const inside = (t) => t > 0 && t < 1;
+// Bounding box { x, y, w, h } (exact, curve extremes included), total length (approximate for curves) and point count.
 export function pathGeometry(cmds) {
   const abs = toAbsolute(cmds);
   let x = 0, y = 0, sx = 0, sy = 0, cpx = 0, cpy = 0, prev = "";
-  const pts = [];
-  let len = 0;
-  const add = (px, py) => { if (pts.length && prev !== "M") len += Math.hypot(px - x, py - y); pts.push([px, py]); x = px; y = py; };
+  let n = 0, len = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const ext = (px, py) => { if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py; };
+  const add = (px, py) => { len += Math.hypot(px - x, py - y); ext(px, py); n++; x = px; y = py; };
   for (const { c, a } of abs) {
-    const N = 24, last = prev;
-    if (c === "M") { x = a[0]; y = a[1]; sx = x; sy = y; pts.push([x, y]); prev = "M"; cpx = x; cpy = y; continue; }
+    const N = 32, last = prev;
+    if (c === "M") { x = a[0]; y = a[1]; sx = x; sy = y; ext(x, y); n++; prev = "M"; cpx = x; cpy = y; continue; }
     prev = c;
     if (c === "L") add(a[0], a[1]);
     else if (c === "H") add(a[0], y);
     else if (c === "V") add(x, a[0]);
     else if (c === "Z") add(sx, sy);
     else if (c === "C" || c === "S") {
-      const [x1, y1] = c === "C" ? [a[0], a[1]] : last === "C" || last === "S" ? [2 * x - cpx, 2 * y - cpy] : [x, y];
-      const [x2, y2, ex, ey] = c === "C" ? a.slice(2) : a;
-      const x0 = x, y0 = y;
-      for (let i = 1; i <= N; i++) { const t = i / N, u = 1 - t; add(u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * ex, u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * ey); }
-      cpx = x2; cpy = y2; continue;
+      const [qx1, qy1] = c === "C" ? [a[0], a[1]] : last === "C" || last === "S" ? [2 * x - cpx, 2 * y - cpy] : [x, y];
+      const [qx2, qy2, ex, ey] = c === "C" ? a.slice(2) : a;
+      const px0 = x, py0 = y;
+      const B = (t, p0, p1, p2, p3) => { const u = 1 - t; return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3; };
+      for (const [p0, p1, p2, p3, isX] of [[px0, qx1, qx2, ex, true], [py0, qy1, qy2, ey, false]]) {
+        const A = p1 - p0, Bv = p2 - p1, Cv = p3 - p2;
+        for (const t of quadRoots(A - 2 * Bv + Cv, 2 * (Bv - A), A).filter(inside)) { const v = B(t, p0, p1, p2, p3); if (isX) ext(v, py0); else ext(px0, v); }
+      }
+      for (let i = 1; i <= N; i++) { const t = i / N; add(B(t, px0, qx1, qx2, ex), B(t, py0, qy1, qy2, ey)); }
+      cpx = qx2; cpy = qy2; continue;
     } else if (c === "Q" || c === "T") {
-      const [x1, y1] = c === "Q" ? [a[0], a[1]] : last === "Q" || last === "T" ? [2 * x - cpx, 2 * y - cpy] : [x, y];
+      const [qx1, qy1] = c === "Q" ? [a[0], a[1]] : last === "Q" || last === "T" ? [2 * x - cpx, 2 * y - cpy] : [x, y];
       const [ex, ey] = c === "Q" ? a.slice(2) : a;
-      const x0 = x, y0 = y;
-      for (let i = 1; i <= N; i++) { const t = i / N, u = 1 - t; add(u * u * x0 + 2 * u * t * x1 + t * t * ex, u * u * y0 + 2 * u * t * y1 + t * t * ey); }
-      cpx = x1; cpy = y1; continue;
-    } else if (c === "A") for (const [px, py] of arcPoints(x, y, a[0], a[1], a[2], a[3], a[4], a[5], a[6])) add(px, py);
+      const px0 = x, py0 = y;
+      const B = (t, p0, p1, p2) => { const u = 1 - t; return u * u * p0 + 2 * u * t * p1 + t * t * p2; };
+      for (const [p0, p1, p2, isX] of [[px0, qx1, ex, true], [py0, qy1, ey, false]]) {
+        const den = p0 - 2 * p1 + p2;
+        if (den) { const t = (p0 - p1) / den; if (inside(t)) { const v = B(t, p0, p1, p2); if (isX) ext(v, py0); else ext(px0, v); } }
+      }
+      for (let i = 1; i <= N; i++) { const t = i / N; add(B(t, px0, qx1, ex), B(t, py0, qy1, ey)); }
+      cpx = qx1; cpy = qy1; continue;
+    } else if (c === "A") {
+      const e = arcCenter(x, y, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+      if (!e) { if (a[5] !== x || a[6] !== y) add(a[5], a[6]); }
+      else {
+        // Exact extremes: the angles where the ellipse turns in x or in y, if the arc's sweep reaches them.
+        const tx = Math.atan2(-e.ry * e.sin, e.rx * e.cos), ty = Math.atan2(e.ry * e.cos, e.rx * e.sin);
+        const lo = Math.min(e.t1, e.t1 + e.dt), hi = Math.max(e.t1, e.t1 + e.dt);
+        for (const base of [tx, tx + Math.PI, ty, ty + Math.PI]) {
+          let t = base + Math.ceil((lo - base) / (2 * Math.PI)) * 2 * Math.PI;
+          for (; t <= hi; t += 2 * Math.PI) { const [px, py] = e.at(t); ext(px, py); }
+        }
+        const steps = Math.max(8, Math.min(96, Math.ceil(Math.abs(e.dt) / (Math.PI / 32))));
+        for (let i = 1; i < steps; i++) { const [px, py] = e.at(e.t1 + (e.dt * i) / steps); add(px, py); }
+        add(a[5], a[6]); // land exactly on the end point
+      }
+    }
     cpx = x; cpy = y;
   }
-  if (!pts.length) return null;
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const [px, py] of pts) { x0 = Math.min(x0, px); y0 = Math.min(y0, py); x1 = Math.max(x1, px); y1 = Math.max(y1, py); }
-  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, length: len, points: pts.length };
+  if (!n) return null;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, length: len, points: n };
 }
-// Move and scale every point (absolute output). Arcs scale their radii (exact for uniform scaling).
+// Move and scale every point (absolute output). Arcs scale their radii (exact when the arc isn't
+// rotated or both axes use the same scale). A mirror (one negative scale) flips the sweep and the rotation.
 export function transformPath(cmds, { dx = 0, dy = 0, sx = 1, sy = sx } = {}) {
   return toAbsolute(cmds).map(({ c, a }) => {
     if (c === "Z") return { c, a };
     if (c === "H") return { c, a: [a[0] * sx + dx] };
     if (c === "V") return { c, a: [a[0] * sy + dy] };
-    if (c === "A") return { c, a: [Math.abs(a[0] * sx), Math.abs(a[1] * sy), a[2], a[3], sx * sy < 0 ? 1 - a[4] : a[4], a[5] * sx + dx, a[6] * sy + dy] };
+    if (c === "A") { const flip = sx * sy < 0; return { c, a: [Math.abs(a[0] * sx), Math.abs(a[1] * sy), flip && a[2] ? -a[2] : a[2], a[3], flip ? 1 - a[4] : a[4], a[5] * sx + dx, a[6] * sy + dy] }; }
     return { c, a: a.map((v, i) => (i % 2 ? v * sy + dy : v * sx + dx)) };
   });
 }
@@ -617,7 +807,8 @@ export function luhnValid(s) { const d = digitsOnly(s); if (!/^\d{2,}$/.test(d))
 function luhnSum(d) { let sum = 0; for (let i = 0; i < d.length; i++) { let n = +d[d.length - 1 - i]; if (i % 2) { n *= 2; if (n > 9) n -= 9; } sum += n; } return sum; }
 export function luhnDigit(partial) { const d = digitsOnly(partial); if (!/^\d+$/.test(d)) return null; return String((10 - (luhnSum(d + "0") % 10)) % 10); }
 export function isbn10Digit(first9) { const d = digitsOnly(first9); if (!/^\d{9}$/.test(d)) return null; let s = 0; for (let i = 0; i < 9; i++) s += (10 - i) * +d[i]; const c = (11 - (s % 11)) % 11; return c === 10 ? "X" : String(c); }
-export function gtinDigit(body) { const d = digitsOnly(body); if (!/^\d{6,17}$/.test(d)) return null; let s = 0; for (let i = 0; i < d.length; i++) s += +d[d.length - 1 - i] * (i % 2 ? 1 : 3); return String((10 - (s % 10)) % 10); }
+// GTIN family: the body of an EAN-8 (7 digits), UPC-A (11), EAN-13 (12), GTIN-14 (13) or 18-digit shipping code (17).
+export function gtinDigit(body) { const d = digitsOnly(body); if (!/^(\d{7}|\d{11,13}|\d{17})$/.test(d)) return null; let s = 0; for (let i = 0; i < d.length; i++) s += +d[d.length - 1 - i] * (i % 2 ? 1 : 3); return String((10 - (s % 10)) % 10); }
 export function issnDigit(first7) { const d = digitsOnly(first7); if (!/^\d{7}$/.test(d)) return null; let s = 0; for (let i = 0; i < 7; i++) s += (8 - i) * +d[i]; const c = (11 - (s % 11)) % 11; return c === 10 ? "X" : String(c); }
 // IBAN length per country (ISO 13616 registry, common countries).
 export const IBAN_LEN = { AD: 24, AE: 23, AL: 28, AT: 20, AZ: 28, BA: 20, BE: 16, BG: 22, BH: 22, BR: 29, BY: 28, CH: 21, CR: 22, CY: 28, CZ: 24, DE: 22, DK: 18, DO: 28, EE: 20, EG: 29, ES: 24, FI: 18, FO: 18, FR: 27, GB: 22, GE: 22, GI: 23, GL: 18, GR: 27, GT: 28, HR: 21, HU: 28, IE: 22, IL: 23, IQ: 23, IS: 26, IT: 27, JO: 30, KW: 30, KZ: 20, LB: 28, LC: 32, LI: 21, LT: 20, LU: 20, LV: 21, MC: 27, MD: 24, ME: 22, MK: 19, MR: 27, MT: 31, MU: 30, NL: 18, NO: 15, PK: 24, PL: 28, PS: 29, PT: 25, QA: 29, RO: 24, RS: 22, SA: 24, SC: 31, SE: 24, SI: 19, SK: 24, SM: 27, ST: 25, SV: 28, TL: 23, TN: 24, TR: 26, UA: 29, VA: 22, VG: 24, XK: 20 };
@@ -647,6 +838,7 @@ export function checkCode(raw) {
       out.push({ kind: name, ok: c === d.slice(-1), note: c === d.slice(-1) ? "Valid." : `Check digit should be ${c}.`, expected: c });
     }
     if (d.length >= 12 && d.length <= 19) out.push({ kind: "Card number (Luhn)", ok: luhnValid(d), note: luhnValid(d) ? "Passes the Luhn check (that doesn't mean the card exists)." : `Fails the Luhn check; the last digit would need to be ${luhnDigit(d.slice(0, -1))}.` });
+    else if (!out.length && d.length < 2) out.push({ kind: "Luhn (mod 10)", ok: false, note: "Type at least 2 digits: the last one is the check digit." });
     else if (!out.length) out.push({ kind: "Luhn (mod 10)", ok: luhnValid(d), note: luhnValid(d) ? "Passes the Luhn check." : `Fails; the last digit would need to be ${luhnDigit(d.slice(0, -1))}.` });
   }
   if (!out.length) out.push({ kind: "Unknown", ok: false, note: "Type an ISBN, EAN/UPC barcode, ISSN, IBAN or a number to Luhn-check." });
