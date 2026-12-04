@@ -82,8 +82,14 @@ export function installBanner(meta, ui) {
   if (device.standalone || device.form === "tv" || device.form === "watch") return;
   let st = {};
   try { st = JSON.parse(localStorage.getItem("freecore.installBanner") || "{}"); } catch {}
+  // Shared, restorable state: anything that isn't the expected shape starts over
+  // (a "null" or "1" here used to throw inside boot() and stop every app loading).
+  const isObj = (x) => x && typeof x === "object" && !Array.isArray(x);
+  if (!isObj(st)) st = {};
   const key = meta.id;
-  st[key] = st[key] || { visits: 0, dismissed: 0 };
+  if (!isObj(st[key])) st[key] = { visits: 0, dismissed: 0 };
+  st[key].visits = Number(st[key].visits) || 0;
+  st[key].dismissed = Number(st[key].dismissed) || 0;
   st[key].visits++;
   try { localStorage.setItem("freecore.installBanner", JSON.stringify(st)); } catch {}
   const fortnight = 14 * 864e5;

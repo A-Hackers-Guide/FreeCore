@@ -15,6 +15,10 @@ const safe = async (fn, fallback = null) => { try { return await fn(); } catch {
 const readLS = (k, def = null) => { try { const v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); } catch { return def; } };
 const ymd = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const addDays = (key, n) => { const [y, m, d] = key.split("-").map(Number); return ymd(new Date(y, m - 1, d + n)); };
+// Text read from storage: only strings and numbers are shown, and always as text
+// (a restored record's "title" could be an object, which h() would read as attributes).
+const txt = (v, def = "") => (typeof v === "string" ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : def);
+const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
 const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 
 /* ------------------------------------------------------------ top bar */
@@ -37,8 +41,8 @@ paintNet();
 
 /* ---------------------------------------------- pinned & ordered apps */
 
-const pinned = () => (shared.get("hub.pinned", []) || []).filter((id) => byId[id]);
-const savedOrder = () => (shared.get("hub.order", []) || []).filter((id) => byId[id]);
+const pinned = () => ids(shared.get("hub.pinned", [])).filter((id) => byId[id]);
+const savedOrder = () => ids(shared.get("hub.order", [])).filter((id) => byId[id]);
 function orderedApps() {
   const order = savedOrder();
   const rest = apps.filter((a) => !order.includes(a.id));
@@ -244,23 +248,23 @@ const readers = {
     const prof = readLS("freevideo.profile", "main") || "main";
     const all = readLS(prof === "main" ? "freevideo.resume" : `freevideo.p.${prof}.resume`, null);
     if (!all || typeof all !== "object") return null;
-    const items = Object.values(all).filter((x) => x && x.title && x.pos > 0).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 3);
+    const items = Object.values(all).filter((x) => x && txt(x.title) && x.pos > 0).sort((a, b) => (+b.at || 0) - (+a.at || 0)).slice(0, 3);
     if (!items.length) return null;
     const v = byId.video;
     return todayCard("video", "Continue watching", h("div.today-list", items.map((x) =>
       h("a.today-row", { href: v.path + (x.href && String(x.href).startsWith("#/") ? x.href : "") },
-        h("span.grow", h("span.t", x.title), h("span.s", x.dur ? `${fmt.time(x.pos)} of ${fmt.time(x.dur)}` : fmt.time(x.pos) + " in"), x.dur ? progress(x.pos / x.dur, "Watched") : null)))), { href: "#/continue" });
+        h("span.grow", h("span.t", txt(x.title)), h("span.s", x.dur ? `${fmt.time(x.pos)} of ${fmt.time(x.dur)}` : fmt.time(x.pos) + " in"), x.dur ? progress(x.pos / x.dur, "Watched") : null)))), { href: "#/continue" });
   },
   async music() {
     const s = readLS("freemusic.session", null);
     const cur = s && Array.isArray(s.queue) ? s.queue[s.index | 0] : null;
     const last = cur || (readLS("freemusic.history", []) || [])[0];
-    if (!last || !last.title) return null;
+    if (!last || !txt(last.title)) return null;
     const live = last.kind === "radio" || last.kind === "url";
-    const sub = [last.artist || last.album, live ? "Live radio" : last.kind === "podcast" ? "Podcast" : last.kind === "book" ? "Audiobook" : ""].filter(Boolean).join(" · ");
+    const sub = [txt(last.artist) || txt(last.album), live ? "Live radio" : last.kind === "podcast" ? "Podcast" : last.kind === "book" ? "Audiobook" : ""].filter(Boolean).join(" · ");
     const more = cur && s.queue.length > 1 ? plural(s.queue.length - 1, "more in the queue", "more in the queue") : "";
     return todayCard("music", live ? "Listen again" : "Continue listening", h("a.today-row", { href: byId.music.path + "#/now" },
-      h("span.grow", h("span.t", last.title), h("span.s", [sub, more].filter(Boolean).join(" · ") || "Tap to pick up where you left off"))), { href: "#/now" });
+      h("span.grow", h("span.t", txt(last.title)), h("span.s", [sub, more].filter(Boolean).join(" · ") || "Tap to pick up where you left off"))), { href: "#/now" });
   },
   async books() {
     const prog = await peek("freebooks", "progress", undefined, { entries: true });
@@ -270,9 +274,9 @@ const readers = {
     const rows = [];
     for (const [id, p] of open) {
       const b = await peek("freebooks", "books", id);
-      if (!b || !b.title) continue;
-      rows.push(h("a.today-row", { href: byId.books.path + "#/read/" + encodeURIComponent(id) },
-        h("span.grow", h("span.t", b.title), h("span.s", [b.author, Math.floor((p.pct || 0) * 100) + "% read"].filter(Boolean).join(" · ")), progress(p.pct || 0, "Read"))));
+      if (!b || !txt(b.title)) continue;
+      rows.push(h("a.today-row", { href: byId.books.path + "#/read/" + encodeURIComponent(txt(id)) },
+        h("span.grow", h("span.t", txt(b.title)), h("span.s", [txt(b.author), Math.floor((p.pct || 0) * 100) + "% read"].filter(Boolean).join(" · ")), progress(p.pct || 0, "Read"))));
     }
     return rows.length ? todayCard("books", "Continue reading", h("div.today-list", rows), { href: "#/library" }) : null;
   },
@@ -291,7 +295,7 @@ const readers = {
       h("p.s", summary),
       locked ? h("p.s", "FreeNotes is locked, so task names stay hidden here.") :
         due.slice(0, 4).map((t) => h("a.today-row.task", { href: byId.notes.path + "#/tasks/today" }, ic("task"),
-          h("span.grow", h("span.t", t.title || "Untitled task"), t.due < today ? h("span.s.late", "Overdue · " + t.due) : t.time ? h("span.s", t.time) : null))),
+          h("span.grow", h("span.t", txt(t.title, "Untitled task") || "Untitled task"), t.due < today ? h("span.s.late", "Overdue · " + txt(t.due)) : t.time ? h("span.s", txt(t.time)) : null))),
       !locked && due.length > 4 ? h("p.s", `+ ${due.length - 4} more`) : null), { href: "#/tasks/today" });
   },
   async weather() {
@@ -312,7 +316,7 @@ const readers = {
       if (i >= 0) hiLo = `High ${Math.round(d.temperature_2m_max[i])}° · Low ${Math.round(d.temperature_2m_min[i])}°`;
     }
     const age = Date.now() - rec.t;
-    return todayCard("weather", place.name || "Weather", h("a.today-row.weather", { href: byId.weather.path + "#/" },
+    return todayCard("weather", txt(place.name) || "Weather", h("a.today-row.weather", { href: byId.weather.path + "#/" },
       h("span.big", Math.round(c.temperature_2m) + unit),
       h("span.grow", h("span.t", wmoText(c.weather_code) || "Now"), h("span.s", [hiLo, (age > 3 * 3600e3 ? "Saved " : "Updated ") + fmt.ago(rec.t)].filter(Boolean).join(" · ")))), { href: "#/" });
   },
@@ -339,7 +343,7 @@ const readers = {
       const p = await peek("freearithmetic", "profiles", active);
       if (p && p.days) {
         const n = run((d) => (p.days[d] && p.days[d].q > 0) || (p.daily && p.daily[d]));
-        rows.push(["math", (p.name ? p.name + "'s " : "") + "learning", n, !!(p.days[today] && p.days[today].q > 0), "#/daily"]);
+        rows.push(["math", (txt(p.name) ? txt(p.name) + "'s " : "") + "learning", n, !!(p.days[today] && p.days[today].q > 0), "#/daily"]);
       }
     }
     const rs = readLS("freebooks.reviewStreak", null);
@@ -403,7 +407,7 @@ const NEWS = [
 ];
 const newsKey = ([who, what]) => { let x = 0; for (const c of who + what) x = (x * 31 + c.charCodeAt(0)) | 0; return (x >>> 0).toString(36); };
 const shipped = (who) => who === "Every app" || who === "FreeCore" || !!byName[who];
-const seenNews = new Set(shared.get("hub.newsSeen", null) || []);
+const seenNews = new Set(ids(shared.get("hub.newsSeen", null)));
 const firstVisit = !shared.get("hub.newsSeen", null);
 const unseen = (n) => !firstVisit && !seenNews.has(newsKey(n));
 function newsList(limit) {
@@ -566,7 +570,9 @@ const PAGES = {
 let changelogData = null;
 async function renderChangelog(box, appId) {
   if (!changelogData) changelogData = await safe(async () => { const r = await fetch("changelog.json", { cache: "no-cache" }); if (!r.ok) throw 0; return r.json(); });
-  const entries = (changelogData && Array.isArray(changelogData.entries) ? changelogData.entries : []).filter((e) => e && byId[e.app] && e.text);
+  const entries = (changelogData && Array.isArray(changelogData.entries) ? changelogData.entries : [])
+    .filter((e) => e && typeof e.app === "string" && Object.hasOwn(byId, e.app) && typeof e.text === "string" && e.text && /^\d{4}-\d{2}-\d{2}$/.test(e.date))
+    .map((e) => ({ app: e.app, text: e.text, date: e.date, round: Number.isInteger(e.round) ? e.round : null }));
   if (!entries.length) { box.replaceChildren(h("div.empty", ic("history"), h("p", "The list of changes isn't available right now. It's saved for offline use the first time it loads."))); return; }
   const present = [...new Set(entries.map((e) => e.app))];
   const order = ["hub", ...APPS.map((a) => a.id).filter((id) => id !== "hub")].filter((id) => present.includes(id));
@@ -583,7 +589,7 @@ async function renderChangelog(box, appId) {
         h("div.meta", h("div.title", sel ? "" : label(e.app) + " ", e.round ? h("span.badge", "Round " + e.round) : null, h("time.small.muted", { datetime: e.date }, " " + new Date(e.date + "T12:00").toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }))),
           h("div.sub.wrap", e.text)));
     })),
-    changelogData.generated ? h("p.small.muted", "List updated " + changelogData.generated + ".") : null);
+    typeof changelogData.generated === "string" ? h("p.small.muted", "List updated " + changelogData.generated + ".") : null);
 }
 
 /* ---------------------------------------------------------- offline check */

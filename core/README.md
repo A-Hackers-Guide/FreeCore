@@ -77,7 +77,10 @@ Run `node tools/make-icons.mjs` to generate its PNG icons.
 | `gamepadHelp[i] = "label"` | Labels mapped controller buttons in the help overlay. `?` (or the controller's View button when an app hasn't mapped it) opens "Shortcuts & controls": keyboard keys plus remote/controller buttons. |
 | `fmt.duration` | Rounds to whole minutes before splitting hours, so 3599 s is "1 h 0 min", never "60 min". |
 
-Tests for core: `node --test tools/test-core.test.mjs` (pure helpers, scoped backup/restore/clear, QR) and `node --test tools/test-links.test.mjs` (every `LINKS` / `STORAGE_LINKS` hash must match a route in that app's router; parameter routes must use an id the app defines).
+| `isSafeUrl(url)`, `safeHTML(str)` → fragment, `setHTML(el, str)`, `cleanTree(node)`, `safeColor(c)`, `webUrl(u)` | Safe-markup helpers (see **Security**). `h()` already uses them; use them directly when you set markup or URLs yourself. `webUrl` returns the string only if it's an http(s) address. |
+| `checkBackup(data, { apps })`, `BACKUP_MAX_BYTES` | Validates a backup object without touching storage (throws on anything that isn't a FreeCore backup); `restoreBackup` runs it first. |
+
+Tests for core: `node --test tools/test-core.test.mjs` (pure helpers, scoped backup/restore/clear, QR), `node --test tools/test-security.test.mjs` and `node --test tools/test-hub-security.test.mjs` (the security audit's findings, run in the small fake DOM + IndexedDB in `tools/fake-dom.mjs`), and `node --test tools/test-links.test.mjs` (every `LINKS` / `STORAGE_LINKS` hash must match a route in that app's router; parameter routes must use an id the app defines).
 
 Command palette: a command with `searchOnly: true` is left out of the empty-query list but still matches typed text. Ctrl/Cmd+K now also opens the palette while a one-line `<input>` has focus (textareas and rich editors keep Ctrl+K).
 
@@ -141,3 +144,108 @@ pages at `#/storage` (per-app usage, protect from clean-up, back up or clear one
 (which apps open offline, their cache sizes, save every app for offline, data saver). Each app card has a ⋯ menu
 (QR code, changes, install, save offline, back up / clear its data). Hide Today with `freecore.hub.today = false`
 (the Hide button). Every reader is defensive: missing data is skipped silently.
+
+## Security
+
+Everything an app stores can come back from somewhere else: a restored backup
+file, an imported file, a shared link. Core treats all of it as untrusted.
+
+**What core guarantees**
+
+- `h()` never runs stored data. `html` / `innerHTML` go through `safeHTML()`
+  (drops `<script>`, frames, `<object>/<embed>`, `<base>/<meta>/<link>`, every
+  `on*` attribute, `srcdoc`, and `javascript:` / `vbscript:` / `data:text/html`
+  URLs; ordinary markup, icons, inline styles and images are untouched, and
+  strings with nothing risky in them skip the walk entirely). An `on<event>` attr
+  must be a function; `href` / `src` / `action` / `formaction` / `poster` etc.
+  refuse script URLs; `outerHTML` / `srcdoc` can't be set through `h()`.
+  This matters because `h(tag, value)` reads a plain-object `value` as attributes,
+  so `h("span", record.title)` with a restored title of `{ "html": "<img onerror>" }`
+  used to become markup. Still prefer `String(value)` for text from storage.
+- `toast()` / `dialog()` show non-string, non-Node values as text.
+- Suite settings are validated where they're used: theme/font must be known
+  values, `accent` must be a `#hex` colour (a custom property accepts `url(...)`,
+  which would make every button fetch a remote image).
+- `restoreBackup()` (through `checkBackup()`): files over `BACKUP_MAX_BYTES`
+  (100 MB) are refused before they're read; only strings go into localStorage;
+  only Free apps' keys and main databases (never `-files` / `-offline`); a
+  single-app file can only touch the apps it was made for, whatever the caller
+  asks; `__proto__` keys and object-valued `constructor` / `prototype` keys are
+  dropped at every depth (also inside JSON stored in localStorage); invalid
+  IndexedDB keys are skipped; nesting and record counts are capped. Existing
+  databases are opened as they are (a hostile `version` can't lock the app out);
+  missing ones are created at version 1 so the app's own upgrade still runs.
+  Each app is restored as a unit (one IndexedDB transaction, localStorage put
+  back if it fails), so a failed restore never leaves an app half-wiped. A merge
+  keeps the downloaded files / file handles a record already has.
+- `readShareTarget()` only returns an http(s) `url` (anything else stays in
+  `text`); `notify()` only navigates to http(s) pages.
+- `sw-lib.js` caches same-origin GETs only when they're complete 200s (not
+  redirected, not `no-store`), stores pages without their `?query`, falls back to
+  `index.html` offline only inside the app's own folder (the hub's scope covers
+  the apps' folders and must not answer for them), doesn't keep opaque (no-CORS)
+  responses unless the app passes `opaque: N`, and removes only `<name>-v<n>`
+  caches on update.
+- QR: input over 7,089 characters is refused before encoding; `toSVG` only
+  accepts plain colours and a numeric border.
+
+**Content Security Policy (recommended, not yet added)**
+
+No app (and not the hub) has a CSP today, so the checks above are the only line
+of defence. GitHub Pages can't send headers, so it would be a
+`<meta http-equiv="Content-Security-Policy">` as the first thing in each
+`index.html` (`frame-ancestors`, `report-uri` and `sandbox` don't work in a meta
+tag). Suggested suite-wide base:
+
+```
+default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data: blob:;
+connect-src 'self' <per app>; frame-src 'self' blob:; object-src 'none'; base-uri 'self';
+form-action 'self'; manifest-src 'self'
+```
+
+- `style-src 'unsafe-inline'` is needed because apps set `style="..."` strings
+  (through `h()` and in markup). It allows CSS, not script.
+- `img-src https:`: artwork, covers and map tiles come from many hosts.
+- No app needs `'unsafe-eval'` or inline scripts today (checked: no `eval`,
+  `new Function` or inline `<script>` in any app; `launcher.js` uses
+  `new Function` but runs on other sites, not under these pages).
+- Per app:
+  - **Hub**: `connect-src 'self'` (only `changelog.json`); the strictest.
+  - **FreeMusic**: `connect-src https:` (any podcast feed, radio directory,
+    lyrics, art); `media-src https: blob:` for streams (plain-http stations are
+    already blocked as mixed content).
+  - **FreeVideo**: `connect-src https:` (and the user's own media server, which
+    may be `http://` on a LAN: add those origins or accept they won't work);
+    `media-src https: blob:`.
+  - **FreeBooks**: `connect-src https:` (catalogues, OPDS); `frame-src blob:` for
+    the PDF viewer; `font-src blob:` for EPUB fonts.
+  - **FreeWeather / FreeMaps**: `connect-src` can list the hosts (open-meteo,
+    rainviewer, nominatim, photon, overpass, routing, GBFS feeds, NOAA, ...) but
+    GBFS feeds are many; `https:` is the practical choice.
+  - **FreeNotes**: `connect-src 'self'` plus `https:` only if notes import from
+    URLs. Its **code runner** (`runner.js`) puts an inline `<script>` in an
+    iframe `srcdoc`, and a `srcdoc` frame *inherits the page's CSP*, so
+    `script-src 'self'` would stop it. Before adding a CSP, move the runner into
+    a static same-origin `runner.html` (loaded with `src=` and
+    `sandbox="allow-scripts"`, code sent with `postMessage`, run in its blob
+    worker) with its own `script-src 'self' blob:` policy.
+  - **FreeTools**: the code playground (`tools/code.js`) has the same `srcdoc`
+    problem (user HTML with inline scripts): give it a static `play.html` with a
+    relaxed policy of its own inside the sandbox. The document preview/print
+    frames have no scripts and are fine. `connect-src https:` for the converters
+    that fetch rates/data.
+  - **FreeGames / FreeArithmetic / FreePhotos**: `connect-src 'self'` (FreePhotos
+    map tiles are images); `worker-src blob:` for FreeGames' blob worker.
+- Roll out with each app's tests plus a click-through in a browser with the
+  console open: CSP violations show there.
+
+**Known gaps outside core** (apps' own code; see the audit notes)
+
+- FreeVideo / FreeMusic links built with `h()` are now covered by core, but
+  FreeBooks opens a stored book `url` with `window.open()` without a scheme check.
+- A restored FreeVideo media-server setting is contacted on Home load, and
+  restored FreeMusic podcast subscriptions are fetched (and may auto-download)
+  shortly after launch: a backup can make those apps talk to a server of the
+  file author's choosing. Consider confirming restored servers/feeds once.
+- Remote images in restored notes load automatically (a tracking pixel at worst).

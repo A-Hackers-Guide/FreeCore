@@ -22,8 +22,72 @@ for (const proto of [Element.prototype, DocumentFragment.prototype]) {
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
+/* --------------------------------------------------------- safe markup */
+// Stored data can come from anywhere (a restored backup, an imported file, a
+// shared link), so h() never lets it run code:
+//   - `html` / `innerHTML` go through safeHTML(): scripts, frames, plugins,
+//     <base>/<meta>/<link>, on* handler attributes, srcdoc and javascript:/
+//     vbscript:/data: (non-image) URLs are removed. Ordinary markup (icons,
+//     formatted text, images, tables, inline styles) is untouched.
+//   - on<event> attributes are only ever listeners (a string is ignored).
+//   - URL attributes (href, src, action, ...) refuse script URLs.
+//   - outerHTML / srcdoc can't be set through h() at all.
+// This matters because h(tag, value) treats a plain-object `value` as attrs:
+// a restored record whose "title" is { html: "<img onerror=...>" } would
+// otherwise become markup.
+const URL_ATTRS = new Set(["href", "src", "action", "formaction", "xlink:href", "poster", "data", "background", "cite", "longdesc", "lowsrc", "dynsrc", "ping", "codebase", "manifest", "icon"]);
+const BLOCKED_PROPS = new Set(["outerhtml", "srcdoc", "insertadjacenthtml", "sethtmlunsafe", "__proto__", "constructor", "prototype"]);
+const DROP_TAGS = new Set(["SCRIPT", "IFRAME", "FRAME", "FRAMESET", "OBJECT", "EMBED", "APPLET", "BASE", "META", "LINK", "NOSCRIPT", "PORTAL", "FENCEDFRAME"]);
+// Anything that could possibly carry script. Strings without it (icons, plain
+// formatting) skip the clean-up walk, so the common case costs nothing extra.
+const RISKY_HTML = /<\s*\/?\s*(script|iframe|frame|object|embed|applet|base|meta|link|noscript|portal|fencedframe|set|animate)\b|\bon[a-z]+\s*=|script|srcdoc|data\s*:|formaction|&#|&[a-z]+;/i;
+// isSafeUrl("https://x") -> true; "javascript:..." / "vbscript:..." / "data:text/html,..." -> false.
+// Relative URLs, #hashes, http(s), blob:, mailto:, tel:, data:image/... are fine.
+export function isSafeUrl(url) {
+  // Browsers ignore whitespace and control characters inside a scheme ("java\tscript:").
+  const s = squash(url);
+  if (SCRIPT_URL.test(s)) return false;
+  return !/^data:(text\/html|application\/xhtml|text\/xml|application\/xml|multipart\/)/.test(s);
+}
+const SCRIPT_URL = /^(javascript|vbscript|livescript|mocha|jscript):/;
+const squash = (v) => String(v ?? "").replace(/[\x00-\x20\x7f-\xa0]/g, "").toLowerCase();
+// Should this attribute be dropped? (on* handlers, srcdoc, script URLs anywhere.)
+function badAttr(name, value) {
+  const n = String(name).toLowerCase();
+  if (n.startsWith("on") || n === "srcdoc") return true;
+  if (URL_ATTRS.has(n) || n.endsWith(":href")) return !isSafeUrl(value);
+  return SCRIPT_URL.test(squash(value));
+}
+// Strips everything executable from a parsed tree (a DocumentFragment or Element).
+export function cleanTree(root) {
+  const all = root.querySelectorAll ? Array.from(root.querySelectorAll("*")) : [];
+  for (const el of all) {
+    const tag = String(el.tagName).toUpperCase();
+    // SVG <set>/<animate> can rewrite an href to a script URL after the fact.
+    if (DROP_TAGS.has(tag) || (/^(SET|ANIMATE|ANIMATEMOTION|ANIMATETRANSFORM)$/.test(tag) && /href/i.test(el.getAttribute("attributeName") || ""))) { el.remove(); continue; }
+    // A nested <template> keeps its own (inert) fragment; clean that too.
+    if (el.content && el.content.querySelectorAll) cleanTree(el.content);
+    for (const a of Array.from(el.attributes || [])) if (badAttr(a.name, a.value)) el.removeAttribute(a.name);
+  }
+  return root;
+}
+// safeHTML(string) -> DocumentFragment with the markup minus anything that could run.
+export function safeHTML(html) {
+  const t = document.createElement("template");
+  t.innerHTML = String(html ?? "");
+  return cleanTree(t.content);
+}
+// Sets an element's markup safely (same result as innerHTML for ordinary markup).
+export function setHTML(el, html) {
+  const s = String(html ?? "");
+  // Text-only elements (textarea, title, style...) parse markup as text anyway.
+  if (!RISKY_HTML.test(s) || /^(TEXTAREA|TITLE|STYLE|XMP|PLAINTEXT|NOEMBED|NOFRAMES)$/.test(el.tagName)) { el.innerHTML = s; return el; }
+  el.replaceChildren(safeHTML(s));
+  return el;
+}
+
 // h("button.btn.primary", { onclick, title }, "Text", childNode, [more])
-// Special attrs: html (innerHTML), style (object or string), dataset (object),
+// Special attrs: html (sanitised markup, see safeHTML), style (object or string), dataset (object),
 // class (string), on<event> (listener). null/false children are skipped.
 export function h(tag, attrs, ...kids) {
   if (attrs == null || typeof attrs !== "object" || attrs instanceof Node || Array.isArray(attrs)) {
@@ -39,8 +103,12 @@ export function h(tag, attrs, ...kids) {
   let selValue;
   for (const [k, v] of Object.entries(attrs)) {
     if (v == null || v === false) continue;
-    if (k === "html") el.innerHTML = v;
-    else if (k === "class") el.className = (el.className ? el.className + " " : "") + v;
+    const lk = k.toLowerCase();
+    if (k === "html" || lk === "innerhtml") { setHTML(el, v); continue; }
+    if (lk.startsWith("on") && typeof v !== "function") continue; // never an inline handler string
+    if (BLOCKED_PROPS.has(lk)) continue;
+    if ((URL_ATTRS.has(lk) || lk.endsWith(":href")) && !isSafeUrl(v)) continue;
+    if (k === "class") el.className = (el.className ? el.className + " " : "") + v;
     else if (k === "style" && typeof v === "object") {
       for (const [p, val] of Object.entries(v)) {
         if (val == null) continue;
@@ -273,12 +341,19 @@ export function openDB(name, stores, version = 1) {
 
 /* ------------------------------------------------------------------ theme */
 
+const THEMES = ["auto", "light", "dark", "black", "contrast"];
+const FONTS = ["system", "readable", "mono"];
+// "#2f6fed" / "#abc" / "#2f6fed80" -> the colour; anything else -> "".
+export const safeColor = (c) => (typeof c === "string" && /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(c.trim()) ? c.trim() : "");
 export function applyTheme() {
   const t = settings.get("theme"), root = document.documentElement;
-  if (t === "auto") root.removeAttribute("data-theme");
+  if (t === "auto" || !THEMES.includes(t)) root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", t);
-  root.dataset.font = settings.get("font") || "system";
-  const acc = settings.get("accent");
+  const font = settings.get("font");
+  root.dataset.font = FONTS.includes(font) ? font : "system";
+  // Only a plain colour: a restored "accent" of url(https://...) would make every
+  // button fetch a remote image (and a custom property accepts anything).
+  const acc = safeColor(settings.get("accent"));
   if (acc) root.style.setProperty("--accent", acc); else root.style.removeProperty("--accent");
   const meta = $('meta[name="theme-color"]');
   if (meta) meta.content = getComputedStyle(document.documentElement).getPropertyValue("--panel").trim() || "#fff";
@@ -296,6 +371,8 @@ let toastBox;
 // an `id` replaces the earlier toast with that id, and hovering or focusing a
 // toast pauses its timer so it can be read or its button reached.
 const TOAST_MAX = 3;
+// Plain objects passed where text is expected (a record's "title" from a file) become their String().
+const textish = (v) => (v != null && typeof v === "object" && !(v instanceof Node) && !Array.isArray(v) ? String(v) : v);
 export function toast(msg, opts = {}) {
   if (!toastBox) toastBox = h("div.toasts", { role: "status", "aria-live": "polite" });
   if (toastBox.parentNode !== overlayRoot()) overlayRoot().append(toastBox);
@@ -305,7 +382,8 @@ export function toast(msg, opts = {}) {
     if (same) { same._fcArm(opts.ms || 3200); return same; }
   }
   if (opts.id) live.filter((x) => x._fcId === opts.id).forEach((x) => x._fcDrop());
-  const t = h("div.toast", h("span", msg));
+  // A message is text (or a Node an app built); a stray object from stored data is never read as attributes.
+  const t = h("div.toast", h("span", textish(msg)));
   t._fcMsg = typeof msg === "string" ? msg : null;
   t._fcAction = !!opts.action;
   t._fcId = opts.id || null;
@@ -334,6 +412,7 @@ const openDialogs = [];
 export function dialog({ title, body, actions = [{ label: "Close", value: undefined }], wide, sheet = true, onOpen } = {}) {
   return new Promise((resolve) => {
     const prev = document.activeElement;
+    if (title != null && typeof title !== "string") title = String(title);
     const box = h("div.dialog" + (wide ? ".wide" : ""), { role: "dialog", "aria-modal": "true", "aria-label": title || "Dialog" });
     const bd = h("div.backdrop" + (sheet ? ".sheet" : ""), box);
     const close = (v) => {
@@ -345,7 +424,7 @@ export function dialog({ title, body, actions = [{ label: "Close", value: undefi
     };
     const onKey = (e) => { if (e.key === "Escape" && openDialogs[openDialogs.length - 1] === close) { e.stopPropagation(); close(); } };
     if (title) box.append(h("h2", title));
-    if (body) box.append(typeof body === "string" ? h("p.muted", body) : body);
+    if (body) box.append(typeof body === "string" ? h("p.muted", body) : body instanceof Node || Array.isArray(body) ? body : h("p.muted", String(body)));
     if (actions.length) {
       box.append(h("div.actions", actions.map((a) => h("button.btn" + (a.primary ? ".primary" : a.danger ? ".danger" : ".ghost"), {
         type: "button", onclick: () => close(typeof a.value === "function" ? a.value() : a.value),
@@ -421,7 +500,9 @@ export function makeRouter(outlet, { notFound } = {}) {
       for (const rt of routes) {
         const m = path.match(rt.re);
         if (!m) continue;
-        const params = Object.fromEntries(rt.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
+        // A malformed escape in a shared link ("#/book/%E0") keeps the raw text instead of throwing.
+        const dec = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+        const params = Object.fromEntries(rt.keys.map((k, i) => [k, dec(m[i + 1])]));
         listeners.forEach((f) => f(path));
         const token = (r._token = {});
         const out = await rt.fn(params, query, () => token === r._token);
@@ -461,10 +542,10 @@ import { installGuide, installBanner, installSteps, canPrompt, iosSplash, appleM
 import { gamepadMap, gamepadHelp, enableSpatialNav, move as spatialMove } from "./spatial.js";
 export { device, devicePrefs, setDevicePref, haptic, setBadge, persistStorage, storageInfo, dataSaver, installSteps, gamepadMap, gamepadHelp, enableSpatialNav, spatialMove };
 export const canInstall = () => canPrompt();
-import { initSuite, registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink, appDataPrefixes, appOfKey, backupApps, backupContents, clearAppData } from "./suite.js";
-export { registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink, appDataPrefixes, appOfKey, backupApps, backupContents, clearAppData };
-import { initExtras, plural, formatList, notify, notifyPermission, askNotify, confetti, celebrate, onboarding, resetOnboarding, readShareTarget, canShareFiles, storageByApp, peekDB } from "./extras.js";
-export { plural, formatList, notify, notifyPermission, askNotify, confetti, celebrate, onboarding, resetOnboarding, readShareTarget, canShareFiles, storageByApp, peekDB };
+import { initSuite, registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink, appDataPrefixes, appOfKey, backupApps, backupContents, clearAppData, checkBackup, BACKUP_MAX_BYTES } from "./suite.js";
+export { registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink, appDataPrefixes, appOfKey, backupApps, backupContents, clearAppData, checkBackup, BACKUP_MAX_BYTES };
+import { initExtras, plural, formatList, notify, notifyPermission, askNotify, confetti, celebrate, onboarding, resetOnboarding, readShareTarget, canShareFiles, storageByApp, peekDB, webUrl } from "./extras.js";
+export { plural, formatList, notify, notifyPermission, askNotify, confetti, celebrate, onboarding, resetOnboarding, readShareTarget, canShareFiles, storageByApp, peekDB, webUrl };
 import { LINKS, STORAGE_LINKS } from "./links.js";
 export { LINKS, STORAGE_LINKS };
 

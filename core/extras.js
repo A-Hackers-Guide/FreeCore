@@ -78,7 +78,9 @@ export async function askNotify({ why = "so we can remind you", app = document.d
 // Falls back to a toast when notifications aren't allowed. Resolves true if a
 // system notification was shown.
 export async function notify(title, opts = {}) {
-  const { ask = false, why, url, onclick, fallback = true, ...rest } = opts;
+  const { ask = false, why, onclick, fallback = true, url: rawUrl, ...rest } = opts;
+  // Only ever navigate to a web page (never a javascript:/data: URL taken from stored data).
+  const url = rawUrl ? navUrl(rawUrl) : "";
   let allowed = notifyPermission() === "granted";
   if (!allowed && ask) allowed = await askNotify({ why });
   if (!allowed) {
@@ -96,6 +98,7 @@ export async function notify(title, opts = {}) {
     return true;
   } catch { return false; }
 }
+const navUrl = (u) => { try { const x = new URL(String(u), location.href); return x.protocol === "https:" || x.protocol === "http:" ? x.href : ""; } catch { return ""; } };
 const appIconUrl = () => { const l = document.querySelector('link[rel="apple-touch-icon"], link[rel="icon"]'); return l ? l.href : undefined; };
 
 /* ------------------------------------------------------------ celebration */
@@ -223,11 +226,22 @@ export function resetOnboarding(id) { try { localStorage.removeItem("freecore.to
 // readShareTarget() -> { title, text, url } or null. A link shared from apps that
 // only fill `text` is pulled out into `url`. With { clean: true } (default) the
 // query is removed from the address bar so a reload doesn't share again.
+// The query is untrusted (anyone can send a link with ?url=javascript:...), so
+// `url` is only ever an http(s) address; anything else stays in `text` as plain
+// words. Each field is capped at SHARE_MAX characters.
+const SHARE_MAX = 8192;
+export const webUrl = (u) => {
+  const s = String(u || "").trim();
+  try { const x = new URL(s); return x.protocol === "https:" || x.protocol === "http:" ? s : ""; } catch { return ""; }
+};
 export function readShareTarget({ clean = true, params = { title: "title", text: "text", url: "url" } } = {}) {
   const q = new URLSearchParams(location.search);
-  const out = { title: q.get(params.title) || "", text: q.get(params.text) || "", url: q.get(params.url) || "" };
+  const get = (k) => String(q.get(k) || "").slice(0, SHARE_MAX);
+  const out = { title: get(params.title), text: get(params.text), url: get(params.url) };
   if (!out.title && !out.text && !out.url) return null;
-  if (!out.url) { const m = out.text.match(/https?:\/\/\S+/); if (m) { out.url = m[0]; out.text = out.text.replace(m[0], "").trim(); } }
+  if (out.url && !webUrl(out.url)) { out.text = [out.text, out.url].filter(Boolean).join(" "); out.url = ""; }
+  else if (out.url) out.url = webUrl(out.url);
+  if (!out.url) { const m = out.text.match(/https?:\/\/\S+/); if (m && webUrl(m[0])) { out.url = webUrl(m[0]); out.text = out.text.replace(m[0], "").trim(); } }
   if (clean) {
     for (const k of Object.values(params)) q.delete(k);
     const qs = q.toString();

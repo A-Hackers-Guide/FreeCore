@@ -196,8 +196,14 @@ function penalty(mod) {
   return p;
 }
 
+// The most any QR code can hold is 7,089 digits; longer input is refused before any work.
+export const QR_MAX_CHARS = 7089;
 export function encodeQR(text, { ecl = "M", minVersion = 1, maxVersion = 40, mask = -1, boostEcl = true } = {}) {
-  text = String(text);
+  text = String(text ?? "");
+  if (text.length > QR_MAX_CHARS) throw new Error("Too much data for a QR code (max about 2,900 bytes).");
+  if (!(ecl in ECL)) ecl = "M";
+  minVersion = Math.min(40, Math.max(1, minVersion | 0)); maxVersion = Math.min(40, Math.max(minVersion, maxVersion | 0));
+  mask = Number.isInteger(mask) && mask >= 0 && mask < 8 ? mask : -1;
   const mode = chooseMode(text);
   const seg = segmentBits(text, mode);
   let ver, used;
@@ -267,7 +273,12 @@ export function addEcc(data, ver, ecl) {
   return out;
 }
 
+// Colours go into SVG attributes, so only plain colour values are used (anything
+// else falls back to black on white); the border is a small whole number.
+const svgColor = (c, def) => (typeof c === "string" && /^(#[0-9a-f]{3,8}|[a-z]{3,20}|(rgb|hsl)a?\([\d\s.,%/+-]{1,60}\))$/i.test(c.trim()) ? c.trim() : def);
 export function toSVG(qr, { border = 4, dark = "#000", light = "#fff" } = {}) {
+  border = Math.min(64, Math.max(0, Math.round(Number(border)) || 0));
+  dark = svgColor(dark, "#000"); light = svgColor(light, "#fff");
   const n = qr.size + border * 2;
   let d = "";
   for (let y = 0; y < qr.size; y++) for (let x = 0; x < qr.size; x++) if (qr.get(x, y)) d += `M${x + border},${y + border}h1v1h-1z`;
