@@ -2,7 +2,7 @@
 // zoom, pan, info panel (EXIF, map, albums, tags), video playback, and the
 // slideshow (transitions, Ken Burns, optional music from a local file).
 import { h, icon, iconBtn, clear, toast, fmt, menu, confirmDialog, promptDialog, keepAwake, device, pickFiles, haptic, clamp, shuffleArray, plural, openIn } from "../core/core.js";
-import { mapActionFor } from "./safety.js";
+import { mapActionFor, messengerAllowed } from "./safety.js";
 import { TRANSITION_CHOICES, pickTransition, nextTrack } from "./slides.js";
 import { files, store, prefs, emit, on } from "./store.js";
 import { lib, thumbURL, fullURL, getEdit, setFav, trash, restore, setTags, setTaken, rename, albumsOf, addToAlbum, removeFromAlbum, updateAlbum, saveEdit, clearEdit, placeKey, setRating, setFlag, setHidden } from "./library.js";
@@ -264,7 +264,7 @@ export function openViewer(list, index = 0, opts = {}) {
       { label: "Download", icon: "download", onclick: () => downloadItems([it]) },
       it.kind === "image" ? { label: "Export (format, size, privacy)…", icon: "save", onclick: () => exportDialog(it) } : null,
       { label: "Download original file", icon: "file", onclick: () => downloadItems([it], { original: true }) },
-      { label: "Send in FreeMessenger", icon: "chat", onclick: () => messengerItem(it) },
+      messengerAllowed(it) ? { label: "Send in FreeMessenger", icon: "chat", onclick: () => messengerItem(it) } : null,
       "-",
       { label: "Add to album", icon: "album", onclick: async () => { const a = await pickAlbum(); if (a) { await addToAlbum(a, [it.id]); toast("Added to " + lib.albums.get(a).name); } } },
       opts.albumId && lib.albums.has(opts.albumId) ? { label: "Use as album cover", icon: "photo", onclick: () => { updateAlbum(opts.albumId, { cover: it.id }); toast("Album cover updated"); } } : null,

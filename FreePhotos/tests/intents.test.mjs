@@ -25,3 +25,17 @@ test("the viewer asks first when map previews are off and opens only the checked
   assert.match(fn, /mapPreviews/);
   assert.match(fn, /openIn\("maps"/);
 });
+
+test("Send in FreeMessenger: never offered or sent for vault or hidden photos", async () => {
+  const { messengerAllowed } = await import("../safety.js");
+  assert.equal(messengerAllowed({ id: "p1", kind: "image" }), true);
+  for (const it of [null, undefined, "x", { enc: true }, { hidden: true }, { enc: { iv: "a" }, hidden: false }]) assert.equal(messengerAllowed(it), false, JSON.stringify(it));
+  const read = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8").split(String.fromCharCode(13)).join("");
+  assert.match(read("viewer.js"), /messengerAllowed\(it\) \? \{ label: "Send in FreeMessenger"/);
+  assert.match(read("views.js"), /items\.every\(messengerAllowed\) \? \{ label: "Send in FreeMessenger"/);
+  const share = read("share.js");
+  const one = share.slice(share.indexOf("export async function messengerItem("));
+  assert.match(one.slice(0, 200), /if \(!messengerAllowed\(item\)\)/);
+  const many = share.slice(share.indexOf("export async function messengerItems("));
+  assert.match(many.slice(0, 250), /items\.some\(\(it\) => !messengerAllowed\(it\)\)/);
+});

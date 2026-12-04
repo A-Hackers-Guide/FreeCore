@@ -9,6 +9,7 @@ import { exportItem, originalForSharing, FORMATS, canEncode, extFor, baseName, l
 import { normalizeRecipe, rotatedSize, resizeTo, croppedSize } from "./recipe.js";
 import { chipRow, slider } from "./ui.js";
 import { albumHtml } from "./organize.js";
+import { messengerAllowed } from "./safety.js";
 
 const META_OPTS = [["strip", "Remove all (safest)"], ["nogps", "Keep camera info, remove location"], ["keep", "Keep everything"]];
 
@@ -76,6 +77,7 @@ export async function downloadItems(items, { original = false } = {}) {
 }
 
 export async function messengerItem(item) {
+  if (!messengerAllowed(item)) { toast("Hidden and vault photos stay in FreePhotos."); return; }
   // FreeMessenger links carry text only: save the photo, then open a chat ready to attach it.
   let f = null;
   try { f = await fileFor(item, { metadata: prefs.shareMetadata }); } catch (e) { toast(e.message, { ms: 6000 }); return; }
@@ -225,6 +227,7 @@ export async function shareAlbumHtml(items, title = "Photos", { maxSide = 1600, 
 
 // Several photos to FreeMessenger: save them here, then open a chat ready to attach them.
 export async function messengerItems(items) {
+  if (items.some((it) => !messengerAllowed(it))) { toast("Hidden and vault photos stay in FreePhotos."); return; }
   if (items.length === 1) return messengerItem(items[0]);
   const list = [];
   for (const it of items.slice(0, 30)) { try { const f = await fileFor(it, { metadata: prefs.shareMetadata }); if (f) list.push(f); } catch {} }

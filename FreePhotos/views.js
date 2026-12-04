@@ -13,6 +13,7 @@ import { photoGrid, densityControls, emptyState, btn, sel, selecting, clearSelec
 import { openViewer, startSlideshow } from "./viewer.js";
 import { shareItems, downloadItems, shareAlbumHtml, messengerItems } from "./share.js";
 import { createWith } from "./create.js";
+import { messengerAllowed } from "./safety.js";
 import { pasteEditsTo, pasteSomeTo, applyFilterTo, applyPresetTo } from "./batch.js";
 import { ruleAlbums } from "./library.js";
 import { describeRules } from "./rules.js";
@@ -483,7 +484,7 @@ export function buildActionBar() {
       { label: "Invert selection", icon: "select", onclick: () => import("./toolsui.js").then((m) => m.invertSelection()) },
       { label: "Smart album like these…", icon: "filter", onclick: () => import("./ruleui.js").then((m) => m.ruleAlbumDialog(null, seedRules(items))) },
       { label: "Hide (locked album)", icon: "visibilityOff", onclick: async () => { const ids = items.map((i) => i.id); await setHidden(ids, true); clearSelection(); toast(`Hid ${ids.length}.`, { action: "Undo", onAction: () => setHidden(ids, false), ms: 6000 }); } },
-      { label: "Send in FreeMessenger", icon: "chat", onclick: () => messengerItems(items) },
+      items.every(messengerAllowed) ? { label: "Send in FreeMessenger", icon: "chat", onclick: () => messengerItems(items) } : null,
       "-",
       { label: "Remove favourite", icon: "heartOutline", onclick: () => setFav(items.map((i) => i.id), false) },
       ctx.albumId ? { label: "Remove from this album", icon: "remove", onclick: async () => { await removeFromAlbum(ctx.albumId, items.map((i) => i.id)); clearSelection(); } } : null,

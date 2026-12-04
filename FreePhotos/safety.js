@@ -47,6 +47,10 @@ export function parseJSONSafe(text, maxBytes = 1048576) {
   return JSON.parse(text, (k, v) => (BAD_KEYS.has(k) ? undefined : v));
 }
 
+// "Send in FreeMessenger": only ordinary library photos. Vault (encrypted) and
+// hidden photos are never offered or sent, even as a saved copy.
+export const messengerAllowed = (it) => !!it && typeof it === "object" && !it.enc && !it.hidden;
+
 // "Show on FreeMaps" (core/intents.js): the photo's coordinates only, in the
 // address's #fragment, never the photo, its name or anything else. Not offered
 // for vault (encrypted) or hidden photos, or without a usable location.
