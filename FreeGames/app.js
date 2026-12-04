@@ -1,0 +1,288 @@
+// FreeGames: original arcade, puzzle, board and card games. Free, offline,
+// no ads, no account. Entry point: shell, hub, game pages, daily challenge,
+// stats & badges, settings, command palette and shortcuts.
+import { h, shell, makeRouter, boot, shortcut, extraSettings, toast, iconBtn, icon, device, registerCommand, confirmDialog, shareOrCopy, sendToMessenger, clear, $, $$ } from "../core/core.js";
+import { GAMES, CATS, byId, DAILY_GAMES } from "./games/index.js";
+import * as data from "./lib/data.js";
+import { gameScreen, stopGame, currentGame, helpBody, fmtTime, challengeLink } from "./lib/runner.js";
+import { todayKey, hashStr, addDays, dailySeed } from "./lib/rng.js";
+import { setVolume, sfx, music } from "./lib/audio.js";
+
+const { main } = shell({
+  app: "games",
+  nav: [
+    { href: "#/", label: "All games", short: "Games", icon: "gamepad", tab: true },
+    { href: "#/daily", label: "Daily challenge", short: "Daily", icon: "timer", tab: true },
+    { href: "#/favourites", label: "Favourites", icon: "heart", tab: true },
+    { href: "#/stats", label: "Stats & badges", short: "Stats", icon: "star", tab: true },
+    "-",
+    { label: "Categories" },
+    ...CATS.map((c) => ({ href: "#/cat/" + c.id, label: c.label, icon: { arcade: "rocket", puzzle: "grid", board: "apps", cards: "layers" }[c.id] })),
+    { href: "#/cat/versus", label: "2 players", icon: "person" },
+  ],
+});
+boot("games");
+await data.load();
+
+/* ------------------------------------------------------------ helpers */
+const art = (g, cls = "") => h("span.g-art" + cls, { html: g.art, style: { "--c": g.color } });
+const catLabel = (id) => (CATS.find((c) => c.id === id) || {}).label || "";
+const featuredDaily = (day = todayKey()) => DAILY_GAMES[hashStr("featured:" + day) % DAILY_GAMES.length];
+const tv = () => device.form === "tv" || device.tenFoot;
+
+function tile(g) {
+  const save = data.getSave(g.id);
+  const st = data.getStats(g.id);
+  return h("a.tile.g-tile", { href: "#/game/" + g.id, dataset: { id: g.id }, title: g.desc },
+    h("div.art", art(g), save ? h("span.g-flag", "Continue") : null, data.isFav(g.id) ? h("span.g-fav", { html: icon("heart") }) : null,
+      g.versus || g.modes?.some((m) => m.players > 1) ? h("span.g-2p", "2P") : null),
+    h("div.title", g.name),
+    h("div.sub", st.best != null && g.score !== "none" ? `${g.genre} · best ${fmtBest(g, st.best)}` : g.genre));
+}
+const fmtBest = (g, v) => (g.score === "time" ? fmtTime(v) : g.score === "low" ? v + " moves" : Number(v).toLocaleString());
+function matches(g, q) {
+  q = q.trim().toLowerCase();
+  return !q || [g.name, g.genre, g.desc, catLabel(g.cat)].join(" ").toLowerCase().includes(q);
+}
+
+/* ---------------------------------------------------------------- hub */
+function hubPage(filter = "all", query = {}) {
+  const q = query.q || "";
+  const page = h("div.page.g-hub");
+  const search = h("input.input.search", { type: "search", placeholder: "Search games", value: q, "aria-label": "Search games", id: "game-search",
+    oninput: () => renderGrid() });
+  const chips = h("div.chips", [["all", "All"], ...CATS.map((c) => [c.id, c.label]), ["versus", "2 players"], ["favourites", "Favourites"], tv() ? ["tv", "Remote friendly"] : null].filter(Boolean).map(([id, label]) =>
+    h("a.chip" + (filter === id ? ".on" : ""), { href: id === "all" ? "#/" : id === "favourites" ? "#/favourites" : "#/cat/" + id }, label)));
+  const grid = h("div.grid.g-grid");
+  const pick = (g) => filter === "all" ? true : filter === "versus" ? g.versus || g.modes?.some((m) => m.players > 1) : filter === "favourites" ? data.isFav(g.id) : filter === "tv" ? g.tv : g.cat === filter;
+  function renderGrid() {
+    const list = GAMES.filter((g) => pick(g) && matches(g, search.value));
+    grid.replaceChildren(...list.map(tile));
+    if (!list.length) grid.replaceChildren(h("div.empty", h("span", { html: icon(filter === "favourites" ? "heart" : "search") }),
+      h("h3", filter === "favourites" ? "No favourites yet" : "No games found"),
+      h("p", filter === "favourites" ? "Open a game and tap the heart to keep it here." : "Try another word.")));
+  }
+  renderGrid();
+
+  const top = [];
+  if (filter === "all" && !q) {
+    const fid = featuredDaily(), fg = byId[fid], doneToday = data.mem.daily[todayKey()];
+    top.push(h("a.card.g-daily", { href: "#/daily" },
+      art(fg, ".big"),
+      h("div.stack.g-daily-text",
+        h("span.badge", "Daily challenge · " + new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })),
+        h("h2", fg.name),
+        h("p.muted.small", doneToday ? "Done for today. Come back tomorrow for a new one!" : "Same puzzle for everyone today. Keep your streak going."),
+        h("div.row", h("span.g-streak", { html: icon("timer") + `<b>${data.dailyStreak()}</b> day streak` })))));
+    const saves = GAMES.filter((g) => data.getSave(g.id));
+    if (saves.length) top.push(h("div.section", h("h2", "Continue")), h("div.shelf", saves.map(tile)));
+    const recent = data.mem.recent.map((id) => byId[id]).filter(Boolean).slice(0, 8);
+    if (recent.length) top.push(h("div.section", h("h2", "Recently played")), h("div.shelf", recent.map(tile)));
+    const favs = data.mem.favs.map((id) => byId[id]).filter(Boolean);
+    if (favs.length) top.push(h("div.section", h("h2", "Favourites"), h("a.small", { href: "#/favourites" }, "See all")), h("div.shelf", favs.map(tile)));
+    top.push(h("div.section", h("h2", "All games"), h("span.muted.small", GAMES.length + " games")));
+  } else {
+    top.push(h("div.section", h("h2", filter === "all" ? "Search" : filter === "versus" ? "2-player games" : filter === "favourites" ? "Favourites" : filter === "tv" ? "Remote-friendly games" : catLabel(filter) + " games")));
+  }
+  page.append(h("div.page-head", h("h1", "FreeGames"), search), chips, ...top, grid,
+    h("p.muted.small.g-foot", "Every game here is original, free and works offline. No ads, no accounts, no tracking. Scores stay on this device."));
+  return page;
+}
+
+/* ----------------------------------------------------------- game page */
+function gamePage(id) {
+  const g = byId[id];
+  if (!g) return notFound();
+  const st = data.getStats(id);
+  const save = data.getSave(id);
+  let diff = data.mem.settings.lastDiff[id] ?? (g.diffs ? Math.min(1, g.diffs.length - 1) : 0);
+  let mode = data.mem.settings.lastMode[id] || g.modes?.[0]?.id || "solo";
+  if (!g.modes?.some((m) => m.id === mode)) mode = g.modes?.[0]?.id || "solo";
+
+  const favBtn = iconBtn("heart", "Favourite", () => { const on = data.toggleFav(id); favBtn.classList.toggle("on", on); toast(on ? "Added to favourites" : "Removed from favourites"); }, data.isFav(id) ? "on fav" : "fav");
+  const diffChips = g.diffs ? h("div.chips.g-diffs", { role: "radiogroup", "aria-label": "Difficulty" }, g.diffs.map((d, i) => h("button.chip" + (i === diff ? ".on" : ""), { type: "button", role: "radio", "aria-checked": String(i === diff),
+    onclick: (e) => { diff = i; $$(".g-diffs .chip").forEach((c, j) => { c.classList.toggle("on", j === i); c.setAttribute("aria-checked", String(j === i)); }); renderScores(); } }, d))) : null;
+  const play = (m, extra = {}) => { data.rememberChoice(id, m, g.diffs ? diff : null); location.hash = `#/play/${id}?mode=${m}${g.diffs ? "&diff=" + diff : ""}${extra.daily ? "&daily=1" : ""}`; };
+  const modeBtns = (g.modes || [{ id: "solo", label: "Play" }]).map((m, i) => h("button.btn" + (i === 0 && !save ? ".primary" : ""), { type: "button", onclick: () => play(m.id, { daily: m.id === "daily" }) },
+    h("span", { html: icon(m.players > 1 ? "person" : m.id === "daily" ? "timer" : "play"), style: "display:contents" }), g.modes ? m.label : "New game"));
+  const scoresBox = h("div");
+  function renderScores() {
+    const list = (data.mem.scores[id] || []).filter((s) => !g.diffs || s.d == null || s.d === diff);
+    scoresBox.replaceChildren(g.score === "none" ? h("p.muted.small", "This game records wins and losses (below).") :
+      list.length ? h("ol.list.g-scores", list.map((s, i) => h("li.item", h("b.g-rank", String(i + 1)), h("span.meta", h("span.title", fmtBest(g, s.v)), h("span.sub", new Date(s.t).toLocaleDateString() + (s.daily ? " · daily" : "") + (s.m && g.modes?.length > 1 ? " · " + (g.modes.find((m) => m.id === s.m)?.label || "") : "")))))) :
+        h("p.muted.small", "No scores yet" + (g.diffs ? " on " + g.diffs[diff] : "") + ". Play a game to set one!"));
+  }
+  renderScores();
+  const badges = data.gameBadges(g);
+  const page = h("div.page.g-page", { style: { "--c": g.color } },
+    h("div.g-hero",
+      art(g, ".hero"),
+      h("div.stack",
+        h("div.row", h("span.badge", catLabel(g.cat) + " · " + g.genre), g.tv && tv() ? h("span.badge", "Remote friendly") : null),
+        h("div.row", h("h1", g.name), favBtn, iconBtn("share", "Share", () => shareOrCopy({ title: g.name, text: `Play ${g.name} on FreeGames`, url: location.origin + location.pathname + "#/game/" + id }))),
+        h("p", g.desc),
+        diffChips ? h("div.stack.g-tight", h("span.small.muted", "Difficulty"), diffChips) : null,
+        h("div.row.wrap.g-play",
+          save ? h("button.btn.primary", { type: "button", onclick: () => { location.hash = `#/play/${id}?resume=1`; } }, h("span", { html: icon("play"), style: "display:contents" }), "Continue" + (save.time > 5 ? " (" + fmtTime(save.time) + ")" : "")) : null,
+          modeBtns,
+          g.daily ? h("button.btn", { type: "button", onclick: () => play(g.modes?.[0]?.id || "solo", { daily: true }) },
+            h("span", { html: icon("timer"), style: "display:contents" }), "Daily puzzle") : null))),
+    h("div.g-cols",
+      h("section.card", h("h2", "How to play"), helpBody(g)),
+      h("div.stack",
+        h("section.card", h("h2", g.score === "none" ? "Record" : "High scores"), scoresBox),
+        h("section.card", h("h2", "Stats"), h("div.g-statgrid",
+          stat("Played", st.plays), g.score === "none" || g.winnable || g.modes ? stat("Won", st.wins) : null,
+          g.score !== "none" ? stat("Best", st.best != null ? fmtBest(g, st.best) : "—") : stat("Win streak", st.bestStreak || 0),
+          stat("Time played", fmtTime(st.time)), g.daily ? stat("Dailies", st.dailies || 0) : null)),
+        h("section.card", h("h2", "Badges"), h("div.g-badgelist", badges.map((b) => badgeEl(b)))))));
+  return page;
+}
+const stat = (k, v) => h("div.g-stat", h("b", String(v)), h("span", k));
+const badgeEl = (b) => { const got = data.hasBadge(b.id); return h("div.g-badge" + (got ? ".got" : ""), { title: b.desc }, h("span.g-badge-ic", { html: icon("star") }), h("span", h("b", b.label), h("small", b.desc))); };
+
+/* --------------------------------------------------------------- play */
+async function playPage(id, q) {
+  const g = byId[id];
+  if (!g) return notFound();
+  document.documentElement.dataset.route = "play";
+  const opts = { mode: q.mode, diff: q.diff != null ? Number(q.diff) : undefined, daily: q.daily === "1" || q.mode === "daily", seed: q.seed, resume: q.resume === "1" };
+  if (opts.resume && !data.getSave(id)) opts.resume = false;
+  // A saved daily from an earlier day can't continue as today's daily.
+  const s = data.getSave(id);
+  if (opts.resume && s?.daily && s.day !== todayKey()) { data.clearSave(id); opts.resume = false; }
+  try {
+    return await gameScreen(g, opts, { onExit: () => { location.hash = "#/game/" + id; } });
+  } catch (e) {
+    console.error(e);
+    return h("div.page", h("div.empty", h("h3", "This game couldn't start"), h("p", String(e && e.message || e)), h("a.btn.primary", { href: "#/game/" + id }, "Back")));
+  }
+}
+
+/* -------------------------------------------------------------- daily */
+function dailyPage() {
+  const day = todayKey(), fid = featuredDaily(day), g = byId[fid];
+  const done = data.mem.daily[day];
+  const days = Array.from({ length: 28 }, (_, i) => addDays(day, i - 27));
+  return h("div.page.g-dailypage",
+    h("div.page-head", h("h1", "Daily challenge")),
+    h("div.card.g-daily.big",
+      art(g, ".big"),
+      h("div.stack",
+        h("span.badge", new Date().toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" })),
+        h("h2", "Today: " + g.name),
+        h("p.muted", g.desc),
+        h("p.small", "Everyone gets the same puzzle today. Finish it to extend your streak."),
+        h("div.row.wrap",
+          h("a.btn.primary", { href: `#/play/${fid}?daily=1${g.diffs ? "&diff=" + Math.min(1, g.diffs.length - 1) : ""}` }, h("span", { html: icon("play"), style: "display:contents" }), done ? "Play again" : "Play today's challenge"),
+          done ? h("button.btn", { type: "button", onclick: () => { const t = `FreeGames daily ${day}: ${g.name}${done.v != null ? " — " + fmtBest(g, done.v) : ""}. Streak ${data.dailyStreak()}!`; shareOrCopy({ title: "FreeGames daily", text: t, url: location.origin + location.pathname + "#/daily" }); } }, h("span", { html: icon("share"), style: "display:contents" }), "Share result") : null))),
+    h("div.section", h("h2", "Streak"), h("span.g-streak", { html: icon("timer") + `<b>${data.dailyStreak()}</b> day${data.dailyStreak() === 1 ? "" : "s"}` })),
+    h("div.g-cal", days.map((d) => h("div.g-day" + (data.mem.daily[d] ? ".done" : "") + (d === day ? ".today" : ""), { title: d + (data.mem.daily[d] ? " — " + (byId[data.mem.daily[d].g]?.name || "") : "") }, String(Number(d.slice(8)))))),
+    h("div.section", h("h2", "More daily puzzles"), h("span.muted.small", "Each of these has its own puzzle of the day")),
+    h("div.grid.g-grid", GAMES.filter((x) => x.daily || x.modes?.some((m) => m.id === "daily")).map((x) => {
+      const t = tile(x); t.href = x.modes?.some((m) => m.id === "daily") ? `#/play/${x.id}?mode=daily` : `#/play/${x.id}?daily=1${x.diffs ? "&diff=" + Math.min(1, x.diffs.length - 1) : ""}`; return t;
+    })));
+}
+
+/* -------------------------------------------------------------- stats */
+function statsPage() {
+  const all = Object.values(data.mem.stats);
+  const plays = all.reduce((a, s) => a + s.plays, 0), wins = all.reduce((a, s) => a + s.wins, 0), time = all.reduce((a, s) => a + (s.time || 0), 0);
+  const allBadges = [...data.SUITE_BADGES, ...GAMES.flatMap((g) => data.gameBadges(g))];
+  const got = allBadges.filter((b) => data.hasBadge(b.id)).length;
+  return h("div.page.g-statspage",
+    h("div.page-head", h("h1", "Stats & badges")),
+    h("div.card.g-statgrid.wide", stat("Games played", plays), stat("Wins", wins), stat("Time played", fmtTime(time)), stat("Daily streak", data.dailyStreak()), stat("Badges", `${got} / ${allBadges.length}`), stat("Games tried", all.filter((s) => s.plays).length + " / " + GAMES.length)),
+    h("div.section", h("h2", "Suite badges")),
+    h("div.g-badgelist.wide", data.SUITE_BADGES.map(badgeEl)),
+    h("div.section", h("h2", "By game")),
+    h("div.list.g-bygame", GAMES.map((g) => {
+      const s = data.getStats(g.id);
+      const gb = data.gameBadges(g), n = gb.filter((b) => data.hasBadge(b.id)).length;
+      return h("a.item", { href: "#/game/" + g.id }, h("span.thumb", art(g, ".mini")), h("span.meta", h("span.title", g.name),
+        h("span.sub", s.plays ? `${s.plays} played · ${s.wins} won${s.best != null && g.score !== "none" ? " · best " + fmtBest(g, s.best) : ""} · ${fmtTime(s.time)}` : "Not played yet")),
+        h("span.badge", `★ ${n}/${gb.length}`));
+    })),
+    h("div.row.wrap", { style: { marginTop: "24px" } },
+      h("button.btn.danger", { type: "button", onclick: async () => { if (await confirmDialog("Reset FreeGames?", "This deletes every score, stat, badge, saved game and setting in FreeGames on this device. It can't be undone.", "Reset everything", true)) { await data.resetAll(); toast("FreeGames was reset."); router.render(); } } }, "Reset all game data")));
+}
+
+const notFound = () => h("div.page", h("div.empty", h("h3", "Not found"), h("p", "That game doesn't exist."), h("a.btn.primary", { href: "#/" }, "All games")));
+
+/* ------------------------------------------------------------- routes */
+const router = makeRouter(main, { notFound });
+router
+  .add("/", (p, q) => hubPage("all", q))
+  .add("/cat/:cat", (p, q) => hubPage(p.cat, q))
+  .add("/favourites", () => hubPage("favourites"))
+  .add("/game/:id", (p) => gamePage(p.id))
+  .add("/play/:id", (p, q) => playPage(p.id, q))
+  .add("/daily", () => dailyPage())
+  .add("/stats", () => statsPage());
+router.onChange((path) => {
+  const r = path.split("/")[1] || "home";
+  if (r !== "play") stopGame();
+  document.documentElement.dataset.route = r;
+  const g = byId[path.split("/")[2]];
+  document.title = g ? `${g.name} - FreeGames` : "FreeGames";
+});
+router.render();
+
+/* ------------------------------------------------------------ settings */
+extraSettings.games = () => {
+  const sw = (key, label, after) => {
+    const i = h("input", { type: "checkbox", checked: !!data.mem.settings[key], onchange: () => { data.setSetting(key, i.checked); after && after(i.checked); } });
+    return h("label.row", h("span.grow", label), h("span.switch", i, h("i")));
+  };
+  const sel = (key, label, opts) => {
+    const s = h("select.input", { onchange: () => data.setSetting(key, s.value) }, opts.map(([v, l]) => h("option", { value: v, selected: data.mem.settings[key] === v }, l)));
+    return h("label.field", h("span", label), s);
+  };
+  const vol = h("input.range", { type: "range", min: "0", max: "1", step: "0.05", value: String(data.mem.settings.volume ?? 0.7), "aria-label": "Game volume", oninput: () => { data.setSetting("volume", Number(vol.value)); setVolume(Number(vol.value)); }, onchange: () => sfx("coin") });
+  return h("details.device-settings", { open: true },
+    h("summary", h("span", { html: icon("gamepad"), style: "display:contents" }), h("span.grow", "Games")),
+    h("div.stack",
+      sw("sound", "Sound effects"),
+      sw("music", "Music (synthesised)", (on) => { if (!on) music.stop(); }),
+      h("label.field", h("span", "Volume"), vol),
+      sel("effects", "Visual effects", [["auto", "Automatic"], ["full", "Full"], ["low", "Low (older devices)"]]),
+      sel("touch", "On-screen controls", [["auto", "On touch screens"], ["always", "Always"], ["never", "Never"]])));
+};
+
+/* ------------------------------------------------------ palette & keys */
+for (const g of GAMES) {
+  registerCommand({ id: "game:" + g.id, label: "Play " + g.name, hint: g.genre, icon: "gamepad", keywords: [g.cat, g.genre, "game"], run: () => { location.hash = "#/play/" + g.id; } });
+  if (data.getSave(g.id)) registerCommand({ id: "continue:" + g.id, label: "Continue " + g.name, icon: "play", keywords: ["resume", "saved"], run: () => { location.hash = "#/play/" + g.id + "?resume=1"; } });
+}
+registerCommand({ id: "games:daily", label: "Today's daily challenge", icon: "timer", keywords: ["daily", "streak", "puzzle of the day"], run: () => { location.hash = "#/play/" + featuredDaily() + "?daily=1"; } });
+registerCommand({ id: "games:hub", label: "All games", icon: "gamepad", run: () => { location.hash = "#/"; } });
+registerCommand({ id: "games:stats", label: "Stats & badges", icon: "star", keywords: ["achievements", "scores"], run: () => { location.hash = "#/stats"; } });
+registerCommand({ id: "games:favs", label: "Favourite games", icon: "heart", run: () => { location.hash = "#/favourites"; } });
+registerCommand({ id: "games:random", label: "Play a random game", icon: "shuffle", keywords: ["surprise", "lucky"], run: () => { location.hash = "#/play/" + GAMES[Math.floor(Math.random() * GAMES.length)].id; } });
+registerCommand({ id: "games:sound", label: "Sound effects on / off", icon: "volume", keywords: ["mute"], run: () => { data.setSetting("sound", !data.mem.settings.sound); toast(data.mem.settings.sound ? "Sound on" : "Sound off"); } });
+registerCommand({ id: "games:music", label: "Music on / off", icon: "music", run: () => { data.setSetting("music", !data.mem.settings.music); if (!data.mem.settings.music) music.stop(); toast(data.mem.settings.music ? "Music on (starts with the next game)" : "Music off"); } });
+registerCommand({ id: "games:share", label: "Challenge a friend in FreeMessenger", icon: "chat", keywords: ["send", "share score"], run: () => {
+  const c = currentGame();
+  if (c) sendToMessenger({ text: `Play ${c.meta.name} with me on FreeGames`, url: c.link() });
+  else sendToMessenger({ text: "Play games with me on FreeGames", url: location.origin + location.pathname });
+} });
+
+const notPlaying = () => (document.documentElement.dataset.route || "") !== "play";
+shortcut("/", "Search games", () => { if (location.hash.startsWith("#/game") || location.hash.startsWith("#/stats") || location.hash.startsWith("#/daily")) location.hash = "#/"; setTimeout(() => $("#game-search")?.focus(), 60); }, { when: notPlaying });
+shortcut("g", "All games", () => { location.hash = "#/"; }, { when: notPlaying });
+shortcut("t", "Today's daily challenge", () => { location.hash = "#/daily"; }, { when: notPlaying });
+shortcut("r", "Random game", () => { location.hash = "#/play/" + GAMES[Math.floor(Math.random() * GAMES.length)].id; }, { when: notPlaying });
+shortcut("m", "Sound on / off", () => { data.setSetting("sound", !data.mem.settings.sound); toast(data.mem.settings.sound ? "Sound on" : "Sound off"); });
+shortcut("f", "Full screen", () => { document.fullscreenElement ? document.exitFullscreen() : (document.querySelector(".gs") || document.documentElement).requestFullscreen().catch(() => {}); }, { when: () => notPlaying() });
+// On a game page, Enter/Space on nothing focused starts the first play button (handy with remotes).
+shortcut("enter", "Play (on a game page)", () => $(".g-play .btn")?.click(), { when: () => location.hash.startsWith("#/game/") && (!document.activeElement || document.activeElement === document.body || document.activeElement.id === "main") });
+
+// Back from the game screen on TV remotes: first Back pauses (Escape), second leaves via the pause menu.
+addEventListener("fc:back", (e) => {
+  const c = currentGame();
+  if (c && c.paused && !document.querySelector(".backdrop")) { e.preventDefault(); location.hash = "#/game/" + c.meta.id; }
+});
+// Hub on TVs: focus the first tile so the remote has somewhere to start.
+function focusFirst() { if (tv() && notPlaying()) requestAnimationFrame(() => { const t = $(".g-daily, .g-play .btn, .g-tile"); if (t && (!document.activeElement || document.activeElement === document.body)) t.focus({ preventScroll: true }); }); }
+addEventListener("hashchange", () => setTimeout(focusFirst, 80));
+focusFirst();

@@ -1,0 +1,385 @@
+// The game screen: canvas, loop, HUD, pause / game-over overlays, input,
+// saving, scores and badges. Every game module plugs into this.
+//
+// ── Game module contract (games/<id>.js, default export) ───────────────────
+//   {
+//     size: [w, h] | (aspect) => [w, h],  // logical canvas size; letterboxed to fit
+//     realtime: true,                     // update(dt) every frame + pause on blur
+//     touch: "dpad+a",                    // on-screen controls (see input.js); "none" for pointer games
+//     labels: { a: "Fire" },              // touch button labels
+//     swipe: true,                        // swipes on the canvas become direction presses
+//     textInput: true,                    // game wants raw keys via inst.key(e) (word games)
+//     create(ctx, saved) → instance
+//   }
+//   instance: {
+//     update(dt)            // seconds, capped at 0.05. Called every frame while not paused.
+//     draw(g)               // g = 2D context already scaled to logical units. Called every frame
+//                           // for realtime games, otherwise after ctx.dirty() / while inst.animating.
+//     button(b, p, repeat)  // b: up down left right a b c; p: player 0/1; repeat: auto-repeat press
+//     release?(b, p)
+//     pointer?(type, x, y, e)  // "down" | "move" | "up", logical coords
+//     key?(e) → true if handled (only with textInput, or for extra keys)
+//     serialize?() → JSON   // enables Continue; call ctx.save() after each move
+//     pause?() / resume?()  destroy?()
+//     animating?: bool      // keep drawing while true
+//   }
+//   ctx: { W, H, g, canvas, mode, modeDef, players, diff (index), diffName, daily, seed, rng,
+//          lowFx, colors, time (s, excl. pauses), held(b, p), hud({Score: 10}), sfx(name, opts),
+//          haptic(kind), dirty(), save(), end(result), badge(id), toast(msg), later(fn, ms),
+//          paused(), over(), restart(), music }
+//   ctx.end({ won: true|false|undefined, score, title, detail }) finishes the game: records
+//   stats/scores/daily, shows the game-over overlay (play again, share, send to FreeMessenger).
+import { h, icon, iconBtn, keepAwake, device, haptic, toast, shareOrCopy, sendToMessenger, dialog, clear } from "../../core/core.js";
+import { mulberry32, randomSeed, dailySeed, todayKey } from "./rng.js";
+import * as data from "./data.js";
+import { sfx, music } from "./audio.js";
+import { createInput, touchControls } from "./input.js";
+
+let current = null;
+export const currentGame = () => current;
+export function stopGame() { if (current) { const c = current; current = null; c.quit(); } }
+
+export function themeColors() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (n, d) => (cs.getPropertyValue(n) || d).trim() || d;
+  return { bg: v("--bg", "#0f1115"), panel: v("--panel", "#171a20"), panel2: v("--panel-2", "#232730"), text: v("--text", "#e8eaee"), muted: v("--muted", "#9097a3"), line: v("--line", "#262a32"), accent: v("--accent", "#e5484d") };
+}
+export const lowFx = () => data.mem.settings.effects === "low" || (data.mem.settings.effects === "auto" && (device.lowEnd || document.documentElement.hasAttribute("data-lowend")));
+const showTouch = () => { const t = data.mem.settings.touch; return t === "always" || (t !== "never" && (device.touch || device.input === "touch")); };
+
+// Builds and runs a game screen. opts: { mode, diff, daily, seed, resume }
+export async function gameScreen(meta, opts = {}, { onExit } = {}) {
+  stopGame();
+  const mod = await meta.load();
+  const def = mod.default;
+  const saved = opts.resume ? data.getSave(meta.id) : null;
+  const modeId = saved?.mode || opts.mode || meta.modes?.[0]?.id || "solo";
+  const modeDef = meta.modes?.find((m) => m.id === modeId) || { id: modeId, label: "", players: 1 };
+  const diff = saved?.diff ?? opts.diff ?? (meta.diffs ? 1 : 0);
+  const daily = saved ? !!saved.daily : !!opts.daily;
+  const seed = saved?.seed ?? (daily ? dailySeed(meta.id) : opts.seed != null ? Number(opts.seed) >>> 0 : randomSeed());
+  const challenge = opts.seed != null && !daily;
+  data.touchRecent(meta.id);
+  data.rememberChoice(meta.id, modeId, meta.diffs ? diff : null);
+
+  /* ---------------------------------------------------------------- DOM */
+  const hud = h("div.gs-hud", { "aria-live": "off" });
+  const pauseBtn = iconBtn("pause", "Pause (Esc)", () => togglePause());
+  const soundBtn = iconBtn("volume", "Sound", () => { data.setSetting("sound", !data.mem.settings.sound); syncSound(); });
+  const syncSound = () => { soundBtn.classList.toggle("off", !data.mem.settings.sound); soundBtn.title = data.mem.settings.sound ? "Sound on" : "Sound off"; };
+  const canvas = h("canvas.gs-canvas", { "aria-label": meta.name + " game area" });
+  const overlay = h("div.gs-overlay", { hidden: true });
+  const stage = h("div.gs-stage", { tabindex: "0" }, canvas, overlay);
+  const titleEl = h("div.gs-title", h("b", meta.name), h("span.small.muted", [daily ? "Daily " + todayKey() : challenge ? "Challenge" : null, modeDef.label && meta.modes?.length > 1 ? modeDef.label : null, meta.diffs ? meta.diffs[diff] : null].filter(Boolean).join(" · ")));
+  const bar = h("header.gs-bar",
+    iconBtn("back", "Back to " + meta.name, () => exit()),
+    titleEl, hud,
+    h("div.gs-actions",
+      iconBtn("info", "How to play", () => { if (!paused && def.realtime) togglePause(true); helpDialog(meta); }),
+      soundBtn, pauseBtn,
+      iconBtn("fullscreen", "Full screen", () => toggleFullscreen())));
+  const root = h("div.gs", { dataset: { nav: "capture", game: meta.id } }, bar, stage);
+  syncSound();
+
+  /* ------------------------------------------------------------- state */
+  let inst = null, raf = 0, last = 0, paused = false, over = false, alive = true, dirtyF = true, W = 100, H = 100, saveTimer = 0;
+  const seedRef = { v: seed };
+  const curSeed = () => seedRef.v;
+  const timers = new Set();
+  const g = canvas.getContext("2d");
+
+  const input = createInput({
+    split: !!modeDef.split,
+    onPress(b, p, repeat) {
+      if (!alive) return;
+      if (b === "pause") { if (!repeat) togglePause(); return; }
+      if (over || paused) return;
+      inst && inst.button && inst.button(b, p, repeat);
+      dirtyF = true;
+    },
+    onRelease(b, p) { if (!paused && !over && inst && inst.release) inst.release(b, p); },
+    onKey(e) {
+      if (!inst || paused || over || !inst.key) return false;
+      if (e.key === "Escape") return false;
+      const r = inst.key(e);
+      if (r) dirtyF = true;
+      return r;
+    },
+  });
+  const controls = showTouch() ? touchControls(def.touch, input, { players: modeDef.split ? 2 : 1, labels: def.labels }) : null;
+  if (controls) { root.append(controls); root.classList.add("has-touch"); }
+
+  const ctx = {
+    meta, mode: modeId, modeDef, players: modeDef.players || 1, diff, diffName: meta.diffs ? meta.diffs[diff] : "", daily,
+    get seed() { return seedRef.v; },
+    rng: mulberry32(seed), lowFx: lowFx(), colors: themeColors(), time: 0, g, canvas, music,
+    get W() { return W; }, get H() { return H; },
+    held: (b, p = 0) => input.held(b, p),
+    hud: (obj) => renderHud(obj),
+    sfx: (n, o) => sfx(n, o),
+    haptic: (k) => haptic(k),
+    dirty: () => { dirtyF = true; },
+    save: () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); },
+    end: (r) => finish(r || {}),
+    badge: (id) => { const b = data.unlockBadge(meta, id); if (b) { toast("Badge unlocked: " + b.label); sfx("power"); } return b; },
+    toast: (m, o) => toast(m, o),
+    later: (fn, ms) => { const t = setTimeout(() => { timers.delete(t); if (alive) fn(); }, ms); timers.add(t); return t; },
+    paused: () => paused,
+    over: () => over,
+    restart: () => restart(),
+  };
+
+  function renderHud(obj) {
+    clear(hud);
+    for (const [k, v] of Object.entries(obj || {})) if (v != null && v !== "") hud.append(h("div.gs-stat", h("span", k), h("b", String(v))));
+  }
+
+  /* ------------------------------------------------------------ sizing */
+  function computeSize() {
+    const r = stage.getBoundingClientRect();
+    const aspect = r.width > 0 && r.height > 0 ? r.width / r.height : 1;
+    const s = typeof def.size === "function" ? def.size(aspect, ctx) : def.size || [480, 640];
+    W = s[0]; H = s[1];
+  }
+  function layout() {
+    const r = stage.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const scale = Math.min(r.width / W, r.height / H);
+    const cw = Math.floor(W * scale), ch = Math.floor(H * scale);
+    const dpr = Math.min(window.devicePixelRatio || 1, ctx.lowFx ? 1.25 : 2.5);
+    canvas.style.width = cw + "px"; canvas.style.height = ch + "px";
+    canvas.width = Math.max(1, Math.round(cw * dpr)); canvas.height = Math.max(1, Math.round(ch * dpr));
+    dirtyF = true;
+  }
+  const ro = "ResizeObserver" in window ? new ResizeObserver(() => layout()) : null;
+
+  /* ------------------------------------------------------------- loop */
+  function frame(t) {
+    raf = requestAnimationFrame(frame);
+    const dt = Math.min(0.05, last ? (t - last) / 1000 : 0);
+    last = t;
+    input.pollPads(t, !paused && !over);
+    if (!inst) return;
+    if (!paused && !over) {
+      ctx.time += dt;
+      inst.update && inst.update(dt);
+    }
+    if (def.realtime || dirtyF || inst.animating || over) {
+      dirtyF = false;
+      g.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+      inst.draw(g);
+    }
+  }
+
+  /* -------------------------------------------------------- pointer */
+  let down = null;
+  const toLogical = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * (W / r.width), (e.clientY - r.top) * (H / r.height)]; };
+  canvas.addEventListener("pointerdown", (e) => {
+    if (paused || over || !inst) return;
+    e.preventDefault();
+    stage.focus({ preventScroll: true });
+    canvas.setPointerCapture?.(e.pointerId);
+    const [x, y] = toLogical(e);
+    down = { x, y, t: performance.now(), id: e.pointerId };
+    inst.pointer && inst.pointer("down", x, y, e);
+    dirtyF = true;
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (paused || over || !inst || !inst.pointer) return;
+    const [x, y] = toLogical(e);
+    inst.pointer("move", x, y, e);
+    if (down || e.pointerType === "mouse") dirtyF = true;
+  });
+  const up = (e) => {
+    if (!inst || paused || over) { down = null; return; }
+    const [x, y] = toLogical(e);
+    inst.pointer && inst.pointer("up", x, y, e);
+    if (def.swipe && down && down.id === e.pointerId) {
+      const dx = x - down.x, dy = y - down.y, dist = Math.hypot(dx, dy), min = Math.min(W, H) * 0.06;
+      if (dist > min && performance.now() - down.t < 600) {
+        const dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : (dy < 0 ? "up" : "down");
+        inst.button && inst.button(dir, 0, false, { swipe: true });
+      }
+    }
+    down = null; dirtyF = true;
+  };
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", () => { down = null; });
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  /* ------------------------------------------------------ pause / over */
+  function setCapture(on) { if (on) root.dataset.nav = "capture"; else delete root.dataset.nav; }
+  function togglePause(force) {
+    if (over || !inst) return;
+    const want = force != null ? force : !paused;
+    if (want === paused) return;
+    paused = want;
+    pauseBtn.innerHTML = icon(paused ? "play" : "pause");
+    if (paused) {
+      inst.pause && inst.pause();
+      if (data.mem.settings.music) music.stop();
+      keepAwake(false, "game");
+      saveNow();
+      showOverlay(h("div.gs-card",
+        h("h2", "Paused"),
+        h("p.muted.small", meta.name + (ctx.time > 5 ? " · " + fmtTime(ctx.time) : "")),
+        h("div.gs-menu",
+          h("button.btn.primary.block", { type: "button", onclick: () => togglePause(false) }, "Resume"),
+          h("button.btn.block", { type: "button", onclick: () => restart() }, "Restart"),
+          h("button.btn.block", { type: "button", onclick: () => helpDialog(meta) }, "How to play"),
+          h("button.btn.block", { type: "button", onclick: () => { data.setSetting("music", !data.mem.settings.music); toast(data.mem.settings.music ? "Music on" : "Music off"); } }, "Music on / off"),
+          h("button.btn.ghost.block", { type: "button", onclick: () => exit() }, def.realtime || !inst.serialize ? "Quit" : "Save & quit"))));
+    } else {
+      hideOverlay();
+      inst.resume && inst.resume();
+      startMusic();
+      keepAwake(true, "game");
+      last = 0;
+    }
+  }
+  function showOverlay(card) {
+    clear(overlay).append(card);
+    overlay.hidden = false;
+    setCapture(false);
+    const f = card.querySelector(".btn.primary") || card.querySelector("button");
+    if (f) setTimeout(() => f.focus({ preventScroll: true }), 30);
+  }
+  function hideOverlay() { overlay.hidden = true; clear(overlay); setCapture(true); stage.focus({ preventScroll: true }); dirtyF = true; }
+
+  function finish(r) {
+    if (over) return;
+    over = true;
+    clearTimeout(saveTimer);
+    data.clearSave(meta.id);
+    music.stop();
+    keepAwake(false, "game");
+    const kind = meta.score || "none";
+    const res = data.recordResult(meta, { ...r, time: ctx.time, diff: meta.diffs ? diff : null, mode: modeId, daily, players: ctx.players });
+    if (r.won === false) { sfx("lose"); haptic("error"); } else { sfx("win"); haptic("success"); }
+    const title = r.title || (r.won === true ? "You win!" : r.won === false || kind === "high" ? "Game over" : "Finished!");
+    const valueText = kind === "time" ? fmtTime(ctx.time) : r.score != null ? Number(r.score).toLocaleString() : null;
+    const showScore = kind !== "none" && valueText && (kind === "high" || r.won !== false);
+    const shareText = daily ? `${meta.name} daily ${todayKey()}: ${valueText || (r.won ? "solved" : "played")} on FreeGames` : showScore ? `I got ${valueText} in ${meta.name} on FreeGames. Can you beat it?` : `Play ${meta.name} with me on FreeGames`;
+    const link = challengeLink(meta, curSeed(), diff, daily);
+    showOverlay(h("div.gs-card",
+      h("h2", title),
+      r.detail ? h("p.muted", r.detail) : null,
+      showScore ? h("div.gs-score", valueText) : null,
+      showScore ? h("p.small", res.newBest ? h("b.gs-best", "New best!") : res.best != null && kind !== "none" ? "Best: " + (kind === "time" ? fmtTime(res.best) : Number(res.best).toLocaleString()) : null) : null,
+      res.badges.length ? h("div.gs-badges", res.badges.map((b) => h("span.badge", { title: b.desc }, "★ " + b.label))) : null,
+      daily ? h("p.small.muted", `Daily streak: ${data.dailyStreak()} day${data.dailyStreak() === 1 ? "" : "s"}`) : null,
+      h("div.gs-menu",
+        daily ? null : h("button.btn.primary.block", { type: "button", onclick: () => restart(true) }, "Play again"),
+        h("button.btn.block" + (daily ? ".primary" : ""), { type: "button", onclick: () => shareOrCopy({ title: meta.name, text: shareText, url: link }) }, h("span", { html: icon("share"), style: "display:contents" }), " Share"),
+        h("button.btn.block", { type: "button", onclick: () => sendToMessenger({ text: shareText, url: link }) }, h("span", { html: icon("chat"), style: "display:contents" }), " Send in FreeMessenger"),
+        h("button.btn.ghost.block", { type: "button", onclick: () => exit() }, "Back to menu"))));
+  }
+
+  /* ------------------------------------------------------------ saving */
+  function saveNow() {
+    clearTimeout(saveTimer);
+    if (!inst || over || !inst.serialize) return;
+    try { data.setSave(meta.id, { mode: modeId, diff, seed: curSeed(), daily, day: daily ? todayKey() : null, state: inst.serialize(), time: ctx.time }); } catch {}
+  }
+
+  /* -------------------------------------------------------- lifecycle */
+  function startMusic() { if (data.mem.settings.music) music.start(curSeed() ^ (meta.id.length * 7919), { tempo: meta.tempo }); }
+  function create(state) {
+    over = false; paused = false;
+    ctx.rng = mulberry32(curSeed());
+    ctx.time = state ? saved?.time || 0 : 0;
+    computeSize();
+    layout();
+    inst = def.create(ctx, state || null);
+    dirtyF = true;
+    startMusic();
+    keepAwake(true, "game");
+  }
+  function restart(fresh) {
+    if (inst && inst.destroy) inst.destroy();
+    for (const t of timers) clearTimeout(t);
+    timers.clear();
+    data.clearSave(meta.id);
+    hideOverlay();
+    pauseBtn.innerHTML = icon("pause");
+    if (fresh && !daily && !challenge) seedRef.v = randomSeed();
+    create(null);
+  }
+
+  function onVis() { if (document.hidden) { if (def.realtime && !paused && !over) togglePause(true); saveNow(); } }
+  function onBlur() { if (def.realtime && !paused && !over && inst) togglePause(true); }
+  function onFs() { setTimeout(layout, 50); }
+  function exit() { saveNow(); onExit ? onExit() : (location.hash = "#/game/" + meta.id); }
+  function toggleFullscreen() {
+    const fs = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fs) (document.exitFullscreen || document.webkitExitFullscreen).call(document).catch?.(() => {});
+    else {
+      const req = root.requestFullscreen || root.webkitRequestFullscreen;
+      if (req) Promise.resolve(req.call(root, { navigationUI: "hide" })).then(() => {
+        if (meta.orient && screen.orientation && screen.orientation.lock) screen.orientation.lock(meta.orient).catch(() => {});
+      }).catch(() => {});
+    }
+  }
+  function quit() {
+    alive = false;
+    saveNow();
+    cancelAnimationFrame(raf);
+    for (const t of timers) clearTimeout(t);
+    input.detach();
+    ro && ro.disconnect();
+    music.stop();
+    keepAwake(false, "game");
+    removeEventListener("visibilitychange", onVis);
+    document.removeEventListener("visibilitychange", onVis);
+    removeEventListener("blur", onBlur);
+    document.removeEventListener("fullscreenchange", onFs);
+    try { inst && inst.destroy && inst.destroy(); } catch {}
+    if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {});
+  }
+  document.addEventListener("visibilitychange", onVis);
+  addEventListener("blur", onBlur);
+  document.addEventListener("fullscreenchange", onFs);
+
+  current = { quit, root, meta, togglePause, ctx, get inst() { return inst; }, get paused() { return paused; }, get over() { return over; } };
+  // Start once the screen is in the document so sizes are real.
+  requestAnimationFrame(() => {
+    if (!alive) return;
+    ro && ro.observe(stage);
+    create(saved ? saved.state : null);
+    stage.focus({ preventScroll: true });
+    raf = requestAnimationFrame(frame);
+  });
+  // links built after restarts use the live seed
+  function challengeLinkLive() { return challengeLink(meta, curSeed(), diff, daily); }
+  current.link = challengeLinkLive;
+  return root;
+}
+
+export function challengeLink(meta, seed, diff, daily) {
+  const base = location.origin + location.pathname;
+  if (daily) return `${base}#/game/${meta.id}`;
+  const q = new URLSearchParams({ seed: String(seed) });
+  if (meta.diffs) q.set("diff", String(diff));
+  return `${base}#/play/${meta.id}?${q}`;
+}
+
+export function fmtTime(s) {
+  s = Math.max(0, Math.round(s));
+  const m = Math.floor(s / 60), r = s % 60;
+  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
+}
+
+/* ------------------------------------------------------------ how to play */
+export function helpBody(meta) {
+  const keys = meta.keys || [];
+  return h("div.stack.help",
+    h("p", meta.desc),
+    meta.help ? h("ul.help-list", meta.help.map((l) => h("li", l))) : null,
+    keys.length ? h("div", h("h3", "Keyboard"), h("div.list.keys", keys.map(([k, d]) => h("div.item", h("kbd.badge", k), h("span.meta", d))))) : null,
+    h("div", h("h3", "Other controls"), h("ul.help-list",
+      h("li", meta.touchHelp || "Touch: tap, drag or use the on-screen buttons."),
+      h("li", meta.padHelp || "Controller / TV remote: D-pad or stick moves, A (OK) acts, X second action, B (Back) pauses."),
+      meta.modes?.some((m) => m.split) ? h("li", "Two players on one keyboard: player 1 uses W A S D + F, player 2 uses the arrows + Enter. With two controllers each player takes one.") : null,
+      h("li", "Esc or P pauses. Long games are saved automatically; pick Continue to carry on."))));
+}
+export function helpDialog(meta) { return dialog({ title: "How to play " + meta.name, body: helpBody(meta), wide: true }); }
