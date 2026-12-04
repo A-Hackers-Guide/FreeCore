@@ -2,9 +2,11 @@
 // discussion questions) is packed into a share code that travels inside a
 // link (#/club?c=FBC1...). Whoever opens it gets the same plan on their own
 // device. Clubs, your notes and check-marks stay in localStorage "freebooks.clubs".
-import { h, toast, dialog, confirmDialog, shareOrCopy, downloadBlob, plural, uid, onboarding, notify, debounce } from "../core/core.js";
-import { store, getBook, allProgress } from "./store.js";
-import { planClub, clubNow, clubPace, encodeClub, decodeClub, clubIcs, ymd } from "./logic.js";
+// Round 7: a "packet file" (.fbclub.json) carries the plan plus highlights you
+// pick and questions you write, for groups that pass files around instead of links.
+import { h, toast, dialog, confirmDialog, shareOrCopy, downloadBlob, plural, uid, onboarding, notify, debounce, pickFiles } from "../core/core.js";
+import { store, getBook, allProgress, highlightsFor, saveHighlight } from "./store.js";
+import { planClub, clubNow, clubPace, encodeClub, decodeClub, clubIcs, ymd, makeClubPacket, parseClubPacket, clubPacketMarkdown } from "./logic.js";
 import { chapterTitles } from "./study.js";
 import { emptyState, btn, bookHref, readHref, go, backLink } from "./ui.js";
 import { myBooks } from "./profiles.js";
@@ -57,10 +59,10 @@ export async function clubPage(q = {}) {
   if (q.id) { const c = getClub(q.id); if (c) return detailPage(c); }
   const page = h("div.page.club-page");
   const list = clubs();
-  page.append(h("div.page-head", h("h1", "Book clubs"), btn("primary", "add", "New club", () => newClubDialog()), btn("ghost", "link", "Join with a link", () => joinDialog())));
+  page.append(h("div.page-head", h("h1", "Book clubs"), btn("primary", "add", "New club", () => newClubDialog()), btn("ghost", "link", "Join with a link", () => joinDialog()), btn("ghost", "upload", "Open packet file", () => importPacketDialog())));
   if (!list.length) {
     page.append(emptyState("chat", "Read together", "Make a reading schedule with discussion questions for any book, then send the link to friends, a class or a family. No accounts, no server: the link holds the plan.",
-      btn("primary", "add", "New club", () => newClubDialog()), btn("", "link", "Join with a link", () => joinDialog())));
+      btn("primary", "add", "New club", () => newClubDialog()), btn("", "link", "Join with a link", () => joinDialog()), btn("", "upload", "Open packet file", () => importPacketDialog())));
     return page;
   }
   const prog = await allProgress();
@@ -140,10 +142,94 @@ async function detailPage(c) {
     h("div.row.wrap.club-actions",
       rec && rec.downloaded ? h("a.btn.primary", { href: readHref(rec.id) }, "Read") : rec ? h("a.btn.primary", { href: bookHref(rec.id) }, "Get the book") : c.book.key ? h("a.btn.primary", { href: bookHref(c.book.key) }, "Get the book") : btn("primary", "search", "Find a free copy", () => go("#/search?q=" + encodeURIComponent(c.book.title))),
       btn("ghost", "share", "Invite (share link)", () => shareOrCopy({ title: c.name, text: `Join my book club "${c.name}" for ${c.book.title} in FreeBooks`, url: linkFor(c) })),
+      btn("ghost", "download", "Packet file…", () => exportPacketDialog(c)),
       btn("ghost", "today", "Add to calendar", () => { downloadBlob(new Blob([clubIcs(c)], { type: "text/calendar" }), (c.name || "book-club").replace(/[^\w-]+/g, "-").toLowerCase() + ".ics"); }),
       btn("ghost", "delete", "Leave / delete", async () => { if (await confirmDialog("Delete this club?", "Your notes for it are removed from this device. Others keep their copies.", "Delete", true)) { saveClubs(clubs().filter((x) => x.id !== c.id)); go("#/club"); } })),
-    sessionsList(c, { ch: prog ? prog.ch || 0 : null, save }));
+    sessionsList(c, { ch: prog ? prog.ch || 0 : null, save }),
+    packetsSection(c, save));
   return page;
+}
+
+/* ------------------------------------------------- packet files (round 7) */
+const fileSlug = (s) => (s || "book-club").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase().slice(0, 60) || "book-club";
+
+export async function exportPacketDialog(c) {
+  const hls = c.bookId ? await highlightsFor(c.bookId) : [];
+  const picked = new Set(c.packetPicks || []);
+  const by = h("input.input", { placeholder: "e.g. Sam", maxlength: "80", value: store.get("clubName", ""), "aria-label": "Your name" });
+  const note = h("textarea.input", { rows: 2, maxlength: "2000", placeholder: "A note for the group (optional)", "aria-label": "Note for the group" }, c.packetNote || "");
+  const qs = h("textarea.input", { rows: 5, placeholder: "One question per line", "aria-label": "Discussion questions, one per line" }, (c.packetQuestions || []).join("\n"));
+  const boxes = hls.map((x) => h("label.row.pk-hl", h("input", { type: "checkbox", checked: picked.has(x.id), dataset: { id: x.id } }),
+    h("span.swatch.c-" + (x.color || "yellow"), { "aria-hidden": "true" }),
+    h("span.grow", h("span.small.muted.block", x.chTitle || ""), x.text.length > 200 ? x.text.slice(0, 200) + "…" : x.text, x.note ? h("span.small.block", "Note: " + x.note) : null)));
+  const all = boxes.length > 3 ? h("button.btn.ghost.sm", { type: "button", onclick: () => { const on = boxes.some((b) => !b.querySelector("input").checked); boxes.forEach((b) => (b.querySelector("input").checked = on)); } }, "Select all / none") : null;
+  const body = h("div.stack.pk",
+    h("p.small.muted", "A packet is one small file with this club's schedule, the highlights you pick and your questions. Send it however your group likes; whoever opens it in FreeBooks gets it all. Nothing is uploaded."),
+    h("label.field", h("span", "From"), by), note,
+    h("label.field", h("span", "Your discussion questions"), qs),
+    h("div.row", h("strong.grow", hls.length ? `Highlights to include (${hls.length})` : "Highlights"), all),
+    hls.length ? h("div.pk-list", boxes) : h("p.small.muted", c.bookId ? "You haven't highlighted anything in this book yet." : "Add the book to your library to share highlights from it."));
+  const how = await dialog({ title: "Club packet file", wide: true, body, actions: [{ label: "Cancel" }, { label: "Printable (Markdown)", value: "md" }, { label: "Save packet file", primary: true, value: "file" }] });
+  if (!how) return;
+  const ids = new Set(boxes.filter((b) => b.querySelector("input").checked).map((b) => b.querySelector("input").dataset.id));
+  const questions = qs.value.split("\n").map((x) => x.trim()).filter(Boolean);
+  c.packetPicks = [...ids]; c.packetQuestions = questions; c.packetNote = note.value.trim();
+  if (by.value.trim()) store.set("clubName", by.value.trim());
+  putClub(c);
+  const p = makeClubPacket({ club: c, highlights: hls.filter((x) => ids.has(x.id)), questions, note: note.value.trim(), by: by.value.trim() });
+  if (how === "md") downloadBlob(new Blob([clubPacketMarkdown(p)], { type: "text/markdown" }), fileSlug(c.name) + "-packet.md");
+  else downloadBlob(new Blob([JSON.stringify(p, null, 1)], { type: "application/json" }), fileSlug(c.name) + ".fbclub.json");
+  toast(`Packet saved with ${plural(p.highlights.length, "highlight")} and ${plural(p.questions.length, "question")}.`);
+}
+
+export async function importPacketDialog() {
+  const [f] = await pickFiles({ accept: ".json,.fbclub,application/json" });
+  if (!f) return;
+  if (f.size > 3e6) { toast("That file is too big to be a club packet."); return; }
+  let p;
+  try { p = parseClubPacket(await f.text()); } catch (e) { toast(e.message); return; }
+  const id = await addPacket(p);
+  toast(`Opened the packet${p.by ? " from " + p.by : ""}: ${plural(p.highlights.length, "highlight")}, ${plural(p.questions.length, "question")}.`);
+  go("#/club?id=" + id);
+}
+
+// Adds a packet to the matching club (same book and name), or makes a club from it.
+export async function addPacket(p) {
+  const title = p.club.book.title.toLowerCase();
+  let c = clubs().find((x) => x.book && x.book.title.toLowerCase() === title && (!p.club.name || x.name === p.club.name)) || clubs().find((x) => x.book && x.book.title.toLowerCase() === title);
+  if (!c) {
+    const lib = p.club.book.key ? await getBook(p.club.book.key) : null;
+    const mine = lib || (await myBooks()).find((b) => b.title.toLowerCase() === title);
+    const sessions = p.club.sessions.length ? p.club.sessions : [{ date: ymd(), label: "The whole book", from: 0, to: 9999, q: [] }];
+    c = { name: p.club.name || p.club.book.title, book: p.club.book, sessions, id: uid(), bookId: mine ? mine.id : "", created: Date.now(), done: {}, notes: {} };
+  }
+  const key = p.made + "|" + p.by;
+  const packets = (c.packets || []).filter((x) => x.made + "|" + x.by !== key);
+  c.packets = [...packets, { ...p, club: undefined, got: Date.now() }].slice(-6);
+  putClub(c);
+  return c.id;
+}
+
+function packetsSection(c, save) {
+  const list = c.packets || [];
+  if (!list.length) return null;
+  return h("section.club-packets", h("h2", "From the group"), list.map((p) => h("div.card.pk-card",
+    h("div.row", h("strong.grow", (p.by ? p.by : "A club member") + " · " + new Date(p.made).toLocaleDateString()),
+      h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Remove this packet?", "Only your copy on this device is removed.", "Remove", true)) { c.packets = (c.packets || []).filter((x) => x !== p); save(true); } } }, "Remove")),
+    p.note ? h("p", p.note) : null,
+    p.questions.length ? h("div", h("p.small.muted", "Questions"), h("ol.club-q", p.questions.map((q) => h("li", q)))) : null,
+    p.highlights.length ? h("div", h("p.small.muted", "Highlights"), h("ul.pk-quotes", p.highlights.map((x) => h("li",
+      h("blockquote.pk-q.c-" + (x.color || "yellow"), x.text), x.chTitle ? h("span.small.muted", x.chTitle) : null, x.note ? h("p.small", x.note) : null)))) : null,
+    p.highlights.length && c.bookId ? h("button.btn.ghost.sm", { type: "button", onclick: async () => {
+      const have = new Set((await highlightsFor(c.bookId)).map((x) => x.text.trim()));
+      let n = 0;
+      for (const x of p.highlights) {
+        if (have.has(x.text.trim())) continue;
+        await saveHighlight({ bookId: c.bookId, ch: x.ch, start: x.start, end: x.end, text: x.text, color: x.color || "yellow", chTitle: x.chTitle, note: [p.by ? "From " + p.by : "From the club", x.note].filter(Boolean).join(": "), imported: "club" });
+        n++;
+      }
+      toast(n ? `Added ${plural(n, "highlight")} to your book.` : "You already have these highlights.");
+    } }, "Add these highlights to my book") : null)));
 }
 
 /* ---------------------------------------------- meeting-day reminder (once a day) */

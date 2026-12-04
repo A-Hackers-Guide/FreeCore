@@ -24,7 +24,7 @@ import { reviewPage, exportCsv } from "./review.js";
 import { seriesPage, tbrShuffle, wrapDialog } from "./journal.js";
 import { opdsPage, opdsFeedPage } from "./opds.js";
 import { profilesDialog, profiles, currentProfile, switchProfile, applyProfileAttr, myBooks } from "./profiles.js";
-import { mountDock, rehost, toggle as audioToggle, current as audioCurrent, stopAudio, speedDialog, sleepMenu, setSleep, addAbMark, abMarksDialog, setSkip, openCar } from "./audio.js";
+import { mountDock, rehost, toggle as audioToggle, current as audioCurrent, stopAudio, speedDialog, sleepMenu, setSleep, addAbMark, abMarksDialog, setSkip, openCar, jumpMark, exportAbMarks } from "./audio.js";
 import { clubPage, newClubDialog, joinDialog, clubReminder } from "./club.js";
 import { libraryToolsMenu, duplicatesDialog, exportLibrary, makeMissingCovers } from "./tools.js";
 import { startSelect } from "./libview.js";
@@ -34,6 +34,8 @@ import { emptyState, go, readHref } from "./ui.js";
 import { vocabPage, flashcards } from "./vocab.js";
 import { wikisourcePage, pasteDialog } from "./wikisource.js";
 import { importClippingsDialog } from "./clippings.js";
+import { streakPage } from "./streak.js";
+import { importPacketDialog, exportPacketDialog, clubs } from "./club.js";
 
 // The text reader and the page viewer (PDF, comics) look the same to the rest of the app.
 const readerOpen = () => textReaderOpen() || pagesOpen();
@@ -43,6 +45,7 @@ const MORE = [
   { href: "#/review", label: "Daily highlights review", icon: "history" },
   { href: "#/notes", label: "Highlights & notes", icon: "note" },
   { href: "#/stats", label: "Reading stats, goals & challenges", icon: "equalizer" },
+  { href: "#/streak", label: "Reading streak calendar", icon: "fire" },
   { href: "#/lists", label: "Reading lists", icon: "star" },
   { href: "#/kids", label: "Kids' corner", icon: "heart" },
   { href: "#/series", label: "Series", icon: "library" },
@@ -52,7 +55,7 @@ const MORE = [
   { href: "#/club", label: "Book clubs", icon: "chat" },
   { label: "Library tools…", icon: "build", run: (e) => libraryToolsMenu(e, { select: () => { go("#/library"); setTimeout(startSelect, 150); } }) },
   { label: "Read it later: paste text…", icon: "file", run: () => pasteDialog() },
-  { label: "Import Kindle highlights…", icon: "upload", run: () => importClippingsDialog() },
+  { label: "Import e-reader highlights (My Clippings.txt)…", icon: "upload", run: () => importClippingsDialog() },
   { href: "#/browse", label: "Browse by language & subject", icon: "globe" },
   { label: "Profiles…", icon: "person", run: () => profilesDialog() },
 ];
@@ -104,6 +107,7 @@ router
   .add("/vocab", (p, q) => vocabPage(q))
   .add("/wikisource", (p, q) => wikisourcePage(q))
   .add("/club", (p, q) => clubPage(q))
+  .add("/streak", (p, q) => streakPage(q))
   .add("/read/:id", async (p, q) => {
     const b = await getBook(p.id);
     if (b && FIXED.has(b.format)) return (await loadPages()).pagesView(p.id, q);
@@ -153,7 +157,7 @@ cmd("finished", "Finished books", "check", () => { store.set("libFilter", "finis
 cmd("notes", "Highlights & notes", "note", () => go("#/notes"), ["annotations", "quotes"]);
 cmd("stats", "Reading stats, goals & streak", "equalizer", () => go("#/stats"), ["time", "statistics"]);
 cmd("browse", "Browse by language or subject", "globe", () => go("#/browse"), ["french", "german", "spanish", "topic"]);
-cmd("import", "Import books: EPUB, PDF, comics (CBZ), FB2, TXT, HTML, Markdown, Word (DOCX)", "upload", () => importDialog(), ["open", "file", "add", "pdf", "cbz", "docx", "word", "comic", "fb2"]);
+cmd("import", "Import books: EPUB, PDF, comics (CBZ), FB2, TXT, HTML, Markdown, DOCX", "upload", () => importDialog(), ["open", "file", "add", "pdf", "cbz", "docx", "document", "comic", "fb2"]);
 cmd("review", "Daily highlights review", "history", () => go("#/review"), ["spaced repetition", "flashcards", "remember"]);
 cmd("lists", "Reading lists", "star", () => go("#/lists"), ["curated", "school", "grade", "short"]);
 for (const l of LISTS) cmd("list:" + l.id, "Reading list: " + l.title, l.icon, () => go("#/lists?id=" + l.id), ["list"]);
@@ -177,7 +181,7 @@ cmd("wikisource", "Wikisource: free source texts in many languages", "globe", ()
 registerCommand({ id: "books:wikisource-input", input: true, label: (q) => `Search Wikisource for "${q}"`, run: (q) => go("#/wikisource?q=" + encodeURIComponent(q.trim())), keywords: ["books", "wikisource"] });
 cmd("wikipedia", "Save a Wikipedia article as a book", "globe", () => go("#/wikisource"), ["article", "offline", "encyclopedia"]);
 cmd("paste", "Read it later: paste text, Markdown or a link", "file", () => pasteDialog(), ["read later", "clipboard", "article"]);
-cmd("clippings", "Import Kindle highlights (My Clippings.txt)", "upload", () => importClippingsDialog(), ["kindle", "clippings", "import"]);
+cmd("clippings", "Import e-reader highlights (My Clippings.txt)", "upload", () => importClippingsDialog(), ["e-reader", "clippings", "import", "highlights"]);
 cmd("heatmap", "Reading heatmap, forecasts & achievements", "equalizer", () => go("#/stats"), ["calendar", "badges", "awards", "finish date", "mix"]);
 cmd("continue", "Continue reading", "book", continueReading, ["resume", "last book"]);
 cmd("tour", "FreeBooks tour: what's where", "info", () => { go("#/"); setTimeout(() => appTour(true), 300); }, ["help", "onboarding", "welcome", "how to", "tips"]);
@@ -192,12 +196,20 @@ cmd("covers", "Make covers for books without one", "photo", () => makeMissingCov
 cmd("clubs", "Book clubs: shared reading schedules", "chat", () => go("#/club"), ["club", "group", "schedule", "discussion", "class", "read together"]);
 cmd("club-new", "Start a book club", "add", () => newClubDialog(), ["club", "group", "schedule"]);
 cmd("club-join", "Join a book club with a link or code", "link", () => joinDialog(), ["club", "invite", "code"]);
+// Round 7: streak calendar, club packet files.
+cmd("streak", "Reading streak calendar", "fire", () => go("#/streak"), ["streak", "calendar", "month", "days", "rest day", "habit"]);
+cmd("club-packet-import", "Open a book-club packet file", "upload", () => importPacketDialog(), ["club", "packet", "highlights", "questions", "group"]);
+registerCommand({ id: "books:club-packet-export", label: "Save this club as a packet file (highlights + questions)", icon: "download", keywords: ["books", "club", "packet", "export"],
+  when: () => /^#\/club\?id=/.test(location.hash), run: () => { const id = new URLSearchParams(location.hash.split("?")[1]).get("id"); const c = clubs().find((x) => x.id === id); if (c) exportPacketDialog(c); } });
 cmd("stickers", "Kids' sticker book", "star", () => go("#/kids"), ["stickers", "rewards", "children"]);
 const ab = (id, label, ic, run, keywords = []) => registerCommand({ id: "books:" + id, label, icon: ic, run, when: () => !!audioCurrent(), keywords: ["books", "audiobook", "librivox", ...keywords] });
 ab("ab-speed", "Audiobook speed…", "speed", () => speedDialog(), ["faster", "slower", "rate"]);
 ab("ab-sleep", "Audiobook sleep timer (15 minutes, fades out)", "sleep", () => setSleep(15), ["sleep", "bedtime", "timer"]);
 ab("ab-sleep-menu", "Audiobook sleep timer…", "sleep", () => sleepMenu(document.querySelector(".ab-bar") || document.body), ["sleep", "timer"]);
 ab("ab-mark", "Bookmark this moment in the audiobook", "bookmark", () => addAbMark(), ["bookmark", "note", "clip"]);
+ab("ab-nextmark", "Audiobook: jump to the next bookmark", "next", () => jumpMark(1), ["bookmark", "marker", "next"]);
+ab("ab-prevmark", "Audiobook: jump to the previous bookmark", "prev", () => jumpMark(-1), ["bookmark", "marker", "previous"]);
+ab("ab-marks-export", "Export audiobook bookmarks and notes (Markdown)", "download", () => { const c = audioCurrent(); if (c) exportAbMarks(c.bookId, c.bookTitle); }, ["bookmark", "notes", "export"]);
 ab("ab-marks", "Audiobook bookmarks", "bookmark", () => abMarksDialog(), ["bookmarks", "notes"]);
 ab("ab-skip", "Skip silence on/off", "forward10", () => setSkip(!store.get("abSkip", false)), ["silence", "trim", "pauses", "smart speed"]);
 ab("ab-car", "Car mode: big audiobook buttons", "car", () => openCar(), ["car", "driving", "big buttons", "drive"]);

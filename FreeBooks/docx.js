@@ -1,4 +1,4 @@
-// FreeBooks: Word (.docx) import. The text, headings, lists, tables, links and
+// FreeBooks: word-processor document (.docx) import. The text, headings, lists, tables, links and
 // pictures of a DOCX are turned into a reflowable book (one chapter per
 // top-level heading). The XML is read with plain string parsing (no DOM), so
 // the converter runs in Node too (tests/docx.test.mjs). The zip is opened with

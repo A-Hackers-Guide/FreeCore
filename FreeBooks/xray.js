@@ -1,4 +1,4 @@
-// FreeBooks X-Ray (like Kindle's): the people, places and terms that matter in
+// FreeBooks X-Ray: the people, places and terms that matter in
 // a book, found on the device by counting capitalised names that appear in the
 // middle of sentences. Shows where each one appears (a bar per chapter) and
 // every mention, and is spoiler-safe by default (only up to where you are).

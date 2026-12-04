@@ -3,7 +3,7 @@
 // vocabulary) exported as Markdown or a printable page. Summaries are kept on
 // this device in localStorage "freebooks.summaries" ({ bookId: { ch: { title, text, updated } } }).
 import { h, toast, dialog, downloadBlob, shareOrCopy, plural } from "../core/core.js";
-import { store, getBook, patchBook, highlightsFor } from "./store.js";
+import { store, getBook, patchBook, highlightsFor, bookmarksFor } from "./store.js";
 import { citation, citeFields, STYLES, sentenceCase } from "./cite.js";
 import { studyGuideMarkdown, studyGuideHtml } from "./logic.js";
 import { vocabList } from "./vocab.js";
@@ -110,7 +110,8 @@ export async function studyGuide(bookId, kind = "md") {
   if (!rec) return;
   const style = store.get("citeStyle", "apa");
   const c = citation(citeFields(rec), style === "bibtex" ? "apa" : style);
-  const guide = { record: rec, citation: { style: (STYLES.find((s) => s[0] === style) || STYLES[0])[1], text: c.text }, summaries: summaries(bookId), highlights: await highlightsFor(bookId), vocab: vocabList().filter((v) => v.bookId === bookId), date: new Date() };
+  const guide = { record: rec, citation: { style: (STYLES.find((s) => s[0] === style) || STYLES[0])[1], text: c.text }, summaries: summaries(bookId), highlights: await highlightsFor(bookId), vocab: vocabList().filter((v) => v.bookId === bookId),
+    pageNotes: (await bookmarksFor(bookId)).filter((b) => b.note), audioMarks: store.get("abmarks", {})[bookId] || [], date: new Date() };
   if (kind === "html") downloadBlob(new Blob([studyGuideHtml(guide)], { type: "text/html" }), `${slug(rec.title)}-study-guide.html`);
   else downloadBlob(new Blob([studyGuideMarkdown(guide)], { type: "text/markdown" }), `${slug(rec.title)}-study-guide.md`);
   toast("Study guide exported.");
@@ -121,9 +122,12 @@ export async function studyDialog(bookId, tab = "cite") {
   if (!rec) { toast("Add this book to your library first."); return; }
   const titles = rec.downloaded ? await chapterTitles(bookId) : [];
   const hls = await highlightsFor(bookId);
+  const pageNotes = (await bookmarksFor(bookId)).filter((b) => b.note).length;
+  const audioMarks = (store.get("abmarks", {})[bookId] || []).length;
   const panes = { cite: () => citePanel(rec), summaries: () => summariesPanel(rec, titles), guide: () => h("div.stack",
-    h("p", "A study guide collects your chapter summaries, every highlight and note, and the words you looked up in this book, with a citation at the top."),
-    h("p.small.muted", [plural(Object.keys(summaries(bookId)).length, "summary", "summaries"), plural(hls.length, "highlight"), plural(vocabList().filter((v) => v.bookId === bookId).length, "word")].join(" · ")),
+    h("p", "A study guide collects your chapter summaries, every highlight and note, page notes, audiobook bookmarks and the words you looked up in this book, with a citation at the top."),
+    h("p.small.muted", [plural(Object.keys(summaries(bookId)).length, "summary", "summaries"), plural(hls.length, "highlight"), plural(vocabList().filter((v) => v.bookId === bookId).length, "word"),
+      pageNotes ? plural(pageNotes, "page note") : "", audioMarks ? plural(audioMarks, "audiobook bookmark") : ""].filter(Boolean).join(" · ")),
     h("div.row.wrap", h("button.btn.primary.sm", { type: "button", onclick: () => studyGuide(bookId, "md") }, "Export Markdown"), h("button.btn.ghost.sm", { type: "button", onclick: () => studyGuide(bookId, "html") }, "Printable page"))) };
   const body = h("div.stack.study");
   const tabs = h("div.chips.study-tabs", { role: "tablist" });

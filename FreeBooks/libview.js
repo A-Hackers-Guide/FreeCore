@@ -300,7 +300,7 @@ export async function statsPage() {
   const goalBooks = h("input.input", { type: "number", min: "1", max: "500", value: String(g.books), "aria-label": "Books per year" });
   const goalMin = h("input.input", { type: "number", min: "1", max: "600", value: String(g.minutes), "aria-label": "Minutes per day" });
   page.append(
-    h("div.page-head", h("h1", "Reading stats"), btn("primary", "photo", `${now.getFullYear()} in books`, () => wrapDialog(now.getFullYear()))),
+    h("div.page-head", h("h1", "Reading stats"), btn("primary", "photo", `${now.getFullYear()} in books`, () => wrapDialog(now.getFullYear())), btn("ghost", "fire", "Streak calendar", () => go("#/streak"))),
     h("div.stat-grid",
       tilesEl("Today", fmt.duration(todaySec), `goal ${g.minutes} min`),
       tilesEl("This week", fmt.duration(weekSec)),
@@ -354,8 +354,8 @@ export async function notesPage() {
       const shell = highlightsHtml({ title: "FreeBooks highlights" }, []).replace(/<body>[\s\S]*<\/body>/, () => "<body>" + html + "</body>");
       downloadBlob(new Blob([shell], { type: "text/html" }), `freebooks-highlights-${today()}.html`);
     }, { title: "Printable web page (save as PDF from the print dialog)" }),
-    btn("ghost.sm", "upload", "Import from Kindle", () => import("./clippings.js").then((m) => m.importClippingsDialog()), { title: "Import My Clippings.txt from a Kindle" })) : null);
-  if (!hls.length) { page.append(emptyState("note", "No highlights yet", "While reading, select text and pick a colour. Your highlights and notes from every book collect here. Add #tags to notes to group them.", btn("", "upload", "Import Kindle highlights", () => import("./clippings.js").then((m) => m.importClippingsDialog())))); return page; }
+    btn("ghost.sm", "upload", "Import My Clippings.txt", () => import("./clippings.js").then((m) => m.importClippingsDialog()), { title: "Import highlights from an e-reader's My Clippings.txt file" })) : null);
+  if (!hls.length) { page.append(emptyState("note", "No highlights yet", "While reading, select text and pick a colour. Your highlights and notes from every book collect here. Add #tags to notes to group them.", btn("", "upload", "Import My Clippings.txt", () => import("./clippings.js").then((m) => m.importClippingsDialog())))); return page; }
   const q = h("input.input", { type: "search", placeholder: "Search your highlights", "aria-label": "Search highlights" });
   const box = h("div.stack");
   let color = "", tag = "";

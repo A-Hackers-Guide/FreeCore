@@ -21,7 +21,8 @@ import * as AB from "./audio.js";
 import { openRsvp, closeRsvp, rsvpOpen } from "./rsvp.js";
 import { saveWord, vocabOn, setVocabDef } from "./vocab.js";
 import { tapAction, TAP_LAYOUTS, warmActive, contextSentence, highlightsHtml, scopeCss, reanchor, stripReadQuery, pageAnnouncement, flipForRtl, highlightsMarkdown,
-  chapterMinutes, minutesLabel, chapterPace, daysUntil, finishPlan, ymd, TAP_GRID_DEFAULT, cycleTap, chapterTicks, lruGet, lruPut, jumpPush, jumpBack, jumpForward } from "./logic.js";
+  chapterMinutes, minutesLabel, chapterPace, daysUntil, finishPlan, ymd, TAP_GRID_DEFAULT, cycleTap, chapterTicks, lruGet, lruPut, jumpPush, jumpBack, jumpForward,
+  ttsFor, readability, colorLabel, groupByColor, tapLayoutId } from "./logic.js";
 export { highlightsMarkdown };
 
 export const COLORS = [["yellow", "Yellow"], ["green", "Green"], ["blue", "Blue"], ["pink", "Pink"], ["purple", "Purple"]];
@@ -398,6 +399,10 @@ function wire(st) {
   cmd("sleep", "Read-aloud sleep timer", "sleep", () => ttsPanel());
   cmd("details", "About this book", "info", () => go(bookHref(st.id)));
   cmd("xray", "X-Ray: people, places & terms", "person", () => ACTIONS.xray(), ["characters", "names", "index"]);
+  cmd("readability", "Reading level of this book", "speed", () => ACTIONS.readability(), ["readability", "difficulty", "grade", "level"]);
+  cmd("colorlabels", "Highlight colour meanings…", "tune", () => ACTIONS.colorLabels(), ["highlight", "colour", "color", "label", "meaning"]);
+  cmd("export-bycolor", "Export highlights grouped by colour (Markdown)", "download", () => exportHighlights("bycolor"), ["highlight", "colour", "color", "export"]);
+  cmd("tts-book", "Read-aloud voice & speed for this book", "volume", () => ACTIONS.ttsSettings(), ["tts", "voice", "speed", "per book"]);
   cmd("sidebar", "Notes sidebar on/off", "note", () => ACTIONS.sidebar(), ["panel", "annotations"]);
   cmd("ruler", "Reading ruler / line focus on/off", "straighten", () => ACTIONS.ruler(), ["focus", "line", "dyslexia"]);
   cmd("bionic", "Bold word starts on/off", "textsize", () => setReaderPref("bionic", !S.prefs.bionic), ["bold", "focus", "adhd", "word starts"]);
@@ -1080,6 +1085,7 @@ function moreMenu(e) {
     { label: "Rotation: " + ({ auto: "automatic", portrait: "portrait", landscape: "landscape" }[st.prefs.rotation] || "automatic"), icon: "devices", onclick: ACTIONS.rotate },
     "-",
     { label: "X-Ray: people, places & terms", icon: "person", onclick: ACTIONS.xray },
+    { label: "Reading level", icon: "speed", onclick: ACTIONS.readability },
     { label: AB.current() && AB.current().bookId === st.id ? "Audiobook: chapters & speed" : "Listen to the audiobook (LibriVox)", icon: "podcast", onclick: ACTIONS.audiobook },
     { label: st.prefs.sidebar ? "Hide notes sidebar" : "Notes sidebar", icon: "note", onclick: ACTIONS.sidebar },
     { label: st.par ? "Close side-by-side book" : "Side by side with another book", icon: "book", onclick: ACTIONS.parallel },
@@ -1211,6 +1217,9 @@ const ACTIONS = {
     st.jumps = nh;
     renderChapter(to.ch, { at: to.off });
   },
+  readability: () => readabilityDialog(),
+  ttsSettings: () => ttsPanel(),
+  colorLabels: () => colorLabelsDialog(),
   async define() {
     const sel = String(getSelection()).trim();
     const w = sel && sel.split(/\s+/).length === 1 ? sel : await promptDialog("Look up a word", { placeholder: "Word", okLabel: "Look up" });
@@ -1467,7 +1476,7 @@ function onSelection() {
   const firstR = rects[0] || last;
   const word = info.text.split(/\s+/).length === 1 ? info.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") : "";
   st.selbar.replaceChildren(
-    ...COLORS.map(([c, label]) => h("button.sw.c-" + c, { type: "button", title: "Highlight " + label.toLowerCase(), "aria-label": "Highlight " + label.toLowerCase(), onclick: () => addHighlight(info, c) })),
+    ...COLORS.map(([c, label]) => { const mean = colorLabel(c, store.get("colorLabels", {}), COLORS); const t = "Highlight " + label.toLowerCase() + (mean !== label ? ": " + mean : ""); return h("button.sw.c-" + c, { type: "button", title: t, "aria-label": t, onclick: () => addHighlight(info, c) }); }),
     h("span.sep"),
     selBtn("note", "Note", () => addHighlight(info, "yellow", true)),
     selBtn("book", word ? "Define" : "Look up", () => lookup(word || info.text, !!word, { start: info.start, end: info.end })),
@@ -1605,22 +1614,29 @@ async function toggleBookmark() {
 
 function notesDialog() {
   const st = S;
-  let tab = "hl", close;
+  let tab = "hl", close, colorFilter = "";
   const body = h("div.stack");
   const render = () => {
     const tabs = h("div.chips", [["hl", `Highlights (${st.hl.length})`], ["bm", `Bookmarks (${st.bm.length})`]].map(([k, l]) => h("button.chip" + (tab === k ? ".on" : ""), { type: "button", onclick: () => { tab = k; render(); } }, l)));
     let list;
     if (tab === "hl") {
-      const items = [...st.hl].sort((a, b) => a.ch - b.ch || a.start - b.start);
-      list = items.length ? h("div.list", items.map((x) => h("div.item.note-item",
-        h("span.swatch.c-" + x.color),
+      const labels = store.get("colorLabels", {});
+      const used = groupByColor(st.hl, COLORS, labels);
+      if (colorFilter && !used.some((g) => g.color === colorFilter)) colorFilter = "";
+      const items = [...st.hl].filter((x) => !colorFilter || (x.color || "yellow") === colorFilter).sort((a, b) => a.ch - b.ch || a.start - b.start);
+      const filters = used.length > 1 ? h("div.chips.cl-filter", { role: "group", "aria-label": "Show colour" },
+        h("button.chip" + (!colorFilter ? ".on" : ""), { type: "button", "aria-pressed": String(!colorFilter), onclick: () => { colorFilter = ""; render(); } }, "All"),
+        used.map((g) => h("button.chip" + (colorFilter === g.color ? ".on" : ""), { type: "button", "aria-pressed": String(colorFilter === g.color), onclick: () => { colorFilter = g.color; render(); } }, h("span.swatch.sm.c-" + g.color, { "aria-hidden": "true" }), `${g.label} (${g.items.length})`)),
+        h("button.chip", { type: "button", onclick: async () => { await colorLabelsDialog(); render(); } }, "Meanings…")) : null;
+      list = items.length ? h("div", filters, h("div.list", items.map((x) => h("div.item.note-item",
+        h("span.swatch.c-" + x.color, { title: colorLabel(x.color || "yellow", labels, COLORS) }),
         h("button.meta", { type: "button", onclick: () => { close(); if (x.ch < 0) ACTIONS.search(x.text.replace(/\s+/g, " ").slice(0, 40)); else { markJump(); renderChapter(x.ch, { at: x.start, flash: [x.start, x.end] }); } } },
           h("span.small.muted", x.chTitle || chapterTitle(x.ch)), h("span.qt", x.text.length > 240 ? x.text.slice(0, 240) + "…" : x.text), x.note ? h("span.nt", x.note) : null),
         iconBtn("more", "Options", (e) => menu(e, [
           { label: x.note ? "Edit note" : "Add note", icon: "note", onclick: async () => { const v = await noteDialog(x.note, x.text); if (v == null) return; x.note = v; await saveHighlight(x); if (x.ch === st.ch) repaint(); render(); } },
           { label: "Share", icon: "share", onclick: () => shareQuote(x.text, x.note) },
           { label: "Delete", icon: "delete", danger: true, onclick: async () => { await deleteHighlight(x.id); st.hl = st.hl.filter((y) => y.id !== x.id); if (x.ch === st.ch) repaint(); render(); } },
-        ]))))) : emptyState("note", "No highlights yet", "Select some text, then pick a colour. Add notes to remember why it mattered.");
+        ])))))) : emptyState("note", "No highlights yet", "Select some text, then pick a colour. Add notes to remember why it mattered.");
     } else {
       const items = [...st.bm].sort((a, b) => a.ch - b.ch || a.off - b.off);
       list = items.length ? h("div.list", items.map((x) => h("div.item",
@@ -1632,6 +1648,7 @@ function notesDialog() {
     body.replaceChildren(tabs, list,
       tab === "hl" && st.hl.length ? h("div.row.wrap",
         btn("ghost.sm", "download", "Markdown file", () => exportHighlights("file")),
+        new Set(st.hl.map((x) => x.color || "yellow")).size > 1 ? btn("ghost.sm", "download", "Markdown by colour", () => exportHighlights("bycolor")) : null,
         btn("ghost.sm", "download", "CSV", () => exportHighlights("csv")),
         btn("ghost.sm", "file", "Printable page", () => exportHighlights("html")),
         btn("ghost.sm", "file", "Copy", () => exportHighlights("copy")),
@@ -1642,13 +1659,54 @@ function notesDialog() {
   dialog({ title: "Notes & bookmarks", wide: true, body, actions: [{ label: "Close" }], onOpen: (_b, c) => { close = c; } });
 }
 
+/* ===================================================== round 7 dialogs */
+
+// Reading level: a sample of up to 8 chapters spread through the book.
+async function readabilityDialog() {
+  const st = S;
+  if (!st || !st.book) return;
+  const n = st.book.spine.length;
+  const picks = [...new Set(Array.from({ length: Math.min(8, n) }, (_, i) => Math.floor((i * n) / Math.min(8, n))))].filter((i) => st.book.spine[i].linear !== false);
+  const body = h("div.stack.rl", h("div.loading", h("div.spinner"), h("span.muted", "Measuring…")));
+  dialog({ title: "Reading level", body, actions: [{ label: "Close" }] });
+  let text = "";
+  for (const i of picks.length ? picks : [st.ch]) { try { text += " " + (await chapterText(i)).slice(0, 12000); } catch {} if (text.length > 80000) break; }
+  const r = readability(text, { lang: st.flow.lang || "en" });
+  if (!r) { body.replaceChildren(h("p.muted", "There isn't enough text in this book to measure.")); return; }
+  const tile = (label, value, sub) => h("div.card.stat", h("div.small.muted", label), h("div.stat-v", value), sub ? h("div.small.muted", sub) : null);
+  body.replaceChildren(
+    h("p.rl-grade", r.level),
+    h("p.small.muted", r.english ? `Flesch reading ease ${r.ease} of 100 (higher is easier), ${r.grade >= 16 ? "college level and up" : "about US school grade " + Math.round(r.grade)}.` : `LIX readability index ${r.lix} (under 30 easy, over 50 hard).`),
+    r.unreliable ? h("p.small.rl-warn", "This text has very few full stops, so sentences look extremely long and the level is probably overstated.") : null,
+    h("div.stat-grid",
+      tile("Words per sentence", String(r.wordsPerSentence)),
+      tile("Long words", r.longWords + "%", "7 letters or more"),
+      tile("Word variety", String(r.variety), "higher = richer vocabulary"),
+      tile("Sample", r.words.toLocaleString() + " words", `from ${plural2(picks.length || 1, "chapter")}`)),
+    h("p.small.muted", r.english ? "Measured on this device from the book's text. The formulas count syllables and sentence length, so poetry, plays and old spelling can score oddly." : "This book isn't in English, so syllable-based scores are skipped; LIX uses sentence length and long words, and works across many languages."));
+}
+
+// What each highlight colour means to you ("yellow = important"), on this device.
+async function colorLabelsDialog() {
+  const labels = { ...store.get("colorLabels", {}) };
+  const inputs = COLORS.map(([c, label]) => h("label.row.cl-row", h("span.swatch.c-" + c, { "aria-hidden": "true" }), h("span.cl-name", label),
+    h("input.input.grow", { value: labels[c] || "", placeholder: { yellow: "e.g. Important", green: "e.g. Ideas", blue: "e.g. Questions", pink: "e.g. Quotes", purple: "e.g. Words" }[c] || "", "aria-label": `Meaning of ${label.toLowerCase()}`, maxlength: "40", dataset: { c } })));
+  const ok = await dialog({ title: "Highlight colour meanings", body: h("div.stack", h("p.small.muted", "Give each colour a meaning. It shows when you pick a colour, filters your notes, and groups exports."), ...inputs),
+    actions: [{ label: "Cancel" }, { label: "Save", primary: true, value: true }] });
+  if (!ok) return;
+  const out = {};
+  for (const row of inputs) { const i = row.querySelector("input"); if (i.value.trim()) out[i.dataset.c] = i.value.trim().slice(0, 40); }
+  store.set("colorLabels", out);
+  toast("Colour meanings saved.");
+}
+
 async function exportHighlights(how) {
   const st = S;
   const hls = st.hl.length ? st.hl : await highlightsFor(st.id);
   if (!hls.length) { toast("No highlights to export yet."); return; }
-  const md = highlightsMarkdown(st.record, hls);
+  const md = how === "bycolor" ? highlightsMarkdown(st.record, hls, { byColor: true, colors: COLORS, labels: store.get("colorLabels", {}) }) : highlightsMarkdown(st.record, hls);
   const name = st.record.title.replace(/[^\w\- ]+/g, "").trim().slice(0, 60) || "highlights";
-  if (how === "file") downloadBlob(new Blob([md], { type: "text/markdown" }), `${name} - highlights.md`);
+  if (how === "file" || how === "bycolor") downloadBlob(new Blob([md], { type: "text/markdown" }), `${name} - highlights.md`);
   else if (how === "csv") downloadBlob(new Blob([highlightsCsv(hls.map((x) => ({ ...x, book: st.record })))], { type: "text/csv;charset=utf-8" }), `${name} - highlights.csv`);
   else if (how === "html") downloadBlob(new Blob([highlightsHtml(st.record, hls)], { type: "text/html" }), `${name} - highlights.html`);
   else if (how === "copy") navigator.clipboard.writeText(md).then(() => toast("Copied as Markdown."));
@@ -1740,7 +1798,7 @@ function settingsPanel() {
     toggle("footPop", "Footnotes in a pop-up", "Instead of jumping to the end of the chapter"),
     toggle("sidebar", "Notes sidebar", "Your highlights and notes for this chapter beside the text (wide screens)"),
     toggle("tapZones", "Tap to turn pages"),
-    p.tapZones ? h("label.field", h("span", "Tap zones"), h("select.input", { "aria-label": "Tap zones", onchange: (e) => { setReaderPref("tapLayout", e.target.value); settingsPanel(); } }, TAP_LAYOUTS.map(([v, l]) => h("option", { value: v, selected: (p.tapLayout || "sides") === v }, l)))) : null,
+    p.tapZones ? h("label.field", h("span", "Tap zones"), h("select.input", { "aria-label": "Tap zones", onchange: (e) => { setReaderPref("tapLayout", e.target.value); settingsPanel(); } }, TAP_LAYOUTS.map(([v, l]) => h("option", { value: v, selected: tapLayoutId(p.tapLayout) === v }, l)))) : null,
     tapGrid,
     toggle("oneHand", "One-handed: both sides go forward", "Swipe right to go back"),
     device.touch ? toggle("edgeBright", "Slide on the left edge for brightness", "Swipe up or down along the left edge of the page") : null,
@@ -1761,9 +1819,17 @@ const hourLabel = (i) => new Date(2000, 0, 1, i).toLocaleTimeString([], { hour: 
 /* ============================================================ read aloud */
 
 function voices() { try { return speechSynthesis.getVoices() || []; } catch { return []; } }
+// Round 7: a book can keep its own voice and speed ("ttsBook:<id>" = { voice, rate }).
+function ttsCfg() { return ttsFor({ voice: store.get("ttsVoice", ""), rate: store.get("ttsRate", 1) }, S ? store.get("ttsBook:" + S.id, null) : null); }
+function setTtsCfg(k, v) {
+  const key = S ? "ttsBook:" + S.id : "";
+  const own = key ? store.get(key, null) : null;
+  if (own) store.set(key, { ...own, [k]: v });
+  else store.set(k === "voice" ? "ttsVoice" : "ttsRate", v);
+}
 function pickVoice(lang) {
   const all = voices();
-  const want = store.get("ttsVoice", "");
+  const want = ttsCfg().voice;
   const l = (lang || "en").slice(0, 2).toLowerCase();
   return all.find((v) => v.voiceURI === want && v.lang.toLowerCase().startsWith(l)) || all.find((v) => v.voiceURI === want)
     || all.find((v) => v.lang.toLowerCase().startsWith(l) && v.localService && v.default) || all.find((v) => v.lang.toLowerCase().startsWith(l)) || all.find((v) => v.default) || all[0] || null;
@@ -1815,7 +1881,7 @@ function startTTS(fromOff) {
   if (!("speechSynthesis" in window)) { toast("Read-aloud isn't supported in this browser."); return; }
   AB.pause();
   stopAuto(st);
-  st.tts = st.tts || { on: false, paused: false, idx: 0, sentences: [], rate: store.get("ttsRate", 1), token: 0, sleepAt: 0, sleepChapter: false };
+  st.tts = st.tts || { on: false, paused: false, idx: 0, sentences: [], rate: ttsCfg().rate, token: 0, sleepAt: 0, sleepChapter: false };
   st.tts.on = true; st.tts.paused = false;
   buildSentences();
   const from = fromOff != null ? fromOff : (st.curRange ? st.curRange[0] : visibleStart());
@@ -1927,7 +1993,7 @@ function setupMediaSession() {
 let ttsPanelEls = null;
 function ttsPanel() {
   const st = S;
-  if (!st.tts) st.tts = { on: false, paused: false, idx: 0, sentences: [], rate: store.get("ttsRate", 1), token: 0, sleepAt: 0, sleepChapter: false };
+  if (!st.tts) st.tts = { on: false, paused: false, idx: 0, sentences: [], rate: ttsCfg().rate, token: 0, sleepAt: 0, sleepChapter: false };
   const t = st.tts;
   const playBtn = h("button.icon-btn.fill.lg", { type: "button", onclick: ttsToggle, "aria-label": "Play or pause" });
   const vs = voices();
@@ -1935,12 +2001,12 @@ function ttsPanel() {
   const mine = vs.filter((v) => v.lang.toLowerCase().startsWith(lang));
   const others = vs.filter((v) => !v.lang.toLowerCase().startsWith(lang));
   const cur = pickVoice(st.flow.lang);
-  const voiceSel = h("select.input", { "aria-label": "Voice", onchange: () => { store.set("ttsVoice", voiceSel.value); if (t.on && !t.paused) speak(); } },
+  const voiceSel = h("select.input", { "aria-label": "Voice", onchange: () => { setTtsCfg("voice", voiceSel.value); if (t.on && !t.paused) speak(); } },
     vs.length ? [...mine, ...others].map((v) => h("option", { value: v.voiceURI, selected: cur && v.voiceURI === cur.voiceURI }, `${v.name} (${v.lang})${v.localService ? "" : " · online"}`)) : h("option", { value: "" }, "Default voice"));
   const rateOut = h("span.small.muted", t.rate.toFixed(2) + "×");
   const rate = h("input.range", { type: "range", min: "0.5", max: "2.5", step: "0.05", value: String(t.rate), "aria-label": "Speed",
     oninput: () => { rangeFill(rate); rateOut.textContent = (+rate.value).toFixed(2) + "×"; },
-    onchange: () => { t.rate = +rate.value; store.set("ttsRate", t.rate); if (t.on && !t.paused) speak(); } });
+    onchange: () => { t.rate = +rate.value; setTtsCfg("rate", t.rate); if (t.on && !t.paused) speak(); } });
   setTimeout(() => rangeFill(rate));
   const sleepSel = h("select.input", { "aria-label": "Sleep timer", onchange: () => {
     const v = sleepSel.value;
@@ -1956,6 +2022,14 @@ function ttsPanel() {
     h("div.row.center.tts-ctrl", iconBtn("prev", "Previous sentence", () => ttsSkip(-1)), playBtn, iconBtn("next", "Next sentence", () => ttsSkip(1)), iconBtn("stop", "Stop", () => stopTTS(st))),
     h("label.field", h("span", "Voice"), voiceSel),
     h("label.field", h("span", "Speed ", rateOut), rate),
+    h("label.row.tg", h("span.grow", "Only for this book", h("span.small.muted.block", "Keep this voice and speed for this book; others use your usual ones")),
+      h("span.switch", h("input", { type: "checkbox", checked: ttsCfg().own, onchange: (e) => {
+        const key = "ttsBook:" + st.id;
+        if (e.target.checked) store.set(key, { voice: voiceSel.value || "", rate: t.rate });
+        else { store.remove(key); t.rate = ttsCfg().rate; }
+        toast(e.target.checked ? "This book keeps its own voice and speed." : "This book uses your usual voice and speed.");
+        ttsPanel(); if (t.on && !t.paused) speak();
+      } }), h("i"))),
     h("label.field", h("span", "Sleep timer"), sleepSel),
     h("div.row.wrap",
       h("button.btn.ghost.sm", { type: "button", onclick: () => pronDialog() }, "Pronunciations…"),

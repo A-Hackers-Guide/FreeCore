@@ -1,4 +1,4 @@
-// FreeBooks: import highlights from a Kindle ("My Clippings.txt").
+// FreeBooks: import highlights from an e-reader's "My Clippings.txt" file.
 // Highlights are matched to books already in your library (and placed at the
 // exact spot when the book is downloaded); other books get a "highlights
 // only" library entry. Everything stays on this device.
@@ -18,7 +18,7 @@ export async function importClippingsDialog() {
   const fs = await pickFiles({ accept: ".txt,text/plain", multiple: false });
   if (!fs.length) return;
   const text = await fs[0].text();
-  if (!looksLikeClippings(text)) { toast("That doesn't look like a Kindle \"My Clippings.txt\" file."); return; }
+  if (!looksLikeClippings(text)) { toast("That doesn't look like a \"My Clippings.txt\" file."); return; }
   return importClippingsText(text);
 }
 
@@ -27,7 +27,7 @@ export async function importClippingsText(text) {
   if (!parsed.length) { toast("No highlights found in that file."); return; }
   const body = h("div.stack", h("div.loading", h("div.spinner")), h("p.small.muted", `Reading ${plural(parsed.length, "book")}…`));
   let close = () => {};
-  dialog({ title: "Kindle highlights", body, actions: [{ label: "Close" }], onOpen: (_b, c) => { close = c; } });
+  dialog({ title: "Highlights from My Clippings.txt", body, actions: [{ label: "Close" }], onOpen: (_b, c) => { close = c; } });
   const [books, existing] = await Promise.all([allBooks(), allHighlights()]);
   const seen = new Set(existing.map((x) => x.bookId + "|" + squash(x.text)));
   let added = 0, matched = 0, placed = 0, created = 0;
@@ -43,8 +43,8 @@ export async function importClippingsText(text) {
         try { const { openStored } = await import("./books.js"); book = (await openStored(rec.id)).book; } catch { book = null; }
       }
     } else {
-      rec = { id: "local:clip-" + strHash(t + "|" + last), title: pb.title, author: pb.author, lang: "", cover: null, subjects: [], source: { kind: "clippings", id: "kindle" },
-        added: Date.now(), status: null, shelves: [], readSec: 0, downloaded: false, format: null, profile: currentProfileId(), note: "Highlights imported from a Kindle" };
+      rec = { id: "local:clip-" + strHash(t + "|" + last), title: pb.title, author: pb.author, lang: "", cover: null, subjects: [], source: { kind: "clippings", id: "clippings" },
+        added: Date.now(), status: null, shelves: [], readSec: 0, downloaded: false, format: null, profile: currentProfileId(), note: "Highlights imported from My Clippings.txt" };
       if (!books.some((b) => b.id === rec.id)) { await saveBook(rec); books.push(rec); created++; }
     }
     // Find each highlight's position in the book's text (first 80 characters).
@@ -56,7 +56,7 @@ export async function importClippingsText(text) {
     let n = 0;
     for (const x of pb.highlights) {
       if (seen.has(rec.id + "|" + squash(x.text))) continue;
-      let ch = -1, start = 0, end = 0, chTitle = x.loc ? `Location ${x.loc}` : x.page ? `Page ${x.page}` : "Kindle";
+      let ch = -1, start = 0, end = 0, chTitle = x.loc ? `Location ${x.loc}` : x.page ? `Page ${x.page}` : "Clippings";
       if (texts) {
         const needle = x.text.replace(/\s+/g, " ").trim().slice(0, 80);
         for (let i = 0; i < texts.length && ch < 0; i++) {
@@ -66,7 +66,7 @@ export async function importClippingsText(text) {
         }
         if (ch >= 0) placed++;
       }
-      await saveHighlight({ bookId: rec.id, ch, start, end, text: x.text.slice(0, 4000), color: x.kind === "note" ? "blue" : "yellow", note: x.note || "", created: x.date || Date.now(), chTitle, imported: "kindle", loc: x.loc || null });
+      await saveHighlight({ bookId: rec.id, ch, start, end, text: x.text.slice(0, 4000), color: x.kind === "note" ? "blue" : "yellow", note: x.note || "", created: x.date || Date.now(), chTitle, imported: "clippings", loc: x.loc || null });
       seen.add(rec.id + "|" + squash(x.text));
       n++; added++;
     }
@@ -78,7 +78,7 @@ export async function importClippingsText(text) {
     h("p.small.muted", [matched ? `${plural(matched, "book")} matched your library` : "", placed ? `${placed} placed at the exact spot in the text` : "", created ? `${plural(created, "new highlights-only entry", "new highlights-only entries")} in your library` : ""].filter(Boolean).join(" · ")),
     h("div.list.clip-list", rows),
     h("div.row.wrap", h("a.btn.primary", { href: "#/notes", onclick: () => close() }, "See highlights"), h("a.btn", { href: "#/review", onclick: () => close() }, "Daily review")));
-  if (added) toast(`Imported ${plural(added, "Kindle highlight")}.`, { action: "Open", onAction: () => go("#/notes") });
+  if (added) toast(`Imported ${plural(added, "highlight")} from My Clippings.txt.`, { action: "Open", onAction: () => go("#/notes") });
 }
 
 // indexOf that ignores differences in whitespace and curly vs straight quotes.

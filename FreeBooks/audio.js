@@ -8,9 +8,9 @@
 // Player extras: speed 0.5-3x, sleep timer that fades out, bookmarks with notes
 // ("freebooks.abmarks"), car mode (huge buttons) and skip silence (Web Audio
 // level meter; the Internet Archive serves the MP3s with CORS headers).
-import { h, icon, iconBtn, toast, dialog, menu, fetchJSON, cached, fmt, clamp, promptDialog, keepAwake, uid, plural } from "../core/core.js";
+import { h, icon, iconBtn, toast, dialog, menu, fetchJSON, cached, fmt, clamp, promptDialog, keepAwake, uid, plural, downloadBlob } from "../core/core.js";
 import { store } from "./store.js";
-import { fadeGain, rmsLevel, silenceStep, netMessage } from "./logic.js";
+import { fadeGain, rmsLevel, silenceStep, netMessage, audioMarksMarkdown } from "./logic.js";
 
 const IA = "https://archive.org";
 const iaq = (s) => String(s || "").replace(/[():"\\^~*?[\]{}!+\-/]/g, " ").replace(/\s+/g, " ").trim();
@@ -262,6 +262,7 @@ function barMenu(e) {
     { label: sleepLeft() ? `Sleep timer: ${sleepLeft()}` : "Sleep timer…", icon: "sleep", onclick: (ev) => sleepMenu(ev) },
     { label: "Bookmark this moment…", icon: "bookmark", onclick: addAbMark },
     marks ? { label: `Bookmarks (${marks})`, icon: "bookmark", onclick: abMarksDialog } : null,
+    marks ? { label: "Next bookmark", icon: "next", onclick: () => jumpMark(1) } : null,
     { label: store.get("abSkip", false) ? "Skip silence: on" : "Skip silence", icon: "forward10", onclick: () => setSkip(!store.get("abSkip", false)) },
     { label: "Car mode (big buttons)", icon: "car", onclick: openCar },
     readAlongHandler ? { label: "Read along (show this chapter)", icon: "book", onclick: () => readAlongHandler(state(), true) } : { label: "Open the book", icon: "book", onclick: () => { location.hash = "#/read/" + encodeURIComponent(A.bookId) + "?listen=1"; } },
@@ -379,7 +380,25 @@ export function abMarksDialog() {
       iconBtn("delete", "Delete bookmark", async () => { setMarks(bookId, (store.get("abmarks", {})[bookId] || []).filter((x) => x.id !== m.id)); render(); }))));
   };
   render();
-  dialog({ title: "Audiobook bookmarks", body: box, actions: [{ label: "Close" }], onOpen: (_b, c) => { close = c; } });
+  dialog({ title: "Audiobook bookmarks", body: box, actions: [{ label: "Export notes (Markdown)", value: "md" }, { label: "Close" }], onOpen: (_b, c) => { close = c; } })
+    .then((v) => { if (v === "md") exportAbMarks(bookId, A ? A.bookTitle : ""); });
+}
+// Round 7: bookmarks work as chapter markers: jump to the next / previous one in this recording.
+export function jumpMark(dir = 1) {
+  if (!A) return;
+  const list = abMarks(A.bookId).filter((m) => m.abId === A.ab.id);
+  if (!list.length) { toast("No bookmarks in this recording yet."); return; }
+  const pos = A.track * 1e6 + (audio.currentTime || 0);
+  const at = (m) => m.track * 1e6 + m.time;
+  const m = dir > 0 ? list.find((x) => at(x) > pos + 1) : [...list].reverse().find((x) => at(x) < pos - 3);
+  if (!m) { toast(dir > 0 ? "That was the last bookmark." : "That was the first bookmark."); return; }
+  if (m.track === A.track) audio.currentTime = m.time; else goTrack(m.track, m.time);
+  toast(`${m.trackTitle} · ${fmt.time(m.time)}${m.note ? ": " + m.note.slice(0, 80) : ""}`);
+}
+export function exportAbMarks(bookId, title = "") {
+  const md = audioMarksMarkdown(abMarks(bookId), title);
+  if (!md) { toast("No audiobook bookmarks to export."); return; }
+  downloadBlob(new Blob([md], { type: "text/markdown" }), (title || "audiobook").replace(/[^\w\- ]+/g, "").trim().slice(0, 60) + " - audiobook bookmarks.md");
 }
 
 /* ----------------------------------------------------------- skip silence */

@@ -234,13 +234,16 @@ export function readingMix(books = []) {
 }
 
 /* ============================================================ tap zones */
-// ("kindle" is the stored id of the edge layout, kept so saved settings still work.)
-export const TAP_LAYOUTS = [["sides", "Left back, right forward"], ["kindle", "Left edge back, menu at the top"], ["topbottom", "Top back, bottom forward"], ["reverse", "Left forward, right back"], ["custom", "Your own zones (set each one)"]];
+// The edge layout was stored under an older id before round 7; LEGACY_TAP maps it so saved settings still work.
+export const LEGACY_TAP = { kindle: "edge" };
+export const tapLayoutId = (id) => LEGACY_TAP[id] || id || "sides";
+export const TAP_LAYOUTS = [["sides", "Left back, right forward"], ["edge", "Left edge back, menu at the top"], ["topbottom", "Top back, bottom forward"], ["reverse", "Left forward, right back"], ["custom", "Your own zones (set each one)"]];
 // x, y as fractions of the page. Returns "prev" | "next" | "menu".
 export function tapAction(x, y, layout = "sides", oneHand = false, grid = "") {
   let a;
+  layout = tapLayoutId(layout);
   if (layout === "custom") a = tapGridAction(x, y, grid);
-  else if (layout === "kindle") a = y < 0.12 ? "menu" : x < 0.22 ? "prev" : "next";
+  else if (layout === "edge") a = y < 0.12 ? "menu" : x < 0.22 ? "prev" : "next";
   else if (layout === "topbottom") a = y < 0.33 ? "prev" : y > 0.67 ? "next" : x < 0.2 ? "prev" : x > 0.8 ? "next" : "menu";
   else if (layout === "reverse") a = x < 0.28 ? "next" : x > 0.72 ? "prev" : "menu";
   else a = x < 0.28 ? "prev" : x > 0.72 ? "next" : "menu";
@@ -486,7 +489,8 @@ export function silenceStep(state, level, { threshold = 0.012, holdMs = 350, dtM
 
 /* ========================================================= study guide */
 // guide: { record, citation: { style, text }, summaries: { [ch]: { title, text } }, highlights: [], vocab: [], date }
-export function studyGuideMarkdown({ record = {}, citation = null, summaries = {}, highlights = [], vocab = [], date = new Date() } = {}) {
+// Round 7: also page notes (bookmarks with a note) and audiobook bookmarks.
+export function studyGuideMarkdown({ record = {}, citation = null, summaries = {}, highlights = [], vocab = [], pageNotes = [], audioMarks = [], date = new Date() } = {}) {
   const out = [`# ${record.title || "Untitled"}`, ""];
   if (record.author) out.push(`*${record.author}*`, "");
   if (citation) out.push(`**Citation (${citation.style}):** ${citation.text}`, "");
@@ -506,6 +510,13 @@ export function studyGuideMarkdown({ record = {}, citation = null, summaries = {
     for (const v of vocab) out.push(`- **${v.word}**${v.def ? " — " + v.def.replace(/\n+/g, " ") : ""}${v.context ? ` _(“${v.context.replace(/\n+/g, " ").slice(0, 160)}”)_` : ""}`);
     out.push("");
   }
+  const notes = pageNotes.filter((b) => b && b.note && String(b.note).trim());
+  if (notes.length) {
+    out.push("## Page notes", "");
+    for (const b of [...notes].sort((a, c) => a.ch - c.ch || (a.off || 0) - (c.off || 0))) out.push(`- **${b.chTitle || "Section " + (b.ch + 1)}${b.pct ? ` (${Math.floor(b.pct * 100)}%)` : ""}** — ${String(b.note).replace(/\n+/g, " ")}`);
+    out.push("");
+  }
+  if (audioMarks.length) out.push(audioMarksMarkdown(audioMarks));
   out.push(`---`, `Study guide made with FreeBooks on ${date.toISOString().slice(0, 10)}.`);
   return out.join("\n");
 }
@@ -690,8 +701,19 @@ export function pageAnnouncement({ page = 0, pages = 1, chTitle = "", chapterCha
 export const flipForRtl = (act, rtl) => (!rtl ? act : act === "next" ? "prev" : act === "prev" ? "next" : act);
 
 // Highlights of one book as Markdown (also used by the library's export).
-export function highlightsMarkdown(record = {}, hls = []) {
+// opts.byColor: sections per highlight colour (named by opts.labels / opts.colors) instead of per chapter.
+export function highlightsMarkdown(record = {}, hls = [], opts = {}) {
   const lines = [`# ${record.title}`, record.author ? `*${record.author}*` : "", "", `Highlights and notes exported from FreeBooks on ${new Date().toLocaleDateString()}.`, ""];
+  if (opts.byColor) {
+    for (const g of groupByColor(hls, opts.colors || [], opts.labels || {})) {
+      lines.push(`## ${g.label}`, "");
+      for (const x of g.items) {
+        lines.push(...x.text.split("\n").map((l) => "> " + l), "", `*${x.chTitle || "Section " + (x.ch + 1)}*`, "");
+        if (x.note) lines.push(x.note, "");
+      }
+    }
+    return lines.join("\n");
+  }
   let last = null;
   for (const x of [...hls].sort((a, b) => a.ch - b.ch || a.start - b.start)) {
     if (x.chTitle !== last) { lines.push(`## ${x.chTitle || "Section " + (x.ch + 1)}`, ""); last = x.chTitle; }
@@ -832,4 +854,197 @@ export function jumpForward(h = { back: [], fwd: [] }, here) {
   if (!h.fwd.length) return { h, to: null };
   const to = h.fwd[h.fwd.length - 1];
   return { h: { back: [...h.back, here], fwd: h.fwd.slice(0, -1) }, to };
+}
+
+/* ============================================================ round 7 */
+// Read-aloud settings for one book: its own voice / speed when it has them,
+// the app-wide ones otherwise. own: { voice, rate } | null.
+export function ttsFor(global = {}, own = null) {
+  const rate = (r) => (Number.isFinite(+r) && +r > 0 ? Math.min(3, Math.max(0.5, +r)) : null);
+  const g = { voice: global.voice || "", rate: rate(global.rate) || 1 };
+  if (!own) return { ...g, own: false };
+  return { voice: own.voice != null && own.voice !== "" ? own.voice : g.voice, rate: rate(own.rate) || g.rate, own: true };
+}
+
+// Reading streak calendar. stats: { "YYYY-MM-DD": { sec, pages, books } }.
+// A day counts when at least `min` seconds were read. `rest` days a week
+// (Monday to Sunday) may be skipped without breaking a streak; they show as
+// rest days and don't add to its length. Today not read yet never breaks it.
+const dayKey = (d) => ymd(d);
+const addDays = (d, n) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12); return x; };
+const parseDay = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d, 12); };
+const mondayOf = (d) => dayKey(addDays(d, -((d.getDay() + 6) % 7)));
+export function streakDays(stats = {}, { today = new Date(), min = 60, rest = 0 } = {}) {
+  const read = (k) => ((stats[k] && stats[k].sec) || 0) >= min;
+  const keys = Object.keys(stats).filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k) && read(k)).sort();
+  const t = dayKey(today);
+  const out = new Map(); // key -> { read, rest, run } (run = streak length on that day)
+  if (!keys.length) return { days: out, current: 0, best: 0 };
+  let d = parseDay(keys[0]);
+  const end = parseDay(t);
+  let run = 0, best = 0, pendingRest = [];
+  const used = new Map(); // monday -> rest days used
+  while (d <= end) {
+    const k = dayKey(d);
+    if (read(k)) {
+      for (const r of pendingRest) out.set(r, { read: false, rest: true, run });
+      pendingRest = [];
+      run++; best = Math.max(best, run);
+      out.set(k, { read: true, rest: false, run });
+    } else if (k === t) {
+      // Today isn't over: no break yet.
+    } else {
+      const wk = mondayOf(d);
+      if (run > 0 && (used.get(wk) || 0) < rest) { used.set(wk, (used.get(wk) || 0) + 1); pendingRest.push(k); }
+      else { run = 0; pendingRest = []; }
+    }
+    d = addDays(d, 1);
+  }
+  // Rest days only count once the streak goes on after them, or when the streak is still alive.
+  for (const r of pendingRest) out.set(r, { read: false, rest: true, run });
+  return { days: out, current: run, best };
+}
+// One month as weeks of 7 cells (Monday first). Cells outside the month are
+// still filled (inMonth false) so the grid is always whole weeks.
+export function streakCalendar(stats = {}, { year, month, today = new Date(), min = 60, rest = 0, weekStart = 1 } = {}) {
+  const y = year ?? today.getFullYear(), m = month ?? today.getMonth();
+  const s = streakDays(stats, { today, min, rest });
+  const first = new Date(y, m, 1, 12);
+  const lead = (first.getDay() - weekStart + 7) % 7;
+  let d = addDays(first, -lead);
+  const t = dayKey(today);
+  const weeks = [];
+  let monthSec = 0, daysRead = 0, monthPages = 0;
+  do {
+    const week = [];
+    for (let i = 0; i < 7; i++) {
+      const k = dayKey(d);
+      const st = stats[k] || {};
+      const info = s.days.get(k) || { read: false, rest: false, run: 0 };
+      const inMonth = d.getMonth() === m;
+      if (inMonth) { monthSec += st.sec || 0; monthPages += st.pages || 0; if (info.read) daysRead++; }
+      week.push({ key: k, day: d.getDate(), inMonth, sec: st.sec || 0, pages: st.pages || 0, books: Object.keys(st.books || {}).length, read: info.read, rest: info.rest, run: info.run, today: k === t, future: k > t });
+      d = addDays(d, 1);
+    }
+    weeks.push(week);
+  } while (d.getMonth() === m && d.getFullYear() === y);
+  // Joined runs: a cell links to the next one when both are part of the same streak.
+  const flat = weeks.flat();
+  flat.forEach((c, i) => { const n = flat[i + 1]; c.joinNext = !!(n && (c.read || c.rest) && (n.read || n.rest)); });
+  return { year: y, month: m, weeks, current: s.current, best: s.best, daysRead, monthSec, monthPages };
+}
+
+// Book-club packet: one small file with the club plan, chosen highlights and
+// questions, passed around by hand (mail, chat, a USB stick). No server.
+export const PACKET_KIND = "freebooks-club-packet";
+const clip = (s, n) => String(s ?? "").replace(/\u0000/g, "").slice(0, n);
+export function makeClubPacket({ club = {}, highlights = [], questions = [], note = "", by = "", date = new Date() } = {}) {
+  return {
+    kind: PACKET_KIND, version: 1, made: date.toISOString(),
+    by: clip(by, 80), note: clip(note, 2000),
+    club: { name: clip(club.name, 120), book: { title: clip((club.book || {}).title, 300), author: clip((club.book || {}).author, 200), key: clip((club.book || {}).key, 120), url: clip((club.book || {}).url, 500) },
+      sessions: (club.sessions || []).slice(0, 60).map((s) => ({ date: clip(s.date, 10), label: clip(s.label, 200), from: s.from | 0, to: s.to | 0, q: (s.q || []).slice(0, 12).map((x) => clip(x, 500)) })) },
+    questions: questions.map((q) => clip(q, 500).trim()).filter(Boolean).slice(0, 40),
+    highlights: highlights.slice(0, 300).map((x) => ({ text: clip(x.text, 4000), note: clip(x.note, 2000), ch: x.ch | 0, chTitle: clip(x.chTitle, 200), start: x.start | 0, end: x.end | 0, color: clip(x.color || "yellow", 12) })),
+  };
+}
+// Validates a packet read from a file: throws a readable error, returns a clean copy.
+export function parseClubPacket(text) {
+  let p;
+  try { p = typeof text === "string" ? JSON.parse(text) : text; } catch { throw new Error("That file isn't a FreeBooks club packet."); }
+  if (!p || p.kind !== PACKET_KIND) throw new Error("That file isn't a FreeBooks club packet.");
+  if (+p.version > 1) throw new Error("This packet was made by a newer FreeBooks. Update the app and try again.");
+  const c = p.club || {};
+  if (!c.book || !c.book.title) throw new Error("This packet has no book in it.");
+  const okDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const clean = makeClubPacket({ club: { ...c, sessions: (Array.isArray(c.sessions) ? c.sessions : []).filter((s) => s && okDate(s.date)) }, highlights: (Array.isArray(p.highlights) ? p.highlights : []).filter((x) => x && typeof x.text === "string" && x.text.trim()),
+    questions: Array.isArray(p.questions) ? p.questions.filter((q) => typeof q === "string") : [], note: p.note, by: p.by, date: new Date(Date.parse(p.made) || Date.now()) });
+  clean.made = p.made && !isNaN(Date.parse(p.made)) ? new Date(p.made).toISOString() : clean.made;
+  return clean;
+}
+// Packet as Markdown (to print or read without the app).
+export function clubPacketMarkdown(p) {
+  const out = [`# ${p.club.name || "Book club"}`, "", `**${p.club.book.title}**${p.club.book.author ? " by " + p.club.book.author : ""}`, ""];
+  if (p.by) out.push(`From ${p.by}, ${p.made.slice(0, 10)}`, "");
+  if (p.note) out.push(p.note, "");
+  if (p.club.sessions.length) { out.push("## Schedule", ""); for (const s of p.club.sessions) out.push(`- ${s.date}: ${s.label}`); out.push(""); }
+  if (p.questions.length) { out.push("## Discussion questions", ""); p.questions.forEach((q, i) => out.push(`${i + 1}. ${q}`)); out.push(""); }
+  if (p.highlights.length) {
+    out.push("## Highlights", "");
+    let last = null;
+    for (const x of [...p.highlights].sort((a, b) => a.ch - b.ch || a.start - b.start)) {
+      if (x.chTitle !== last) { out.push(`### ${x.chTitle || "Section " + (x.ch + 1)}`, ""); last = x.chTitle; }
+      out.push("> " + x.text.replace(/\n+/g, " ").trim(), "");
+      if (x.note) out.push("- " + x.note.replace(/\n+/g, " "), "");
+    }
+  }
+  return out.join("\n");
+}
+
+// Readability of a text sample (calibrated for English; other languages get
+// the sentence and word measures only). Syllables are estimated from vowel groups.
+export function syllables(word) {
+  let w = String(word).toLowerCase().replace(/[^a-z]/g, "");
+  if (!w) return 0;
+  if (w.length <= 3) return 1;
+  w = w.replace(/(?:[^laeiouy]es|[^laeiouy]ed|[^laeiouy]e)$/, "").replace(/^y/, "");
+  const m = w.match(/[aeiouy]+/g);
+  return Math.max(1, m ? m.length : 1);
+}
+export function readability(text = "", { lang = "en" } = {}) {
+  const t = String(text).replace(/\s+/g, " ").trim();
+  const words = t.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || [];
+  const sentences = Math.max(1, (t.match(/[.!?…]+(?=\s|["”’)\]]|$)/g) || []).length);
+  const n = words.length;
+  if (n < 30) return null;
+  const en = /^en/i.test(lang || "en");
+  const syl = en ? words.reduce((s, w) => s + syllables(w), 0) : 0;
+  const unique = new Set(words.map((w) => w.toLowerCase())).size;
+  const long = words.filter((w) => w.length >= 7).length;
+  const wps = n / sentences;
+  // Text with almost no sentence marks (verse, lists, generated text) can't be scored reliably.
+  const out = { words: n, sentences, wordsPerSentence: Math.round(wps * 10) / 10, longWords: Math.round((long / n) * 100), variety: Math.round((unique / Math.sqrt(2 * n)) * 10) / 10, english: en, unreliable: wps > 60 };
+  if (en) {
+    const spw = syl / n;
+    out.ease = Math.round(Math.max(0, Math.min(100, 206.835 - 1.015 * wps - 84.6 * spw)));
+    out.grade = Math.round(Math.min(20, Math.max(0, 0.39 * wps + 11.8 * spw - 15.59)) * 10) / 10;
+    out.level = out.ease >= 80 ? "Easy" : out.ease >= 65 ? "Fairly easy" : out.ease >= 50 ? "Standard" : out.ease >= 30 ? "Fairly difficult" : "Difficult";
+  } else {
+    // LIX works across many European languages: words per sentence + % of long words.
+    out.lix = Math.round(wps + out.longWords);
+    out.level = out.lix < 30 ? "Easy" : out.lix < 40 ? "Fairly easy" : out.lix < 50 ? "Standard" : out.lix < 60 ? "Fairly difficult" : "Difficult";
+  }
+  return out;
+}
+
+// PDF colour modes (a CSS filter on the PDF frame: the built-in viewer can't be styled).
+export const PDF_MODES = [["normal", "Normal"], ["night", "Night (inverted)"], ["sepia", "Sepia"], ["dim", "Dimmed"], ["contrast", "High contrast"]];
+export function pdfFilter(mode) {
+  return { night: "invert(0.92) hue-rotate(180deg) contrast(0.95)", sepia: "sepia(0.55) brightness(0.96) contrast(0.95)", dim: "brightness(0.72)", contrast: "grayscale(1) contrast(1.6)" }[mode] || "none";
+}
+
+// Highlight colour meanings ("yellow = important"), set by the reader.
+export function colorLabel(key, labels = {}, colors = []) {
+  const own = labels && typeof labels[key] === "string" ? labels[key].trim() : "";
+  if (own) return own;
+  const c = colors.find((x) => x[0] === key);
+  return c ? c[1] : key || "";
+}
+// Highlights grouped by colour (in the order of `colors`), for exports.
+export function groupByColor(hls = [], colors = [], labels = {}) {
+  const order = colors.map((c) => c[0]);
+  const groups = new Map();
+  for (const x of hls) { const k = x.color || "yellow"; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
+  return [...groups.entries()].sort((a, b) => (order.indexOf(a[0]) + 1 || 99) - (order.indexOf(b[0]) + 1 || 99))
+    .map(([color, items]) => ({ color, label: colorLabel(color, labels, colors), items: items.sort((a, b) => a.ch - b.ch || a.start - b.start) }));
+}
+
+// Audiobook bookmarks as Markdown lines (for the study guide and export).
+export function audioMarksMarkdown(marks = [], title = "") {
+  if (!marks.length) return "";
+  const t = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); };
+  const out = [`## Audiobook bookmarks${title ? " — " + title : ""}`, ""];
+  for (const m of [...marks].sort((a, b) => a.track - b.track || a.time - b.time)) out.push(`- **${m.trackTitle || "Track " + (m.track + 1)} · ${t(m.time)}**${m.note ? " — " + String(m.note).replace(/\n+/g, " ") : ""}`);
+  out.push("");
+  return out.join("\n");
 }

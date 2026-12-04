@@ -6,7 +6,10 @@
 //    FreeBooks can't see which page that viewer shows, so the page you're on is kept with
 //    the page box / arrows here, and the viewer reopens at that page next time.
 // Progress, bookmarks and reading time use the same stores as the text reader.
-import { h, icon, iconBtn, toast, dialog, menu, shortcut, registerCommand, keepAwake, device, clamp, debounce, rangeFill, fmt } from "../core/core.js";
+// Round 7: PDF colour modes (night, sepia, dimmed, high contrast; a filter on the
+// frame, remembered per PDF) and page notes on bookmarks for PDFs and comics.
+import { h, icon, iconBtn, toast, dialog, menu, shortcut, registerCommand, keepAwake, device, clamp, debounce, rangeFill, fmt, promptDialog } from "../core/core.js";
+import { PDF_MODES, pdfFilter } from "./logic.js";
 import { getBook, getFile, getProgress, saveProgress, patchBook, bookmarksFor, saveBookmark, deleteBookmark, addStats, flushStats, readerPrefs, store } from "./store.js";
 import { openComic, pdfInfo } from "./formats-more.js";
 import { go, bookHref, emptyState, btn } from "./ui.js";
@@ -111,7 +114,8 @@ function common(st) {
   st.actions.more = (e) => menu(e, [
     { label: "About this book", icon: "info", onclick: () => go(bookHref(st.id)) },
     { label: st.record.status === "finished" ? "Marked as finished" : "Mark as finished", icon: "check", onclick: async () => { await patchBook(st.id, { status: "finished", finishedAt: Date.now() }); st.record.status = "finished"; toast(`Finished "${st.record.title}".`); } },
-    { label: "Bookmarks", icon: "bookmark", onclick: () => bookmarksDialog(st) },
+    { label: "Bookmarks & page notes", icon: "bookmark", onclick: () => bookmarksDialog(st) },
+    { label: "Note on this page…", icon: "note", onclick: () => pageNote(st) },
   ]);
   add(window, "keydown", (e) => {
     if (document.querySelector(".backdrop")) return;
@@ -132,10 +136,12 @@ function common(st) {
   sc("f", "Full screen", () => st.actions.fullscreen());
   sc("b", "Bookmark this page", () => st.actions.bookmark());
   sc("t", "All pages", () => st.actions.toc());
+  sc("n", "Note on this page", () => pageNote(st));
   const cmd = (cid, label, ic, run, keywords = []) => st.offs.push(registerCommand({ id: "pages:" + cid, label, icon: ic, run, keywords: ["book", "comic", "pdf", ...keywords] }));
   cmd("toc", "Go to page…", "grid", () => st.actions.toc(), ["pages", "thumbnails"]);
   cmd("bookmark", "Bookmark this page", "bookmark", () => st.actions.bookmark());
-  cmd("bookmarks", "Bookmarks in this book", "bookmark", () => bookmarksDialog(st));
+  cmd("bookmarks", "Bookmarks & page notes in this book", "bookmark", () => bookmarksDialog(st));
+  cmd("pagenote", "Write a note on this page", "note", () => pageNote(st), ["note", "annotate", "comment"]);
   cmd("fs", "Full screen", "fullscreen", () => st.actions.fullscreen());
   add(document, "visibilitychange", () => { if (document.hidden && st.save) st.save(); });
   const tick = setInterval(() => { if (P === st && !document.hidden && Date.now() - st.lastActive < 180000) addStats({ sec: 5, bookId: st.id }); }, 5000);
@@ -159,9 +165,31 @@ async function toggleBookmark(st, page, label) {
 
 function bookmarksDialog(st) {
   let close;
-  const items = [...st.bm].sort((a, b) => a.ch - b.ch);
-  dialog({ title: "Bookmarks", body: items.length ? h("div.list", items.map((m) => h("button.item", { type: "button", onclick: () => { close(); st.goTo(m.ch); } }, h("span.thumb", { html: icon("bookmark") }), h("span.meta", h("span.title", m.chTitle || `Page ${m.ch + 1}`))))) : emptyState("bookmark", "No bookmarks", "Press B or the bookmark button to mark a page."),
-    actions: [{ label: "Close" }], onOpen: (_b, c) => { close = c; } });
+  const body = h("div");
+  const render = () => {
+    const items = [...st.bm].sort((a, b) => a.ch - b.ch);
+    body.replaceChildren(items.length ? h("div.list", items.map((m) => h("div.item",
+      h("span.thumb", { html: icon(m.note ? "note" : "bookmark") }),
+      h("button.meta", { type: "button", onclick: () => { close(); st.goTo(m.ch); } }, h("span.title", m.chTitle || `Page ${m.ch + 1}`), m.note ? h("span.sub.pv-note", m.note) : null),
+      iconBtn("edit", "Edit note", async () => { await pageNote(st, m.ch); render(); }),
+      iconBtn("delete", "Delete bookmark", async () => { await deleteBookmark(m.id); st.bm = st.bm.filter((x) => x.id !== m.id); st.update(); render(); }))))
+      : emptyState("bookmark", "No bookmarks", "Press B or the bookmark button to mark a page, or N to write a note on it."));
+  };
+  render();
+  dialog({ title: "Bookmarks & page notes", wide: true, body, actions: [{ label: "Close" }], onOpen: (_b, c) => { close = c; } });
+}
+
+// A note on a page: kept on that page's bookmark (made if there isn't one).
+async function pageNote(st, page = st.page) {
+  const cur = st.bm.find((m) => m.ch === page);
+  const label = `Page ${page + 1}`;
+  const v = await promptDialog(`Note on ${label.toLowerCase()}`, { value: (cur && cur.note) || "", placeholder: "What's on this page, what to remember…", okLabel: "Save note" });
+  if (v == null) return;
+  const note = v.trim().slice(0, 2000);
+  if (cur) { cur.note = note; await saveBookmark(cur); }
+  else st.bm.push(await saveBookmark({ bookId: st.id, ch: page, off: 0, pct: st.pct(), text: label, chTitle: label, note }));
+  st.update();
+  toast(note ? "Note saved on " + label.toLowerCase() + "." : "Note removed.");
 }
 
 /* ------------------------------------------------------------------ PDF */
@@ -180,7 +208,14 @@ async function initPdf(st, blob, prog, query) {
   const show = () => {
     if (!inline) return;
     box.replaceChildren(h("iframe.pv-frame", { src: `${st.pdfUrl}#page=${st.page + 1}`, title: st.record.title }));
+    applyPdfMode();
   };
+  const pdfMode = () => store.get("pdfMode:" + st.id, store.get("pdfMode", "normal"));
+  const applyPdfMode = () => { const m = pdfMode(); box.style.filter = pdfFilter(m) === "none" ? "" : pdfFilter(m); box.dataset.mode = m; };
+  const setPdfMode = (m) => { store.set("pdfMode:" + st.id, m); store.set("pdfMode", m); applyPdfMode(); toast("PDF colours: " + (PDF_MODES.find((x) => x[0] === m) || PDF_MODES[0])[1] + "."); };
+  st.actions.colors = () => { const order = PDF_MODES.map((x) => x[0]); setPdfMode(order[(order.indexOf(pdfMode()) + 1) % order.length]); };
+  st.offs.push(registerCommand({ id: "pages:pdfcolors", label: "PDF colours: night, sepia, dimmed, high contrast", icon: "contrast", run: () => st.actions.colors(), keywords: ["pdf", "night", "dark", "invert", "sepia", "contrast"] }));
+  st.offs.push(shortcut("c", "PDF colours (night, sepia…)", () => st.actions.colors(), { when: () => P === st }));
   if (!inline) {
     box.append(h("div.pv-pdf-out", emptyState("file", "Open the PDF with your device", "This browser can't show PDFs inside an app. Open it in your device's PDF viewer; FreeBooks keeps your page number and bookmarks here.",
       h("a.btn.primary", { href: st.pdfUrl, target: "_blank", rel: "noopener", download: (st.record.fileName || st.record.title + ".pdf") }, "Open PDF"))));
@@ -203,6 +238,9 @@ async function initPdf(st, blob, prog, query) {
   st.actions.bookmark = () => toggleBookmark(st, st.page, `Page ${st.page + 1}`);
   st.actions.toc = async () => { const v = await import("../core/core.js").then((m) => m.promptDialog("Go to page", { type: "number", value: String(st.page + 1), okLabel: "Go" })); if (v) st.goTo(+v - 1); };
   st.actions.options = (e) => menu(e, [
+    ...PDF_MODES.map(([m, l]) => ({ label: (pdfMode() === m ? "✓ " : "") + "Colours: " + l, icon: "contrast", onclick: () => setPdfMode(m) })),
+    "-",
+    { label: "Note on this page…", icon: "note", onclick: () => pageNote(st) },
     { label: "Open in a new tab", icon: "link", onclick: () => window.open(st.pdfUrl, "_blank", "noopener") },
     { label: "Reload at page " + (st.page + 1), icon: "history", onclick: show },
   ]);

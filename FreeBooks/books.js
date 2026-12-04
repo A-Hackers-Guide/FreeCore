@@ -99,7 +99,7 @@ async function enrichFromFile(b, blob, { overwrite = false } = {}) {
 export async function importFiles(list, extra = {}) {
   const out = [];
   for (const f of list) {
-    // Kindle "My Clippings.txt": import the highlights instead of a book.
+    // An e-reader's "My Clippings.txt": import the highlights instead of a book.
     if (/clipping/i.test(f.name) && /\.txt$/i.test(f.name) && f.size < 50e6) {
       const text = await f.text().catch(() => "");
       const clip = await import("./clippings.js");
