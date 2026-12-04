@@ -217,7 +217,7 @@ No new servers: an invite is a card whose route starts the shared thing.
 | FreeVideo watch together | (a) synced start link: `kind: "watch"`, route `#/watch/<source>/<id>?t=<pos>&at=<epoch ms>` (party.js `partyLink`), pure link. (b) live over the chat: `kind: "watch"`, route `#/watch/<source>/<id>?t=<pos>&sync=<sid>`, `data: { sync, live: true }` (section 5) | (a) no, (b) yes: the `fc-sync` relay |
 | FreeNotes event | `kind: "event"`, `data: { start, end, allDay, where, tz }` (ISO local date-times, an .ics-like subset), route `#/calendar?add=<base64url of the same fields>`; FreeNotes shows the event and only saves it after "Add to my calendar" | Card button "Add to my calendar" (phase 3); FreeNotes needs the `?add=` confirm screen (phase 2) |
 | FreeMaps place / meet here | `kind: "place"`, route `#/@lat,lon,zoom?q=<name>` (FreeMaps `atView`) | No |
-| FreeMaps live location | messenger-native: its existing location sharing, or ephemeral `kind: "fc-loc"` updates to the active chat while the sharer keeps FreeMaps open | Yes (phase 3), opt-in per chat, ends on close / after a set time |
+| FreeMaps live location | `kind: "location"`, route `#/live?sync=<sid>&until=<epoch ms>`, `data: { sync, live: true, until }` (no position in the card); positions go over the `fc-sync` relay as `app: "maps"`, `type: "loc"` (section 6) | Yes: the `fc-sync` relay must accept `app: "maps"` (INTEGRATION.md) |
 | FreeMusic listen along | "listen to this": station / song / playlist cards. Live: `kind: "listen"`, route `#/album/<id>?sync=<sid>&track=<n>` or `#/radio/station/<uuid>?sync=<sid>`, `data: { sync, live: true, track? }` (section 5) | No for "listen to this"; live: the `fc-sync` relay |
 | FreeArithmetic practice challenge | `kind: "practice"`, route `#/skill/<id>` or `#/run/<mode>?skill=<id>&n=<count>&beat=<score>` | No (needs the `beat` param in FreeArithmetic, phase 2) |
 
@@ -265,12 +265,16 @@ A chat's **Apps** drawer opens an app to choose something to send:
    `<app path>?pick=1&return=messenger&pid=<id>#/<start route>`.
 2. `boot()` (through `initMessenger()`) sees it, keeps it in `sessionStorage`
    (`freecore.pick`) for this tab only, removes it from the address, and shows a small
-   banner: "Choose something to send in FreeMessenger · Send this screen · Cancel".
+   banner: "Choose something to send in FreeMessenger · Send this screen · Cancel"
+   (centred, 16 px from both edges at most, as wide as its content, like `syncBar`).
    Apps check `isPicking()` to show their own "Send" buttons.
 3. The app calls `returnCard(card)`: validated, then posted as
    `{ type: "fc-pick", v: 1, id, card }` on `BroadcastChannel("fc-pick")` and to
    `window.opener` (target origin = this origin); pick mode ends and the window closes
    (or goes back to the messenger). `cancelPick()` posts `{ type: "fc-pick-cancel", v: 1, id }`.
+   `returnCard(card, { stay: true })` hands the card back but keeps the window open
+   (pick mode still ends): FreeMaps uses it for a live location card, since that
+   tab has to keep sending.
 4. The messenger accepts only: same origin (`postMessage` origin and source window
    checked), its own pending id, single use, within the timeout
    (`PICK_TIMEOUT_MS` = 10 min; pick mode also expires in the app), and a card that
@@ -361,6 +365,73 @@ simulation through a relay with 0–500 ms jitter: host and guest within 0.5 s t
 seeks, pauses, speed changes and guest requests), `FreeVideo/tests/livesync.test.mjs`,
 `FreeMusic/tests/listen-along.test.mjs`. The messenger's half of the contract is in
 `FreeMessenger-pages/client/INTEGRATION.md` ("Ephemeral sync").
+
+### 6. Live location (FreeMaps) over the same relay
+
+FreeMaps shares the user's position with a chat, live, for 15 min, 1 h or 8 h.
+It reuses section 5's transport: `BroadcastChannel("fc-sync")`, the same
+`hello` / `join` / `leave` messages, the same `relay` answers and session
+statuses, relayed by FreeMessenger as ephemeral `{ kind: "fc-sync", app: "maps",
+sid, m }` payloads. The only additions are the app id `"maps"` and one message
+type, `"loc"`. `validateSync`, `SYNC_APPS` and `SYNC_TYPES` are unchanged (watch
+together / listen along stay exactly as they were); live location has its own
+validator, and `validateRelayed(x)` = `validateSync(x) || validateLoc(x)` is what a
+relay runs.
+
+```js
+const s = startLocShare({ durationMs: 60 * 60e3 });   // sharer: 1 min – 8 h; s.until = now + durationMs
+s.send({ lat, lon, accuracy });                        // rounded; ≤ 1 per 5 s, the newest waits
+const g = joinLocShare(sid, { until });                // viewer (null for a bad id / end time)
+g.on((m) => m.type === "loc" && draw(m.lat, m.lon, m.acc));
+locGate(lastSent, fix, Date.now());                    // FreeMaps' "worth sending?" (5 s, 10 m, 1 min refresh)
+document.body.append(syncBar(s, { what: "share your live location", endLabel: "Stop", text: (status) => … }));
+```
+
+**Messages** (`validateLoc(x, { now })`: strict, never throws, fresh object):
+
+| Field | Rule |
+|---|---|
+| `v`, `sid`, `from`, `seq`, `at`, `host` | as in section 5 |
+| `app` | exactly `"maps"` |
+| `type` | `"hello"` (optional `until`), `"join"`, `"leave"`, `"loc"` |
+| `loc` | only with `host: true` (only the sharer sends a position); `lat` finite −90…90, `lon` finite −180…180, `acc` finite 0…5000 m (refused outside, not clamped), `until` required |
+| `until` | safe integer epoch ms, `at < until ≤ at + 8 h + 1 min` |
+| output | `lat` / `lon` rounded to 5 decimals (about 1 m), `acc` rounded up and never below 5 m |
+| size | ≤ 512 characters of JSON, refused before parsing; any other key refuses the message (no names, speed, heading, text…) |
+
+**Privacy rules** (core enforces the first four; FreeMaps the rest):
+- Opt-in, per chat: nothing is sent until the user picks a duration and sends the
+  card; the messenger relays only for the chat the card was sent in, and only while
+  that chat is open there. The viewer's FreeMaps asks before joining ("Show it on
+  your map?") and never sends its own position (a guest's `send` returns `false`;
+  `loc` without `host: true` is refused).
+- Time-limited: `startLocShare` takes at most 8 h; both sessions end at `until`
+  by themselves (the viewer takes the earlier of the card's and the sharer's
+  `until`, so a card can't claim longer). `pagehide` sends `leave`, so closing the
+  tab stops it.
+- Rate-limited: at most one `loc` per 5 s per session (the newest waits); FreeMaps
+  sends only after moving more than 10 m, or once a minute standing still so
+  "updated" stays honest; fixes older than 2 min and the drive simulator are never sent.
+- Rounded: about 1 m (5 decimals), accuracy ≥ 5 m.
+- Visible: a "Sharing live location · 42 min left · Stop" bar (`syncBar` with
+  `endLabel` / `text`) the whole time; the viewer gets "Live location · updated
+  12 s ago · 450 m away · Stop".
+- Nothing stored: the card holds only the session id and end time (no position);
+  positions travel only as ephemeral messages; FreeMaps keeps the friend's last
+  position in memory and drops it when the session ends. No server sees it (the
+  distance and time shown are a straight-line estimate, not a route request).
+
+**FreeMaps** (`liveloc.js`, cards in `msgcard.js`): "Share live location in a
+chat" in the main menu, a place's More menu, the navigation menu and the palette
+→ 15 min / 1 hour / 8 hours → the card goes through the usual send flow (in pick
+mode straight back to the chat, with `returnCard(card, { stay: true })`). The
+receiver's `#/live?sync=&until=` asks first, then draws an orange marker with its
+accuracy circle (grey after 2 min without news), "updated Xs ago", accuracy and,
+if FreeMaps already knows where you are, distance and a rough walking / driving
+time. Tests: `node --test tools/test-liveloc.test.mjs` (hostile vectors, a
+20,000-case fuzz, rounding, the gate, and two devices through a stand-in relay
+with 0–500 ms delay: following, Stop, expiry, a crafted position from another
+member) and `FreeMaps/tests/liveloc.test.mjs`.
 
 Note: the hub's `sw.js` precaches `core/messenger.js`; `core/sw-lib.js`'s `CORE`
 list should include `../core/messenger.js` too so apps saved offline from the hub

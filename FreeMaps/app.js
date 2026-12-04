@@ -6,6 +6,7 @@ import {
   sendToMessenger, isPicking, returnCard,
 } from "../core/core.js";
 import { placeCard, meetCard, placeFromLink, placeActions } from "./msgcard.js";
+import { initLiveLayer, liveView, shareLiveDialog, shareSession } from "./liveloc.js";
 import { MapView, LAYERS, OVERLAYS } from "./map.js";
 import { mi } from "./icons.js";
 import * as api from "./api.js";
@@ -728,6 +729,9 @@ app.sendCard = (card) => {
   if (isPicking()) { if (!returnCard(card)) toast("Couldn't hand this back to FreeMessenger."); return; }
   sendToMessenger({ card });
 };
+// Live location in a chat (liveloc.js): the place sheet, menus and navigation use this.
+app.shareLive = () => shareLiveDialog();
+app.shareLiveLabel = () => (shareSession() ? "Sharing live location… (stop)" : isPicking() ? "Share live location: send to chat" : "Share live location in a chat");
 app.geoUrl = (p) => `geo:${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}?q=${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}(${enc(text(p.name, 200) || "Place")})`;
 app.distanceFromMe = (lon, lat) => (Loc.last ? haversine([Loc.last.lon, Loc.last.lat], [lon, lat]) : null);
 // The last GPS fix if it's recent (10 min), else null.
@@ -1039,6 +1043,7 @@ function renderPlace(p, state, rerender) {
   const more = (e) => menu(e, [
     { label: "Share", icon: "share", onclick: () => sharePlace(p) },
     { label: p.pin ? app.sendLabel("“Meet here” ") : app.sendLabel(), icon: "chat", onclick: () => app.sendCard(app.placeCard(p)) },
+    { label: app.shareLiveLabel(), icon: "myLocation", onclick: app.shareLive },
     { label: "Copy coordinates", icon: "copy", onclick: () => copyText(coords, "Coordinates copied") },
     { label: "Directions from here", icon: "directions", onclick: () => setDirections({ from: p }) },
     app.directionsActive && app.directionsActive() ? { label: "Add as a stop", icon: "add", onclick: () => setDirections({ addStop: p }) } : null,
@@ -1320,6 +1325,7 @@ function mainMenu(e) {
     { label: "Coordinate converter", icon: "coords", onclick: () => openAtCentre("/coords") },
     { label: "Imagery time machine", icon: "history", onclick: () => app.go("/wayback") },
     { label: "Share my location", icon: "share", onclick: shareMyLocation },
+    { label: app.shareLiveLabel(), icon: "myLocation", onclick: app.shareLive },
     { label: checkinActive() ? "Trip check-in (on)" : "Trip check-in", icon: "checkin", onclick: () => app.go("/checkin") },
     { label: "Emergency (SOS)", icon: "sos", onclick: () => app.go("/sos") },
     { label: "Save map as image…", icon: "image", onclick: () => exportPNG() },
@@ -1559,6 +1565,8 @@ function registerCommands() {
   }
   c("meet-here", () => (isPicking() ? "Meet at the map centre: send to chat" : "Meet at the map centre: send in FreeMessenger"), "chat",
     () => { const [lon, lat] = map.getCenter(); app.sendCard(meetCard({ lat, lon, z: cardZoom() })); }, { keywords: ["messenger", "meet here", "meeting point", "chat"] });
+  c("live-share", () => app.shareLiveLabel(), "myLocation", () => app.shareLive(),
+    { keywords: ["live location", "messenger", "chat", "share location", "where are you", "track me"] });
   c("import", "Import GPX, KML or GeoJSON…", "upload", async () => importFiles(await pickFiles({ accept: IMPORT_ACCEPT })), { keywords: ["open file"] });
   c("layers", "Map layers", "layers", () => layersDialog(), { key: "V", keywords: ["style", "satellite", "base map"] });
   c("maplist", "List what's on the map", "listView", () => openMapList(), { key: "Shift+L", keywords: ["accessible", "screen reader", "text", "nearby", "pins"] });
@@ -1712,9 +1720,11 @@ router
   .add("/places", placesView)
   .add("/indoor", indoorView)
   .add("/drive", freeDriveView)
+  .add("/live", liveView)
   .add("/:at", atView);
 
 initRouteLayer();
+initLiveLayer();
 initNavUI();
 initSavedMarkers();
 initRecorder();

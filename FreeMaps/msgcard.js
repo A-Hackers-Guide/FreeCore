@@ -108,3 +108,60 @@ export function placeActions(p) {
   const acts = actionsFor(card);
   return PLACE_ACTIONS.map((id) => acts.find((a) => a.id === id)).filter(Boolean);
 }
+
+/* ------------------------------------- live location in a chat (liveloc.js) */
+
+// The card for a live location share. It carries no position at all: only the
+// session id and the end time. The route asks before showing anything.
+//   { kind: "location", title: "Live location", route: "#/live?sync=<sid>&until=<ms>",
+//     data: { sync, live: true, until } }
+const LIVE_SID = /^[A-Za-z0-9_-]{16,32}$/;
+export function durationLabel(ms) {
+  const m = Math.round((+ms || 0) / 60e3);
+  if (m < 60) return `${m} min`;
+  const hrs = Math.floor(m / 60), rest = m % 60;
+  return rest ? `${hrs} h ${rest} min` : `${hrs} ${hrs === 1 ? "hour" : "hours"}`;
+}
+export function liveLocCard({ sid, until, durationMs } = {}) {
+  if (typeof sid !== "string" || !LIVE_SID.test(sid) || !Number.isSafeInteger(until) || until < 1e12 || until > 1e14) return null;
+  try {
+    return makeCard({ app: "maps", kind: "location", title: "Live location",
+      subtitle: `Shared for ${durationLabel(durationMs)} · open to see it on the map`,
+      route: `#/live?sync=${sid}&until=${until}`, data: { sync: sid, live: true, until } });
+  } catch { return null; }
+}
+// What "#/live?sync=&until=" asks for: { sid, until } or null (query = the router's object).
+export function readLiveRoute(query) {
+  const q = query && typeof query === "object" ? query : {};
+  const sid = typeof q.sync === "string" && LIVE_SID.test(q.sync) ? q.sync : "";
+  const until = typeof q.until === "string" && /^[1-9]\d{12,13}$/.test(q.until) ? Number(q.until) : NaN;
+  return sid && Number.isSafeInteger(until) ? { sid, until } : null;
+}
+
+// What the receiver's panel says about a friend's position.
+//   loc { lat, lon, acc, got }  the last position (got = when it arrived here, ms)
+//   me  { lat, lon } or null     this device's own position, if known
+// -> { ago (s), dist (m) | null, mode: "foot" | "car" | null, etaMin | null }
+// Distance is a straight line; the time is a rough guess from it (walking
+// under 3 km, else driving), never a route (no server sees either position).
+export function liveSummary(loc, me, now = Date.now(), dist = straight) {
+  if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) return null;
+  const out = { ago: Math.max(0, Math.round((now - (loc.got || now)) / 1000)), dist: null, mode: null, etaMin: null };
+  if (me && Number.isFinite(me.lat) && Number.isFinite(me.lon)) {
+    const d = dist(me, loc);
+    if (Number.isFinite(d)) {
+      out.dist = d;
+      if (d >= 30) {
+        out.mode = d < 3000 ? "foot" : "car";
+        // Streets aren't straight: 1.3 x the line; walking 4.7 km/h, driving 40 km/h.
+        out.etaMin = Math.max(1, Math.round((d * 1.3) / (out.mode === "foot" ? 1.3 : 11.1) / 60));
+      }
+    }
+  }
+  return out;
+}
+function straight(a, b) {
+  const R = 6371008.8, rad = Math.PI / 180;
+  const s = Math.sin((b.lat - a.lat) * rad / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lon - a.lon) * rad / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+}

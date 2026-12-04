@@ -22,6 +22,10 @@
 //             BroadcastChannel("fc-sync"); the messenger relays the messages
 //             to that chat (ephemeral) once the user has sent or joined the
 //             session there.
+//   Location  startLocShare / joinLocShare / validateLoc / roundLoc / locGate:
+//             FreeMaps live location over the same fc-sync relay (app "maps",
+//             a "loc" message type). Opt-in, per chat, time-limited (at most
+//             8 h), at most one position every 5 s.
 //
 // No network calls, no DOM at import time, nothing from core.js at import
 // time (core.js re-exports this file; UI is loaded on demand).
@@ -347,14 +351,16 @@ function leave() {
   // Not a script-opened window (or the browser kept it): go back to the messenger.
   setTimeout(() => { try { if (!window.closed) location.href = MESSENGER; } catch {} }, 400);
 }
-// returnCard(card) -> true when handed back. Only in pick mode, only a valid card.
-export function returnCard(card) {
+// returnCard(card, { stay }) -> true when handed back. Only in pick mode, only a
+// valid card. stay: true keeps this window open (pick mode still ends), for a
+// card whose app has to keep running, e.g. FreeMaps sharing a live location.
+export function returnCard(card, { stay = false } = {}) {
   const p = pickMode();
   const c = validateCard(card);
   if (!p.active || !c) return false;
   post({ type: "fc-pick", v: 1, id: p.id, card: c });
   endPick();
-  leave();
+  if (!stay) leave();
   return true;
 }
 export function cancelPick() {
@@ -418,9 +424,11 @@ function showBanner() {
   if (banner || typeof document === "undefined" || !document.body) return;
   const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); if (text) e.textContent = text; for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
   banner = el("div", "", { class: "fc-pick-banner", role: "region", "aria-label": "Choosing for FreeMessenger" });
-  Object.assign(banner.style, { position: "fixed", left: "50%", transform: "translateX(-50%)", top: "calc(8px + env(safe-area-inset-top, 0px))", zIndex: "9000",
-    display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", justifyContent: "center", maxWidth: "calc(100vw - 32px)", padding: "8px 12px", borderRadius: "14px",
-    background: "var(--panel, #fff)", color: "var(--text, inherit)", border: "1px solid var(--line, #8884)", boxShadow: "0 6px 24px #0003" });
+  // Centred like syncBar: 16 px from both edges, as wide as its content. (left: 50%
+  // + translate gave it only half the screen to lay out in, so it wrapped on phones.)
+  Object.assign(banner.style, { position: "fixed", left: "16px", right: "16px", margin: "0 auto", width: "fit-content", top: "calc(8px + env(safe-area-inset-top, 0px))", zIndex: "9000",
+    display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", justifyContent: "center", maxWidth: "calc(100vw - 32px)", boxSizing: "border-box", padding: "8px 12px", borderRadius: "14px",
+    background: "var(--panel, #fff)", color: "var(--text, inherit)", border: "1px solid var(--line, #8884)", boxShadow: "0 6px 24px #0003", font: "inherit", fontSize: "14px" });
   const send = el("button", "Send this screen", { type: "button", class: "btn primary sm" });
   const cancel = el("button", "Cancel", { type: "button", class: "btn ghost sm" });
   send.addEventListener("click", () => { const c = pageCard(); if (!c || !returnCard(c)) send.textContent = "Can't send this screen"; });
@@ -536,12 +544,13 @@ export function validateSync(x, { now } = {}) {
 }
 
 // The messenger tab's local-only answer: { v: 1, type: "relay", sid, app, status }.
-export function validateRelay(x) {
+// apps: which apps to accept (watch / listen by default; sessions pass their own).
+export function validateRelay(x, { apps = SYNC_APPS } = {}) {
   const o = syncInput(x);
   if (!o || o.type !== "relay") return null;
   for (const k of Object.keys(o)) if (!["v", "type", "sid", "app", "status"].includes(k)) return null;
   if (o.v !== SYNC_VERSION || typeof o.sid !== "string" || !SYNC_ID_RE.test(o.sid)) return null;
-  if (typeof o.app !== "string" || !SYNC_APPS.includes(o.app) || typeof o.status !== "string" || !RELAY_STATUSES.includes(o.status)) return null;
+  if (typeof o.app !== "string" || !apps.includes(o.app) || typeof o.status !== "string" || !RELAY_STATUSES.includes(o.status)) return null;
   return { v: SYNC_VERSION, type: "relay", sid: o.sid, app: o.app, status: o.status };
 }
 
@@ -638,8 +647,12 @@ function randomId(bytes = 16) {
 const pageApp = () => { try { const a = document.documentElement.dataset.app; return SYNC_APPS.includes(a) ? a : ""; } catch { return ""; } };
 
 class SyncSession {
-  constructor({ sid, app, role, item = "", route = "" }, { channel, clock } = {}) {
+  constructor({ sid, app, role, item = "", route = "", until = 0 }, { channel, clock } = {}) {
     this.id = sid; this.app = app; this.role = role; this.item = item; this.route = route;
+    // Live location (app "maps") has its own message rules and an end time.
+    this.check = app === LOC_APP ? validateLoc : validateSync;
+    this.until = until;   // epoch ms; 0 = no end time
+    this.lastLocAt = -Infinity;
     this.clock = clock || REAL_CLOCK;
     this.from = randomId(12);
     this.seq = 0;
@@ -678,6 +691,7 @@ class SyncSession {
   // outgoing limit only the newest state is kept and sent when there's room.
   send(state) {
     if (this.ended || !state || typeof state !== "object") return false;
+    if (this.app === LOC_APP) return this._sendLoc(state);
     const extra = { t: state.t, playing: state.playing, rate: state.rate };
     if (state.track !== undefined) extra.track = state.track;
     if (!validateSync(this._msg("state", extra, 0))) return false; // a programming error: refuse, don't clamp
@@ -688,6 +702,30 @@ class SyncSession {
     }
     this.queued = null;
     return this._post("state", extra);
+  }
+  // Live location (host only): { lat, lon, acc|accuracy } is rounded (roundLoc)
+  // and sent at most once per LOC_LIMITS.minIntervalMs; in between, only the
+  // newest position waits and goes when the time is up.
+  _sendLoc(fix) {
+    if (this.role !== "host") return false;
+    const r = roundLoc(fix);
+    if (!r) return false;
+    const extra = { ...r, until: this.until };
+    if (!this.check(this._msg("loc", extra, 0))) return false;
+    const wait = this.lastLocAt + LOC_LIMITS.minIntervalMs - this.clock.now();
+    if (wait > 0) {
+      this.queued = extra;
+      if (!this.flushTimer) this.flushTimer = this.clock.setTimeout(() => { this.flushTimer = 0; const q = this.queued; this.queued = null; if (q && !this.ended) this._postLoc(q); }, wait);
+      return true;
+    }
+    this.queued = null;
+    return this._postLoc(extra);
+  }
+  _postLoc(extra) {
+    if (!this._post("loc", extra)) return false;
+    this.lastLocAt = this.clock.now();
+    this.lastLoc = { lat: extra.lat, lon: extra.lon, acc: extra.acc, at: this.lastLocAt };
+    return true;
   }
   end({ remote = false } = {}) {
     if (this.ended) return;
@@ -705,23 +743,27 @@ class SyncSession {
   }
   _post(type, extra) {
     if (!this.bc || (this.ended && type !== "leave")) return false;
-    if (type !== "state") this.outLimit.take(); // counted, never refused (rare, and needed)
+    if (type !== "state" && type !== "loc") this.outLimit.take(); // counted, never refused (rare, and needed)
     else if (!this.outLimit.take()) return false;
     const m = this._msg(type, extra);
-    if (!validateSync(m)) return false;
+    if (!this.check(m)) return false;
     this.seq = m.seq;
     try { this.bc.postMessage(m); return true; } catch { return false; }
   }
   _hello() {
     this.lastHelloAt = this.clock.now();
     const extra = {};
-    if (this.item) extra.item = this.item;
-    if (this.route) extra.route = this.route;
+    if (this.app === LOC_APP) { if (this.role === "host" && this.until) extra.until = this.until; }
+    else {
+      if (this.item) extra.item = this.item;
+      if (this.route) extra.route = this.route;
+    }
     this._post("hello", extra);
   }
   _tick() {
     if (this.ended) return;
     const n = this.clock.now();
+    if (this.until && n >= this.until) { this.end(); return; } // the time is up (both sides)
     if (n - this.lastHelloAt >= SYNC_LIMITS.helloMs) this._hello();
     if (this.lastRelayAt ? n - this.lastRelayAt > SYNC_LIMITS.relayStaleMs : n - this.startedAt >= SYNC_LIMITS.relayGraceMs) this.relay = "none";
     this._updateStatus();
@@ -730,7 +772,7 @@ class SyncSession {
     if (this.ended || !isPlain(d)) return;
     const n = this.clock.now();
     if (d.type === "relay") {
-      const r = validateRelay(d);
+      const r = validateRelay(d, { apps: RELAY_APPS });
       if (!r || r.sid !== this.id || r.app !== this.app) return;
       this.lastRelayAt = n;
       if (r.status === "ended") { this.end({ remote: true }); return; }
@@ -738,7 +780,7 @@ class SyncSession {
       this._updateStatus();
       return;
     }
-    const m = validateSync(d, { now: n });
+    const m = this.check(d, { now: n });
     if (!m || m.sid !== this.id || m.app !== this.app || m.from === this.from) return;
     if (!this.inLimit.take() || !this.guard(m)) return;
     if (m.host) {
@@ -747,6 +789,8 @@ class SyncSession {
       else if (m.from !== this.hostFrom) return;
       this.lastHostAt = n;
       if (m.type === "hello" && m.item && this.item) this.mismatch = m.item !== this.item;
+      // The sharer's end time can only shorten ours (a stop, or a card that claimed longer).
+      if (m.until && (!this.until || m.until < this.until)) this.until = m.until;
     }
     if (m.type === "leave") this.peers.delete(m.from); else this.peers.set(m.from, n);
     // Someone new: say hello back so they learn who we are (and the host's item) at once.
@@ -929,10 +973,12 @@ export function syncMedia(session, media, { clock, tickMs = 250, heartbeatMs = 2
 
 /* ------------------------------------------------------------ status bar */
 
-// syncBar(session, { what: "watch together" | "listen along", onEnd }) -> an
-// element that says what the session is doing, with "Open FreeMessenger" when
-// no messenger tab is relaying, and an End button. Removes itself on end.
-export function syncBar(session, { what = "watch together", onEnd } = {}) {
+// syncBar(session, { what: "watch together" | "listen along", onEnd, endLabel, text })
+// -> an element that says what the session is doing, with "Open FreeMessenger"
+// when no messenger tab is relaying, and an End button. Removes itself on end.
+// text(status, session) -> a label (or null for the default); with it the bar
+// redraws every second (a countdown, "updated 5 s ago").
+export function syncBar(session, { what = "watch together", onEnd, endLabel = "End", text: custom = null } = {}) {
   if (typeof document === "undefined") return null;
   const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); if (text) e.textContent = text; for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
   const bar = el("div", "", { class: "fc-sync-bar", role: "status", "aria-live": "polite" });
@@ -941,7 +987,7 @@ export function syncBar(session, { what = "watch together", onEnd } = {}) {
     background: "var(--panel, #fff)", color: "var(--text, inherit)", border: "1px solid var(--line, #8884)", boxShadow: "0 6px 24px #0003", font: "inherit", fontSize: "14px" });
   const label = el("span", "");
   const open = el("button", "Open FreeMessenger", { type: "button", class: "btn primary sm" });
-  const end = el("button", "End", { type: "button", class: "btn ghost sm" });
+  const end = el("button", endLabel, { type: "button", class: "btn ghost sm" });
   open.addEventListener("click", () => { try { window.open(MESSENGER, "freemessenger"); } catch {} });
   end.addEventListener("click", () => { session.end(); if (onEnd) try { onEnd(); } catch {} });
   bar.append(label, open, end);
@@ -956,7 +1002,9 @@ export function syncBar(session, { what = "watch together", onEnd } = {}) {
   const draw = (s) => {
     if (s === "ended") { bar.remove(); return; }
     const n = session.peerCount;
-    label.textContent = s === "live" ? `${Cap} · live${host ? (n ? ` with ${n} ${n === 1 ? "friend" : "friends"}` : ", waiting for friends to join") : ""}` : text[s] || "";
+    let own = null;
+    if (custom) try { own = custom(s, session); } catch {}
+    label.textContent = typeof own === "string" && own ? own : s === "live" ? `${Cap} · live${host ? (n ? ` with ${n} ${n === 1 ? "friend" : "friends"}` : ", waiting for friends to join") : ""}` : text[s] || "";
     open.hidden = s !== "no-messenger";
     bar.dataset.status = s;
   };
@@ -986,9 +1034,135 @@ export function syncBar(session, { what = "watch together", onEnd } = {}) {
   };
   const placeSoon = () => setTimeout(place, 0); // not rAF: it never fires in a background tab
   addEventListener("resize", placeSoon);
-  const tick = setInterval(placeSoon, 2000);
+  const tick = setInterval(() => { placeSoon(); if (custom && !session.ended) draw(session.status); }, custom ? 1000 : 2000);
   session.onStatus(draw);
   session.onStatus((s) => { if (s === "ended") { removeEventListener("resize", placeSoon); clearInterval(tick); } else placeSoon(); });
   session.on(() => draw(session.status));
   return bar;
+}
+
+/* ------------------------------------------- live location (FreeMaps) */
+//
+// startLocShare({ durationMs })          -> session (this tab shares its position)
+// joinLocShare(sid, { until })           -> session (this tab sees the sharer's)
+//   session.send({ lat, lon, acc })      the sharer's position (rounded, ≤ 1 per 5 s)
+//   session.on(cb), onStatus(cb), end()  as for startSync / joinSync
+// validateLoc(x, { now })                every message of a live location session
+// roundLoc(fix) / locGate(last, fix, now) what may be sent, and when
+//
+// The same channel and relay as watch together: BroadcastChannel("fc-sync"),
+// relayed by an open FreeMessenger tab as ephemeral { kind: "fc-sync", app:
+// "maps", sid, m } payloads, only for a chat the user sent the card in (or
+// joined from). The types are "hello" / "join" / "leave" as for sync, plus
+// "loc" (host only). Both sides end the session at `until`; the guest never
+// sends its own position. Nothing is stored here.
+
+export const LOC_APP = "maps";
+export const LOC_TYPES = Object.freeze(["hello", "join", "loc", "leave"]);
+// What FreeMaps offers: 15 min, 1 h, 8 h. startLocShare takes 1 min – 8 h.
+export const LOC_DURATIONS = Object.freeze([15 * 60e3, 60 * 60e3, 8 * 3600e3]);
+export const LOC_LIMITS = Object.freeze({
+  raw: 512,              // characters of JSON, refused before parsing
+  decimals: 5,           // lat / lon are rounded to 5 decimals (about 1 m)
+  accMin: 5,             // m: the accuracy sent is never finer than this
+  accMax: 5000,          // m: a worse fix isn't sent (and is refused)
+  maxMs: 8 * 3600e3,     // a share lasts at most this long
+  untilSlackMs: 60e3,    // `until` may be this much later than at + maxMs (clock steps)
+  minIntervalMs: 5000,   // at most one position every 5 s
+  minMoveM: 10,          // ...and only after moving more than 10 m
+  refreshMs: 60e3,       // or once a minute while standing still (so "updated" stays true)
+});
+// Every app whose sessions the relay carries (validateRelay for sessions).
+const RELAY_APPS = Object.freeze([...SYNC_APPS, LOC_APP]);
+const LOC_TYPE_KEYS = { hello: ["until"], join: [], leave: [], loc: ["lat", "lon", "acc", "until"] };
+const round5 = (v) => { const r = Math.round(v * 1e5) / 1e5; return r === 0 ? 0 : r; }; // no -0
+
+// validateLoc(anything, { now }) -> a fresh, clean message or null. Never throws.
+// Strict like validateSync: any other key refuses the whole message.
+export function validateLoc(x, { now } = {}) {
+  let raw = x;
+  if (typeof x !== "string") { try { raw = JSON.stringify(x); } catch { return null; } }
+  if (typeof raw !== "string" || raw.length > LOC_LIMITS.raw) return null;
+  let o;
+  try { o = JSON.parse(raw); } catch { return null; }
+  if (!isPlain(o)) return null;
+  const type = own(o, "type") ? o.type : null;
+  if (typeof type !== "string" || !LOC_TYPES.includes(type)) return null;
+  const allowed = new Set([...COMMON_KEYS, ...LOC_TYPE_KEYS[type]]);
+  for (const k of Object.keys(o)) if (!allowed.has(k)) return null;
+  if (o.v !== SYNC_VERSION || o.app !== LOC_APP) return null;
+  if (typeof o.sid !== "string" || !SYNC_ID_RE.test(o.sid)) return null;
+  if (typeof o.from !== "string" || !FROM_RE.test(o.from)) return null;
+  if (!Number.isSafeInteger(o.seq) || o.seq < 0 || o.seq > SYNC_LIMITS.seqMax) return null;
+  if (!finite(o.at) || o.at < 1e12 || o.at > 1e14) return null;
+  if (finite(now) && Math.abs(o.at - now) > SYNC_LIMITS.skewMs) return null;
+  if (own(o, "host") && typeof o.host !== "boolean") return null;
+  const m = { v: SYNC_VERSION, type, sid: o.sid, app: LOC_APP, from: o.from, seq: o.seq, at: o.at, host: o.host === true };
+  if (own(o, "until") || type === "loc") {
+    if (!Number.isSafeInteger(o.until) || o.until <= o.at || o.until > o.at + LOC_LIMITS.maxMs + LOC_LIMITS.untilSlackMs) return null;
+    m.until = o.until;
+  }
+  if (type === "loc") {
+    if (!m.host) return null; // only the sharer sends a position
+    if (!finite(o.lat) || o.lat < -90 || o.lat > 90) return null;
+    if (!finite(o.lon) || o.lon < -180 || o.lon > 180) return null;
+    if (!finite(o.acc) || o.acc < 0 || o.acc > LOC_LIMITS.accMax) return null;
+    m.lat = round5(o.lat); m.lon = round5(o.lon); m.acc = Math.max(LOC_LIMITS.accMin, Math.ceil(o.acc));
+  }
+  return m;
+}
+
+// Everything the fc-sync relay carries: a watch / listen message or a live
+// location one. (What FreeMessenger runs on each message; see INTEGRATION.md.)
+export function validateRelayed(x, opts) { return validateSync(x, opts) || validateLoc(x, opts); }
+
+// A position as it may leave this device: { lat, lon, acc } rounded, or null
+// (not a number, off the Earth, or an accuracy worse than LOC_LIMITS.accMax).
+// fix: { lat, lon, acc } or a FreeMaps / Geolocation-style { lat, lon, accuracy }.
+export function roundLoc(fix) {
+  if (!fix || typeof fix !== "object") return null;
+  const lat = +fix.lat, lon = +fix.lon;
+  const a = fix.acc != null ? +fix.acc : fix.accuracy != null ? +fix.accuracy : NaN;
+  if (typeof fix.lat !== "number" || typeof fix.lon !== "number") return null;
+  if (!finite(lat) || !finite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  if (!finite(a) || a < 0 || a > LOC_LIMITS.accMax) return null;
+  return { lat: round5(lat), lon: round5(lon), acc: Math.max(LOC_LIMITS.accMin, Math.ceil(a)) };
+}
+
+// Metres between two { lat, lon } (haversine; FreeMaps has its own for maps).
+export function locDistance(a, b) {
+  if (!a || !b) return Infinity;
+  const R = 6371008.8, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+}
+
+// locGate(last, fix, now) -> true when `fix` is worth sending: the first one,
+// or at least minIntervalMs after the last one sent AND either moved more than
+// minMoveM from it or refreshMs old (standing still: a sign of life, same spot).
+// last: { lat, lon, at } of the last position sent (or null).
+export function locGate(last, fix, now, { minIntervalMs = LOC_LIMITS.minIntervalMs, minMoveM = LOC_LIMITS.minMoveM, refreshMs = LOC_LIMITS.refreshMs } = {}) {
+  const r = roundLoc(fix);
+  if (!r) return false;
+  if (!last || !finite(last.at)) return true;
+  const dt = now - last.at;
+  if (dt < minIntervalMs) return false;
+  return locDistance(last, r) > minMoveM || dt >= refreshMs;
+}
+
+// startLocShare({ durationMs }) -> a host session that ends by itself at
+// now + durationMs (1 min – 8 h). Send positions with session.send(fix).
+export function startLocShare({ durationMs } = {}, opts = {}) {
+  if (!finite(durationMs) || durationMs < 60e3 || durationMs > LOC_LIMITS.maxMs) throw new Error("startLocShare: durationMs must be 1 min – 8 h");
+  const now = (opts.clock || REAL_CLOCK).now();
+  return new SyncSession({ sid: randomId(16), app: LOC_APP, role: "host", until: Math.round(now + durationMs) }, opts);
+}
+// joinLocShare(sid, { until }) -> a guest session, or null (bad id, or an end
+// time that has passed or lies more than 8 h ahead).
+export function joinLocShare(sid, { until } = {}, opts = {}) {
+  const now = (opts.clock || REAL_CLOCK).now();
+  if (typeof sid !== "string" || !SYNC_ID_RE.test(sid)) return null;
+  if (!Number.isSafeInteger(until) || until <= now || until > now + LOC_LIMITS.maxMs + SYNC_LIMITS.skewMs) return null;
+  return new SyncSession({ sid, app: LOC_APP, role: "guest", until }, opts);
 }

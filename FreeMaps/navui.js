@@ -300,6 +300,7 @@ function moreMenu(anchor) {
   const S0 = S;
   menu(anchor, [
     { label: "Share arrival time", icon: "share", onclick: () => extra.shareEta(S0) },
+    app.shareLive ? { label: app.shareLiveLabel(), icon: "myLocation", onclick: () => app.shareLive() } : null,
     { label: driveWanted() ? "Driving mode (big display): on" : "Driving mode (big display): off", icon: "car2", onclick: () => toggleDriveMode() },
     { label: "HUD mode (windscreen)", icon: "mirror", onclick: () => extra.toggleHud() },
     { label: "Steps with landmarks", icon: "accessible", onclick: () => extra.landmarkDialog(S0.engine.route) },

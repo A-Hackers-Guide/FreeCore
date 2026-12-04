@@ -989,3 +989,8 @@ span.fm-star svg { width: 15px; height: 15px; }
 }
 .fm-maplist h3.fm-sec { margin: 0 0 4px; }
 .fm-maplist + .fm-maplist { margin-top: 8px; }
+/* Live location in a chat (liveloc.js) */
+.fm-live .fm-livep { margin: 4px 16px 8px; }
+.fm-livestatus { padding-top: 4px; }
+.fm-livepick .fm-livedur { padding: 4px 0; }
+.fm-livepick .fm-livedur .btn { flex: 1 1 0; min-width: 88px; justify-content: center; }
