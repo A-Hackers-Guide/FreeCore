@@ -6,10 +6,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { SUBJECT, GENERATORS, SKILLS, VISUALS } from "../subjects/arts/index.js";
 import { BANKS } from "../subjects/arts/banks.js";
+import { SKILLS as MORE_SKILLS } from "../subjects/arts/more.js";
 import { makeRng } from "../engine/rng.js";
 import { GRADES } from "../engine/contract.js";
 
 const SEEDS = 100;
+// The expansion pack (more.js / morebanks.js / glossary.js) has its own independent checks in arts-more.test.mjs.
+const MORE_IDS = new Set(MORE_SKILLS.map((s) => s.id));
+const CORE = SKILLS.filter((s) => !MORE_IDS.has(s.id));
+const CORE_GENS = new Set(CORE.map((s) => s.gen));
 const LEVELS = [1, 2, 3, 4, 5];
 const BUILTIN = new Set(["objects", "tenframe", "dice", "fingers", "clock", "coins", "base10", "numberline", "fracbar", "fraccircle", "array", "areamodel", "grid", "shape", "shapes", "polygon", "rect", "circle", "solid", "angle", "lines", "righttri", "plane", "bars", "pictograph", "lineplot", "linegraph", "histogram", "boxplot", "scatter", "pie", "table", "tally", "spinner", "venn", "pattern", "ruler", "scale", "thermometer", "cup", "tree", "graph", "unitcircle", "vectors", "transform"]);
 const KINDS = new Set(["num", "frac", "money", "expr", "eq", "set", "list", "tuple", "choice", "text", "compare", "ineq", "time", "complex", "matrix", "multi", "order"]);
@@ -503,7 +508,7 @@ test("subject metadata, skills and coverage", () => {
   }
   for (const g of grades) assert.ok((perGrade[g] || 0) >= 6, `grade ${g} has ${perGrade[g] || 0} skills`);
   for (const c of cats) assert.ok(SKILLS.some((s) => s.category === c), "category used " + c);
-  for (const [id, g] of Object.entries(GENERATORS)) {
+  for (const [id, g] of Object.entries(GENERATORS).filter(([id]) => CORE_GENS.has(id))) {
     assert.ok(/^art\./.test(id));
     assert.ok(CHK[id], "test solver for " + id);
     const lessons = SKILLS.filter((s) => s.gen === id).map((s) => (typeof g.lesson === "function" ? g.lesson(s.params) : g.lesson));
@@ -512,7 +517,7 @@ test("subject metadata, skills and coverage", () => {
   assert.ok(SKILLS.length >= 110, "about 110+ skills");
 });
 
-for (const s of SKILLS) {
+for (const s of CORE) {
   test(`skill ${s.id} (${s.gen})`, () => {
     const g = GENERATORS[s.gen];
     for (const lv of LEVELS) {
@@ -537,7 +542,7 @@ for (const s of SKILLS) {
 }
 
 test("difficulty: level changes the problems", () => {
-  for (const s of SKILLS) {
+  for (const s of CORE) {
     const g = GENERATORS[s.gen];
     const set = (lv) => new Set(Array.from({ length: 40 }, (_, i) => (() => { const p = g.gen(makeRng(`lv:${s.id}:${i}`), lv, s.params); return p.q + JSON.stringify(p.choices || "") + JSON.stringify(p.visual || ""); })()));
     const a = set(1), b = set(5);

@@ -62,7 +62,7 @@ export async function gamePage(root, params, q) {
     const ctx = {
       next: () => quickItem(skills, level, rng),
       check: (input, item) => (typeof input === "number" ? input === item.correct : check(String(input), item.a, item.problem).ok),
-      math: (m) => inline(String(m)), players, level, rng,
+      math: (m) => inline(String(m)), players, level, rng, area: areaId, grade: q.grade || skills[0].grade, cat: q.cat || null,
       reducedMotion: reducedMotion(), lowEnd: !!device.lowEnd, tv: device.form === "tv", touch: !!device.touch,
       sfx, haptic, say: (t) => say(t),
       end: (r) => finished(r),

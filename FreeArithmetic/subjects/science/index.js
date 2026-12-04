@@ -1,6 +1,8 @@
-// Science: merges the life/earth/space part and the physical/chemistry/physics part.
+// Science: merges the life/earth/space part, the physical/chemistry/physics part and the extra (more-*) parts.
 import * as life from "./life.js";
 import * as phys from "./physical.js";
+import * as moreElem from "./more-elem.js";
+import * as moreHigh from "./more-high.js";
 
 export const SUBJECT = {
   id: "science", name: "Science", categories: [
@@ -15,7 +17,8 @@ export const SUBJECT = {
     { id: "physics", name: "Physics" },
   ],
 };
-export const GENERATORS = { ...life.GENERATORS, ...phys.GENERATORS };
-export const SKILLS = [...life.SKILLS, ...phys.SKILLS];
+export const GENERATORS = { ...life.GENERATORS, ...phys.GENERATORS, ...moreElem.GENERATORS, ...moreHigh.GENERATORS };
+export const SKILLS = [...life.SKILLS, ...phys.SKILLS, ...moreElem.SKILLS, ...moreHigh.SKILLS];
 export const VISUALS = { ...life.VISUALS, ...phys.VISUALS };
 export { ELEMENTS } from "./physical.js";
+export { GLOSSARY } from "./glossary.js";

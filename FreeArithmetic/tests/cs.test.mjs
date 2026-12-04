@@ -6,6 +6,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { SUBJECT, GENERATORS, SKILLS, VISUALS } from "../subjects/cs/index.js";
 import { BANKS } from "../subjects/cs/banks.js";
+import { SKILLS as MORE, GENERATORS as MORE_GENS } from "../subjects/cs/more.js";
+// Skills from more.js are checked by tests/cs-more.test.mjs; this file covers the original set.
+const MORE_IDS = new Set(MORE.map((s) => s.id));
+const OWN = SKILLS.filter((s) => !MORE_IDS.has(s.id));
 import { BANK_ROUTINES } from "../subjects/cs/grid.js";
 import { makeRng } from "../engine/rng.js";
 import { GRADES } from "../engine/contract.js";
@@ -331,7 +335,7 @@ test("subject and skill table are well formed", () => {
   const cats = new Set(SUBJECT.categories.map((c) => c.id));
   assert.deepEqual([...cats], ["thinking", "algorithms", "coding", "data", "systems", "citizenship", "theory"]);
   const ids = new Set(), grades = new Set(GRADES.map((g) => g.id));
-  for (const s of SKILLS) {
+  for (const s of OWN) {
     assert.ok(!ids.has(s.id), `duplicate skill id ${s.id}`); ids.add(s.id);
     assert.match(s.id, /^cs-/);
     assert.match(s.gen, /^cs\./);
@@ -346,7 +350,7 @@ test("subject and skill table are well formed", () => {
   }
   for (const g of GRADES) assert.ok(SKILLS.filter((s) => s.grade === g.id).length >= 6, `grade ${g.id} has >= 6 skills`);
   for (const c of cats) assert.ok(SKILLS.some((s) => s.category === c), `category ${c} used`);
-  for (const id of Object.keys(GENERATORS)) assert.ok(SKILLS.some((s) => s.gen === id), `generator ${id} is used`);
+  for (const id of Object.keys(GENERATORS).filter((g) => !MORE_GENS[g])) assert.ok(SKILLS.some((s) => s.gen === id), `generator ${id} is used`);
   for (const [k, bank] of Object.entries(BANKS)) {
     assert.ok(bank.length >= 8, `bank ${k} size`);
     for (const [q, c, w, why] of bank) { assert.ok(q && c && why && w.length >= 3, `bank ${k} item`); assert.ok(!w.includes(c), `bank ${k}: correct not among wrongs`); assert.equal(new Set(w).size, w.length); }
@@ -354,7 +358,7 @@ test("subject and skill table are well formed", () => {
 });
 
 let maxCodeLine = 0;
-for (const s of SKILLS) {
+for (const s of OWN) {
   test(`${s.id}: answers, shape and difficulty`, () => {
     const G = GENERATORS[s.gen], solve = SOLVE[s.gen], sigs = {};
     for (const level of LEVELS) {
@@ -435,7 +439,7 @@ test("code lines stay phone-sized", () => {
 });
 
 test("generators are deterministic for a seed", () => {
-  for (const s of SKILLS) for (const level of [1, 3, 5]) {
+  for (const s of OWN) for (const level of [1, 3, 5]) {
     const a = GENERATORS[s.gen].gen(makeRng(`det:${s.id}:${level}`), level, s.params || {});
     const b = GENERATORS[s.gen].gen(makeRng(`det:${s.id}:${level}`), level, s.params || {});
     assert.deepEqual(a, b, `${s.id} L${level}`);

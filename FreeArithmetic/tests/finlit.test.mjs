@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { SUBJECT, GENERATORS, SKILLS, VISUALS, BANKS, SETS, ORDERS } from "../subjects/finlit/index.js";
 import { makeRng } from "../engine/rng.js";
+import { GENERATORS as MORE_GENERATORS } from "../subjects/finlit/more.js"; // more.js skills are checked in finlit-more.test.mjs
 import { GRADES } from "../engine/contract.js";
 
 const SEEDS = 100;
@@ -320,7 +321,7 @@ test("lessons exist for every skill", () => {
 });
 
 test("every skill x level x seed: shape + independent recomputation", () => {
-  for (const s of SKILLS) {
+  for (const s of SKILLS.filter((x) => !MORE_GENERATORS[x.gen])) {
     const solver = SOLVE[s.gen];
     assert.ok(solver, "solver for " + s.gen);
     for (const level of LEVELS) {

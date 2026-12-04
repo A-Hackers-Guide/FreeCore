@@ -124,3 +124,18 @@ export function confetti(target = document.body, n = 60) {
   };
   requestAnimationFrame(step);
 }
+
+/* ------------------------------------------------------ companion lines */
+// The learner's companion (unlocked by level) reacts to answers. Original lines, picked at random.
+const BUDDY = {
+  correct: ["Yes! That's the one.", "You made that look easy.", "Wow, high five!", "Your brain is warming up nicely.", "Correct! I knew you had it.", "Smooth move!", "That was a tricky one. Well done!", "Look at you go!"],
+  streak: ["{n} in a row! I'm doing a happy dance.", "{n} straight! You're on a roll.", "Streak of {n}! Keep the rhythm going.", "{n} correct in a row. Legendary!"],
+  wrong: ["Oops! Mistakes help our brains grow.", "Not quite. Let's look at the steps together.", "Close! Read the explanation and try the next one.", "Every expert got this wrong once.", "Hmm, tricky. You'll get the next one.", "That's okay. Slow down and spot the clue."],
+  comeback: ["Back on track! Nice recovery.", "See? You bounced right back.", "That's the comeback I was waiting for!"],
+  fast: ["Lightning fast! ⚡", "Speedy and correct. Nice!"],
+  mastered: ["You mastered it! I'm so proud of you.", "Gold medal! Time to pick a new adventure."],
+};
+export function buddyLine(kind, n = 0) {
+  const list = BUDDY[kind] || BUDDY.correct;
+  return list[Math.floor(Math.random() * list.length)].replace("{n}", String(n));
+}

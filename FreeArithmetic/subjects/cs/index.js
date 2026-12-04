@@ -8,7 +8,9 @@ import { GENERATORS as G2 } from "./code.js";
 import { GENERATORS as G3 } from "./data.js";
 import { GENERATORS as G4 } from "./algo.js";
 import { GENERATORS as G5 } from "./banks.js";
-export { VISUALS } from "./visuals.js";
+import { GENERATORS as G6, SKILLS as MORE, VISUALS as V2 } from "./more.js";
+import { VISUALS as V1 } from "./visuals.js";
+export const VISUALS = { ...V1, ...V2 };
 
 export const SUBJECT = {
   id: "cs", name: "Computer science", categories: [
@@ -22,7 +24,7 @@ export const SUBJECT = {
   ],
 };
 
-export const GENERATORS = { ...G1, ...G2, ...G3, ...G4, ...G5 };
+export const GENERATORS = { ...G1, ...G2, ...G3, ...G4, ...G5, ...G6 };
 
 const S = (id, name, grade, category, topic, gen, params = {}, std) => (std ? { id, name, grade, category, topic, gen, params, std } : { id, name, grade, category, topic, gen, params });
 const P = (lang, kind) => ({ lang, kind });
@@ -193,4 +195,5 @@ export const SKILLS = [
   S("cs-col-hash", "Hashing with collisions", "college", "algorithms", "Data structures", "cs.hash"),
   S("cs-col-bits-needed", "Bits needed to encode values", "college", "data", "Information", "cs.base", { kind: "bitsNeeded" }),
   S("cs-col-bigo", "Asymptotic complexity", "college", "algorithms", "Efficiency", "cs.bigO"),
+  ...MORE,
 ];

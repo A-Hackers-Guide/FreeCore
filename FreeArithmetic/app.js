@@ -12,10 +12,13 @@ const NAV = [
   { href: "#/", label: "Learn", short: "Learn", icon: "home", tab: true },
   { href: "#/recommend", label: "Recommendations", icon: "star" },
   { href: "#/modes", label: "Practice modes", short: "Practice", icon: "timer", tab: true },
+  { href: "#/path", label: "Adventure path", icon: "map" },
+  { href: "#/quests", label: "Quests", icon: "flag" },
   { href: "#/daily", label: "Daily challenge", icon: "sun" },
   { href: "#/games", label: "Games", icon: "gamepad", tab: true },
   { href: "#/sims", label: "Science labs & sims", short: "Labs", icon: "rocket", tab: true },
   { href: "#/flash", label: "Flashcards", icon: "note" },
+  { href: "#/glossary", label: "Glossary", icon: "book" },
   { href: "#/worksheet", label: "Worksheets", icon: "file" },
   { href: "#/helper", label: "Homework helper", icon: "calc" },
   { href: "#/tools", label: "Maths tools", icon: "build" },
@@ -65,7 +68,7 @@ const page = (loader, fn) => async (params, query, alive) => {
   return holder;
 };
 const home = () => import("./ui/home.js"), learn = () => import("./ui/learn.js"), modes = () => import("./ui/modes.js"),
-  play = () => import("./ui/play.js"), sheet = () => import("./ui/worksheet.js"), parent = () => import("./ui/parent.js"), prof = () => import("./ui/profiles.js");
+  play = () => import("./ui/play.js"), sheet = () => import("./ui/worksheet.js"), parent = () => import("./ui/parent.js"), prof = () => import("./ui/profiles.js"), explore = () => import("./ui/explore.js");
 router
   .add("/", page(home, "homePage"))
   .add("/search", page(home, "searchPage"))
@@ -90,7 +93,11 @@ router
   .add("/helper", page(play, "helperPage"))
   .add("/worksheet", page(sheet, "worksheetPage"))
   .add("/parent", page(parent, "parentPage"))
-  .add("/profiles", page(prof, "profilesPage"));
+  .add("/profiles", page(prof, "profilesPage"))
+  .add("/path", page(explore, "pathPage"))
+  .add("/review", page(explore, "reviewPage"))
+  .add("/glossary", page(explore, "glossaryPage"))
+  .add("/quests", page(explore, "questsPage"));
 
 function gate() {
   const box = h("div.page-host");
@@ -135,6 +142,9 @@ const SCREENS = [
   ["/run/drill", "Timed drill", "timer", []], ["/run/sprint", "Sprint (60 seconds)", "speed", []], ["/run/survival", "Survival (3 lives)", "heart", []],
   ["/run/endless", "Endless practice", "repeat", []], ["/run/zen", "Zen mode", "sleep", ["calm", "relax"]], ["/run/facts", "Fact fluency (times tables etc.)", "calc", ["times tables", "number facts"]],
   ["/daily", "Daily challenge", "sun", ["today", "streak"]],
+  ["/path", "Adventure path (skill map)", "map", ["map", "journey", "units", "progress"]],
+  ["/quests", "Daily and seasonal quests", "flag", ["quest", "missions", "rewards", "season"]],
+  ["/glossary", "Glossary (key words for every subject)", "book", ["vocabulary", "words", "dictionary", "definitions"]],
   ["/flash", "Flashcards", "note", ["spaced repetition", "review"]],
   ["/games", "Games", "gamepad", ["play", "versus", "2 player"]],
   ["/sims", "Science labs and simulations", "rocket", ["sim", "lab", "experiment", "physics", "chemistry"]],

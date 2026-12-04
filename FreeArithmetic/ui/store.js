@@ -23,7 +23,7 @@ function blank(name = "Learner", extra = {}) {
   return {
     id: uid(), name, avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)], color: COLORS[Math.floor(Math.random() * COLORS.length)],
     grade: "3", created: Date.now(), xp: 0, skills: {}, mistakes: [], cards: {}, days: {}, daily: {}, badges: {}, tests: [],
-    placement: {}, assigned: [], sims: {}, games: {}, settings: { ...DEFAULT_SETTINGS }, lastArea: "math", ...extra,
+    placement: {}, assigned: [], sims: {}, games: {}, qlog: {}, quests: {}, settings: { ...DEFAULT_SETTINGS }, lastArea: "math", ...extra,
   };
 }
 
@@ -120,6 +120,7 @@ export function recordAnswer({ skill, area, correct, level = 1, ms = 0, hinted =
     st.lvl = levelFor(st.s);
   }
   st.b = Math.max(st.b || 0, st.s);
+  if (streak) bumpLog(p, "streak", streak, true);
   const mastered = st.s >= 100 && prev < 100;
   if (mastered) st.m = Date.now();
   p.skills[skill] = st;
@@ -147,6 +148,7 @@ export function addXP(n, why) { const p = me(); if (!p) return; p.xp += n; today
 export function recordTest(result) {
   const p = me(); if (!p) return [];
   p.tests.unshift({ ...result, at: Date.now() });
+  bumpLog(p, "tests", 1);
   if (p.tests.length > 60) p.tests.length = 60;
   save(p); changed("progress");
   return evaluateBadges(p, { test: result });
@@ -159,10 +161,40 @@ export function recordDaily(day, result) {
   return evaluateBadges(p, { daily: true });
 }
 export function recordPlacement(area, info) { const p = me(); if (!p) return; p.placement[area] = { ...info, at: Date.now() }; save(p); changed("progress"); }
-export function recordSim(id, done) { const p = me(); if (!p) return []; const s = p.sims[id] || { done: [], visits: 0 }; s.visits++; for (const d of done) if (!s.done.includes(d)) s.done.push(d); p.sims[id] = s; save(p); changed("progress"); return evaluateBadges(p, { sim: id }); }
-export function recordGame(id, r) { const p = me(); if (!p) return []; const g = p.games[id] || { plays: 0, best: 0 }; g.plays++; g.best = Math.max(g.best, r.score || 0); p.games[id] = g; save(p); changed("progress"); return evaluateBadges(p, { game: id }); }
+export function recordSim(id, done) { const p = me(); if (!p) return []; const s = p.sims[id] || { done: [], visits: 0 }; s.visits++; for (const d of done) if (!s.done.includes(d)) { s.done.push(d); bumpLog(p, "sims", 1); } p.sims[id] = s; save(p); changed("progress"); return evaluateBadges(p, { sim: id }); }
+export function recordGame(id, r) { const p = me(); if (!p) return []; const g = p.games[id] || { plays: 0, best: 0 }; g.plays++; bumpLog(p, "games", 1); g.best = Math.max(g.best, r.score || 0); p.games[id] = g; save(p); changed("progress"); return evaluateBadges(p, { game: id }); }
 export function addAssigned(a) { const p = me(); if (!p) return; p.assigned = [a, ...p.assigned.filter((x) => x.link !== a.link)].slice(0, 30); save(p); changed("progress"); }
 export function markAssignedDone(link, score) { const p = me(); if (!p) return; const a = p.assigned.find((x) => x.link === link); if (a) { a.done = Date.now(); a.score = score; save(p); changed("progress"); } }
+
+/* --------------------------------------------------------------- quests */
+// Per-day counters for quests (sims, games, lessons, tests, words, best streak).
+function bumpLog(p, key, n = 1, max = false) {
+  const k = todayKey();
+  p.qlog ||= {};
+  const d = (p.qlog[k] ||= {});
+  d[key] = max ? Math.max(d[key] || 0, n) : (d[key] || 0) + n;
+  const keys = Object.keys(p.qlog);
+  if (keys.length > 60) for (const old of keys.sort().slice(0, keys.length - 60)) delete p.qlog[old];
+}
+export function logEvent(key, n = 1) { const p = me(); if (!p) return; bumpLog(p, key, n); save(p); changed("quests"); }
+// Everything quests need for one day: questions, correct, subjects, plus the counters above.
+export function dayLog(day = todayKey(), p = me()) {
+  if (!p) return {};
+  const d = p.days[day] || { q: 0, c: 0, skills: [] };
+  const areas = [...new Set((d.skills || []).map((id) => (p.skills[id] || {}).area).filter(Boolean))];
+  return { ...(p.qlog?.[day] || {}), q: d.q || 0, c: d.c || 0, areas };
+}
+export const questClaimed = (key, id, p = me()) => !!(p && p.quests?.[key]?.includes(id));
+export function claimQuest(key, id, xp) {
+  const p = me(); if (!p || questClaimed(key, id, p)) return [];
+  p.quests ||= {};
+  (p.quests[key] ||= []).push(id);
+  const keys = Object.keys(p.quests);
+  if (keys.length > 90) for (const old of keys.sort().slice(0, keys.length - 90)) delete p.quests[old];
+  p.xp += xp; today(p).xp += xp;
+  save(p); changed("progress");
+  return evaluateBadges(p, { quest: id });
+}
 
 /* ----------------------------------------------------------- flashcards */
 export const card = (key) => (me() || { cards: {} }).cards[key] || null;
@@ -233,6 +265,9 @@ export const BADGES = [
   { id: "placement", icon: "📍", name: "Know Your Level", desc: "Finish a diagnostic.", check: (p) => Object.keys(p.placement).length >= 1 },
   { id: "flash", icon: "🃏", name: "Card Shark", desc: "Review 50 flashcards.", check: (p) => Object.keys(p.cards).length >= 50 },
   { id: "hour", icon: "⏳", name: "Hour of Power", desc: "Spend an hour learning.", check: (p) => tms(p) >= 3600000 },
+  { id: "quest1", icon: "📜", name: "Quest Starter", desc: "Complete a daily quest.", check: (p) => questCount(p) >= 1 },
+  { id: "quest25", icon: "🗝️", name: "Quest Keeper", desc: "Complete 25 daily quests.", check: (p) => questCount(p) >= 25 },
+  { id: "season1", icon: "🎊", name: "Season Champion", desc: "Finish a monthly seasonal quest.", check: (p) => Object.values(p.quests || {}).some((l) => l.includes("season")) },
   { id: "lvl5", icon: "🚀", name: "Lift-off", desc: "Reach level 5.", check: (p) => playerLevel(p.xp).level >= 5 },
   { id: "lvl10", icon: "🛸", name: "Star Pilot", desc: "Reach level 10.", check: (p) => playerLevel(p.xp).level >= 10 },
   { id: "lvl25", icon: "🪐", name: "Planet Hopper", desc: "Reach level 25.", check: (p) => playerLevel(p.xp).level >= 25 },
@@ -244,6 +279,7 @@ export const CRITTERS = [
   ["🐼", "Bamboo the Calm", 12], ["🦜", "Polly the Polyglot", 14], ["🐉", "Ember the Dragon", 16], ["🦄", "Prism the Unicorn", 18], ["🐳", "Deep the Whale", 20],
   ["🦖", "Rex the Researcher", 23], ["🐧", "Pip the Penguin", 26], ["🦋", "Flutter the Artist", 30], ["🤖", "Byte the Robot", 35], ["🌟", "Nova the Star", 40],
 ];
+const questCount = (p) => Object.values(p.quests || {}).reduce((s, l) => s + l.filter((x) => x !== "season").length, 0);
 const tq = (p) => Object.values(p.days).reduce((s, d) => s + d.q, 0);
 const tms = (p) => Object.values(p.days).reduce((s, d) => s + d.ms, 0);
 const mastered = (p) => Object.values(p.skills).filter((s) => s.s >= 100).length;

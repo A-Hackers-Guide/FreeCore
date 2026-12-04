@@ -4,6 +4,7 @@
 import { L, sum, num, mc, nChoices, esc, fmt, roundTo, usd, usdRaw, NAMES, bankGen, classifyGen, orderGen } from "./util.js";
 import { words } from "../../engine/num.js";
 import { BANKS, SETS, ORDERS } from "./banks.js";
+import { GENERATORS as MORE_GENERATORS, SKILLS as MORE_SKILLS } from "./more.js";
 
 export { BANKS, SETS, ORDERS };
 
@@ -1190,6 +1191,7 @@ export const SKILLS = [
   B("fl-c-apr-apy", "APR vs APY concepts", "college", "banking", "Interest", "apr_apy", { keywords: ["APR", "APY"] }),
   S("fl-c-real-returns", "Real vs nominal returns", "college", "investing", "Inflation", "fl.inflation", { mode: "real" }, { keywords: ["real return", "inflation"] }),
   S("fl-c-irregular-income", "Budgeting with irregular income", "college", "saving", "Budgets", "fl.budgetRule", { mode: "college" }, { keywords: ["gig income", "average"] }),
+  ...MORE_SKILLS, // more.js: extra skills for every grade
 ];
 
-export const GENERATORS = G;
+export const GENERATORS = Object.assign(G, MORE_GENERATORS);

@@ -3,7 +3,10 @@
 // Every skill x levels 1..5 x 100 seeds: answers are recomputed independently from problem.data.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SUBJECT, GENERATORS, SKILLS, VISUALS, BANKS, SETS, ORDERS, FOODS } from "../subjects/health/index.js";
+import { SUBJECT, GENERATORS, SKILLS as ALL_SKILLS, VISUALS, BANKS, SETS, ORDERS, FOODS } from "../subjects/health/index.js";
+import { SKILLS as MORE_SKILLS } from "../subjects/health/more.js";
+// Skills from more.js are checked by tests/health-more.test.mjs; this file covers the original set.
+const SKILLS = ALL_SKILLS.filter((s) => !MORE_SKILLS.includes(s));
 import { makeRng } from "../engine/rng.js";
 import { GRADES } from "../engine/contract.js";
 

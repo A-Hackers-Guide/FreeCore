@@ -388,6 +388,44 @@ const FACTS = {
     ] },
 };
 
+/* ------------------------------------------------------------- charts */
+const YOON = "きゃ kya|きゅ kyu|きょ kyo|しゃ sha|しゅ shu|しょ sho|ちゃ cha|ちゅ chu|ちょ cho|にゃ nya|にゅ nyu|にょ nyo|ひゃ hya|ひゅ hyu|ひょ hyo|みゃ mya|みゅ myu|みょ myo|りゃ rya|りゅ ryu|りょ ryo|ぎゃ gya|ぎゅ gyu|ぎょ gyo|じゃ ja|じゅ ju|じょ jo|びゃ bya|びゅ byu|びょ byo|ぴゃ pya|ぴゅ pyu|ぴょ pyo";
+const JA_TABLES = {
+  kanjinum: {
+    unit: "kanji", say: true,
+    hint: "一 二 三 are one, two and three strokes; 十 is a cross; 百 hundred, 千 thousand, 万 ten thousand.",
+    lesson: `# Number kanji\n\nJapanese numbers can be written with digits or with **kanji**: 一 (いち, 1), 二 (に, 2), 三 (さん, 3), 四 (よん, 4), 五 (ご, 5), 六 (ろく, 6), 七 (なな, 7), 八 (はち, 8), 九 (きゅう, 9), 十 (じゅう, 10).\n\nBigger units: 百 (ひゃく) = 100, 千 (せん) = 1,000, 万 (まん) = 10,000. Japanese counts large numbers in groups of four digits, so 10,000 has its own kanji.\n\nThe first three are easy to remember: one, two and three horizontal strokes. Kanji numbers are common on menus, price tags, calendars and in vertical writing.`,
+    items: [["一", "ichi", "1", "いち"], ["二", "ni", "2", "に"], ["三", "san", "3", "さん"], ["四", "yon", "4", "よん"], ["五", "go", "5", "ご"], ["六", "roku", "6", "ろく"],
+      ["七", "nana", "7", "なな"], ["八", "hachi", "8", "はち"], ["九", "kyuu", "9", "きゅう"], ["十", "juu", "10", "じゅう"], ["百", "hyaku", "100", "ひゃく"], ["千", "sen", "1000", "せん"], ["万", "man", "10000", "まん"]],
+    modes: ["s2m", "s2m", "m2s", ["s2m", "m2s", "s2r"], ["listen", "r2s", "m2s"]],
+    q: { s2m: (it) => `Which number does this kanji stand for?\n\n**${it[0]}**`, m2s: (it) => `Which kanji means **${it[2]}**?`, r2s: (it) => `Which kanji is read **${it[1]}**?` },
+  },
+  kanji: {
+    unit: "kanji", say: false,
+    hint: "Many simple kanji began as pictures: 山 shows three peaks, 川 flowing water, 木 a tree with branches and roots.",
+    lesson: `# First kanji\n\n**Kanji** are characters that carry meaning. Many of the first ones began as simple pictures: **山** (mountain) shows three peaks, **川** (river) flowing water, **木** (tree) a trunk with branches, **日** (sun) and **月** (moon) the sun and the moon.\n\nThe days of the week use seven kanji: 月 moon, 火 fire, 水 water, 木 tree, 金 gold / money, 土 soil / earth and 日 sun.\n\nMost kanji have more than one reading depending on the word, so here you only practise their **meanings**. Others to learn: 人 person, 口 mouth, 目 eye, 手 hand, 大 big, 小 small, 上 up, 下 down, 中 middle.`,
+    items: [["日", "", "sun / day"], ["月", "", "moon / month"], ["火", "", "fire"], ["水", "", "water"], ["木", "", "tree"], ["金", "", "gold / money"], ["土", "", "soil / earth"],
+      ["山", "", "mountain"], ["川", "", "river"], ["人", "", "person"], ["口", "", "mouth"], ["目", "", "eye"], ["手", "", "hand"], ["大", "", "big"], ["小", "", "small"],
+      ["上", "", "up / above"], ["下", "", "down / below"], ["中", "", "middle / inside"], ["田", "", "rice field"], ["男", "", "man"], ["女", "", "woman"], ["子", "", "child"]],
+    modes: ["s2m", "s2m", "m2s", ["s2m", "m2s"], "m2s"],
+  },
+  counters: {
+    unit: "word", say: true,
+    hint: "ひとつ, ふたつ, みっつ, よっつ, いつつ, むっつ, ななつ, やっつ, ここのつ, とお.",
+    lesson: `# Counting things: ひとつ, ふたつ, みっつ\n\nBesides いち, に, さん, Japanese has an older set of numbers for counting **things** in general, such as apples, ideas or boxes: ひとつ (1), ふたつ (2), みっつ (3), よっつ (4), いつつ (5), むっつ (6), ななつ (7), やっつ (8), ここのつ (9), とお (10).\n\nAll of them except とお end in **つ**. They are very handy when shopping: *りんごを みっつ ください* = three apples, please.\n\nAfter ten, Japanese switches back to the normal numbers with a counter word.`,
+    items: [["ひとつ", "hitotsu", "1 thing"], ["ふたつ", "futatsu", "2 things"], ["みっつ", "mittsu", "3 things"], ["よっつ", "yottsu", "4 things"], ["いつつ", "itsutsu", "5 things"],
+      ["むっつ", "muttsu", "6 things"], ["ななつ", "nanatsu", "7 things"], ["やっつ", "yattsu", "8 things"], ["ここのつ", "kokonotsu", "9 things"], ["とお", "too", "10 things"]],
+    modes: ["s2m", "s2m", "m2s", ["s2m", "m2s", "s2r"], ["listen", "m2s"]],
+  },
+  yoon: {
+    unit: "kana pair", say: true,
+    hint: "A small ゃ, ゅ or ょ joins the kana before it into one syllable: き + ゃ = きゃ (kya).",
+    lesson: `# Combined sounds (yōon)\n\nA kana from the *i* column (き, し, ち, に, ひ, み, り, ぎ, じ, び, ぴ) followed by a **small** ゃ, ゅ or ょ makes one syllable: き + ゃ = **きゃ** (kya), し + ゅ = **しゅ** (shu), ち + ょ = **ちょ** (cho).\n\nCompare the sizes: きや (ki-ya, two syllables) and きゃ (kya, one syllable). The small kana is about half the size.\n\nWatch the s, t and z rows: しゃ = sha, ちゃ = cha, じゃ = ja (not *sya*, *tya*, *zya*). You will meet these in words like **きょう** (today), **しゃしん** (photo) and **おちゃ** (tea).`,
+    items: YOON.split("|").map((x) => x.split(" ")),
+    modes: ["s2r", "s2r", "r2s", ["s2r", "r2s"], ["r2s", "listen2r"]],
+  },
+};
+
 /* ---------------------------------------------------- the LANG interface */
 const isKata = (s) => /^[ァ-ヶー]+$/.test(s);
 const isHira = (s) => /^[ぁ-ゖ]+$/.test(s);
@@ -462,7 +500,7 @@ export const LANG = {
   timePhrase, timeSteps: (h, m) => [`The hour is **${HOURS[h]}** (${h} + じ)${[4, 7, 9].includes(h) ? `: note the special reading for ${h}` : ""}.`, m === 0 ? "No minutes: just the hour." : m === 30 ? "Half past is **はん**." : `The minutes are **${FUN[m]}** (${m} + ふん / ぷん).`],
   timeHint: "Hour + じ, minutes + ふん / ぷん; :30 = はん. 4 o'clock = よじ, 7 = しちじ, 9 = くじ.",
   timeLesson: `# Telling time in Japanese\n\nAsk *いま なんじ ですか* (What time is it now?).\n\nHours: number + **じ**: いちじ, にじ, さんじ... with three special readings: **よじ** (4:00), **しちじ** (7:00), **くじ** (9:00).\n\nMinutes: number + **ふん** or **ぷん**: ごふん (5), じゅっぷん (10), じゅうごふん (15), にじゅっぷん (20). Half past is **はん**: さんじ はん = 3:30.\n\nAdd です at the end to be polite: *くじ じゅっぷん です* = It is 9:10.`,
-  cloze: CLOZE, sentences: SENTENCES, readings: READINGS, trans: TRANS, facts: FACTS,
+  cloze: CLOZE, sentences: SENTENCES, readings: READINGS, trans: TRANS, facts: FACTS, tables: JA_TABLES,
   tokens: (t) => t.split(" "),
   orderTip: "Japanese order: topic (は) … object (を) … verb at the very end. Particles stick to the word before them.",
   orderLesson: `# Japanese word order\n\nThe verb (or です) always comes **last**: *わたしは パンを たべます* = I bread eat.\n\nParticles come **after** the word they mark: わたし**は**, パン**を**. Time words usually come early: *あした ともだちと こうえんに いきます*.\n\nTo ask a question, add **か** at the end: *なん ですか*. There is no need to change the word order.\n\nIn this course, words are separated by spaces to help you read; real Japanese text has no spaces.`,
@@ -539,4 +577,10 @@ export const SKILLS = [
   S("g11-culture", "Japanese language and culture", "11", "Culture", "lang.facts", { bank: "culture" }),
   S("g12-translate", "Translate Japanese sentences", "12", "Translation", "lang.translate", {}),
   S("c-keigo", "Keigo: polite Japanese", "college", "Culture", "lang.facts", { bank: "keigo" }),
+  S("g3-counters", "Counting things: ひとつ, ふたつ, みっつ", "3", "Numbers", "lang.table", { table: "counters" }),
+  S("g4-yoon", "Combined kana: きゃ, しゅ, ちょ", "4", "Writing system", "lang.table", { table: "yoon" }, { keywords: ["kana", "youon"] }),
+  S("g5-kanji-numbers", "Number kanji", "5", "Writing system", "lang.table", { table: "kanjinum" }, { keywords: ["kanji"] }),
+  S("g8-kanji", "First kanji", "8", "Writing system", "lang.table", { table: "kanji" }, { keywords: ["kanji"] }),
+  S("g9-weather-transport", "Weather, transport and people in Japanese", "9", "Vocabulary", "lang.vocab", { topics: ["weather", "transport", "people"] }),
+  S("g11-actions", "Action verbs and question words in Japanese", "11", "Vocabulary", "lang.vocab", { topics: ["actions", "time", "questions"] }),
 ];

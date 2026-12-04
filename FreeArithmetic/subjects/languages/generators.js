@@ -10,8 +10,12 @@ import { LANG as ja } from "./japanese.js";
 import { LANG as zh } from "./chinese.js";
 import { LANG as la } from "./latin.js";
 import { LANG as en } from "./esl.js";
+import { LANG as ko } from "./korean.js";
+import { LANG as ar } from "./arabic.js";
+import { LANG as hi } from "./hindi.js";
+import { LANG as ru } from "./russian.js";
 
-export const LANGS = { es, fr, de, it, pt, ja, zh, la, en };
+export const LANGS = { es, fr, de, it, pt, ja, zh, la, en, ko, ar, hi, ru };
 
 /* ------------------------------------------------------------ shared bits */
 const lab = (Lg, e, level) => (Lg.label ? Lg.label(e, level) : e.w);
@@ -81,6 +85,8 @@ G["lang.vocab"] = {
       mode = L(level, ["w2m", "w2m", r.pick(["m2w", "listen"]), r.pick(["m2w", "listen", "w2m"]), "type"]);
       n = L(level, [3, 4, 4, 5, 5]);
     }
+    // Languages in a non-Latin script are never typed: level 5 reads the script instead.
+    if (mode === "type" && Lg.noType) mode = "m2w";
     const cands = level <= 2 ? commonPart(pool) : pool;
     const e = r.pick(cands);
     const sayT = Lg.sayText ? Lg.sayText(e) : e.w;
@@ -150,6 +156,7 @@ G["lang.numbers"] = {
       hi = Math.min(max, hi); lo = level >= 3 ? Math.max(min, Math.round(hi * 0.35)) : min;
       mode = L(level, ["n2w", "w2n", "listen", "n2w", "type"]);
     }
+    if (mode === "type" && Lg.noType) mode = "listen";
     n = r.int(lo, hi);
     const w = W(n);
     const near = [];
@@ -444,6 +451,52 @@ G["lang.time"] = {
     return { q: `What time is it? Choose the ${Lg.name} sentence.`, visual: { type: "clock", h, m }, a: { kind: "choice", index }, choices: labels, keypad: "choice",
       hints: [Lg.timeHint, `The clock shows ${key(correct)}.`], steps: [`The clock shows ${key(correct)}.`, ...steps],
       data: { lang: p.lang, gen: "time", h, m, mode, opts } };
+  },
+};
+
+// Character / letter / word charts (alphabets, syllables, digits, number words, radicals).
+// Lg.tables[name] = { unit, say, hint, lesson, items: [[script, romanisation, meaning?, sayText?]],
+//   modes: per-level mode (or array to pick from), q?: { mode: (item, level) => markup }, stepOf?: (item) => markup }
+// Modes: s2r script -> romanisation, r2s romanisation -> script, s2m script -> meaning, m2s meaning -> script,
+//        listen (hear it, choose the meaning), listen2r (hear it, choose the romanisation).
+const TABLE_MODES = ["s2r", "s2r", "r2s", ["s2r", "r2s"], "r2s"];
+G["lang.table"] = {
+  lesson: (p) => LANGS[p.lang].tables[p.table].lesson,
+  gen(r, level, p) {
+    const Lg = LANGS[p.lang], T = Lg.tables[p.table], items = T.items;
+    const W = Lg.wrap || ((s) => s);
+    const lim = level <= 2 ? Math.max(4, Math.ceil(items.length * 0.6)) : items.length;
+    const i = r.int(0, lim - 1), it = items[i];
+    let mode = L(level, T.modes || TABLE_MODES);
+    if (Array.isArray(mode)) mode = r.pick(mode);
+    const [S, R, M] = it;
+    const sayT = it[3] || S;
+    const scriptLab = (x) => (mode === "m2s" && level <= 2 && x[1] ? `${W(x[0])} (${x[1]})` : W(x[0]));
+    const labelOf = { s2r: (x) => x[1], listen2r: (x) => x[1], r2s: scriptLab, m2s: scriptLab, s2m: (x) => x[2], listen: (x) => x[2] }[mode];
+    const poolIdx = [];
+    for (let k = 0; k < lim; k++) if (k !== i) poolIdx.push(k);
+    const n = Math.min(lim, L(level, [3, 4, 4, 5, 5]));
+    const { opts, index, labels } = choose(r, i, poolIdx, n, (k) => labelOf(items[k]));
+    const unit = T.unit || "character";
+    const btn = T.say ? " " + say(Lg.tag, sayT) : "";
+    const custom = T.q && T.q[mode];
+    let q;
+    if (custom) q = custom(it, level) + (mode === "s2r" || mode === "s2m" ? btn : "");
+    else if (mode === "s2r") q = `How do you read this ${unit}?
+
+**${W(S)}**${btn}`;
+    else if (mode === "r2s") q = `Which ${unit} is read **${R}**?`;
+    else if (mode === "s2m") q = `What does **${W(S)}**${level <= 3 && R ? ` (${R})` : ""} mean?${btn}`;
+    else if (mode === "m2s") q = `Which ${unit} means **${M}**?`;
+    else q = LISTEN_Q(Lg, sayT);
+    const hint2 = mode === "listen" || mode === "listen2r" ? LISTEN_HINT
+      : (mode === "s2m" || mode === "m2s") && R ? `It is read **${R}**.`
+      : "Say each choice out loud and compare it with the chart in the lesson.";
+    const stepMain = T.stepOf ? T.stepOf(it) : `**${W(S)}**${T.say ? " " + say(Lg.tag, sayT) : ""}${R ? ` is read **${R}**` : ""}${M ? `${R ? " and" : ""} means *${M}*` : ""}.`;
+    return { q, a: { kind: "choice", index }, choices: labels, keypad: "choice",
+      hints: [T.hint || "Look carefully at the shape of each character.", hint2],
+      steps: [stepMain, `Answer: ${labels[index]}`],
+      data: { lang: p.lang, gen: "table", table: p.table, i, mode, opts } };
   },
 };
 

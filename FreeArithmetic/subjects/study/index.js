@@ -2,6 +2,8 @@
 // Pure ES module, no DOM. See engine/contract.js (sections 2-5 and 7).
 // All questions, phrases, puzzles and explanations are original.
 
+import * as more from "./more.js";
+
 export const SUBJECT = {
   id: "study", name: "Study skills & typing", categories: [
     { id: "typing", name: "Keyboarding & typing" },
@@ -1261,13 +1263,13 @@ G["sk.bank"] = {
   },
 };
 
-export const GENERATORS = G;
+export const GENERATORS = { ...G, ...more.GENERATORS };
 
 /* ================================================================ SKILLS */
 const S = (id, name, grade, category, topic, gen, params = {}, extra = {}) => ({ id, name, grade, category, topic, gen, params, ...extra });
 const B = (id, name, grade, topic, bank, extra = {}) => S(id, name, grade, BANKS[bank].cat, topic, "sk.bank", grade === "prek" || grade === "k" ? { bank, young: true } : { bank }, extra);
 
-export const SKILLS = [
+const BASE_SKILLS = [
   /* ---------- Pre-K ---------- */
   S("sk-pk-letter-keys", "Find letters on a keyboard", "prek", "typing", "Exploring the keyboard", "sk.keyFind", { young: true }),
   S("sk-pk-type-letter", "Type a letter", "prek", "typing", "First typing", "sk.typePhrase", { stage: "letters" }),
@@ -1355,3 +1357,4 @@ export const SKILLS = [
   S("sk-col-logic-grid", "Logic grid puzzles (5 × 5)", "college", "thinking", "Deduction", "sk.deduction", { small: 4, big: 5 }),
   S("sk-col-typing-speed", "Typing speed tests", "college", "typing", "Typing speed", "sk.wpm", { mode: "net", big: true }),
 ];
+export const SKILLS = [...BASE_SKILLS, ...more.SKILLS];

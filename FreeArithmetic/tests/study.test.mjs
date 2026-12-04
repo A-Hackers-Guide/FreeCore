@@ -3,7 +3,11 @@
 // Answers are recomputed independently from problem.data with code written separately here.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SUBJECT, GENERATORS, SKILLS, VISUALS, BANKS } from "../subjects/study/index.js";
+import { SUBJECT, GENERATORS as ALL_GENERATORS, SKILLS as ALL_SKILLS, VISUALS, BANKS } from "../subjects/study/index.js";
+import * as MORE from "../subjects/study/more.js";
+// Skills/generators from more.js are tested in tests/study-more.test.mjs.
+const SKILLS = ALL_SKILLS.filter((s) => !MORE.SKILLS.includes(s));
+const GENERATORS = Object.fromEntries(Object.entries(ALL_GENERATORS).filter(([k]) => !(k in MORE.GENERATORS)));
 import { makeRng } from "../engine/rng.js";
 import { GRADES } from "../engine/contract.js";
 

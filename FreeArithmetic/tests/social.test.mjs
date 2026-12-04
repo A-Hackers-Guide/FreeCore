@@ -3,7 +3,12 @@
 // BCE/CE arithmetic with no year 0, supply/demand rules, economics formulas, voting methods).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SUBJECT, GENERATORS, SKILLS, VISUALS } from "../subjects/social/index.js";
+import { SUBJECT, GENERATORS as ALL_GENERATORS, SKILLS as ALL_SKILLS, VISUALS } from "../subjects/social/index.js";
+import { GENERATORS as MORE_GENERATORS, SKILLS as MORE_SKILLS } from "../subjects/social/more.js";
+// The expansion (more.js) has its own test file: tests/social-more.test.mjs.
+const MORE_IDS = new Set(MORE_SKILLS.map((s) => s.id));
+const SKILLS = ALL_SKILLS.filter((s) => !MORE_IDS.has(s.id));
+const GENERATORS = Object.fromEntries(Object.entries(ALL_GENERATORS).filter(([k]) => !(k in MORE_GENERATORS)));
 import { FACTS, CLASSIFY } from "../subjects/social/gen-facts.js";
 import { CONTINENTS, OCEANS, REGIONS6, COUNTRIES, STATES, US_REGIONS, ELECTORAL, CITIES, TZ_CITIES, US_ZONES } from "../subjects/social/banks-geo.js";
 import { EVENTS, ERA_NAMES, SEQUENCES, AMENDMENTS, BILL_STEPS, SD_EVENTS } from "../subjects/social/banks-time.js";
@@ -424,7 +429,7 @@ try {
 test("SUBJECT is well formed", () => {
   assert.equal(SUBJECT.id, "social");
   assert.equal(SUBJECT.name, "Social studies");
-  assert.deepEqual(SUBJECT.categories.map((c) => c.id), ["community", "geography", "ushistory", "worldhistory", "civics", "economics", "cultures"]);
+  assert.deepEqual(SUBJECT.categories.map((c) => c.id).slice(0, 7), ["community", "geography", "ushistory", "worldhistory", "civics", "economics", "cultures"]);
   for (const c of SUBJECT.categories) assert.ok(c.name);
 });
 
@@ -501,7 +506,7 @@ test("skill table is well formed", () => {
     sigs.add(sig);
   }
   for (const g of GRADES) assert.ok(SKILLS.filter((s) => s.grade === g.id).length >= 6, `grade ${g.id} has at least 6 skills`);
-  for (const c of SUBJECT.categories) assert.ok(SKILLS.some((s) => s.category === c.id), `category ${c.id} used`);
+  for (const c of SUBJECT.categories) assert.ok(ALL_SKILLS.some((s) => s.category === c.id), `category ${c.id} used`);
   for (const k of Object.keys(FACTS)) assert.ok(SKILLS.some((s) => s.params.bank === k), `fact bank ${k} used`);
   for (const k of Object.keys(CLASSIFY)) assert.ok(SKILLS.some((s) => s.params.bank === k), `classify bank ${k} used`);
   for (const id of Object.keys(GENERATORS)) {

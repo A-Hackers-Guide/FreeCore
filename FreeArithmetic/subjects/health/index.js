@@ -3,6 +3,7 @@
 // Numeric generators are procedural; concept skills draw from original banks in ./banks.js.
 import { L, clamp, sum, num, mc, nChoices, esc, fmt, roundTo, NAMES, bankGen, classifyGen, orderGen } from "./util.js";
 import { BANKS, SETS, ORDERS, FOODS } from "./banks.js";
+import { GENERATORS as MORE_GENERATORS, SKILLS as MORE_SKILLS } from "./more.js";
 
 export { BANKS, SETS, ORDERS, FOODS };
 
@@ -1062,5 +1063,8 @@ export const SKILLS = [
   C("hl-c-vitamins", "Water- and fat-soluble vitamins", "college", "nutrition", "Nutrition science", "vitamins", null, { keywords: ["vitamins"] }),
   B("hl-c-mental-health", "Mental health science and support", "college", "mind", "Mental health", "mh_science", { keywords: ["CBT", "stigma", "resilience"] }),
 ];
+
+Object.assign(G, MORE_GENERATORS);
+SKILLS.push(...MORE_SKILLS);
 
 export const GENERATORS = G;

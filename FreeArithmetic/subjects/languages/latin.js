@@ -124,6 +124,7 @@ const ENDINGS = {
   1: { sg: ["a", "ae", "ae", "am", "ā"], pl: ["ae", "ārum", "īs", "ās", "īs"] },
   "2m": { sg: ["us", "ī", "ō", "um", "ō"], pl: ["ī", "ōrum", "īs", "ōs", "īs"] },
   "2n": { sg: ["um", "ī", "ō", "um", "ō"], pl: ["a", "ōrum", "īs", "a", "īs"] },
+  3: { sg: ["", "is", "ī", "em", "e"], pl: ["ēs", "um", "ibus", "ēs", "ibus"] },
 };
 const N = (nom, stem, decl, g, en) => ({ nom, stem, decl, g, en });
 export const NOUNS = [
@@ -134,13 +135,17 @@ export const NOUNS = [
   N("lupus", "lup", "2m", "m", "wolf"), N("hortus", "hort", "2m", "m", "garden"), N("annus", "ann", "2m", "m", "year"), N("puer", "puer", "2m", "m", "boy"), N("ager", "agr", "2m", "m", "field"),
   N("bellum", "bell", "2n", "n", "war"), N("dōnum", "dōn", "2n", "n", "gift"), N("templum", "templ", "2n", "n", "temple"), N("verbum", "verb", "2n", "n", "word"),
   N("oppidum", "oppid", "2n", "n", "town"), N("caelum", "cael", "2n", "n", "sky"),
+  // 3rd declension (masculine / feminine consonant stems): nominative is learned, other forms = stem + ending.
+  N("rēx", "rēg", 3, "m", "king"), N("lēx", "lēg", 3, "f", "law"), N("vōx", "vōc", 3, "f", "voice"), N("dux", "duc", 3, "m", "leader"),
+  N("mīles", "mīlit", 3, "m", "soldier"), N("pater", "patr", 3, "m", "father"), N("māter", "mātr", 3, "f", "mother"), N("frāter", "frātr", 3, "m", "brother"),
+  N("soror", "sorōr", 3, "f", "sister"), N("homō", "homin", 3, "m", "person"), N("labor", "labōr", 3, "m", "work"),
 ];
 export function decline(nn, ci, num) {
   if (num === "sg" && ci === 0) return nn.nom;
   if (nn.decl === "2m" && num === "sg" && ci === 0) return nn.nom;
   return nn.stem + ENDINGS[nn.decl][num][ci];
 }
-const declName = (nn) => (nn.decl === 1 ? "1st declension" : nn.decl === "2m" ? "2nd declension (masculine)" : "2nd declension (neuter)");
+const declName = (nn) => (nn.decl === 1 ? "1st declension" : nn.decl === "2m" ? "2nd declension (masculine)" : nn.decl === 3 ? "3rd declension" : "2nd declension (neuter)");
 const CASE_USE = { nominative: "the subject", genitive: "'of' / possession", dative: "'to / for' (indirect object)", accusative: "the direct object", ablative: "'by / with / from / in'" };
 
 /* ------------------------------------------------------- conjugation */
@@ -154,10 +159,18 @@ const VERBS = [
     ["sedēre", "to sit"], ["respondēre", "to answer"], ["terrēre", "to frighten"], ["movēre", "to move"]].map(([i, e]) => V(i, e, 2)),
   { inf: "esse", en: "to be", c: 0, irr: { present: "sum es est sumus estis sunt".split(" "), imperfect: "eram erās erat erāmus erātis erant".split(" "), future: "erō eris erit erimus eritis erunt".split(" ") } },
 ];
+// 3rd, 3rd -iō and 4th conjugation verbs (present tense only; used by the "34" skill).
+const V34 = (inf, en, c, stem) => ({ inf, en, c, stem });
+const VERBS34 = [V34("regere", "to rule", 3, "reg"), V34("dūcere", "to lead", 3, "dūc"), V34("mittere", "to send", 3, "mitt"), V34("scrībere", "to write", 3, "scrīb"),
+  V34("legere", "to read", 3, "leg"), V34("currere", "to run", 3, "curr"), V34("capere", "to take", "3io", "cap"), V34("facere", "to make / do", "3io", "fac"),
+  V34("audīre", "to hear", 4, "aud"), V34("venīre", "to come", 4, "ven"), V34("dormīre", "to sleep", 4, "dorm"), V34("sentīre", "to feel", 4, "sent")];
+const END34 = { 3: ["ō", "is", "it", "imus", "itis", "unt"], "3io": ["iō", "is", "it", "imus", "itis", "iunt"], 4: ["iō", "īs", "it", "īmus", "ītis", "iunt"] };
+const CNAME34 = { 3: "3rd conjugation", "3io": "3rd conjugation (-iō type)", 4: "4th conjugation" };
 const PRES = ["ō", "s", "t", "mus", "tis", "nt"], IMPF = ["bam", "bās", "bat", "bāmus", "bātis", "bant"], FUTE = ["bō", "bis", "bit", "bimus", "bitis", "bunt"];
 const short = (st) => st.slice(0, -1) + strip(st.slice(-1)); // ā → a, ē → e
 export function conjLa(v, tense, p) {
   if (v.irr) return v.irr[tense][p];
+  if (END34[v.c]) return v.stem + END34[v.c][p];
   if (tense === "present") {
     if (p === 0) return v.c === 1 ? v.stem.slice(0, -1) + "ō" : short(v.stem) + "ō";
     if (p === 2 || p === 5) return short(v.stem) + PRES[p];
@@ -221,6 +234,28 @@ const FACTS = {
     ] },
 };
 
+/* ------------------------------------------------------------- charts */
+const LA_TABLES = {
+  numbers: {
+    unit: "word", say: true,
+    hint: "ūnus, duo, trēs, quattuor, quīnque, sex, septem, octō, novem, decem; centum 100, mīlle 1000.",
+    lesson: `# Latin numbers\n\nThe Latin numbers from one to ten are **ūnus** (1), **duo** (2), **trēs** (3), **quattuor** (4), **quīnque** (5), **sex** (6), **septem** (7), **octō** (8), **novem** (9) and **decem** (10). Then **centum** = 100 and **mīlle** = 1000.\n\nYou already know many of them from English: a *duo* is two performers, a *quintet* five, an *octopus* has eight arms, *December* was once the tenth month, a *century* is 100 years and a *millennium* 1000.\n\nRoman numerals are the written symbols: I (1), V (5), X (10), L (50), C (100), D (500), M (1000).`,
+    items: [["ūnus", "", "1", "unus"], ["duo", "", "2"], ["trēs", "", "3", "tres"], ["quattuor", "", "4"], ["quīnque", "", "5", "quinque"], ["sex", "", "6"], ["septem", "", "7"],
+      ["octō", "", "8", "octo"], ["novem", "", "9"], ["decem", "", "10"], ["centum", "", "100"], ["mīlle", "", "1000", "mille"]],
+    modes: ["s2m", "s2m", "m2s", ["s2m", "m2s"], ["listen", "m2s"]],
+    q: { s2m: (it) => `Which number is **${it[0]}**?`, m2s: (it) => `How do you say **${it[2]}** in Latin?` },
+  },
+  roman: {
+    unit: "numeral", say: false,
+    hint: "I 1, V 5, X 10, L 50, C 100, D 500, M 1000. A smaller numeral before a bigger one is subtracted: IV = 4.",
+    lesson: `# Roman numerals\n\nThe Romans wrote numbers with letters: **I** = 1, **V** = 5, **X** = 10, **L** = 50, **C** = 100, **D** = 500, **M** = 1000.\n\nAdd the values from left to right when they get smaller or stay the same: XVI = 10 + 5 + 1 = 16, CCL = 250. When a smaller numeral comes **before** a bigger one, subtract it: IV = 4, IX = 9, XL = 40, XC = 90, CD = 400, CM = 900.\n\nYou still see Roman numerals on clocks, in book chapters, for kings and queens (Henry VIII) and for years at the end of films.`,
+    items: [["I", "", "1"], ["V", "", "5"], ["X", "", "10"], ["L", "", "50"], ["C", "", "100"], ["D", "", "500"], ["M", "", "1000"], ["IV", "", "4"], ["IX", "", "9"],
+      ["XIV", "", "14"], ["XIX", "", "19"], ["XL", "", "40"], ["XC", "", "90"], ["XXVII", "", "27"], ["LXV", "", "65"], ["CD", "", "400"], ["CM", "", "900"], ["MMXX", "", "2020"]],
+    modes: ["s2m", "s2m", "m2s", ["s2m", "m2s"], ["m2s", "s2m"]],
+    q: { s2m: (it) => `What number is the Roman numeral **${it[0]}**?`, m2s: (it) => `Which Roman numeral means **${it[2]}**?` },
+  },
+};
+
 export const LANG = {
   code: "la", tag: TAG, name: "Latin", bank: BANK,
   tips: [
@@ -235,7 +270,7 @@ export const LANG = {
   typeNote: "Macrons (ā, ē...) are optional.",
   verbs: VERBS, conj: (v, tense, p) => conjLa(v, tense, p), isRegular: (v) => !v.irr,
   TENSES: { present: "present", imperfect: "imperfect", future: "future" },
-  verbPool: (set, tense, level) => VERBS.filter((v) => (level <= 1 ? v.c === 1 : level === 2 ? !v.irr : true)),
+  verbPool: (set, tense, level) => (set === "34" ? VERBS34.filter((v) => (level <= 1 ? v.c === 3 : true)) : VERBS.filter((v) => (level <= 1 ? v.c === 1 : level === 2 ? !v.irr : true))),
   personPool: (level) => (level <= 1 ? [0, 1, 2] : [0, 1, 2, 3, 4, 5]),
   pronoun: (r, p) => PRON[p],
   conjPrompt: (v, tense, pron) => `Give the **${tense}** of **${v.inf}** (*${v.en}*) for **${pron}** (${PNAME[PRON.indexOf(pron)]}).`,
@@ -244,7 +279,10 @@ export const LANG = {
   conjSteps(v, tense, p, pron) {
     const f = conjLa(v, tense, p), out = [];
     if (v.irr) out.push(`**esse** is irregular. ${tense}: ${v.irr[tense].join(", ")}.`);
-    else {
+    else if (END34[v.c]) {
+      out.push(`**${v.inf}** is ${CNAME34[v.c]}: stem **${v.stem}-**.`);
+      out.push(`Present endings: ${END34[v.c].map((e) => "-" + e).join(", ")}.`);
+    } else {
       out.push(`**${v.inf}** is a ${v.c === 1 ? "1st" : "2nd"} conjugation verb: stem **${v.stem}-**.`);
       if (tense === "present") out.push(`Present endings: -ō, -s, -t, -mus, -tis, -nt.${p === 0 && v.c === 1 ? " In the 1st conjugation the ā disappears before -ō: amō." : p === 0 ? " The 2nd conjugation keeps its e: moneō." : ""}`);
       else out.push(`${tense === "imperfect" ? "Imperfect" : "Future"}: stem + **${(tense === "imperfect" ? IMPF : FUTE).join(", ")}**.`);
@@ -252,19 +290,26 @@ export const LANG = {
     out.push(`${pron} → **${f}** ${say(TAG, sayClean(f))}`);
     return out;
   },
-  conjHint: (v, tense) => (tense === "present" ? "Present: -ō, -s, -t, -mus, -tis, -nt." : tense === "imperfect" ? "Imperfect (was ...ing): -bam, -bās, -bat, -bāmus, -bātis, -bant." : "Future (1st & 2nd conj.): -bō, -bis, -bit, -bimus, -bitis, -bunt."),
+  conjHint: (v, tense) => (END34[v.c] ? `${CNAME34[v.c]}: ${END34[v.c].map((e) => "-" + e).join(", ")}.` : tense === "present" ? "Present: -ō, -s, -t, -mus, -tis, -nt." : tense === "imperfect" ? "Imperfect (was ...ing): -bam, -bās, -bat, -bāmus, -bātis, -bant." : "Future (1st & 2nd conj.): -bō, -bis, -bit, -bimus, -bitis, -bunt."),
   conjHint2: (v, tense, p) => (v.irr ? "esse is irregular: sum, es, est..." : `The person is ${PNAME[p]}.`),
   conjDistract(v, tense, p) {
     const out = [0, 1, 2, 3, 4, 5].filter((q) => q !== p).map((q) => conjLa(v, tense, q));
+    if (END34[v.c]) {
+      for (const c of [3, "3io", 4]) if (c !== v.c) out.push(v.stem + END34[c][p]);
+      out.push(v.stem + ["ō", "ās", "at", "āmus", "ātis", "ant"][p], v.stem + ["eō", "ēs", "et", "ēmus", "ētis", "ent"][p]);
+      // never offer a form that differs from the answer only by a macron
+      const right = strip(conjLa(v, tense, p));
+      return out.filter((x) => strip(x) !== right);
+    }
     for (const t of ["present", "imperfect", "future"]) if (t !== tense) out.push(conjLa(v, t, p));
     return out;
   },
-  conjLesson: (p) => ({
+  conjLesson: (p) => (p.set === "34" ? `# Present tense: 3rd and 4th conjugations\n\nThe **3rd conjugation** has a short e in the infinitive (regere, *to rule*); the **4th** has a long ī (audīre, *to hear*). Take off -ere / -īre to get the stem.\n\n**3rd** (reg-): regō, regis, regit, regimus, regitis, regunt\n**3rd -iō** (cap-): capiō, capis, capit, capimus, capitis, capiunt\n**4th** (aud-): audiō, audīs, audit, audīmus, audītis, audiunt\n\nThe person endings are the same as always (-ō, -s, -t, -mus, -tis, -nt); what changes is the vowel in front of them: mostly **i** in the 3rd conjugation (and **u** in -unt), and **ī** in the 4th.\n\nVerbs like capere and facere look like the 3rd conjugation but keep an i in the I and they forms: capiō, capiunt.` : {
     present: `# Latin verbs: the present tense\n\nLatin verbs show the person with an ending, so a subject pronoun isn't needed: *amō* = I love.\n\n**1st conjugation** (-āre), stem amā-: amō, amās, amat, amāmus, amātis, amant\n**2nd conjugation** (-ēre), stem monē-: moneō, monēs, monet, monēmus, monētis, monent\n\nThe endings **-ō, -s, -t, -mus, -tis, -nt** stand for I, you, he/she/it, we, you (pl.), they.\n\nThe irregular verb *esse* (to be): sum, es, est, sumus, estis, sunt.`,
     imperfect: `# The imperfect tense\n\nThe imperfect describes ongoing or repeated actions in the past: *amābam* = I was loving / I used to love.\n\nAdd **-ba-** plus personal endings to the stem: amā**bam**, amā**bās**, amā**bat**, amā**bāmus**, amā**bātis**, amā**bant**; monē**bam**, monē**bās**...\n\n*esse*: eram, erās, erat, erāmus, erātis, erant.`,
     future: `# The future tense (1st and 2nd conjugations)\n\nFor the 1st and 2nd conjugations the future uses **-bi-**: amā**bō**, amā**bis**, amā**bit**, amā**bimus**, amā**bitis**, amā**bunt**.\n\nRemember: **bō, bis, bit, bimus, bitis, bunt** (the 3rd and 4th conjugations work differently; you'll meet them later).\n\n*esse*: erō, eris, erit, erimus, eritis, erunt.`,
   }[p.tense]),
-  trans: TRANS, readings: READINGS, facts: FACTS,
+  trans: TRANS, readings: READINGS, facts: FACTS, tables: LA_TABLES,
   readingLesson: `# Reading Latin\n\nFind the verb first (usually at the end of the clause), then look for the nominative (subject) and the accusative (object).\n\nPrepositions help: *in* + ablative = in / on, *ad* + accusative = to / towards, *ex* + ablative = out of.\n\nRead each sentence twice: once to get the general meaning, once to check every ending.`,
   translateLesson: `# Translating Latin sentences\n\nWord order is free, so the **endings** tell you who does what:\n\n*Puella rosam portat* = the girl carries the rose.\n*Puellam rosa portat* = the rose carries the girl!\n\nCheck: is the verb singular or plural? Which noun is nominative? Which is accusative? Is there a dative (to / for)? What tense is the verb (-bat imperfect, -bit future)?`,
 };
@@ -272,14 +317,14 @@ export const LANG = {
 /* ---------------------------------------------------- declension generator */
 const G = {};
 G["lang.la.decl"] = {
-  lesson: (p) => `# Latin noun endings (declensions)\n\nLatin nouns change their endings for **case** (their job in the sentence) and **number**.\n\n**Nominative**: the subject. **Genitive**: 'of'. **Dative**: 'to / for'. **Accusative**: the direct object. **Ablative**: 'by, with, from, in'.\n\n**1st declension** (puella, mostly feminine): puella, puellae, puellae, puellam, puellā | puellae, puellārum, puellīs, puellās, puellīs\n**2nd declension masculine** (servus): servus, servī, servō, servum, servō | servī, servōrum, servīs, servōs, servīs\n**2nd declension neuter** (bellum): bellum, bellī, bellō, bellum, bellō | bella, bellōrum, bellīs, bella, bellīs\n\nNotice that some forms repeat (puellae can be genitive or dative singular, or nominative plural), so context matters.${p.set === "first" ? "" : "\n\nWords like *puer* and *ager* keep -er in the nominative singular; *ager* drops the e in other forms: agrī, agrō..."}`,
+  lesson: (p) => p.set === "third" ? `# The 3rd declension\n\nThe **3rd declension** is the biggest group of Latin nouns. Its nominative singular comes in many shapes (rēx, mīles, pater, homō), so dictionaries also give the **genitive**, which shows the stem: rēx, **rēg**is (king); mīles, **mīlit**is (soldier); homō, **homin**is (person).\n\nFind the stem by removing **-is** from the genitive, then add the endings (masculine and feminine nouns):\n**Singular:** nominative (dictionary form), genitive -is, dative -ī, accusative -em, ablative -e\n**Plural:** nominative -ēs, genitive -um, dative -ibus, accusative -ēs, ablative -ibus\n\nSo rēx → rēgis, rēgī, rēgem, rēge | rēgēs, rēgum, rēgibus, rēgēs, rēgibus. Notice that -ēs is both nominative and accusative plural, and -ibus both dative and ablative plural.` : `# Latin noun endings (declensions)\n\nLatin nouns change their endings for **case** (their job in the sentence) and **number**.\n\n**Nominative**: the subject. **Genitive**: 'of'. **Dative**: 'to / for'. **Accusative**: the direct object. **Ablative**: 'by, with, from, in'.\n\n**1st declension** (puella, mostly feminine): puella, puellae, puellae, puellam, puellā | puellae, puellārum, puellīs, puellās, puellīs\n**2nd declension masculine** (servus): servus, servī, servō, servum, servō | servī, servōrum, servīs, servōs, servīs\n**2nd declension neuter** (bellum): bellum, bellī, bellō, bellum, bellō | bella, bellōrum, bellīs, bella, bellīs\n\nNotice that some forms repeat (puellae can be genitive or dative singular, or nominative plural), so context matters.${p.set === "first" ? "" : "\n\nWords like *puer* and *ager* keep -er in the nominative singular; *ager* drops the e in other forms: agrī, agrō..."}`,
   gen(r, level, p) {
-    const nouns = NOUNS.filter((nn) => (p.set === "first" ? nn.decl === 1 : p.set === "second" ? nn.decl !== 1 : true));
+    const nouns = NOUNS.filter((nn) => (p.set === "first" ? nn.decl === 1 : p.set === "second" ? nn.decl === "2m" || nn.decl === "2n" : p.set === "third" ? nn.decl === 3 : true));
     const nn = r.pick(nouns);
     const forms = [];
     for (const num of ["sg", "pl"]) for (let ci = 0; ci < 5; ci++) forms.push({ ci, num, f: decline(nn, ci, num) });
     if (level === 4) {
-      const uniqueForms = forms.filter((x) => forms.filter((y) => strip(y.f) === strip(x.f)).length === 1);
+      const uniqueForms = forms.filter((x) => forms.filter((y) => strip(y.f) === strip(x.f)).length === 1 && !(nn.decl === 3 && x.num === "sg" && x.ci === 0));
       const t = r.pick(uniqueForms);
       const lab = (x) => `${CASES[x.ci]} ${x.num === "sg" ? "singular" : "plural"}`;
       const { opts, index, labels } = choose(r, t, forms.filter((x) => lab(x) !== lab(t)), 4, lab);
@@ -315,4 +360,11 @@ export const SKILLS = [
   S("g12-translate", "Translate Latin sentences", "12", "Translation", "lang.translate", {}),
   S("c-mottos", "Latin mottos and phrases", "college", "Culture", "lang.facts", { bank: "mottos" }),
   S("c-reading", "Read Latin stories", "college", "Reading", "lang.reading", { set: "passage" }),
+  S("g6-roman", "Roman numerals", "6", "Numbers", "lang.table", { table: "roman" }),
+  S("g7-animals-nature", "Latin animals and nature words", "7", "Vocabulary", "lang.vocab", { topics: ["animals", "nature"] }),
+  S("g8-numbers", "Latin numbers", "8", "Numbers", "lang.table", { table: "numbers" }),
+  S("g8-family-body", "Latin family and body words", "8", "Vocabulary", "lang.vocab", { topics: ["family", "body"] }),
+  S("g9-match", "Match Latin words to meanings", "9", "Vocabulary review", "lang.match", { topics: ["animals", "nature", "family", "body"] }),
+  S("g11-decl3", "Third declension nouns", "11", "Nouns", "lang.la.decl", { set: "third" }),
+  S("c-conj34", "Present tense: 3rd and 4th conjugations", "college", "Verbs", "lang.conj", { tense: "present", set: "34" }),
 ];

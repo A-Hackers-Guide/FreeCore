@@ -6,6 +6,8 @@ import { GENERATORS as MUSIC } from "./music.js";
 import { GENERATORS as COLOR } from "./color.js";
 import { GENERATORS as BANKG } from "./banks.js";
 import { VISUALS } from "./visuals.js";
+import { GENERATORS as MOREG, SKILLS as MORE_SKILLS } from "./more.js";
+import { GENERATORS as FACTG } from "./morebanks.js";
 
 export const SUBJECT = {
   id: "arts", name: "Art & music", categories: [
@@ -15,7 +17,7 @@ export const SUBJECT = {
   ],
 };
 
-export const GENERATORS = { ...MUSIC, ...COLOR, ...BANKG };
+export const GENERATORS = { ...MUSIC, ...COLOR, ...BANKG, ...MOREG, ...FACTG };
 export { VISUALS };
 
 // National Core Arts Standards style codes (discipline:process anchor.grade).
@@ -192,4 +194,5 @@ export const SKILLS = [
   S("art-c-art-theory", "Art and design theory", "college", "visual", "Theory", "art.quiz", { bank: "artTheory" }),
   S("art-c-style-traits", "World music styles by sound", "college", "history", "World music", "art.history", { mode: "styleTrait" }),
   S("art-c-artist-movement", "Artists and movements", "college", "visual", "Art history", "art.history", { mode: "artistMovement" }),
+  ...MORE_SKILLS, // expansion pack (more.js, morebanks.js, glossary.js)
 ];

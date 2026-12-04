@@ -7,6 +7,8 @@ import { playerLevel, band } from "../engine/mastery.js";
 import { todayKey, makeRng, hashStr } from "../engine/rng.js";
 import { skillRow, skillHref, medal, scoreBar, gradeLabel, emptyState, ensureSkill } from "./common.js";
 import { SIMS } from "../sims/index.js";
+import { questsSummary } from "./explore.js";
+import { seasonFor, hasGlossary } from "../engine/extras.js";
 
 const gName = (g) => (GRADES.find((x) => x.id === g) || {}).name || g;
 
@@ -54,7 +56,7 @@ export async function homePage(root, params, q) {
     catsBox.replaceChildren(...cats.map((c) => {
       const list = f ? c.skills.filter((s) => (s.name + " " + s.code + " " + (s.keywords || []).join(" ")).toLowerCase().includes(f)) : c.skills;
       if (!list.length) return null;
-      return h("section.cat", h("h3.cat-h", h("span.cat-letter", c.letter), h("span", c.name)), h("div.cat-list", list.map((s) => skillRow(s))));
+      return h("section.cat", h("h3.cat-h", h("span.cat-letter", c.letter), h("span.grow", c.name), h("a.cat-review", { href: `#/review?area=${areaId}&grade=${grade}&cat=${c.id}`, title: "Unit review" }, "🏁 Review")), h("div.cat-list", list.map((s) => skillRow(s))));
     }).filter(Boolean));
     if (!catsBox.children.length) catsBox.append(h("p.muted", "No skills match."));
   };
@@ -71,12 +73,16 @@ export async function homePage(root, params, q) {
         h("a.qtile", { href: "#/diagnostic?area=" + areaId }, h("span.qt-emoji", "🧭"), h("b", "Find my level"), h("span.small", "Quick diagnostic")),
       h("a.qtile", { href: "#/daily" }, h("span.qt-emoji", daily ? "🌟" : "☀️"), h("b", "Daily challenge"), h("span.small", daily ? `Done: ${daily.score}/${daily.total}` : "10 questions")),
       h("a.qtile", { href: "#/recommend" }, h("span.qt-emoji", "💡"), h("b", "Recommended"), h("span.small", "Picked for you")),
-      h("a.qtile", { href: "#/games" }, h("span.qt-emoji", "🎮"), h("b", "Games"), h("span.small", "Learn by playing"))),
+      h("a.qtile", { href: "#/games" }, h("span.qt-emoji", "🎮"), h("b", "Games"), h("span.small", "Learn by playing")),
+      h("a.qtile", { href: `#/path?area=${areaId}&grade=${grade}` }, h("span.qt-emoji", "🗺️"), h("b", "Adventure path"), h("span.small", "Your skill map")),
+      (() => { const qs = questsSummary(); const se = seasonFor(); return h("a.qtile", { href: "#/quests" }, h("span.qt-emoji", qs.claimed >= 3 ? "🌟" : "📜"), h("b", "Quests"), h("span.small", `${qs.done}/3 today · ${se.icon} ${se.name}`)); })()),
     h("nav.subj-tabs", { "aria-label": "Subjects" }, AREAS.map((a) => h("a.subj-tab" + (a.id === areaId ? ".on" : ""), { href: `#/?area=${a.id}&grade=${grade}`, style: { "--ac": a.color }, "aria-current": a.id === areaId ? "page" : null }, h("span.subj-icon", a.icon), h("span", a.name)))),
     h("nav.grade-pills", { "aria-label": "Grades" }, gs.map((g) => h("a.gpill" + (g.id === grade ? ".on" : ""), { href: `#/?area=${areaId}&grade=${g.id}`, title: g.course, "aria-current": g.id === grade ? "page" : null }, g.short))),
     h("div.home-head",
       h("div", h("h2", `${gName(grade)} ${ar.name}`), h("p.muted.small", `${all.length} skills · ${mastered} mastered${areaId === "math" ? " · " + (GRADES.find((g) => g.id === grade) || {}).course : ""}`)),
       h("span.grow"),
+      h("a.btn.ghost.sm", { href: `#/path?area=${areaId}&grade=${grade}` }, "🗺️ Map"),
+      hasGlossary(areaId) ? h("a.btn.ghost.sm", { href: `#/glossary?area=${areaId}&grade=${grade}` }, "🔤 Words") : null,
       h("a.btn.ghost.sm", { href: `#/diagnostic?area=${areaId}` }, "🧭 Diagnostic"),
       h("a.btn.ghost.sm", { href: `#/run/unit?area=${areaId}&grade=${grade}` }, "📝 Unit test"),
       h("a.btn.ghost.sm", { href: `#/worksheet?area=${areaId}&grade=${grade}` }, "🖨️ Worksheet")),

@@ -358,6 +358,66 @@ const FACTS = {
     ] },
 };
 
+/* ------------------------------------------------------------- charts */
+const ZT = (src) => src.split("|").map((x) => x.split(" ").length > 3 ? [x.split(" ")[0], x.split(" ")[1], x.split(" ").slice(2).join(" ")] : x.split(" "));
+const ZH_TABLES = {
+  radicals: {
+    unit: "character", say: true,
+    hint: "Many simple characters started as pictures: 山 three peaks, 木 a tree, 口 an open mouth, 人 a walking person.",
+    lesson: `# Basic characters and radicals
+
+Thousands of Chinese characters are built from a few hundred smaller parts. The most important parts, called **radicals** (部首), are often simple characters themselves and give a clue to the meaning.
+
+For example, characters with **氵** (a short form of 水, water) are often about liquids: 河 river, 海 sea, 汤 soup. Characters with **口** (mouth) often involve speaking or eating: 吃 eat, 喝 drink, 吗 (question particle).
+
+Learn these basic characters first: 人 person, 口 mouth, 木 tree, 水 water, 火 fire, 女 woman, 心 heart, 手 hand, 日 sun, 月 moon, 山 mountain, 土 earth, 田 field, 马 horse, 雨 rain, 大 big, 小 small, 子 child, 门 door, 车 vehicle.`,
+    items: ZT("人 rén person|口 kǒu mouth|木 mù tree / wood|水 shuǐ water|火 huǒ fire|女 nǚ woman|心 xīn heart|手 shǒu hand|日 rì sun / day|月 yuè moon / month|山 shān mountain|土 tǔ earth / soil|田 tián field|马 mǎ horse|雨 yǔ rain|大 dà big|小 xiǎo small|子 zǐ child|门 mén door|车 chē vehicle"),
+    modes: ["s2m", "s2m", ["s2m", "m2s"], ["m2s", "s2r"], ["listen", "r2s", "m2s"]],
+  },
+  family: {
+    unit: "word", say: true,
+    hint: "哥哥 / 弟弟 are older / younger brothers; 姐姐 / 妹妹 older / younger sisters; 爷爷 奶奶 are the father's parents, 外公 外婆 the mother's.",
+    lesson: `# Family words in detail
+
+Chinese has separate words for **older** and **younger** brothers and sisters: 哥哥 (gēge) older brother, 弟弟 (dìdi) younger brother, 姐姐 (jiějie) older sister, 妹妹 (mèimei) younger sister.
+
+Grandparents depend on the side of the family: **爷爷** (yéye) and **奶奶** (nǎinai) are your father's father and mother; **外公** (wàigōng) and **外婆** (wàipó) are your mother's father and mother. 外 means *outside*.
+
+Many family words repeat a syllable, and the second one is said with a light, neutral tone: 妈妈 (māma), 爸爸 (bàba).`,
+    items: ZT("爸爸 bàba dad|妈妈 māma mum|哥哥 gēge older brother|姐姐 jiějie older sister|弟弟 dìdi younger brother|妹妹 mèimei younger sister|爷爷 yéye grandfather (father's father)|奶奶 nǎinai grandmother (father's mother)|外公 wàigōng grandfather (mother's father)|外婆 wàipó grandmother (mother's mother)|儿子 érzi son|女儿 nǚ'ér daughter"),
+    modes: ["s2m", "s2m", "m2s", ["s2m", "m2s"], ["listen", "m2s"]],
+  },
+  zodiac: {
+    unit: "character", say: true,
+    hint: "The order is: rat, ox, tiger, rabbit, dragon, snake, horse, goat, monkey, rooster, dog, pig.",
+    lesson: `# The twelve zodiac animals
+
+The Chinese zodiac (生肖, shēngxiào) gives each year one of twelve animals, in a fixed cycle: 鼠 rat, 牛 ox, 虎 tiger, 兔 rabbit, 龙 dragon, 蛇 snake, 马 horse, 羊 goat, 猴 monkey, 鸡 rooster, 狗 dog, 猪 pig.
+
+People often ask *你属什么？* (nǐ shǔ shénme?), "which animal were you born under?". The new zodiac year starts at the Spring Festival (Chinese New Year), not on 1 January.
+
+In everyday speech several of these animals use a two-syllable word, such as 老鼠 (lǎoshǔ, rat) or 老虎 (lǎohǔ, tiger), but the zodiac uses the single characters.`,
+    items: ZT("鼠 shǔ rat|牛 niú ox|虎 hǔ tiger|兔 tù rabbit|龙 lóng dragon|蛇 shé snake|马 mǎ horse|羊 yáng goat|猴 hóu monkey|鸡 jī rooster|狗 gǒu dog|猪 zhū pig"),
+    modes: ["s2m", "s2m", "m2s", ["s2m", "m2s", "s2r"], ["listen", "r2s"]],
+  },
+  bignum: {
+    unit: "character", say: true,
+    hint: "十 ten, 百 hundred, 千 thousand, 万 ten thousand; 零 zero.",
+    lesson: `# Chinese number characters
+
+The digits are 零 (líng) 0, 一 (yī) 1, 二 (èr) 2, 三 (sān) 3, 四 (sì) 4, 五 (wǔ) 5, 六 (liù) 6, 七 (qī) 7, 八 (bā) 8, 九 (jiǔ) 9 and 十 (shí) 10.
+
+Bigger units: **百** (bǎi) 100, **千** (qiān) 1,000 and **万** (wàn) 10,000. Like Japanese, Chinese groups large numbers in fours: 100,000 is 十万 (ten ten-thousands).
+
+**两** (liǎng) also means 2, but it is used in front of measure words: 两个人 (two people), 两本书 (two books). In counting and in numbers like 12, use 二: 十二.`,
+    items: ZT("零 líng 0|一 yī 1|二 èr 2|三 sān 3|四 sì 4|五 wǔ 5|六 liù 6|七 qī 7|八 bā 8|九 jiǔ 9|十 shí 10|百 bǎi 100|千 qiān 1000|万 wàn 10000"),
+    modes: ["s2m", "s2m", "m2s", ["s2m", "s2r"], ["r2s", "m2s", "listen"]],
+    q: { s2m: (it) => `What does this number character mean?
+
+**${it[0]}**`, m2s: (it) => `Which character means **${it[2]}**?` },
+  },
+};
+
 export const LANG = {
   code: "zh", tag: TAG, name: "Chinese", bank: BANK,
   tips: [
@@ -390,7 +450,7 @@ export const LANG = {
   timeSteps: (h, m) => [`The hour is **${HOUR_H(h)}点** (${HOUR_P(h)} diǎn)${h === 2 ? ": two o'clock uses 两, not 二" : ""}.`, m === 0 ? "On the hour, nothing else is needed." : m === 30 ? "Half past is **半** (bàn)." : `Minutes: **${m === 5 ? "零五" : numHanzi(m)}分** (fēn).`],
   timeHint: "Hour + 点 (diǎn), minutes + 分 (fēn); :30 = 半 (bàn). Two o'clock is 两点.",
   timeLesson: `# Telling time in Chinese\n\nAsk 现在几点? (Xiànzài jǐ diǎn? What time is it now?)\n\nHours: number + **点** (diǎn): 一点, 三点, 十二点. Two o'clock is **两点** (liǎng diǎn).\n\nMinutes: number + **分** (fēn): 三点十分 = 3:10. For 1–9 minutes add 零: 三点零五分 = 3:05.\n\nHalf past: **半** (bàn): 三点半 = 3:30. A quarter can be 一刻 (yí kè): 三点一刻 = 3:15.`,
-  cloze: CLOZE, sentences: SENTENCES, readings: READINGS, trans: TRANS, facts: FACTS,
+  cloze: CLOZE, sentences: SENTENCES, readings: READINGS, trans: TRANS, facts: FACTS, tables: ZH_TABLES,
   tokens: (t) => t.split(" "),
   orderTip: "Chinese order: subject + time + place + verb + object. Time words come before the verb; 不 goes right before the verb.",
   orderLesson: `# Chinese word order\n\nThe core order is like English: **subject + verb + object**: 我喜欢猫 (I like cats).\n\nBut **time** and **place** come *before* the verb: 我们**明天**去公园 (we tomorrow go park). 我**在学校**学习中文 (I at school study Chinese).\n\nNegatives: **不** goes right before the verb or adjective: 他不喝咖啡. Questions: add 吗 at the end, or put a question word where the answer would be.\n\nChinese has no spaces; they're added here to show the words.`,
@@ -452,4 +512,10 @@ export const SKILLS = [
   S("g11-culture", "Chinese language and culture", "11", "Culture", "lang.facts", { bank: "culture" }),
   S("g12-translate", "Translate Chinese sentences", "12", "Translation", "lang.translate", {}),
   S("c-chengyu", "Chengyu: four-character idioms", "college", "Idioms", "lang.facts", { bank: "chengyu" }),
+  S("g2-family-detail", "Older and younger: family words in detail", "2", "Vocabulary", "lang.table", { table: "family" }),
+  S("g3-radicals", "Basic characters and radicals", "3", "Characters", "lang.table", { table: "radicals" }, { keywords: ["hanzi", "radicals"] }),
+  S("g6-numbers-big", "Number characters: 百, 千, 万", "6", "Numbers", "lang.table", { table: "bignum" }),
+  S("g8-zodiac", "The twelve zodiac animals", "8", "Culture", "lang.table", { table: "zodiac" }, { keywords: ["生肖"] }),
+  S("g9-weather-travel", "Weather, transport and nature in Chinese", "9", "Vocabulary", "lang.vocab", { topics: ["weather", "transport", "nature"] }),
+  S("g11-people-places", "People, places and clothes in Chinese", "11", "Vocabulary", "lang.vocab", { topics: ["people", "places", "clothes"] }),
 ];

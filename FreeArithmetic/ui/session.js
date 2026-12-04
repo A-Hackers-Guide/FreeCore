@@ -8,7 +8,8 @@ import { check, formatAnswer } from "../engine/check.js";
 import { makeProblem, skill as getSkill } from "../engine/curriculum.js";
 import { questionView } from "./question.js";
 import * as store from "./store.js";
-import { sfx, confetti, praise, stopSpeaking } from "./fx.js";
+import { sfx, confetti, praise, stopSpeaking, buddyLine, reducedMotion } from "./fx.js";
+import { playerLevel } from "../engine/mastery.js";
 import { band, BAND_LABEL, questionsToMaster } from "../engine/mastery.js";
 import { medal, scoreBar, openToolsDrawer, badgeToast, fmtMs } from "./common.js";
 
@@ -147,7 +148,9 @@ export function runSession(root, cfg) {
       sfx("correct");
       const words = res.msg ? res.msg : praise();
       card._msg.className = "sess-msg ok";
-      card._msg.replaceChildren(h("span.ok-icon", "✓"), h("b", words), cfg.adaptive && rec.score != null ? h("span.small.muted", ` Mastery score ${rec.prev} → ${rec.score}`) : null);
+      card._msg.replaceChildren(h("span.ok-icon", "✓"), h("b", words), cfg.adaptive && rec.score != null ? h("span.small.muted", ` Mastery score ${rec.prev} → ${rec.score}`) : null,
+        buddy(st.streak >= 3 && st.streak % 3 === 0 ? "streak" : st.lastWrong ? "comeback" : ms < 4000 && st.i > 1 && Math.random() < 0.4 ? "fast" : "correct", st.streak));
+      st.lastWrong = false;
       if (st.streak && st.streak % 5 === 0) { confetti(card); toast(`${st.streak} in a row!`); }
       if (rec.mastered) return masteredScreen();
       card._submit.textContent = "Next";
@@ -156,15 +159,26 @@ export function runSession(root, cfg) {
       if (cfg.autoAdvance !== false && store.setting("autoNext") !== false) setTimeout(() => { if (cur && cur.p === p && !st.done) next(); }, cfg.fastAdvance ? 450 : 1000);
     } else {
       sfx("wrong");
+      st.lastWrong = true;
       if (st.lives != null && st.lives <= 0) { sorryScreen(input, res, () => finish("lives")); return; }
       sorryScreen(input, res, () => next());
     }
+  }
+
+  // Companion reaction: the critter unlocked at the learner's level says something kind.
+  function buddy(kind, n) {
+    if (cfg.mode === "placement" || cfg.mode === "check" && kind === "wrong") return null;
+    const p = store.me();
+    const lv = p ? playerLevel(p.xp).level : 1;
+    const c = [...store.CRITTERS].reverse().find((x) => lv >= x[2]) || store.CRITTERS[0];
+    return h("div.buddy" + (reducedMotion() ? ".still" : "") + ".buddy-" + kind, { "aria-live": "off" }, h("span.buddy-e", { "aria-hidden": "true" }, c[0]), h("span.buddy-say", h("b", c[1].split(" ")[0] + ": "), buddyLine(kind, n)));
   }
 
   function sorryScreen(input, res, onDone) {
     const { p } = cur;
     const given = input == null || input === "" ? null : Array.isArray(input) ? (p.choices ? input.map((i) => p.choices[i]).join(" → ") : input.join(", ")) : p.choices && (p.a.kind === "choice") ? p.choices[input] : String(input);
     const box = h("div.sorry", { role: "alert" },
+      buddy("wrong"),
       h("h2.sorry-title", res.msg === "Time's up!" ? "Time's up!" : given == null ? "Here's how to solve it" : "Sorry, incorrect..."),
       given != null ? h("div.sorry-row", h("span.muted", "You answered"), h("div.sorry-given", { html: p.a.kind === "choice" || Array.isArray(input) ? inline(given) : inline(escapeDollar(given)) })) : null,
       res.msg && res.msg !== "Time's up!" ? h("p.small.muted", res.msg) : null,
@@ -185,6 +199,7 @@ export function runSession(root, cfg) {
     card.replaceChildren(h("div.mastered",
       h("div.mastered-medal", medal(100, true)),
       h("h2", "Skill mastered!"),
+      buddy("mastered"),
       h("p", `You reached a mastery score of 100 in ${sk ? sk.name : "this skill"}. Amazing work!`),
       h("div.row.wrap.center",
         cfg.upNext ? h("a.btn.primary", { href: cfg.upNext }, "Up next") : null,

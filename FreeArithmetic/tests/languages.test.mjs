@@ -15,8 +15,11 @@ import { GRADES } from "../engine/contract.js";
 const SEEDS = 100;
 const LEVELS = [1, 2, 3, 4, 5];
 const KINDS = new Set(["choice", "text", "num", "multi", "order"]);
-const KNOWN_TAGS = new Set(["es-ES", "es-MX", "fr-FR", "de-DE", "it-IT", "pt-BR", "ja-JP", "zh-CN", "en-US"]);
-const TAG = { es: "es-MX", fr: "fr-FR", de: "de-DE", it: "it-IT", pt: "pt-BR", ja: "ja-JP", zh: "zh-CN", la: "it-IT", en: "en-US" };
+const KNOWN_TAGS = new Set(["es-ES", "es-MX", "fr-FR", "de-DE", "it-IT", "pt-BR", "ja-JP", "zh-CN", "en-US", "ko-KR", "ar-SA", "hi-IN", "ru-RU"]);
+const TAG = { es: "es-MX", fr: "fr-FR", de: "de-DE", it: "it-IT", pt: "pt-BR", ja: "ja-JP", zh: "zh-CN", la: "it-IT", en: "en-US", ko: "ko-KR", ar: "ar-SA", hi: "hi-IN", ru: "ru-RU" };
+// Korean, Arabic, Hindi, Russian, the lang.table charts and the newer Latin sets are re-derived in tests/languages-more.test.mjs.
+const NEW_CATS = new Set(["korean", "arabic", "hindi", "russian"]);
+const isNewSkill = (s) => NEW_CATS.has(s.category) || s.gen === "lang.table" || ["third", "34"].includes(s.params.set);
 
 /* ------------------------------------------------------------------ helpers */
 const deacc = (s) => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").normalize("NFC");
@@ -747,7 +750,7 @@ function checkShape(p, s, level) {
 test("subject, skills and generators are well formed", () => {
   assert.equal(SUBJECT.id, "languages");
   const cats = SUBJECT.categories.map((c) => c.id);
-  assert.deepEqual(cats, ["spanish", "french", "german", "italian", "portuguese", "japanese", "chinese", "latin", "esl"]);
+  assert.deepEqual(cats, ["spanish", "french", "german", "italian", "portuguese", "japanese", "chinese", "latin", "esl", "korean", "arabic", "hindi", "russian"]);
   const ids = new Set(), gradeIds = GRADES.map((g) => g.id), perGrade = {}, perCat = {};
   for (const s of SKILLS) {
     assert.ok(/^lang-/.test(s.id), s.id);
@@ -762,7 +765,7 @@ test("subject, skills and generators are well formed", () => {
   }
   for (const g of gradeIds) assert.ok((perGrade[g] || 0) >= 6, `grade ${g} has ${perGrade[g] || 0} skills`);
   for (const c of cats) assert.ok(perCat[c] >= 8, `category ${c} has ${perCat[c]} skills`);
-  for (const id of Object.keys(GENERATORS)) { assert.ok(/^lang\./.test(id), id); assert.ok(SOLVE[id], "solver for " + id); }
+  for (const id of Object.keys(GENERATORS)) { assert.ok(/^lang\./.test(id), id); if (id !== "lang.table") assert.ok(SOLVE[id], "solver for " + id); }
   assert.ok(SKILLS.length >= 170);
 });
 
@@ -807,6 +810,7 @@ test("vocabulary banks: sizes, integrity, pronunciation data", () => {
 
 test("every skill x level x seed: shape + independent re-derivation", () => {
   for (const s of SKILLS) {
+    if (isNewSkill(s)) continue;
     const solver = SOLVE[s.gen];
     for (const level of LEVELS) {
       const seen = new Set();

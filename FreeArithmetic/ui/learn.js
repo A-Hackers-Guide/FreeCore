@@ -13,6 +13,8 @@ import { runSession } from "./session.js";
 import { ensureSkill, skillHref, gradeLabel, emptyState, medal } from "./common.js";
 import { say, sayMarkup, stopSpeaking, canSpeak, reducedMotion, sfx } from "./fx.js";
 import { SIMS } from "../sims/index.js";
+import { simsForSkill } from "../engine/extras.js";
+import { lessonExtras } from "./explore.js";
 
 const notFound = (root) => root.replaceChildren(emptyState("🔍", "Skill not found", "It may have moved. Try searching for it.", h("a.btn.primary", { href: "#/search" }, "Search skills")));
 function crumbs(sk) {
@@ -34,7 +36,7 @@ export async function practicePage(root, params, q) {
   if (!sk) return notFound(root);
   const nxt = upNextOf(sk);
   const host = h("div.sess-host");
-  const sims = SIMS.filter((s) => s.area === sk.area && s.category === sk.category && s.grades.includes(sk.grade)).slice(0, 2);
+  const sims = simsForSkill(SIMS, sk, lessonFor(sk), 2);
   root.replaceChildren(h("div.skill-page", { style: { "--ac": areaById(sk.area).color } }, crumbs(sk), host,
     sims.length ? h("div.sim-strip", h("span.small.muted", "Try the lab: "), sims.map((s) => h("a.chip", { href: "#/sim/" + s.id }, s.icon + " " + s.title))) : null));
   const sess = runSession(host, {
@@ -60,11 +62,13 @@ export async function learnPage(root, params, q) {
     h("div.page-head", h("div", h("span.sess-code", sk.code), h("h1", "Learn: " + sk.name)), h("span.grow"),
       canSpeak ? h("button.btn.ghost.sm", { type: "button", onclick: () => sayMarkup(lesson) }, h("span", { html: icon("volume"), style: "display:contents" }), "Read lesson") : null,
       h("a.btn.primary", { href: skillHref(sk) }, "Practise")),
-    h("section.card.lesson", h("h2.section-h", "📖 Lesson"), h("div.md", { html: md(lesson) })),
+    h("section.card.lesson", h("h2.section-h", "📖 Lesson"), h("div.md", { html: md(lesson) }), lessonPicture(sk)),
+    lessonExtras(sk, lesson),
     h("section.card", h("div.row", h("h2.section-h.grow", "🎬 Watch it step by step"), h("button.btn.ghost.sm", { type: "button", onclick: () => { seedN++; example(); } }, "Another example")), exHost),
     h("section.card", h("h2.section-h", "✅ Check for understanding"), h("p.muted.small", "Three quick questions. They don't change your Mastery score."), checkHost),
     h("div.row.center", h("a.btn.primary.big", { href: skillHref(sk) }, "Start practising"), h("a.btn.ghost", { href: `#/?area=${sk.area}&grade=${sk.grade}` }, "Back to skills")));
   root.replaceChildren(page);
+  store.logEvent("lessons");
   function example() {
     for (const f of cleanups.splice(0)) f();
     let p;
@@ -90,6 +94,21 @@ export async function learnPage(root, params, q) {
   };
   startCheck();
   return () => { for (const f of cleanups.splice(0)) f(); stopSpeaking(); };
+}
+
+// "Picture it": a visual from a gentle example problem, drawn in with a short animation
+// (static when motion is reduced). Only shown when the skill's problems carry a visual.
+function lessonPicture(sk) {
+  for (let t = 0; t < 4; t++) {
+    let p;
+    try { p = makeProblem(sk, 1, (sk.id.length * 131 + t * 7) >>> 0); } catch { return null; }
+    if (!p.visual) { if (t === 1) return null; continue; }
+    let svg = "";
+    try { svg = renderVisual(p.visual, { math: inline }); } catch { return null; }
+    if (!svg) return null;
+    return h("figure.lesson-pic" + (reducedMotion() ? ".still" : ""), h("div.qv-visual", { html: svg }), h("figcaption.small.muted", "Picture it: a visual like the ones you'll see in this skill."));
+  }
+  return null;
 }
 
 // "Video-like" worked example: the question, then each step appears in turn
