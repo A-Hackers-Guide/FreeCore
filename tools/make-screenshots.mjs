@@ -26,6 +26,7 @@ const shots = [
   ["FreePhotos", "#/", "Your photos and a full editor"],
   ["FreeGames", "#/", "Original games for everyone"],
   ["FreeTools", "#/", "Dozens of everyday tools"],
+  ["FreeArithmetic", "#/", "Every maths topic, every grade"],
 ];
 // Only folders that exist (new apps may not be built yet).
 const sizes = [["wide", 1280, 800], ["narrow", 412, 915]];

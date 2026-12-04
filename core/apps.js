@@ -15,5 +15,6 @@ export const APPS = [
   { id: "notes", name: "FreeNotes", path: "/FreeCore/FreeNotes/", color: "#e08a00", icon: "note", desc: "Notes, to-dos, checklists and a calendar that stay on your device. Markdown, tags, reminders, offline." },
   { id: "photos", name: "FreePhotos", path: "/FreeCore/FreePhotos/", color: "#c026d3", icon: "photo", desc: "Your photo gallery and a full editor: crop, filters, adjustments, collages, albums and slideshows." },
   { id: "games", name: "FreeGames", path: "/FreeCore/FreeGames/", color: "#e5484d", icon: "gamepad", desc: "Original arcade, puzzle and board games for one or two players. Touch, keyboard and controller." },
+  { id: "math", name: "FreeArithmetic", path: "/FreeCore/FreeArithmetic/", color: "#65a30d", icon: "calc", desc: "Every maths topic for every grade, Pre-K to college: lessons, practice, tests, games and worksheets. Progress stays in your browser." },
   { id: "tools", name: "FreeTools", path: "/FreeCore/FreeTools/", color: "#5b6b7f", icon: "build", desc: "Calculator, unit and currency converter, timers, QR codes, PDF and image tools, and dozens more utilities." },
 ];
