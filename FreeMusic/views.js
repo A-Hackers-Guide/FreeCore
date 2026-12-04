@@ -1,14 +1,20 @@
 // Home, search, Internet Archive album/collection pages, playlists and Liked songs.
 import { h, icon, iconBtn, clear, debounce, menu, promptDialog, confirmDialog, toast, shareOrCopy, fmt } from "../core/core.js";
 import * as P from "./player.js";
-import { store, history as hist, favStations, liked, onWhile, stationTrack, norm, plural, isStream } from "./store.js";
+import { store, history as hist, favStations, liked, onWhile, stationTrack, norm, plural, isStream, hrefFor as hrefOf, positions } from "./store.js";
+import { smartLists, smartArt, editSmart } from "./smart.js";
 import { libraryTracks, albumsOf, albumKey, playlists, exportPlaylist, importPlaylistFile } from "./library.js";
 import { trendingStations, searchStations, archiveSearch, archiveText, archiveItem, archiveDetails, SHELVES, ARCHIVE_SORTS, GENRES } from "./sources.js";
 import { trackList, tile, stationTile, stationList, emptyState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, addToPlaylist, playlistArt, totalTime, sortable, refocus, errorState, friendly, go } from "./ui.js";
 import { importButtons } from "./libview.js";
+import { download, canDownload } from "./offline.js";
+import { searchPodcasts } from "./podcasts.js";
+import { bookQuery, cleanBookTitle } from "./books.js";
+import { canVoice, listen } from "./car.js";
+import { startRadio } from "./radiofrom.js";
 
 const offlineNote = (what) => h("div.card.offline-card", h("span", { html: icon("wifiOff"), style: "display:contents" }), h("div", h("strong", "You're offline. "), `${what} will appear when you're back online. Your library still plays.`));
-const hrefFor = (t) => t.kind === "archive" && t.ident ? "#/album/" + encodeURIComponent(t.ident) : t.kind === "local" ? "#/local-album/" + albumKey(t) : t.kind === "radio" ? "#/radio/station/" + encodeURIComponent(t.uuid) : "#/now";
+const hrefFor = (t) => t.kind === "local" ? "#/local-album/" + albumKey(t) : hrefOf(t) || "#/now";
 
 /* ------------------------------------------------------------------- home */
 export function homePage() {
@@ -23,6 +29,11 @@ export function homePage() {
   const page = h("div.page.home",
     h("div.page-head", h("h1", greet), h("a.btn.ghost.search-pill", { href: "#/search" }, h("span", { html: icon("search"), style: "display:contents" }), "Search music & radio")),
     cont, recent, favs, mine,
+    section("More to listen to", null, h("div.grid.collections.discover",
+      h("a.card.collection", { href: "#/podcasts" }, h("span.disc-ic", { html: icon("podcast") }), h("h3", "Podcasts"), h("p.muted.small", "Top shows, subscriptions, new episodes, offline listening.")),
+      h("a.card.collection", { href: "#/books" }, h("span.disc-ic", { html: icon("bookmark") }), h("h3", "Audiobooks"), h("p.muted.small", "20,000+ free LibriVox classics with chapters and bookmarks.")),
+      h("a.card.collection", { href: "#/stats" }, h("span.disc-ic", { html: icon("equalizer") }), h("h3", "Your year in review"), h("p.muted.small", "Top artists, songs, stations and hours, worked out on this device.")),
+      h("a.card.collection", { href: "#/car" }, h("span.disc-ic", { html: icon("car") }), h("h3", "Car mode"), h("p.muted.small", "Giant buttons, big text and voice search for the road.")))),
     section("Browse radio by genre", "#/radio", h("div.chips.wrap", GENRES.slice(0, 14).map((g) => h("a.chip", { href: "#/radio/tag/" + encodeURIComponent(g) }, g)))),
     trending, shelves);
 
@@ -97,14 +108,21 @@ async function playArchive(id, shuffle = false) {
 }
 
 /* ----------------------------------------------------------------- search */
-const SCOPES = [["all", "All"], ["library", "Your library"], ["radio", "Stations"], ["archive", "Free music"]];
+const SCOPES = [["all", "All"], ["library", "Your library"], ["radio", "Stations"], ["archive", "Free music"], ["podcasts", "Podcasts"], ["books", "Audiobooks"]];
 export function searchPage(query) {
   let q = query.q || "";
   let scope = SCOPES.some(([k]) => k === query.in) ? query.in : "all";
   const input = h("input#search-input.input", { type: "search", value: q, placeholder: "Songs, artists, albums, stations…", "aria-label": "Search", autocomplete: "off", enterkeyhint: "search" });
   const chips = h("div.chips.tabs", { role: "tablist" });
   const results = h("div.results", { "aria-live": "polite" });
-  const page = h("div.page.search-page", h("h1.sr-only", "Search"), h("form.search.big", { role: "search", html: icon("search"), onsubmit: (e) => { e.preventDefault(); remember(input.value); input.blur(); } }, input), chips, results);
+  // Voice search (Web Speech API, where the browser offers it).
+  const micB = canVoice() ? h("button.icon-btn.mic-btn", { type: "button", "aria-label": "Search by voice", title: "Search by voice", html: icon("mic"), onclick: async () => {
+    micB.classList.add("on");
+    const text = await listen({ onState: (s, t) => { if (s === "hearing") input.value = t; if (s === "error") toast(t); } });
+    micB.classList.remove("on");
+    if (text) { input.value = q = text; sync(); run(); remember(text); }
+  } }) : null;
+  const page = h("div.page.search-page", h("h1.sr-only", "Search"), h("form.search.big", { role: "search", html: icon("search"), onsubmit: (e) => { e.preventDefault(); remember(input.value); input.blur(); } }, input, micB), chips, results);
   const drawChips = () => clear(chips).append(...SCOPES.map(([k, l]) => h("button.chip" + (k === scope ? ".on" : ""), { type: "button", role: "tab", "aria-selected": String(k === scope), onclick: () => { scope = k; drawChips(); sync(); run(); } }, l)));
   const sync = () => history.replaceState(null, "", "#/search" + (q ? "?q=" + encodeURIComponent(q) + (scope !== "all" ? "&in=" + scope : "") : ""));
   let token = 0;
@@ -136,6 +154,26 @@ export function searchPage(query) {
       const box = h("div");
       results.append(section("Free music from the Internet Archive", null, box));
       archiveGrid(box, archiveText(q), { rows: all ? 12 : 36, more: !all, emptyText: `Nothing on the Internet Archive matches "${q}".` });
+    }
+    if (scope === "all" || scope === "podcasts") {
+      const box = h("div");
+      results.append(section("Podcasts", all ? h("button.btn.ghost.sm", { type: "button", onclick: () => { scope = "podcasts"; drawChips(); sync(); run(); } }, "More podcasts") : null, box));
+      loadInto(box, skeletonTiles(6, all), async () => {
+        const list = await searchPodcasts(q);
+        if (my !== token) return null;
+        const tiles = (all ? list.slice(0, 12) : list).map((p) => tile({ href: "#/podcast/" + encodeURIComponent(p.id), title: p.title, sub: p.author, art: p.art }));
+        return list.length ? h(all ? "div.shelf" : "div.grid", tiles) : emptyState("podcast", "No podcasts found", `No podcasts match "${q}".`);
+      }, "podcasts");
+    }
+    if (scope === "all" || scope === "books") {
+      const box = h("div");
+      results.append(section("Audiobooks", h("a.small", { href: "#/books?q=" + encodeURIComponent(q) }, "See all"), box));
+      loadInto(box, skeletonTiles(6, all), async () => {
+        const r = await archiveSearch(bookQuery(q), { rows: all ? 12 : 36 });
+        if (my !== token) return null;
+        const tiles = r.items.map((it) => tile({ href: "#/book/" + encodeURIComponent(it.id), title: cleanBookTitle(it.title), sub: it.creator, art: it.art }));
+        return tiles.length ? h(all ? "div.shelf" : "div.grid", tiles) : emptyState("bookmark", "No audiobooks found", `No LibriVox audiobooks match "${q}".`);
+      }, "audiobooks");
     }
   };
   const idle = () => {
@@ -218,8 +256,10 @@ export function archiveAlbumPage({ id }) {
             btn("queue", "Add to queue", () => P.addToQueue(tracks), "ghost"),
             btn("playlistAdd", "Save to playlist", () => addToPlaylist(tracks), "ghost"),
             iconBtn("more", "More", (e) => menu(e, [
+              { label: "Download album for offline", icon: "download", onclick: () => download(tracks) },
+              { label: "Start radio from this album", icon: "radio", onclick: () => startRadio(tracks[0]) },
               { label: "Like all songs", icon: "heart", onclick: () => { const have = new Set(liked.all().map((t) => t.id)); const add = tracks.filter((t) => !have.has(t.id)); liked.set([...add.map((t) => ({ ...t, likedAt: Date.now() })), ...liked.all()]); toast(add.length ? `Added ${plural(add.length, "song")} to Liked songs.` : "All of these are already liked."); } },
-              { label: "Share", icon: "share", onclick: () => shareOrCopy({ title: a.title, text: `${a.title}${a.creator ? " by " + a.creator : ""}`, url: archiveDetails(a.id) }) },
+              { label: "Share", icon: "share", onclick: () => shareOrCopy({ title: a.title, text: `${a.title}${a.creator ? " by " + a.creator : ""}`, url: location.origin + location.pathname + "#/album/" + encodeURIComponent(a.id) }) },
               { label: "Open on archive.org", icon: "link", onclick: () => window.open(archiveDetails(a.id), "_blank", "noopener") },
             ]))) : null)),
       desc ? h("details.desc", h("summary", "About this recording"), h("p.pre", desc), a.license ? h("p.small", h("a", { href: a.license, target: "_blank", rel: "noopener noreferrer" }, "License")) : null) : null,
@@ -244,7 +284,10 @@ export function playlistsPage() {
         if (p.tracks.length) t.querySelector(".art").append(h("button.icon-btn.fill.over", { type: "button", "aria-label": "Play " + p.name, html: icon("play"), onclick: (e) => { e.preventDefault(); P.setQueue(p.tracks, 0, { shuffle: false }); } }));
         return t;
       })),
-    list.length ? null : h("p.muted.center-text", "Playlists can mix your own songs, free music and radio stations."));
+    list.length ? null : h("p.muted.center-text", "Playlists can mix your own songs, free music and radio stations."),
+    section("Smart playlists", h("button.btn.ghost.sm", { type: "button", onclick: async () => { const d = await editSmart(); if (d) go("#/smart/" + d.id); } }, h("span", { html: icon("add"), style: "display:contents" }), "New smart playlist"),
+      h("p.muted.small.shelf-sub", "These fill themselves from rules: most played, recently added, never played, a genre, a decade…"),
+      h("div.grid", smartLists().map((s) => h("div.tile", h("a.art.pl-art", { href: "#/smart/" + s.id, "aria-label": s.name }, smartArt(s, "fill")), h("a.title", { href: "#/smart/" + s.id }, s.name), h("div.sub", s.builtin ? "Automatic" : "Smart playlist"))))));
   };
   page.append(h("div.page-head", h("h1", "Playlists"),
     btn("add", "New playlist", async () => { const name = await promptDialog("New playlist", { label: "Name", placeholder: "My playlist", okLabel: "Create" }); if (name != null) { const p = await playlists.create(name || "New playlist"); go("#/playlist/" + p.id); } }, "primary sm"),
@@ -252,6 +295,7 @@ export function playlistsPage() {
   grid.append(skeletonTiles(6));
   render();
   onWhile(page, "playlists", render);
+  onWhile(page, "smart", render);
   onWhile(page, "liked", render);
   return page;
 }
@@ -280,7 +324,9 @@ export function playlistPage({ id }) {
       { label: "Rename", icon: "edit", onclick: async () => { const n = await promptDialog("Rename playlist", { label: "Name", value: p.name }); if (n != null && n.trim()) playlists.rename(p.id, n); } },
       "-",
       { label: "Export as M3U", icon: "download", onclick: () => exportPlaylist(p.name, p.tracks, "m3u") },
+      { label: "Export as PLS", icon: "download", onclick: () => exportPlaylist(p.name, p.tracks, "pls") },
       { label: "Export as JSON", icon: "download", onclick: () => exportPlaylist(p.name, p.tracks, "json") },
+      p.tracks.some(canDownload) ? { label: "Download for offline", icon: "download", onclick: () => download(p.tracks) } : null,
       "-",
       { label: "Delete playlist", icon: "delete", danger: true, onclick: async () => { if (await confirmDialog(`Delete "${p.name}"?`, "The songs themselves aren't deleted.", "Delete", true)) { await playlists.remove(p.id); go("#/playlists"); } } },
     ]));

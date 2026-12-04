@@ -1,19 +1,66 @@
-// Navigation mode UI: maneuver banner, next-next preview, remaining
-// time/distance/ETA, speed, voice, overview, re-routing and arrival.
+// Navigation mode UI: maneuver banner with lane guidance, next-next
+// preview, remaining time/distance/ETA, speedometer + OSM speed limit sign,
+// voice, haptics, overview, re-routing and arrival. "Driving mode" (phones,
+// landscape tablets, or forced on) makes everything huge and glanceable;
+// night colours switch on automatically after sunset.
 // Real GPS and "Simulate" use the same path: both arrive as Loc "position".
-import { h, clear, toast, dialog, keepAwake, fmt, settings } from "../core/core.js";
+import { h, clear, toast, dialog, keepAwake, fmt, settings, device, haptic } from "../core/core.js";
 import * as api from "./api.js";
 import { Loc } from "./location.js";
 import { NavEngine, Simulator, Voice, remainingWaypoints } from "./nav.js";
-import { bboxOf } from "./geo.js";
+import { bboxOf, haversine, isNight } from "./geo.js";
 import { app, ico, ibtn, maneuverIcon, distText, durText } from "./ui.js";
 import { mi } from "./icons.js";
+import { lanesEl } from "./directions.js";
 
 let S = null;
 export const navigating = () => !!S;
 export function initNavUI() {
   app.onFollowChange = () => { if (S) S.dom.recenter.hidden = app.follow === "nav"; };
   app.stopNavigation = stopNavigation;
+  addEventListener("fc:device", () => { if (S) applyDriveMode(); });
+}
+
+// Driving mode: big glanceable UI on phones and landscape tablets (or when forced on).
+function driveWanted() {
+  const pref = app.store.get("driveMode", "auto");
+  if (pref !== "auto") return pref === "on";
+  return device.form === "phone" || device.form === "watch" || (device.orient === "landscape" && device.form === "tablet");
+}
+function applyDriveMode() {
+  if (!S) return;
+  if (driveWanted()) app.root.dataset.drive = ""; else delete app.root.dataset.drive;
+  S.dom.driveBtn.classList.toggle("on", driveWanted());
+}
+// Night colours after sunset (checked once a minute).
+function checkNight(lon, lat) {
+  const now = Date.now();
+  if (S.nightAt && now - S.nightAt < 60000) return;
+  S.nightAt = now;
+  const night = app.store.get("nightAuto", true) && isNight(lat, lon);
+  if (night === S.night) return;
+  S.night = night;
+  if (night) app.root.dataset.night = ""; else delete app.root.dataset.night;
+  app.setNightMap && app.setNightMap(night);
+}
+// Speed limit from OSM maxspeed (Overpass), at most every 20 s / 150 m.
+function checkLimit(st) {
+  const [lon, lat] = st.snapped;
+  const now = Date.now();
+  if (S.limitBusy || (S.limitAt && now - S.limitAt < 20000) || (S.limitPos && haversine(S.limitPos, [lon, lat]) < 150 && st.step === S.limitStep)) return;
+  S.limitBusy = true; S.limitAt = now; S.limitPos = [lon, lat]; S.limitStep = st.step;
+  api.speedLimit(lat, lon, { name: st.step && st.step.name }).then((lim) => { if (S) { S.limit = lim; renderLimit(); } })
+    .catch(() => {}).finally(() => { if (S) S.limitBusy = false; });
+}
+function renderLimit() {
+  const el = S.dom.limit, lim = S.limit;
+  el.hidden = !lim || !isFinite(lim.kmh);
+  if (el.hidden) return;
+  const imperial = settings.get("units") === "imperial";
+  const v = lim.mph ? lim.mph : imperial ? Math.round(lim.kmh / 1.609344 / 5) * 5 : Math.round(lim.kmh);
+  el.classList.toggle("us", imperial);
+  clear(el).append(imperial ? h("span", "SPEED LIMIT") : null, h("b", String(v)));
+  el.setAttribute("aria-label", `Speed limit ${v} ${imperial ? "mph" : "km/h"}`);
 }
 
 function buildDom(simulate) {
@@ -21,7 +68,8 @@ function buildDom(simulate) {
   const dist = h("div.fm-bdist");
   const instr = h("div.fm-binstr");
   const thenEl = h("div.fm-bthen", { hidden: true });
-  const banner = h("div.fm-banner", { role: "status", "aria-live": "polite", "aria-atomic": "true" }, man, h("div.fm-btext", dist, instr), thenEl);
+  const lanesSlot = h("div.fm-blanes", { hidden: true });
+  const banner = h("div.fm-banner", { role: "status", "aria-live": "polite", "aria-atomic": "true" }, man, h("div.fm-btext", dist, instr), lanesSlot, thenEl);
   const time = h("b.fm-ntime");
   const sub = h("span.fm-nsub");
   const voiceBtn = ibtn(Voice.enabled ? "volume" : "volumeOff", "Voice guidance", () => {
@@ -33,10 +81,18 @@ function buildDom(simulate) {
     toast(Voice.enabled ? "Voice guidance on" : "Voice guidance muted");
   }, Voice.enabled ? "on" : "");
   const overviewBtn = ibtn("route", "Route overview", () => overview());
+  const driveBtn = ibtn("car2", "Driving mode (big display)", () => {
+    const next = driveWanted() ? "off" : "on";
+    app.store.set("driveMode", next);
+    applyDriveMode();
+    toast(next === "on" ? "Driving mode on" : "Driving mode off", { action: "Auto", onAction: () => { app.store.set("driveMode", "auto"); applyDriveMode(); } });
+  });
   const stepsBtn = ibtn("listView", "Steps", () => stepsDialog());
   const exitBtn = h("button.btn.danger.sm.fm-exit", { type: "button", onclick: () => stopNavigation() }, ico("close"), "Exit");
-  const bottom = h("div.fm-navbottom", h("div.fm-nstats", time, sub), voiceBtn, overviewBtn, stepsBtn, exitBtn);
+  const arriveAt = h("b.fm-narr");
+  const bottom = h("div.fm-navbottom", h("div.fm-nstats", time, sub), h("div.fm-narrbox", h("span", "Arrive"), arriveAt), voiceBtn, driveBtn, overviewBtn, stepsBtn, exitBtn);
   const speed = h("div.fm-speed", { "aria-label": "Current speed" }, h("b", "–"), h("span", settings.get("units") === "imperial" ? "mph" : "km/h"));
+  const limit = h("div.fm-limit", { hidden: true, role: "img" });
   const recenter = h("button.btn.fm-recenter", { type: "button", hidden: true, onclick: () => { app.follow = "nav"; app.updateLocateBtn(); recenter.hidden = true; app.map.redraw(); } }, ico("navigation"), "Re-centre");
   const status = h("div.fm-navstatus", { hidden: true });
   let simbar = null;
@@ -49,30 +105,32 @@ function buildDom(simulate) {
       } }, r + "×")));
   }
   const arrive = h("div.fm-arrive", { hidden: true });
-  const root = h("div.fm-nav", h("div.fm-navtop", banner, status, simbar), speed, recenter, bottom, arrive);
-  return { root, banner, man, dist, instr, thenEl, time, sub, speed, recenter, status, arrive, voiceBtn };
+  const root = h("div.fm-nav", h("div.fm-navtop", banner, status, simbar), h("div.fm-speedbox", limit, speed), recenter, bottom, arrive);
+  return { root, banner, man, dist, instr, thenEl, time, sub, speed, limit, lanes: lanesSlot, arriveAt, recenter, status, arrive, voiceBtn, driveBtn };
 }
 
-export async function startNavigation({ route, waypoints, mode, destName, simulate = false }) {
+export async function startNavigation({ route, waypoints, mode, destName, simulate = false, avoid = [] }) {
   if (S) stopNavigation({ quiet: true });
   if (!simulate && !Loc.supported) { dialog({ title: "No GPS", body: "This browser can't share your location, so live navigation isn't possible. Try Simulate to preview the drive." }); return; }
   const dom = buildDom(simulate);
-  S = { route, waypoints: waypoints.slice(), mode, destName, simulate, dom, off: [], sim: null, state: null };
+  S = { route, waypoints: waypoints.slice(), mode, destName, simulate, dom, off: [], sim: null, state: null, avoid, limit: null, night: false };
   app.root.dataset.nav = simulate ? "sim" : "live";
+  applyDriveMode();
   app.navLayer.append(dom.root);
   app.navRoute = { route, along: 0, snapped: null, next: null };
   app.follow = "nav";
   app.updateLocateBtn();
-  keepAwake.want = true;
-  keepAwake(true);
+  keepAwake(true, "nav");
   dom.dist.textContent = "Starting…";
   dom.instr.textContent = destName ? "to " + destName : "";
   dom.man.append(ico("navigation"));
   dom.time.textContent = durText(route.duration);
   dom.sub.textContent = `${distText(route.distance)} · ${fmt.clock(new Date(Date.now() + route.duration * 1000))}`;
+  dom.arriveAt.textContent = fmt.clock(new Date(Date.now() + route.duration * 1000));
   S.engine = new NavEngine(route, {
     units: () => settings.get("units"),
-    speak: (t, p) => Voice.speak(t, p),
+    // Turn alerts also buzz on phones: a short tap ahead of time, a stronger one at the turn.
+    speak: (t, p) => { Voice.speak(t, p); haptic(p >= 2 ? "warn" : "tap"); },
     reroute: (pos, eng) => reroute(pos, eng),
     destName,
   });
@@ -140,12 +198,22 @@ function onPos(p) {
   // Bottom bar
   dom.time.textContent = durText(st.remainingTime);
   dom.sub.textContent = `${distText(st.remainingDist)} · ${fmt.clock(st.eta)}`;
+  dom.arriveAt.textContent = fmt.clock(st.eta);
   const units = settings.get("units");
   const sp = st.speed != null ? (units === "imperial" ? st.speed * 2.23694 : st.speed * 3.6) : null;
   dom.speed.firstChild.textContent = sp != null ? Math.round(sp) : "–";
   dom.speed.lastChild.textContent = units === "imperial" ? "mph" : "km/h";
+  // Lane guidance for the coming maneuver.
+  clear(dom.lanes);
+  const showLanes = next && next.lanes && st.distToNext < 1500;
+  dom.lanes.hidden = !showLanes;
+  if (showLanes) dom.lanes.append(lanesEl(next.lanes));
+  // Speed limit (driving modes) and speeding warning.
+  if (/^(car|truck|scooter)$/.test(S.mode)) checkLimit(st);
+  dom.speed.classList.toggle("over", !!(S.limit && isFinite(S.limit.kmh) && st.speed * 3.6 > S.limit.kmh * 1.05 + 2));
+  checkNight(st.snapped[0], st.snapped[1]);
   app.map.redraw();
-  if (st.justArrived) showArrival();
+  if (st.justArrived) { haptic("success"); showArrival(); }
 }
 
 async function reroute(pos, eng) {
@@ -153,7 +221,7 @@ async function reroute(pos, eng) {
   const rest = remainingWaypoints(S.waypoints, eng.waypointsPassed).filter(Boolean);
   if (!rest.length) return null;
   try {
-    const routes = await api.route(S.mode, [[pos.lon, pos.lat], ...rest], { alternatives: false, bearing: pos.speed > 2 ? pos.heading : null });
+    const routes = await api.route(S.mode, [[pos.lon, pos.lat], ...rest], { alternatives: false, bearing: pos.speed > 2 ? pos.heading : null, avoid: S.avoid || [] });
     if (!S) return null;
     const nr = routes[0];
     S.waypoints = [null, ...rest];
@@ -203,10 +271,11 @@ export function stopNavigation({ quiet = false } = {}) {
   s.off.forEach((f) => f());
   if (s.sim) { s.sim.stop(); Loc.stopSimulation(); }
   Voice.stop();
-  if (app.recording && app.recording()) { keepAwake.want = true; keepAwake(true); }
-  else { keepAwake(false); keepAwake.want = false; }
+  keepAwake(false, "nav");
   s.dom.root.remove();
   delete app.root.dataset.nav;
+  delete app.root.dataset.drive;
+  if (s.night) { delete app.root.dataset.night; app.setNightMap && app.setNightMap(false); }
   app.navRoute = null; app.navHeading = null; app.navCamera = null;
   app.gps.dur = 900;
   app.follow = s.simulate ? "off" : "follow";

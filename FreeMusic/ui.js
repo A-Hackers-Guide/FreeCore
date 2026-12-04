@@ -2,9 +2,11 @@
 // dialogs, drag-to-reorder, loading / empty / error states.
 import { h, icon, iconBtn, menu, dialog, toast, promptDialog, confirmDialog, lazyImg, hashColor, fmt, shareOrCopy, clear, $$ } from "../core/core.js";
 import * as P from "./player.js";
-import { liked, favStations, stationTrack, onWhile, on, trackSub, compactStation, plural } from "./store.js";
+import { liked, favStations, stationTrack, onWhile, on, trackSub, compactStation, plural, hrefFor } from "./store.js";
 import { artURL, playlists, albumKey, removeTracks } from "./library.js";
 import { archiveDetails, countryName, flag, isInsecure } from "./sources.js";
+import { canDownload, isDownloaded, download, removeDownloads } from "./offline.js";
+import { startRadio } from "./radiofrom.js";
 
 export const go = (hash) => { location.hash = hash; };
 const initial = (s) => ((String(s).match(/[\p{L}\p{N}]/u) || ["♪"])[0]).toUpperCase();
@@ -63,16 +65,24 @@ export function trackMenu(e, t, ctx = {}) {
     items.push({ label: "Add to queue", icon: "playlistAdd", onclick: () => P.addToQueue([t]) });
   }
   items.push({ label: "Add to playlist…", icon: "playlist", onclick: () => addToPlaylist([t]) });
-  items.push({ label: isLiked(t) ? (t.kind === "radio" ? "Remove from your stations" : "Remove from Liked songs") : (t.kind === "radio" ? "Add to your stations" : "Add to Liked songs"), icon: "heart", onclick: () => toggleLike(t) });
+  if (t.kind !== "podcast" && t.kind !== "book") items.push({ label: isLiked(t) ? (t.kind === "radio" ? "Remove from your stations" : "Remove from Liked songs") : (t.kind === "radio" ? "Add to your stations" : "Add to Liked songs"), icon: "heart", onclick: () => toggleLike(t) });
+  if (t.kind !== "podcast" && t.kind !== "book") items.push({ label: t.kind === "radio" ? "Start station radio" : "Start radio from this song", icon: "radio", onclick: () => startRadio(t) });
+  if (canDownload(t)) {
+    items.push(isDownloaded(t.id)
+      ? { label: "Remove download", icon: "delete", onclick: () => removeDownloads([t.id]).then(() => toast("Download removed.")) }
+      : { label: "Download for offline", icon: "download", onclick: () => download([t]) });
+  }
   items.push("-");
   if (t.kind === "archive" && t.ident) items.push({ label: "Go to album", icon: "album", onclick: () => go("#/album/" + encodeURIComponent(t.ident)) });
+  if (t.kind === "book" && t.ident) items.push({ label: "Go to audiobook", icon: "bookmark", onclick: () => go("#/book/" + encodeURIComponent(t.ident)) });
+  if (t.kind === "podcast" && t.podId) items.push({ label: "Go to podcast", icon: "podcast", onclick: () => go("#/podcast/" + encodeURIComponent(t.podId)) });
   if (t.kind === "local") items.push({ label: "Go to album", icon: "album", onclick: () => go("#/local-album/" + albumKey(t)) });
-  if (t.kind !== "radio" && t.kind !== "url" && t.artist) items.push({ label: "Go to artist", icon: "person", onclick: () => go("#/artist/" + encodeURIComponent(t.artist)) });
+  if ((t.kind === "local" || t.kind === "archive") && t.artist) items.push({ label: "Go to artist", icon: "person", onclick: () => go("#/artist/" + encodeURIComponent(t.artist)) });
   if (t.kind === "radio" && t.station) items.push({ label: "Station details", icon: "info", onclick: () => stationSheet(t.station) });
-  if (t.kind === "archive" && t.ident) {
-    items.push({ label: "Share", icon: "share", onclick: () => shareOrCopy({ title: t.title, text: `${t.title} by ${t.artist}`, url: archiveDetails(t.ident) }) });
-    items.push({ label: "Open on archive.org", icon: "link", onclick: () => window.open(archiveDetails(t.ident), "_blank", "noopener") });
-  }
+  // Share links open the same station / album / book / podcast inside FreeMusic.
+  const href = hrefFor(t);
+  if (href && t.kind !== "local") items.push({ label: "Share", icon: "share", onclick: () => shareOrCopy({ title: t.title, text: t.kind === "radio" ? `${t.title} (live radio)` : `${t.title}${t.artist ? " · " + t.artist : ""}`, url: location.origin + location.pathname + href }) });
+  if ((t.kind === "archive" || t.kind === "book") && t.ident) items.push({ label: "Open on archive.org", icon: "link", onclick: () => window.open(archiveDetails(t.ident), "_blank", "noopener") });
   if (ctx.extra && ctx.extra.length) items.push("-", ...ctx.extra);
   if (t.kind === "local" && !ctx.noRemove) {
     items.push("-", { label: "Remove from library", icon: "delete", danger: true, onclick: async () => {

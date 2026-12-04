@@ -13,14 +13,33 @@ export const LAYERS = {
     credit: 'Map style: © <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC-BY-SA</a>), SRTM' },
   satellite: { id: "satellite", name: "Satellite", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", maxZoom: 19,
     credit: 'Tiles © <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a>, Maxar, Earthstar Geographics' , dark: true },
-  dark: { id: "dark", name: "Dark", url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", subdomains: "abcd", maxZoom: 20, retina: true,
-    credit: '© <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>', dark: true },
-  light: { id: "light", name: "Light", url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", subdomains: "abcd", maxZoom: 20, retina: true,
-    credit: '© <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>' },
+  // CARTO's basemaps now need an API key, so Dark and Light are OSM tiles
+  // recoloured on the device (see recolorTile) — keyless and always in sync.
+  dark: { id: "dark", name: "Dark", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "", dark: true, recolor: "dark" },
+  light: { id: "light", name: "Light", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "", recolor: "light" },
+  // CyclOSM (OSM France): bike lanes, surfaces, parking. Normal interactive use is allowed with credit.
+  cycle: { id: "cycle", name: "Cycling", url: "https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png", subdomains: "abc", maxZoom: 20,
+    credit: 'Map style: <a href="https://www.cyclosm.org" target="_blank" rel="noopener">CyclOSM</a>, hosted by <a href="https://openstreetmap.fr" target="_blank" rel="noopener">OSM France</a>' },
+  // ÖPNVKarte (memomaps.de): public transport lines. Server sends no CORS header, so tiles load without crossOrigin.
+  transit: { id: "transit", name: "Transit", url: "https://tileserver.memomaps.de/tilegen/{z}/{x}/{y}.png", maxZoom: 18, cors: false,
+    credit: 'Map style: <a href="https://memomaps.de" target="_blank" rel="noopener">MeMoMaps</a> (ÖPNVKarte), CC-BY-SA' },
+};
+// Transparent overlays drawn on top of the base map (several can be on).
+export const OVERLAYS = {
+  hillshade: { id: "hillshade", name: "Hillshade", url: "https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}", maxZoom: 16,
+    opacity: 0.4, blend: "multiply", heavy: true, credit: 'Hillshade © <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a>' },
+  hiking: { id: "hiking", name: "Hiking trails", url: "https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png", maxZoom: 18, opacity: 0.85,
+    credit: 'Trails: <a href="https://hiking.waymarkedtrails.org" target="_blank" rel="noopener">Waymarked Trails</a> (CC-BY-SA)' },
+  cycling: { id: "cycling", name: "Cycle routes", url: "https://tile.waymarkedtrails.org/cycling/{z}/{x}/{y}.png", maxZoom: 18, opacity: 0.85,
+    credit: 'Cycle routes: <a href="https://cycling.waymarkedtrails.org" target="_blank" rel="noopener">Waymarked Trails</a> (CC-BY-SA)' },
+  rail: { id: "rail", name: "Railways", url: "https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png", subdomains: "abc", maxZoom: 19, opacity: 0.9,
+    credit: '<a href="https://www.openrailwaymap.org" target="_blank" rel="noopener">OpenRailwayMap</a> (CC-BY-SA)' },
 };
 // Tile hosts the service worker may cache (only tiles you actually viewed).
 export const TILE_PATTERNS = [/^https:\/\/tile\.openstreetmap\.org\//, /^https:\/\/[abc]\.tile\.opentopomap\.org\//,
-  /^https:\/\/server\.arcgisonline\.com\/ArcGIS\/rest\/services\/World_Imagery\//, /^https:\/\/[abcd]\.basemaps\.cartocdn\.com\//];
+  /^https:\/\/server\.arcgisonline\.com\/ArcGIS\/rest\/services\//, /^https:\/\/[abcd]\.basemaps\.cartocdn\.com\//,
+  /^https:\/\/[abc]\.tile-cyclosm\.openstreetmap\.fr\//, /^https:\/\/tileserver\.memomaps\.de\//, /^https:\/\/tile\.waymarkedtrails\.org\//,
+  /^https:\/\/[abc]\.tiles\.openrailwaymap\.org\//];
 
 const MIN_ZOOM = 1, MAX_ZOOM = 20.5;
 const CACHE_MAX = 500;
@@ -58,6 +77,8 @@ export class MapView {
     this.anim = null;
     this.doubleClickZoom = true;
     this.interactive = true;
+    this.overlays = [];   // active OVERLAYS entries
+    this.lowEnd = false;  // no tile fades, lower resolution canvas
     this.setLayer(layer);
     this._bind();
     this.resize();
@@ -80,8 +101,14 @@ export class MapView {
     this.redraw();
     this.emit("layer", { layer: this.layer });
   }
+  // Turns transparent overlays on/off: setOverlays(["hiking", "hillshade"]).
+  setOverlays(ids) {
+    this.overlays = ids.map((id) => OVERLAYS[id]).filter(Boolean);
+    this.updateAttribution();
+    this.redraw();
+  }
   updateAttribution() {
-    const extra = this.layer.credit ? " | " + this.layer.credit : "";
+    const extra = [this.layer, ...this.overlays].map((l) => l.credit).filter(Boolean).map((c) => " | " + c).join("");
     this.attribEl.innerHTML = OSM_CREDIT + extra;
   }
   _clampState() {
@@ -144,7 +171,7 @@ export class MapView {
   /* ------------------------------------------------ sizing */
   resize() {
     const r = this.el.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.lowEnd ? 1.5 : 3);
     if (r.width === this.W && r.height === this.H && dpr === this.dpr) return;
     this.W = Math.max(1, r.width); this.H = Math.max(1, r.height); this.dpr = dpr;
     this.canvas.width = Math.round(this.W * dpr);
@@ -171,7 +198,8 @@ export class MapView {
     this.emit("prerender", now); // camera controllers (GPS follow) adjust the view here
     this._inFrame = false;
     this.frameNo++;
-    const fading = this._renderTiles(now);
+    let fading = this._renderTiles(now, this.layer);
+    for (const o of this.overlays) fading = this._renderTiles(now, o, true) || fading;
     this._renderOverlays();
     this._placeMarkers();
     if (this._moved) {
@@ -184,20 +212,19 @@ export class MapView {
     if (again || fading || this.anim) this.redraw();
   }
 
-  _tileUrl(z, x, y) {
-    const L = this.layer;
+  _tileUrl(L, z, x, y) {
     const s = L.subdomains ? L.subdomains[(x + y) % L.subdomains.length] : "";
     return L.url.replace("{s}", s).replace("{z}", z).replace("{x}", x).replace("{y}", y)
       .replace("{r}", L.retina && this.dpr > 1.3 ? "@2x" : "");
   }
-  _key(z, x, y) { return this.layer.id + (this.layer.retina && this.dpr > 1.3 ? "@2" : "") + "/" + z + "/" + x + "/" + y; }
-  _getTile(z, x, y, load) {
-    const k = this._key(z, x, y);
+  _key(L, z, x, y) { return L.id + (L.retina && this.dpr > 1.3 ? "@2" : "") + "/" + z + "/" + x + "/" + y; }
+  _getTile(L, z, x, y, load) {
+    const k = this._key(L, z, x, y);
     let t = this.tiles.get(k);
     if (t) { this.tiles.delete(k); this.tiles.set(k, t); }
     if (t && t.error && load && performance.now() > t.retryAt && t.tries < 4) { t.error = false; this._load(t); }
     if (!t && load) {
-      t = { k, z, x, y, img: null, loaded: false, error: false, tries: 0, loadedAt: 0, frame: 0, url: this._tileUrl(z, x, y) };
+      t = { k, z, x, y, img: null, loaded: false, error: false, tries: 0, loadedAt: 0, frame: 0, url: this._tileUrl(L, z, x, y), cors: L.cors !== false, recolor: L.recolor || null, overlay: L.id in OVERLAYS };
       this.tiles.set(k, t);
       this._load(t);
     }
@@ -206,11 +233,11 @@ export class MapView {
   }
   _load(t) {
     const img = new Image();
-    img.crossOrigin = "anonymous";
+    if (t.cors) img.crossOrigin = "anonymous";
     img.decoding = "async";
     t.img = img; t.tries++;
-    img.onload = () => { if (t.img !== img) return; t.loaded = true; t.loadedAt = performance.now(); this.redraw(); };
-    img.onerror = () => { if (t.img !== img) return; t.error = true; t.retryAt = performance.now() + 4000 * t.tries; this.emit("tileerror", { tile: t }); };
+    img.onload = () => { if (t.img !== img) return; if (t.recolor) t.img = recolorTile(img, t.recolor); t.loaded = true; t.loadedAt = performance.now(); this.redraw(); };
+    img.onerror = () => { if (t.img !== img) return; t.error = true; t.retryAt = performance.now() + 4000 * t.tries; if (!t.overlay) this.emit("tileerror", { tile: t }); };
     img.src = t.url;
   }
   _evict() {
@@ -232,12 +259,11 @@ export class MapView {
   }
   clearTiles() { for (const t of this.tiles.values()) if (t.img) { t.img.onload = t.img.onerror = null; } this.tiles.clear(); this.redraw(); }
 
-  _renderTiles(now) {
+  // Draws one tile layer (the base map, or a transparent overlay on top).
+  _renderTiles(now, L, overlay = false) {
     const ctx = this.ctx, dpr = this.dpr, W = this.W, H = this.H;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = this.background || "#dcdcdc";
-    ctx.fillRect(0, 0, W, H);
-    const L = this.layer;
+    if (!overlay) { ctx.fillStyle = this.background || "#dcdcdc"; ctx.fillRect(0, 0, W, H); }
     const tz = Math.max(0, Math.min(L.maxZoom, Math.round(this.zoom)));
     const n = 2 ** tz;
     const scale = 2 ** (this.zoom - tz);
@@ -253,6 +279,8 @@ export class MapView {
     ctx.scale(scale, scale);
     ctx.translate(-cx * TILE, -cy * TILE);
     ctx.imageSmoothingEnabled = true;
+    if (overlay && L.blend) ctx.globalCompositeOperation = L.blend;
+    const base = overlay ? L.opacity ?? 1 : 1;
     const list = [];
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) list.push([x, y, (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2]);
     list.sort((a, b) => a[2] - b[2]);
@@ -261,13 +289,14 @@ export class MapView {
     let fading = false;
     for (const [x, y] of list) {
       const wx = ((x % n) + n) % n;
-      const t = this._getTile(tz, wx, y, true);
+      const t = this._getTile(L, tz, wx, y, true);
       const dx = x * TILE, dy = y * TILE;
       let alpha = 1;
-      if (t.loaded) { alpha = Math.min(1, (now - t.loadedAt) / 160); if (alpha < 1) fading = true; }
+      if (t.loaded && !this.lowEnd) { alpha = Math.min(1, (now - t.loadedAt) / 160); if (alpha < 1) fading = true; }
+      ctx.globalAlpha = base;
       if (!t.loaded || alpha < 1) this._drawFallback(tz, wx, y, dx, dy, L);
       if (t.loaded) {
-        ctx.globalAlpha = alpha;
+        ctx.globalAlpha = alpha * base;
         ctx.drawImage(t.img, dx, dy, TILE + overlap, TILE + overlap);
         ctx.globalAlpha = 1;
       }
@@ -281,9 +310,9 @@ export class MapView {
     const ctx = this.ctx;
     for (let d = 1; d <= Math.min(z, 8); d++) {
       const f = 2 ** d;
-      const p = this._getTile(z - d, Math.floor(x / f), Math.floor(y / f), false);
+      const p = this._getTile(L, z - d, Math.floor(x / f), Math.floor(y / f), false);
       if (p && p.loaded) {
-        const sz = p.img.naturalWidth / f;
+        const sz = (p.img.naturalWidth || p.img.width) / f;
         const sx = (x % f) * sz, sy = (y % f) * sz;
         ctx.drawImage(p.img, sx, sy, sz, sz, dx, dy, TILE + 0.5, TILE + 0.5);
         return;
@@ -292,7 +321,7 @@ export class MapView {
     if (z + 1 <= L.maxZoom) {
       for (let i = 0; i < 4; i++) {
         const cx = x * 2 + (i & 1), cy = y * 2 + (i >> 1);
-        const c = this._getTile(z + 1, cx, cy, false);
+        const c = this._getTile(L, z + 1, cx, cy, false);
         if (c && c.loaded) ctx.drawImage(c.img, dx + (i & 1) * TILE / 2, dy + (i >> 1) * TILE / 2, TILE / 2 + 0.5, TILE / 2 + 0.5);
       }
     }
@@ -604,4 +633,29 @@ export class MapView {
     }, { passive: false });
   }
   _endGesture() { if (this._gesture) { this._gesture = false; this._moved = true; this.redraw(); } }
+}
+
+// Recolour a tile on a canvas. "dark" flips lightness but keeps hue (water
+// stays blue, parks green), then dims; "light" is a pale, muted grey.
+export function recolorTile(img, mode) {
+  try {
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth || TILE; c.height = img.naturalHeight || TILE;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+    for (let i = 0; i < p.length; i += 4) {
+      let r = p[i], gr = p[i + 1], b = p[i + 2];
+      if (mode === "dark") {
+        const shift = 255 - Math.max(r, gr, b) - Math.min(r, gr, b); // HSL lightness inversion
+        r = (r + shift) * 0.82 + 8; gr = (gr + shift) * 0.82 + 10; b = (b + shift) * 0.82 + 16;
+      } else {
+        const y = 0.3 * r + 0.59 * gr + 0.11 * b;
+        r = 255 - (255 - (y * 0.75 + r * 0.25)) * 0.7; gr = 255 - (255 - (y * 0.75 + gr * 0.25)) * 0.7; b = 255 - (255 - (y * 0.75 + b * 0.25)) * 0.7;
+      }
+      p[i] = r; p[i + 1] = gr; p[i + 2] = b;
+    }
+    g.putImageData(d, 0, 0);
+    return c;
+  } catch { return img; } // tainted canvas etc.: show the original
 }

@@ -2,8 +2,9 @@
 import { h, clear, dialog, confirmDialog, promptDialog, menu, toast, downloadBlob, pickFiles, keepAwake, fmt } from "../core/core.js";
 import * as data from "./data.js";
 import { Loc } from "./location.js";
-import { haversine, trackStats, toGPX, parseGPX, parseGeoJSON, trackToGeoJSON, bboxOf, simplify } from "./geo.js";
-import { app, ico, ibtn, header, errorBox, loadingBox, distText, durText, dotMarker } from "./ui.js";
+import { haversine, trackStats, toGPX, parseGPX, parseGeoJSON, parseKML, toKML, trackToGeoJSON, bboxOf, simplify } from "./geo.js";
+import { app, ico, ibtn, header, errorBox, loadingBox, distText, durText, dotMarker, lineChart } from "./ui.js";
+import { openSavedRoute } from "./directions.js";
 
 const COLORS = ["#7a4dff", "#f06a00", "#00a3bf", "#e0405e", "#2f6fed", "#b8860b"];
 const fileName = (s) => (s || "track").replace(/[^\w\- ]+/g, "").trim().slice(0, 60) || "track";
@@ -68,7 +69,7 @@ export function initRecorder() {
 function attach() {
   if (R.off) return;
   R.off = Loc.on("position", onPos);
-  keepAwake.want = true; keepAwake(true);
+  keepAwake(true, "trip");
 }
 function onPos(p) {
   if (!R.on || R.paused) return;
@@ -128,7 +129,7 @@ export async function stopRecording() {
   R.on = false; R.paused = false; R.points = [];
   clearInterval(R.tick); R.tick = null;
   R.off && R.off(); R.off = null;
-  if (!app.root.dataset.nav) { keepAwake.want = false; keepAwake(false); }
+  keepAwake(false, "trip");
   data.delState("recording").catch(() => {});
   notify();
   app.map.redraw();
@@ -158,9 +159,10 @@ export async function importFiles(files) {
   for (const f of files) {
     try {
       const text = await f.text();
-      const isXml = /\.gpx$/i.test(f.name) || text.trimStart().startsWith("<");
-      const parsed = isXml ? parseGPX(text) : parseGeoJSON(text);
-      const base = (f.name || "Imported").replace(/\.(gpx|geojson|json)$/i, "");
+      const isXml = /\.(gpx|kml)$/i.test(f.name) || text.trimStart().startsWith("<");
+      const isKml = /\.kml$/i.test(f.name) || /<kml\b/i.test(text.slice(0, 600));
+      const parsed = isKml ? parseKML(text) : isXml ? parseGPX(text) : parseGeoJSON(text);
+      const base = (f.name || "Imported").replace(/\.(gpx|kml|geojson|json)$/i, "");
       if (!parsed.tracks.length && parsed.waypoints.length) {
         // Points only → saved places.
         const gj = { type: "FeatureCollection", features: parsed.waypoints.map((w) => ({ type: "Feature", properties: { ...(w.props || {}), name: w.name, list: (w.props && w.props.list) || base }, geometry: { type: "Point", coordinates: [w.lon, w.lat] } })) };
@@ -178,7 +180,7 @@ export async function importFiles(files) {
         nTracks++;
       }
     } catch (e) {
-      dialog({ title: "Couldn't import " + f.name, body: "This file isn't a GPX or GeoJSON file FreeMaps can read. " + (e.message || "") });
+      dialog({ title: "Couldn't import " + f.name, body: "This file isn't a GPX, KML or GeoJSON file FreeMaps can read. " + (e.message || "") });
     }
   }
   if (nPlaces) toast(`Imported ${nPlaces} place${nPlaces === 1 ? "" : "s"} into Saved`, { action: "View", onAction: () => app.go("/saved") });
@@ -187,6 +189,7 @@ export async function importFiles(files) {
 
 /* ------------------------------------------------ views */
 function exportGPX(t) { downloadBlob(new Blob([toGPX(t)], { type: "application/gpx+xml" }), fileName(t.name) + ".gpx"); }
+function exportKML(t) { downloadBlob(new Blob([toKML({ name: t.name, tracks: [t] })], { type: "application/vnd.google-earth.kml+xml" }), fileName(t.name) + ".kml"); }
 function exportGeoJSON(t) { downloadBlob(new Blob([JSON.stringify({ type: "FeatureCollection", features: [trackToGeoJSON(t)] })], { type: "application/geo+json" }), fileName(t.name) + ".geojson"); }
 
 function recorderCard() {
@@ -223,7 +226,7 @@ export function tracksView(params, query, isCurrent) {
   app.onLeave(() => R.listeners.delete(rc.render));
   const list = h("div", loadingBox());
   const node = h("div", header("Trips and tracks", { onClose: app.home }), rc.card,
-    h("div.row.wrap.fm-gap", h("button.btn.ghost.sm", { type: "button", onclick: async () => importFiles(await pickFiles({ accept: ".gpx,.geojson,.json,application/gpx+xml,application/geo+json,application/json" })) }, ico("upload"), "Import GPX / GeoJSON")),
+    h("div.row.wrap.fm-gap", h("button.btn.ghost.sm", { type: "button", onclick: async () => importFiles(await pickFiles({ accept: ".gpx,.kml,.geojson,.json,application/gpx+xml,application/vnd.google-earth.kml+xml,application/geo+json,application/json" })) }, ico("upload"), "Import GPX / KML / GeoJSON")),
     list);
   const render = async () => {
     const tracks = await data.getTracks();
@@ -235,7 +238,7 @@ export function tracksView(params, query, isCurrent) {
         e.stopPropagation(); showTrack(t, !isShown(t.id)); render();
       }, isShown(t.id) ? "on sm" : "sm");
       return h("div.item.clickable", { onclick: (e) => { if (!e.target.closest(".icon-btn")) app.go("/track/" + t.id); } },
-        h("span.thumb", ico(t.source === "imported" ? "file" : "route")),
+        h("span.thumb", ico(t.source === "imported" ? "file" : t.source === "route" ? "offline" : "route")),
         h("span.meta", h("span.title", t.name), h("span.sub", [new Date(t.created).toLocaleDateString(), distText(t.stats ? t.stats.distance : 0), t.stats && t.stats.duration ? durText(t.stats.duration) : null].filter(Boolean).join(" · "))),
         eye);
     })));
@@ -263,6 +266,7 @@ export function trackView(params, query, isCurrent) {
     const trackMenu = (e) => menu(e, [
       { label: "Rename", icon: "edit", onclick: async () => { const n = await promptDialog("Rename track", { value: t.name }); if (n && n.trim()) { await data.saveTrack({ ...t, name: n.trim() }); render(); } } },
       { label: "Export GPX", icon: "download", onclick: () => exportGPX(t) },
+      { label: "Export KML", icon: "download", onclick: () => exportKML(t) },
       { label: "Export GeoJSON", icon: "download", onclick: () => exportGeoJSON(t) },
       { label: "Delete", icon: "delete", danger: true, onclick: async () => {
         if (await confirmDialog("Delete track?", `“${t.name}” will be deleted from this device.`, "Delete", true)) { showTrack(t, false); track = null; await data.deleteTrack(t.id); app.go("/tracks"); }
@@ -280,7 +284,9 @@ export function trackView(params, query, isCurrent) {
         st.hasEle ? stat("Descent", "↓ " + distText(st.loss)) : null,
         stat("Points", String(t.points.length))),
       st.hasEle ? elevationProfile(t.points) : null,
+      st.duration ? speedGraph(t.points) : null,
       h("div.fm-actions",
+        t.source === "route" && t.route ? h("button.btn.primary", { type: "button", onclick: () => openSavedRoute(t) }, ico("directions"), "Open route") : null,
         h("button.btn", { type: "button", onclick: () => exportGPX(t) }, ico("download"), "GPX"),
         h("button.btn", { type: "button", onclick: () => app.fitBounds(bboxOf(t.points)) }, ico("route"), "Show all")),
       h("label.fm-switchrow", h("span.grow", "Keep showing on the map"), h("span.switch", keep, h("i"))));
@@ -290,6 +296,22 @@ export function trackView(params, query, isCurrent) {
   return node;
 }
 
+// Speed over time (smoothed over ~30 s windows), for recorded trips.
+function speedGraph(points) {
+  const out = [];
+  let i0 = 0;
+  for (let i = 1; i < points.length; i++) {
+    if (!points[i][3]) continue;
+    while (i0 < i && points[i][3] - points[i0][3] > 30000) i0++;
+    if (i0 === i || !points[i0][3]) continue;
+    let d = 0;
+    for (let k = i0 + 1; k <= i; k++) d += haversine(points[k - 1], points[k]);
+    const dt = (points[i][3] - points[i0][3]) / 1000;
+    if (dt > 3) out.push([(points[i][3] - points[0][3]) / 1000, Math.min(70, d / dt)]);
+  }
+  if (out.length < 3) return null;
+  return lineChart(out, { label: "Speed", yText: (v) => speedText(v), xText: (v) => durText(v), minSpan: 2, color: "#2f6fed" });
+}
 function elevationProfile(points) {
   const pts = [];
   let d = 0;

@@ -1,13 +1,16 @@
 // FreeMaps network layer: Photon (suggestions), Nominatim (search, reverse,
-// details; max 1 request/second), Overpass (categories) and OSRM (routes).
+// details; max 1 request/second), Overpass (categories, speed limits),
+// Valhalla (routes with options, isochrones, heights; FOSSGIS) with OSRM as
+// the fallback router. All free, keyless and CORS-enabled.
 // Every function returns normalised objects and throws ApiError with a
 // human-readable message on failure.
 import { fetchJSON, sleep } from "../core/core.js";
-import { cumulative, bboxOf, maneuverIcon, instruction, haversine } from "./geo.js";
+import { cumulative, bboxOf, maneuverIcon, instruction, haversine, sampleLine } from "./geo.js";
 
 export const PHOTON = "https://photon.komoot.io/api/";
 export const NOMINATIM = "https://nominatim.openstreetmap.org";
 export const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
+export const VALHALLA = "https://valhalla1.openstreetmap.de";
 export const OSRM = {
   car: "https://routing.openstreetmap.de/routed-car/route/v1/driving/",
   bike: "https://routing.openstreetmap.de/routed-bike/route/v1/driving/",
@@ -15,7 +18,7 @@ export const OSRM = {
 };
 
 export class ApiError extends Error {
-  constructor(message, { retryable = true, cause } = {}) { super(message); this.retryable = retryable; this.cause = cause; }
+  constructor(message, { retryable = true, cause, final = false } = {}) { super(message); this.retryable = retryable; this.cause = cause; this.final = final; }
 }
 const offline = () => typeof navigator !== "undefined" && navigator.onLine === false;
 function explain(e, what) {
@@ -168,15 +171,18 @@ export async function details(osm, { signal } = {}) {
 
 export const CATEGORIES = [
   { id: "restaurant", label: "Restaurants", icon: "restaurant", q: ['nwr["amenity"~"^(restaurant|fast_food)$"]'] },
-  { id: "fuel", label: "Fuel", icon: "fuel", q: ['nwr["amenity"="fuel"]'] },
-  { id: "parking", label: "Parking", icon: "parking", q: ['nwr["amenity"="parking"]["access"!~"^(private|no|customers)$"]'] },
-  { id: "hospital", label: "Hospitals", icon: "hospital", q: ['nwr["amenity"~"^(hospital|clinic)$"]'] },
-  { id: "supermarket", label: "Supermarkets", icon: "cart", q: ['nwr["shop"="supermarket"]'] },
-  { id: "atm", label: "ATMs", icon: "atm", q: ['nwr["amenity"="atm"]', 'nwr["amenity"="bank"]["atm"="yes"]'] },
-  { id: "hotel", label: "Hotels", icon: "hotel", q: ['nwr["tourism"~"^(hotel|motel|guest_house|hostel)$"]'] },
   { id: "cafe", label: "Cafés", icon: "cafe", q: ['nwr["amenity"="cafe"]'] },
+  { id: "fuel", label: "Fuel", icon: "fuel", q: ['nwr["amenity"="fuel"]'], along: true },
+  { id: "ev", label: "EV charging", icon: "ev", q: ['nwr["amenity"="charging_station"]'], along: true },
+  { id: "parking", label: "Parking", icon: "parking", q: ['nwr["amenity"="parking"]["access"!~"^(private|no|customers)$"]'] },
+  { id: "transit", label: "Transit stops", icon: "bus", q: ['node["highway"="bus_stop"]', 'nwr["railway"~"^(station|halt|tram_stop)$"]', 'node["public_transport"="station"]'] },
+  { id: "supermarket", label: "Supermarkets", icon: "cart", q: ['nwr["shop"="supermarket"]'], along: true },
   { id: "pharmacy", label: "Pharmacies", icon: "pharmacy", q: ['nwr["amenity"="pharmacy"]'] },
-  { id: "ev", label: "EV charging", icon: "ev", q: ['nwr["amenity"="charging_station"]'] },
+  { id: "hospital", label: "Hospitals", icon: "hospital", q: ['nwr["amenity"~"^(hospital|clinic)$"]'] },
+  { id: "atm", label: "ATMs", icon: "atm", q: ['nwr["amenity"="atm"]', 'nwr["amenity"="bank"]["atm"="yes"]'] },
+  { id: "toilets", label: "Toilets", icon: "wc", q: ['nwr["amenity"="toilets"]["access"!~"^(private|no|customers)$"]'], along: true },
+  { id: "water", label: "Drinking water", icon: "water", q: ['nwr["amenity"="drinking_water"]', 'nwr["drinking_water"="yes"]["amenity"~"^(fountain|water_point)$"]'] },
+  { id: "hotel", label: "Hotels", icon: "hotel", q: ['nwr["tourism"~"^(hotel|motel|guest_house|hostel)$"]'], along: true },
 ];
 
 export function overpassQuery(cat, bbox, max = 200) {
@@ -190,27 +196,34 @@ const abortableSleep = (ms, signal) => new Promise((res, rej) => {
   const t = setTimeout(res, ms);
   if (signal) signal.addEventListener("abort", () => { clearTimeout(t); rej(new DOMException("Aborted", "AbortError")); }, { once: true });
 });
-export async function category(cat, bbox, near, { signal, limit = 60 } = {}) {
-  const body = "data=" + encodeURIComponent(overpassQuery(cat, bbox));
+// Runs an Overpass QL query on the public servers, with mirrors and the
+// exponential backoff they ask for. Results are cached for 10 minutes.
+const opCache = new Map();
+export async function overpass(query, { signal } = {}) {
+  const hit = opCache.get(query);
+  if (hit && Date.now() - hit.t < 600000) return hit.j;
+  const body = "data=" + encodeURIComponent(query);
   let lastErr;
   // The public servers ask for exponential backoff when they're at capacity.
   for (const wait of [0, 2500, 6000]) {
    if (wait) await abortableSleep(wait, signal);
    for (const url of OVERPASS) {
     try {
-      const r = await fetch(url, { method: "POST", body, signal, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+      // 45 s safety timeout per mirror so a hung server can't stall forever
+      const tsig = AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined;
+      const sig = signal && tsig && AbortSignal.any ? AbortSignal.any([signal, tsig]) : signal || tsig;
+      const r = await fetch(url, { method: "POST", body, signal: sig, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
       if (!r.ok) throw new Error("HTTP " + r.status);
       const text = await r.text();
       if (!text.trim().startsWith("{")) throw new Error("HTTP 503"); // mirrors answer errors as HTML with status 200
       const j = JSON.parse(text);
       if (j.remark && /runtime error|timed out/i.test(j.remark) && !(j.elements || []).length) throw new Error("HTTP 503");
-      const list = (j.elements || []).map(placeFromOverpass).filter((p) => isFinite(p.lat) && isFinite(p.lon));
-      for (const p of list) p.dist = haversine([near[0], near[1]], [p.lon, p.lat]);
-      list.sort((a, b) => a.dist - b.dist);
-      return list.slice(0, limit);
+      opCache.set(query, { t: Date.now(), j });
+      if (opCache.size > 60) opCache.delete(opCache.keys().next().value);
+      return j;
     } catch (e) {
-      if (e.name === "AbortError") throw e;
-      lastErr = e;
+      if (e.name === "AbortError" || (signal && signal.aborted)) throw e;
+      lastErr = e.name === "TimeoutError" ? new Error("HTTP 504") : e;
       if (/HTTP 4(0\d|1\d)/.test(e.message)) break;
     }
    }
@@ -219,14 +232,67 @@ export async function category(cat, bbox, near, { signal, limit = 60 } = {}) {
     throw new ApiError("OpenStreetMap's places server (Overpass) is overloaded right now. Try again in a minute.", { cause: lastErr });
   throw explain(lastErr, "places");
 }
+export async function category(cat, bbox, near, { signal, limit = 60 } = {}) {
+  const j = await overpass(overpassQuery(cat, bbox), { signal });
+  const list = (j.elements || []).map(placeFromOverpass).filter((p) => isFinite(p.lat) && isFinite(p.lon));
+  for (const p of list) p.dist = haversine([near[0], near[1]], [p.lon, p.lat]);
+  list.sort((a, b) => a.dist - b.dist);
+  return list.slice(0, limit);
+}
+// POIs of a category within `radius` metres of a route line (search along route).
+// `line` is a list of [lon, lat] (keep it under ~120 points); results are ordered
+// by distance along the route.
+export async function categoryAlong(cat, line, cum, { radius = 600, signal, limit = 60 } = {}) {
+  const ll = line.map((c) => `${c[1].toFixed(5)},${c[0].toFixed(5)}`).join(",");
+  const q = `[out:json][timeout:30];(${cat.q.map((f) => `${f}(around:${radius},${ll});`).join("")});out center tags 300;`;
+  const j = await overpass(q, { signal });
+  const list = (j.elements || []).map(placeFromOverpass).filter((p) => isFinite(p.lat) && isFinite(p.lon));
+  for (const p of list) {
+    let best = Infinity, at = 0;
+    for (let i = 0; i < line.length; i++) { const d = haversine(line[i], [p.lon, p.lat]); if (d < best) { best = d; at = cum[i]; } }
+    p.dist = best; p.along = at;
+  }
+  list.sort((a, b) => a.along - b.along);
+  return list.slice(0, limit);
+}
+
+// Speed limit of the road at a point: { kmh, text, name } or null.
+// Uses OSM maxspeed tags of the nearest ways (Overpass, cached per ~50 m).
+export async function speedLimit(lat, lon, { name, signal } = {}) {
+  const q = `[out:json][timeout:10];way(around:22,${lat.toFixed(5)},${lon.toFixed(5)})["highway"]["maxspeed"];out tags 6;`;
+  const j = await overpass(q, { signal });
+  const ways = j.elements || [];
+  if (!ways.length) return null;
+  const w = (name && ways.find((x) => x.tags.name === name || x.tags.ref === name)) || ways[0];
+  return parseMaxspeed(w.tags.maxspeed, w.tags.name);
+}
+export function parseMaxspeed(v, name) {
+  if (!v) return null;
+  const s = String(v).split(";")[0].trim();
+  if (s === "none") return { kmh: Infinity, text: "∞", name };
+  if (s === "walk") return { kmh: 7, text: "🚶", name };
+  let m = s.match(/^(\d+(?:\.\d+)?)\s*mph$/i);
+  if (m) return { kmh: +m[1] * 1.609344, mph: +m[1], text: m[1], name };
+  m = s.match(/^(\d+(?:\.\d+)?)$/);
+  if (m) return { kmh: +m[1], text: m[1], name };
+  return null; // implicit values like "DE:urban" aren't numbers
+}
 
 /* ------------------------------------------------ OSRM routing */
 
+// Travel modes. `valhalla` is the costing model, `osrm` the fallback profile.
+// avoid: which "avoid" options make sense; elev: show an elevation profile.
 export const MODES = {
-  car: { id: "car", label: "Drive", icon: "car", speed: 13 },
-  bike: { id: "bike", label: "Cycle", icon: "bike", speed: 5 },
-  foot: { id: "foot", label: "Walk", icon: "walk", speed: 1.4 },
+  car: { id: "car", label: "Drive", icon: "car", speed: 13, valhalla: "auto", osrm: "car", avoid: ["tolls", "highways", "ferries"] },
+  transit: { id: "transit", label: "Transit", icon: "train", speed: 8, transit: true },
+  bike: { id: "bike", label: "Cycle", icon: "bike", speed: 5, valhalla: "bicycle", osrm: "bike", avoid: ["ferries"], elev: true },
+  foot: { id: "foot", label: "Walk", icon: "walk", speed: 1.4, valhalla: "pedestrian", osrm: "foot", avoid: ["ferries"], elev: true },
+  hike: { id: "hike", label: "Hike", icon: "hike", speed: 1.2, valhalla: "pedestrian", osrm: "foot", avoid: ["ferries"], elev: true,
+    costing: { max_hiking_difficulty: 6, walking_speed: 4.2, use_tracks: 1, walkway_factor: 1.5 } },
+  scooter: { id: "scooter", label: "Scooter", icon: "scooter", speed: 9, valhalla: "motor_scooter", osrm: "car", avoid: ["ferries"] },
+  truck: { id: "truck", label: "Truck", icon: "truck", speed: 11, valhalla: "truck", osrm: "car", avoid: ["tolls", "highways", "ferries"] },
 };
+export const AVOID_LABELS = { tolls: "Tolls", highways: "Motorways", ferries: "Ferries" };
 
 // Turns an OSRM route into the model used by directions + navigation:
 // one polyline (coords + cumulative metres) and steps that index into it.
@@ -240,10 +306,12 @@ export function normalizeRoute(r, mode = "car") {
       if (last && last[0] === g[0][0] && last[1] === g[0][1]) { idx = coords.length - 1; for (let i = 1; i < g.length; i++) coords.push(g[i]); }
       else { idx = coords.length; for (const c of g) coords.push(c); }
       const m = s.maneuver;
+      const ints = s.intersections || [];
+      const lanes = ints[0] && Array.isArray(ints[0].lanes) && ints[0].lanes.length > 1 ? ints[0].lanes.map((l) => ({ ind: l.indications || [], valid: !!l.valid, active: !!l.active })) : null;
       const step = {
         type: m.type, modifier: m.modifier, exit: m.exit, location: m.location, bearing_after: m.bearing_after, bearing_before: m.bearing_before,
         name: s.name || "", ref: s.ref || "", destinations: s.destinations || "", rotary_name: s.rotary_name || "",
-        distance: s.distance, duration: s.duration, idx, leg: li,
+        distance: s.distance, duration: s.duration, idx, leg: li, lanes, ferry: s.mode === "ferry",
       };
       const isLastLeg = li === r.legs.length - 1;
       step.text = instruction({ ...step, maneuver: m }, { stop: m.type === "arrive" && !isLastLeg ? li + 1 : 0 });
@@ -267,9 +335,60 @@ export function normalizeRoute(r, mode = "car") {
   };
 }
 
-// points: [[lon, lat], ...] (2..25). Returns an array of routes (first = best).
-export async function route(mode, points, { alternatives = true, bearing = null, signal } = {}) {
-  const base = OSRM[mode] || OSRM.car;
+// points: [[lon, lat], ...] (2..20). Returns an array of routes (first = best).
+// Valhalla first (it honours avoid options and has more profiles); OSRM if
+// Valhalla is down. Each route gets .source and, after a fallback, .fallback.
+export async function route(mode, points, { alternatives = true, bearing = null, avoid = [], signal } = {}) {
+  const M = MODES[mode] || MODES.car;
+  try {
+    return await valhallaRoute(M, points, { alternatives, bearing, avoid, signal });
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+    if (e.final || !M.osrm) throw e; // a real "no route" answer: don't hide it behind the fallback
+    const routes = await osrmRoute(M.osrm, points, { alternatives, bearing, signal });
+    routes.forEach((r) => { r.mode = mode; r.fallback = true; r.ignoredAvoid = avoid.length > 0; });
+    return routes;
+  }
+}
+
+function valhallaCosting(M, avoid) {
+  const o = { ...(M.costing || {}) };
+  if (avoid.includes("tolls")) o.use_tolls = 0;
+  if (avoid.includes("highways")) o.use_highways = 0;
+  if (avoid.includes("ferries")) o.use_ferry = 0;
+  if (M.valhalla === "bicycle") o.bicycle_type = "Hybrid";
+  return o;
+}
+async function valhallaRoute(M, points, { alternatives, bearing, avoid, signal }) {
+  const locations = points.map(([lon, lat], i) => {
+    const l = { lat: +(+lat).toFixed(6), lon: +(+lon).toFixed(6) };
+    if (i === 0 && bearing != null && isFinite(bearing)) { l.heading = Math.round(bearing) % 360; l.heading_tolerance = 60; }
+    return l;
+  });
+  const req = { locations, costing: M.valhalla, costing_options: { [M.valhalla]: valhallaCosting(M, avoid) }, format: "osrm", shape_format: "geojson",
+    alternates: alternatives && points.length === 2 ? 2 : 0, units: "kilometers", language: "en-US", directions_options: { units: "kilometers" } };
+  let j, status = 0;
+  try {
+    const r = await fetch(VALHALLA + "/route?json=" + encodeURIComponent(JSON.stringify(req)), { signal });
+    status = r.status;
+    if (r.status === 429) throw new Error("HTTP 429");
+    j = await r.json().catch(() => { throw new Error("HTTP " + (r.ok ? 502 : r.status)); });
+  } catch (e) { throw explain(e, "routing"); }
+  if (j.code === "Ok" && j.routes && j.routes.length) return j.routes.map((r) => Object.assign(normalizeRoute(r, M.id), { source: "valhalla", avoid }));
+  const msg = String(j.error || j.message || "");
+  // 442/443 = no path; 171/170/158 = point too far from a road; 154 = over the distance limit
+  const code = j.error_code || 0;
+  if (j.code === "NoRoute" || code === 442 || code === 443 || /no path|impossible route/i.test(msg))
+    throw new ApiError(avoid.length ? "No route found with these avoid options. Try allowing tolls, motorways or ferries." : "No route found between these places with this mode of travel.", { retryable: false, final: true });
+  if (code === 170 || code === 171 || /no suitable edges/i.test(msg))
+    throw new ApiError("One of the points is too far from any road or path. Try a point closer to a road.", { retryable: false, final: true });
+  if (code === 154 || /exceeds the max/i.test(msg)) throw new ApiError("This route is too long for this travel mode on the free routing server.", { retryable: false });
+  throw new ApiError(msg || `The routing service couldn't plan this route (HTTP ${status}).`, { retryable: status >= 500 || status === 429 });
+}
+
+async function osrmRoute(profile, points, { alternatives = true, bearing = null, signal } = {}) {
+  const mode = profile;
+  const base = OSRM[profile] || OSRM.car;
   const coords = points.map((p) => `${(+p[0]).toFixed(6)},${(+p[1]).toFixed(6)}`).join(";");
   const u = new URL(base + coords);
   u.searchParams.set("overview", "full");
@@ -292,5 +411,46 @@ export async function route(mode, points, { alternatives = true, bearing = null,
     }[j.code] || j.message || "The routing service couldn't plan this route.";
     throw new ApiError(msg, { retryable: !["NoRoute", "NoSegment", "TooBig", "InvalidValue"].includes(j.code) });
   }
-  return j.routes.map((r) => normalizeRoute(r, mode));
+  return j.routes.map((r) => Object.assign(normalizeRoute(r, mode), { source: "osrm" }));
+}
+
+/* ------------------------------------------------ isochrones + heights (Valhalla) */
+
+// Areas reachable within each of `minutes` → [{ minutes, rings: [[lon,lat]...] }], biggest first.
+export async function isochrone(mode, lon, lat, minutes = [10, 20, 30], { avoid = [], signal } = {}) {
+  const M = MODES[mode] || MODES.car;
+  const req = { locations: [{ lat: +lat.toFixed(6), lon: +lon.toFixed(6) }], costing: M.valhalla || "auto", costing_options: { [M.valhalla || "auto"]: valhallaCosting(M, avoid) },
+    contours: minutes.map((t) => ({ time: t })), polygons: true, denoise: 0.4, generalize: 40 };
+  let j;
+  try { j = await fetchJSON(VALHALLA + "/isochrone?json=" + encodeURIComponent(JSON.stringify(req)), { signal, timeout: 30000, retries: 1 }); }
+  catch (e) { throw explain(e, "reachability"); }
+  if (!j.features) throw new ApiError(j.error || "Couldn't compute the reachable area here.", { retryable: false });
+  return j.features.map((f) => {
+    const g = f.geometry, polys = g.type === "MultiPolygon" ? g.coordinates : [g.coordinates];
+    return { minutes: f.properties.contour, rings: polys.map((p) => p[0]) };
+  }).sort((a, b) => b.minutes - a.minutes);
+}
+
+// Elevation along a line: [[metresAlong, metresHigh], ...]. Valhalla /height,
+// Open-Meteo's elevation API as the fallback.
+export async function elevationProfile(coords, { signal } = {}) {
+  const pts = sampleLine(coords, 160);
+  try {
+    const r = await fetch(VALHALLA + "/height", { method: "POST", signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ range: true, height_precision: 0, shape: pts.map((p) => ({ lat: +p.point[1].toFixed(6), lon: +p.point[0].toFixed(6) })) }) });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    if (Array.isArray(j.range_height) && j.range_height.length) return j.range_height.filter((x) => x[1] != null && x[1] > -1000);
+    throw new Error("no heights");
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+  }
+  const out = [];
+  for (let i = 0; i < pts.length; i += 100) {
+    const part = pts.slice(i, i + 100);
+    const u = `https://api.open-meteo.com/v1/elevation?latitude=${part.map((p) => p.point[1].toFixed(5)).join(",")}&longitude=${part.map((p) => p.point[0].toFixed(5)).join(",")}`;
+    try { const j = await fetchJSON(u, { signal, timeout: 15000 }); j.elevation.forEach((h, k) => out.push([part[k].along, h])); }
+    catch (e) { throw explain(e, "elevation"); }
+  }
+  return out;
 }

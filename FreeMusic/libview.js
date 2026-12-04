@@ -63,6 +63,11 @@ export function libraryPage(params) {
   const usage = h("span.muted.small");
   const page = h("div.page.library-page",
     h("div.page-head", h("h1", "Your library"), importButtons(true)),
+    // Shortcuts to everything else you've saved (these live in the side menu on big screens).
+    h("nav.chips.wrap.lib-links", { "aria-label": "Your collection" },
+      [["#/playlists", "playlist", "Playlists"], ["#/liked", "heart", "Liked songs"], ["#/downloads", "download", "Downloads"], ["#/podcasts", "podcast", "Podcasts"],
+        ["#/books", "bookmark", "Audiobooks"], ["#/history", "history", "History"], ["#/stats", "equalizer", "Stats"]].map(([href, ic, label]) =>
+        h("a.chip.link-chip", { href }, h("span", { html: icon(ic), style: "display:contents" }), label))),
     h("div.chips.tabs", { role: "tablist" }, TABS.map(([k, l]) => h("a.chip" + (k === tab ? ".on" : ""), { href: "#/library/" + k, role: "tab", "aria-selected": String(k === tab) }, l))),
     body,
     h("p.foot", usage));

@@ -79,6 +79,24 @@ export const stationCountries = () => cached("rb.countries", 6 * 3600e3, () => r
 export const stationLanguages = () => cached("rb.languages", 6 * 3600e3, () => rb("languages", { order: "stationcount", reverse: "true", hidebroken: "true", limit: 200 }))
   .then((r) => r.filter((l) => l.name && l.stationcount >= 5));
 export const stationsByUuid = (uuids) => rb("stations/byuuid", { uuids: uuids.join(",") });
+// Stations broadcasting from within `km` of a point (Radio Browser geo search).
+export async function stationsNear(lat, lon, { km = 150, limit = 40, offset = 0 } = {}) {
+  const r = await rb("stations/search", { geo_lat: lat.toFixed(3), geo_long: lon.toFixed(3), geo_distance: Math.round(km * 1000), has_geo_info: "true",
+    hidebroken: "true", order: "clickcount", reverse: "true", limit, offset, ...secureParam() });
+  return { items: usable(r), raw: r.length };
+}
+// "Radio from this station": stations sharing its tags, most popular first.
+export async function similarStations(s, limit = 30) {
+  const tags = String(s.tags || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 3);
+  const seen = new Set([s.stationuuid]), out = [];
+  for (const tag of tags.length ? tags : [""]) {
+    if (!tag) break;
+    const { items } = await searchStations({ tag, tagExact: "true" }, { limit: limit });
+    for (const x of items) if (!seen.has(x.stationuuid)) { seen.add(x.stationuuid); out.push(x); }
+    if (out.length >= limit) break;
+  }
+  return out.slice(0, limit);
+}
 // Radio Browser counts a "click" when a client calls /url/<uuid>; be polite.
 export function registerClick(uuid) { rb("url/" + encodeURIComponent(uuid)).catch(() => {}); }
 
@@ -196,6 +214,8 @@ export async function archiveItem(id) {
     year: one(m.year) || String(one(m.date) || "").slice(0, 4).replace(/^0000$/, ""),
     date: one(m.date), description: stripHtml(one(m.description, "\n")).slice(0, 4000),
     collection: [].concat(m.collection || []), license: m.licenseurl || "",
+    subject: [].concat(m.subject || []).flatMap((x) => String(x).split(/[;,]/)).map((x) => x.trim()).filter(Boolean).slice(0, 12),
+    runtime: one(m.runtime) || "",
   };
 }
 

@@ -42,7 +42,8 @@ export async function deleteList(id) {
 export async function getPlaces() { return (await db.all("places")).sort((a, b) => (b.created || 0) - (a.created || 0)); }
 export async function savePlace(p) {
   const rec = { id: p.id || uid(), name: p.name || "Saved place", lat: +p.lat, lon: +p.lon, address: p.address || "", type: p.type || "",
-    icon: p.icon || "place", osm: p.osm || null, list: p.list || (p.kind ? null : "favourites"), kind: p.kind || null, note: p.note || "", created: p.created || Date.now() };
+    icon: p.icon || "place", osm: p.osm || null, list: p.list || (p.kind ? null : "favourites"), kind: p.kind || null, note: p.note || "", created: p.created || Date.now(),
+    tags: p.tags && Object.keys(p.tags).length ? p.tags : null }; // OSM details kept for offline viewing
   if (rec.kind) {
     // only one home and one work
     for (const o of await db.all("places")) if (o.kind === rec.kind && o.id !== rec.id) await db.del("places", o.id);

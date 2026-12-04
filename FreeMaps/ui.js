@@ -65,3 +65,28 @@ export function poiMarker(iconName, { title, onclick, color, small } = {}) {
 export function dotMarker(cls, title) { return h("div.fm-dot." + cls, { title: title || "" }); }
 
 export const isMobile = () => matchMedia("(max-width: 760px)").matches;
+
+// Small SVG line chart: pts = [[x, y], ...]. Returns a block with min/max labels.
+export function lineChart(pts, { H = 80, label = "", yText = (v) => String(Math.round(v)), xText = (v) => String(v), minSpan = 10, color = "var(--accent)" } = {}) {
+  if (!pts || pts.length < 2) return null;
+  const W = 320;
+  const x0 = pts[0][0], x1 = pts[pts.length - 1][0] || 1;
+  let lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
+  if (hi - lo < minSpan) { const m = (hi + lo) / 2; hi = m + minSpan / 2; lo = m - minSpan / 2; }
+  const step = Math.max(1, Math.floor(pts.length / 400));
+  const path = pts.filter((_, i) => i % step === 0 || i === pts.length - 1)
+    .map(([x, y], i) => `${i ? "L" : "M"}${((x - x0) / (x1 - x0 || 1) * W).toFixed(1)},${(H - (y - lo) / (hi - lo) * (H - 6) - 3).toFixed(1)}`).join("");
+  const svg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${label} from ${yText(lo)} to ${yText(hi)}">
+    <path d="${path}L${W},${H}L0,${H}Z" fill="${color}" fill-opacity=".16"/><path d="${path}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+  return h("div.fm-elev", h("div.fm-elevsvg", { html: svg }), h("div.row.muted.small", h("span.grow", `${label}: ${yText(lo)} – ${yText(hi)}`), h("span", xText(x1 - x0))));
+}
+// Climb and descent from a height profile, ignoring noise under 3 m.
+export function climb(heights) {
+  let gain = 0, loss = 0, last = null;
+  for (const v of heights) { if (v == null) continue; if (last == null) { last = v; continue; } const d = v - last; if (Math.abs(d) >= 3) { if (d > 0) gain += d; else loss -= d; last = v; } }
+  return { gain, loss };
+}
+// Coloured line badge ("S3", "U2") for transit.
+export function lineBadge(l) {
+  return h("span.fm-line", { style: l.color ? { background: l.color, color: l.textColor || "#fff" } : null }, ico(l.icon), l.line ? h("b", l.line) : null);
+}

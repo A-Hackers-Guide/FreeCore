@@ -5,7 +5,8 @@ import { makeStore, openDB } from "../core/core.js";
 export const store = makeStore("freemusic");
 // tracks: local library records    files: { blob } or { handle } per local track
 // art: cover Blobs by hash          dirs: folder handles    playlists    lyrics cache
-export const db = openDB("freemusic", ["tracks", "files", "art", "dirs", "playlists", "lyrics"]);
+// dl: offline downloads { blob, track, size, at }    plays: listening log for stats
+export const db = openDB("freemusic", ["tracks", "files", "art", "dirs", "playlists", "lyrics", "dl", "plays"], 2);
 
 /* ---------------------------------------------------------------- events */
 const bus = new EventTarget();
@@ -32,19 +33,29 @@ export const prefs = {
   get autoSkip() { return store.get("autoSkip", true); },
   get fade() { return store.get("fade", 0); },
   get showInsecure() { return store.get("showInsecure", location.protocol !== "https:"); },
+  get normalize() { return store.get("normalize", false); },
+  get smartShuffle() { return store.get("smartShuffle", true); },
 };
 
 /* ----------------------------------------------------------------- tracks */
 // Every playable thing is a plain "track" object:
-//   { id, kind: "local" | "archive" | "radio" | "url", title, artist, album, duration, art?, artId?, ... }
+//   { id, kind: "local" | "archive" | "radio" | "url" | "podcast" | "book", title, artist, album, duration, art?, artId?, ... }
+// podcast: { podId, guid, pubDate, feed }   book: an Internet Archive LibriVox chapter (ident/file like "archive")
 const KEEP = ["id", "kind", "title", "artist", "album", "albumArtist", "duration", "art", "artId", "src", "ident", "file",
-  "uuid", "station", "path", "name", "track", "disc", "year", "dirId"];
+  "uuid", "station", "path", "name", "track", "disc", "year", "dirId", "genre", "podId", "guid", "pubDate", "transient"];
 export function snapshot(t) {
   const o = {};
   for (const k of KEEP) if (t[k] != null && t[k] !== "") o[k] = t[k];
   return o;
 }
 export const isStream = (t) => !!t && (t.kind === "radio" || t.kind === "url");
+// Spoken word: podcasts and audiobooks get their own speed, resume and skip buttons.
+export const isSpoken = (t) => !!t && (t.kind === "podcast" || t.kind === "book");
+// Where a track's "album" lives inside FreeMusic (also used for share links).
+export const hrefFor = (t) => !t ? "#/now" : t.kind === "archive" && t.ident ? "#/album/" + encodeURIComponent(t.ident)
+  : t.kind === "book" && t.ident ? "#/book/" + encodeURIComponent(t.ident)
+  : t.kind === "podcast" && t.podId ? "#/podcast/" + encodeURIComponent(t.podId)
+  : t.kind === "radio" ? "#/radio/station/" + encodeURIComponent(t.uuid) : null;
 export const trackSub = (t) => t.kind === "radio" ? t.artist || "Live radio" : [t.artist, t.album].filter(Boolean).join(" · ");
 
 export function compactStation(s) {
@@ -94,6 +105,30 @@ export const favStations = {
     store.set("favStations", list); emit("favs");
     return i < 0;
   },
+};
+
+/* ------------------------------------------------- resume positions */
+// Podcasts and audiobooks remember where you stopped: { id: { p: seconds, d: duration, at, done } }
+const POS_MAX = 600;
+export const positions = {
+  get: (id) => (store.get("positions", {})[id] || null),
+  set(id, p, d) {
+    store.update("positions", {}, (m) => {
+      const done = d > 0 && (p >= d - 30 || p / d > 0.97);
+      m[id] = { p: Math.round(p), d: Math.round(d || 0), at: Date.now(), done: done || (m[id] && m[id].done) || false };
+      const keys = Object.keys(m);
+      if (keys.length > POS_MAX) keys.sort((a, b) => m[a].at - m[b].at).slice(0, keys.length - POS_MAX).forEach((k) => delete m[k]);
+      return m;
+    });
+  },
+  markDone(id, done = true) { store.update("positions", {}, (m) => { m[id] = { ...(m[id] || { p: 0, d: 0 }), done, p: done ? 0 : (m[id] || {}).p || 0, at: Date.now() }; return m; }); emit("positions", id); },
+  // A position worth resuming from (not at the very start or end).
+  resumeAt(id) { const x = positions.get(id); return x && !x.done && x.p > 10 && (!x.d || x.p < x.d - 15) ? x.p : 0; },
+};
+// Per-podcast playback preferences: { intro: seconds to skip, outro: seconds to skip }
+export const podPrefs = {
+  get: (podId) => ({ intro: 0, outro: 0, ...(store.get("podPrefs", {})[podId] || {}) }),
+  set(podId, patch) { store.update("podPrefs", {}, (m) => { m[podId] = { ...podPrefs.get(podId), ...patch }; return m; }); },
 };
 
 /* ---------------------------------------------------------------- history */

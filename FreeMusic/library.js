@@ -1,5 +1,5 @@
 // Your own music: importing files/folders, the IndexedDB library, cover art,
-// folder handles with re-scan, and playlists (incl. M3U / JSON import/export).
+// folder handles with re-scan, and playlists (M3U / M3U8 / PLS / JSON import + export).
 import { uid, toast, pickFiles, downloadBlob, h, dialog } from "../core/core.js";
 import { db, emit, hashStr, snapshot, collator, norm, liked } from "./store.js";
 import { parseTags, guessFromPath, isAudioFile } from "./tags.js";
@@ -366,7 +366,32 @@ export function toM3U(name, tracks) {
   }
   return lines.join("\n") + "\n";
 }
+// PLS (Winamp / Shoutcast playlists), the other format radio sites hand out.
+export function toPLS(tracks) {
+  const lines = ["[playlist]"];
+  tracks.forEach((t, i) => {
+    const n = i + 1;
+    lines.push(`File${n}=${trackLocation(t)}`, `Title${n}=${t.kind === "radio" ? t.title : (t.artist ? t.artist + " - " : "") + t.title}`, `Length${n}=${t.duration ? Math.round(t.duration) : -1}`);
+  });
+  lines.push(`NumberOfEntries=${tracks.length}`, "Version=2");
+  return lines.join("\n") + "\n";
+}
+export function parsePLS(text) {
+  const f = {}, ti = {}, le = {};
+  for (const raw of text.split(/\r?\n/)) {
+    const m = /^\s*(File|Title|Length)(\d+)\s*=\s*(.*)$/i.exec(raw);
+    if (!m) continue;
+    ({ file: f, title: ti, length: le })[m[1].toLowerCase()][m[2]] = m[3].trim();
+  }
+  const entries = Object.keys(f).sort((a, b) => a - b).map((k) => {
+    const disp = ti[k] || "";
+    const i = disp.indexOf(" - ");
+    return { loc: f[k], info: { duration: +le[k] || -1, title: i > 0 ? disp.slice(i + 3) : disp, artist: i > 0 ? disp.slice(0, i) : "" } };
+  });
+  return { name: "", entries };
+}
 export function exportPlaylist(name, tracks, format) {
+  if (format === "pls") { downloadBlob(new Blob([toPLS(tracks)], { type: "audio/x-scpls" }), safeName(name) + ".pls"); return; }
   if (format === "json") {
     const data = { format: "freemusic-playlist", version: 1, name, exported: new Date().toISOString(), tracks: tracks.map(snapshot) };
     downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), safeName(name) + ".json");
@@ -380,7 +405,7 @@ export function exportPlaylist(name, tracks, format) {
 async function resolveEntry(loc, info) {
   const L = await loadLibrary();
   let title = info.title || "", artist = info.artist || "";
-  const ia = /^https?:\/\/(?:www\.)?archive\.org\/download\/([^/]+)\/(.+)$/i.exec(loc);
+  const ia = /^https?:\/\/(?:www\.)?archive\.org\/download\/([^/]+)\/([^?#]+)$/i.exec(loc);
   if (ia) {
     const ident = decodeURIComponent(ia[1]), file = ia[2].split("/").map(decodeURIComponent).join("/");
     return { id: "a:" + ident + "/" + file, kind: "archive", ident, file, title: title || file.replace(/\.[^.]+$/, ""), artist, album: ident,
@@ -417,8 +442,10 @@ export function parseM3U(text) {
   return { name, entries: out };
 }
 
-export async function importPlaylistFile() {
-  const [file] = await pickFiles({ accept: ".m3u,.m3u8,.json,audio/x-mpegurl,application/json", multiple: false });
+// Import a playlist file: picked by the user, or handed over by the OS
+// (file handlers / share target) as `file`.
+export async function importPlaylistFile(file) {
+  if (!file) [file] = await pickFiles({ accept: ".m3u,.m3u8,.pls,.json,audio/x-mpegurl,audio/x-scpls,application/json", multiple: false });
   if (!file) return null;
   const text = await file.text();
   const base = file.name.replace(/\.[^.]+$/, "");
@@ -439,7 +466,7 @@ export async function importPlaylistFile() {
       else skipped++;
     }
   } else {
-    const m = parseM3U(text);
+    const m = /\.pls$/i.test(file.name) || /^\s*\[playlist\]/i.test(text) ? parsePLS(text) : parseM3U(text);
     if (m.name) name = m.name;
     for (const e of m.entries) {
       const t = await resolveEntry(e.loc, e.info);

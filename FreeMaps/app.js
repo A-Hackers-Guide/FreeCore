@@ -2,20 +2,24 @@
 import {
   h, clear, toast, dialog, menu, makeRouter, boot, openSettings, openSwitcher, extraSettings, settings, fmt,
   shortcut, shareOrCopy, pickFiles, debounce, shortcutsHelp, closeTopDialog,
+  device, haptic, gamepadMap, persistStorage, storageInfo, confirmDialog,
 } from "../core/core.js";
-import { MapView, LAYERS } from "./map.js";
+import { MapView, LAYERS, OVERLAYS } from "./map.js";
 import { mi } from "./icons.js";
 import * as api from "./api.js";
 import * as data from "./data.js";
 import { Loc, permissionState } from "./location.js";
 import { Voice } from "./nav.js";
-import { parseLatLon, haversine, formatLatLon, angleDiff, normDeg, isOpenNow, formatHours, coordsFromText } from "./geo.js";
+import { parseLatLon, haversine, formatLatLon, angleDiff, normDeg, isOpenNow, formatHours, coordsFromText, parsePlusCode, olcEncode, openStatusText } from "./geo.js";
 import { app, ico, ibtn, btn, header, errorBox, loadingBox, copyText, pinMarker, poiMarker, isMobile, distText } from "./ui.js";
 import { directionsView, setDirections, initRouteLayer } from "./directions.js";
 import { initNavUI } from "./navui.js";
 import { savedView, savedListView, saveDialog, initSavedMarkers, homeWorkRow, openKind } from "./saved.js";
 import { tracksView, trackView, importFiles, initRecorder, recorderMenuItem } from "./tracks.js";
 import { measureView } from "./measure.js";
+import { weatherView } from "./weather.js";
+import { reachView } from "./reach.js";
+import { placeExtras } from "./placeinfo.js";
 
 const store = data.store;
 const enc = encodeURIComponent;
@@ -24,7 +28,7 @@ app.placeCache = new Map();
 
 /* ================================================================ settings */
 
-const DEF = { layer: "osm", darkAuto: true, voice: true, voiceName: "", showSaved: true };
+const DEF = { layer: "osm", darkAuto: true, voice: true, voiceName: "", showSaved: true, overlays: [], northLock: false, nightAuto: true, driveMode: "auto" };
 const pref = (k) => store.get(k, DEF[k]);
 Voice.enabled = pref("voice");
 Voice.voiceName = pref("voiceName");
@@ -36,11 +40,14 @@ function isDarkTheme() {
   const t = settings.get("theme");
   return t === "dark" || t === "black" || (t === "auto" && darkMQ.matches);
 }
+let nightMap = false; // navigation after sunset
 function effectiveLayer() {
   const l = pref("layer");
-  if (pref("darkAuto") && isDarkTheme() && (l === "osm" || l === "light")) return "dark";
+  if ((nightMap || (pref("darkAuto") && isDarkTheme())) && (l === "osm" || l === "light")) return "dark";
   return LAYERS[l] ? l : "osm";
 }
+// Overlays the user turned on (hillshade is skipped on low-end devices).
+const effectiveOverlays = () => pref("overlays").filter((id) => OVERLAYS[id] && !(device.lowEnd && OVERLAYS[id].heavy));
 
 /* ================================================================ layout */
 
@@ -48,16 +55,20 @@ boot("maps");
 document.documentElement.dataset.app = "maps";
 
 const root = h("div.fm#app", { dataset: { view: "home" } });
-const mapEl = h("div.fm-mapbox");
+// data-nav="off": TV / gamepad spatial navigation leaves the arrow keys to the map while it has focus.
+const mapEl = h("div.fm-mapbox", { dataset: { nav: "off" } });
 const input = h("input.fm-input", {
   type: "search", placeholder: "Search places, addresses, coordinates", autocomplete: "off", spellcheck: false, enterkeyhint: "search",
   "aria-label": "Search places", role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": "fm-suggest",
 });
 const clearBtn = ibtn("close", "Clear search", () => { input.value = ""; input.focus(); renderSuggest(); }, "fm-clear");
 clearBtn.hidden = true;
+// Voice search (Web Speech API) where the browser has it.
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const micBtn = SR ? ibtn("mic", "Search by voice", () => voiceSearch(), "fm-mic") : null;
 const searchForm = h("form.fm-search", { role: "search", onsubmit: (e) => { e.preventDefault(); submitSearch(); } },
   ibtn("menu", "Menu", (e) => mainMenu(e)),
-  input, clearBtn,
+  input, clearBtn, micBtn,
   ibtn("directions", "Directions", () => app.go("/directions"), "accent fm-dirbtn"));
 const suggestEl = h("div.fm-suggest#fm-suggest", { role: "listbox", hidden: true });
 const catsEl = h("div.chips.fm-cats", { role: "toolbar", "aria-label": "Find nearby" },
@@ -85,6 +96,16 @@ const map = new MapView(mapEl, {
 });
 app.map = map;
 map.units = () => settings.get("units");
+map.lowEnd = device.lowEnd;
+map.rotatable = !pref("northLock");
+map.setOverlays(effectiveOverlays());
+addEventListener("fc:device", () => {
+  if (map.lowEnd !== device.lowEnd) { map.lowEnd = device.lowEnd; map.setOverlays(effectiveOverlays()); map.resize(); }
+  setTimeout(() => map.resize(), 50);
+});
+store.on("overlays", () => map.setOverlays(effectiveOverlays()));
+store.on("northLock", (v) => { map.rotatable = !v; if (v) { map.resetNorth(); if (app.follow === "heading") { app.follow = "follow"; updateLocateBtn(); } } });
+app.setNightMap = (on) => { nightMap = on; refreshTheme(); };
 const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 function refreshTheme() {
   map.background = isDarkTheme() ? "#1b1f26" : "#e9e7e2";
@@ -365,7 +386,22 @@ const layersBtn = h("button.icon-btn.fm-ctl", { type: "button", title: "Map laye
 const zoomIn = h("button.icon-btn.fm-ctl.fm-zoom", { type: "button", title: "Zoom in (+)", "aria-label": "Zoom in", onclick: () => map.zoomIn(), html: mi("add") });
 const zoomOut = h("button.icon-btn.fm-ctl.fm-zoom", { type: "button", title: "Zoom out (-)", "aria-label": "Zoom out", onclick: () => map.zoomOut(), html: mi("remove") });
 const locateBtn = h("button.icon-btn.fm-ctl.fm-locate", { type: "button", title: "Show my location (L)", "aria-label": "Show my location", onclick: () => locateCycle() });
-controls.append(layersBtn, compassBtn, h("div.fm-zoomgrp", zoomIn, zoomOut), locateBtn);
+// TV / controller: focus the map so the D-pad pans it (Enter = what's here, Back = leave).
+const panBtn = h("button.icon-btn.fm-ctl.fm-panbtn", { type: "button", title: "Move the map with the arrows", "aria-label": "Move the map with the arrow keys", onclick: () => focusMap(), html: mi("pan") });
+controls.append(panBtn, layersBtn, compassBtn, h("div.fm-zoomgrp", zoomIn, zoomOut), locateBtn);
+// Crosshair + hint shown while the map has keyboard focus.
+const crosshair = h("div.fm-crosshair", { "aria-hidden": "true" });
+const mapHint = h("div.fm-maphint", { "aria-hidden": "true" }, "Arrows move · + − zoom · Enter: what's here · Back: done");
+mapEl.append(crosshair, mapHint);
+function focusMap() { mapEl.focus({ preventScroll: true }); root.classList.add("mapfocus"); }
+mapEl.addEventListener("focus", () => { if (device.input !== "mouse" && device.input !== "touch") root.classList.add("mapfocus"); });
+mapEl.addEventListener("blur", () => root.classList.remove("mapfocus"));
+mapEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); const [lon, lat] = map.getCenter(); whatsHere(lon, lat); }
+  else if (e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack" || e.keyCode === 10009 || e.keyCode === 461) {
+    if (root.dataset.view === "home" || device.form === "tv" || device.input === "gamepad") { e.preventDefault(); e.stopPropagation(); panBtn.offsetParent ? panBtn.focus() : mapEl.blur(); }
+  }
+});
 app.locateBtn = locateBtn;
 map.on("move", () => {
   compassBtn.querySelector(".needle").style.transform = `rotate(${-map.bearing}deg)`;
@@ -407,6 +443,7 @@ async function locateCycle() {
     return;
   }
   if (app.follow === "follow") {
+    if (pref("northLock")) { toast("North is locked up. Turn it off in Map layers to follow your heading."); return; }
     const ok = await Loc.enableCompass();
     if (ok || (Loc.last && Loc.last.speed > 1.5)) app.follow = "heading";
     else { toast("No compass on this device, so the map stays north-up."); }
@@ -447,16 +484,18 @@ async function renderSuggest(list) {
     if (home) items.push({ ...home, kind: "home", name: "Home", address: home.address || home.name });
     if (work) items.push({ ...work, kind: "work", name: "Work", address: work.address || work.name });
     const recent = data.getRecent().slice(0, 8).map((r) => ({ ...r, recent: true }));
-    if (!items.length && !recent.length) { closeSuggest(); return; }
+    const qs = store.get("recentQ", []).slice(0, 4);
+    if (!items.length && !recent.length && !qs.length) { closeSuggest(); return; }
     items.forEach((it) => { suggestEl.append(recentRow(it)); sugItems.push(it); });
+    if (qs.length) suggestEl.append(h("div.fm-recentq.chips", qs.map((q) => h("button.chip", { type: "button", onclick: () => { input.value = q; submitSearch(); } }, ico("search"), q))));
     if (recent.length) suggestEl.append(h("div.fm-sughead", h("span", "Recent"), h("button.linkbtn", { type: "button", onclick: () => { data.clearRecent(); renderSuggest(); } }, "Clear")));
     recent.forEach((r) => { suggestEl.append(recentRow(r, () => { data.removeRecent(r.id); renderSuggest(); })); sugItems.push(r); });
     openSuggest();
     return;
   }
-  const ll = parseLatLon(q);
+  const ll = parseLatLon(q) || parsePlusCode(q, map.getCenter());
   if (ll) {
-    const it = { id: `pt:${ll.lat.toFixed(6)},${ll.lon.toFixed(6)}`, name: formatLatLon(ll.lat, ll.lon), address: "Go to these coordinates", lat: ll.lat, lon: ll.lon, icon: "place", coord: true };
+    const it = { id: `pt:${ll.lat.toFixed(6)},${ll.lon.toFixed(6)}`, name: ll.code ? ll.code : formatLatLon(ll.lat, ll.lon), address: ll.code ? "Plus Code · " + formatLatLon(ll.lat, ll.lon) : "Go to these coordinates", lat: ll.lat, lon: ll.lon, icon: "place", coord: true };
     suggestEl.append(recentRow(it)); sugItems.push(it);
   }
   if (list && list.error) suggestEl.append(h("div.fm-sugnote", list.error));
@@ -474,7 +513,7 @@ function openSuggest() { suggestEl.hidden = false; input.setAttribute("aria-expa
 function closeSuggest() { suggestEl.hidden = true; input.setAttribute("aria-expanded", "false"); root.classList.remove("suggesting"); sugActive = -1; }
 const fetchSuggest = debounce(async () => {
   const q = input.value.trim();
-  if (q.length < 2 || parseLatLon(q)) { renderSuggest([]); return; }
+  if (q.length < 2 || parseLatLon(q) || parsePlusCode(q, map.getCenter())) { renderSuggest([]); return; }
   sugCtl && sugCtl.abort();
   const ctl = sugCtl = new AbortController();
   const [lon, lat] = map.getCenter();
@@ -525,9 +564,34 @@ function submitSearch() {
   if (!q) return;
   closeSuggest();
   input.blur();
-  const ll = parseLatLon(q);
+  const ll = parseLatLon(q) || parsePlusCode(q, map.getCenter());
   if (ll) { app.go(`/place/${enc(`pt:${ll.lat.toFixed(6)},${ll.lon.toFixed(6)}`)}`); return; }
+  addRecentQuery(q);
   app.go("/search?q=" + enc(q));
+}
+// Recent free-text searches (kept next to recently opened places).
+function addRecentQuery(q) { store.update("recentQ", [], (l) => [q, ...l.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 8)); }
+
+// Voice search: speak a place or address; the result fills the search box and runs.
+let recog = null;
+function voiceSearch() {
+  if (!SR) return;
+  if (recog) { recog.abort(); return; }
+  recog = new SR();
+  recog.lang = navigator.language || "en-US";
+  recog.interimResults = true;
+  recog.maxAlternatives = 1;
+  micBtn.classList.add("on", "listening");
+  input.placeholder = "Listening…";
+  haptic("tap");
+  recog.onresult = (e) => {
+    const r = e.results[e.results.length - 1];
+    input.value = r[0].transcript; clearBtn.hidden = !input.value;
+    if (r.isFinal) { recog.stop(); submitSearch(); }
+  };
+  recog.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") toast("Microphone access is blocked for this site."); else if (e.error !== "aborted" && e.error !== "no-speech") toast("Voice search didn't work: " + e.error); };
+  recog.onend = () => { recog = null; micBtn.classList.remove("on", "listening"); input.placeholder = "Search places, addresses, coordinates"; };
+  try { recog.start(); } catch { recog = null; micBtn.classList.remove("on", "listening"); }
 }
 app.setSearchText = (t) => { input.value = t || ""; clearBtn.hidden = !input.value; };
 app.focusSearch = () => { input.focus(); input.select(); };
@@ -563,11 +627,19 @@ function homeView() {
     quickBtn("directions", "Directions", () => app.go("/directions")),
     quickBtn("bookmark", "Saved", () => app.go("/saved")),
     quickBtn("route", "Trips", () => app.go("/tracks")),
+    quickBtn("cloud", "Weather", () => openWeatherHere()),
+    quickBtn("bus", "Transit", () => app.go("/category/transit")),
+    quickBtn("reach", "How far", () => openReachHere()),
+    quickBtn("parking", app.parking() ? "My car" : "Park here", () => app.parking() ? openParking() : saveParking()),
     quickBtn("straighten", "Measure", () => app.go("/measure")));
   const recent = data.getRecent().slice(0, 6);
+  const car = app.parking();
   const node = h("div.fm-home",
-    h("div.fm-drag.fm-homehead", h("h2", "Explore"), h("span.muted.small", "Long-press the map for what's there")),
+    h("div.fm-drag.fm-homehead", h("h2", "Explore"), h("span.muted.small", device.form === "tv" ? "Use the arrow buttons to move around" : device.input === "touch" ? "Long-press the map for what's there" : "Right-click the map for more")),
     quick,
+    car ? h("div.fm-hw", h("div.fm-hwcard.wide", h("button.fm-hwmain", { type: "button", onclick: openParking }, h("span.fm-qic", ico("parking")),
+      h("span.meta", h("span.title", "Your parked car"), h("span.sub", `Parked ${fmt.ago(car.t)}${app.distanceFromMe(car.lon, car.lat) != null ? " · " + distText(app.distanceFromMe(car.lon, car.lat)) + " away" : ""}`))),
+      ibtn("walk", "Walk to your car", () => setDirections({ to: { name: "Parked car", lat: car.lat, lon: car.lon, id: "parking" }, mode: "foot" }), "accent sm"))) : null,
     h("div.fm-hw"),
     recent.length ? h("div.fm-sec", "Recent") : null,
     recent.length ? h("div.list", recent.map((r) => h("button.item", { type: "button", onclick: () => app.openPlace(r) },
@@ -648,7 +720,7 @@ function placeView(params, query, isCurrent) {
       const s = all.find((x) => "saved:" + x.id === id);
       if (!isCurrent()) return;
       if (!s) { clear(node).append(header("Place"), errorBox("This saved place no longer exists.")); return; }
-      app.placeCache.set(id, { ...s, id, savedId: s.id, tags: {} });
+      app.placeCache.set(id, { ...s, id, savedId: s.id, tags: s.tags || {} });
       router.render();
     });
     app.view("place", "half");
@@ -689,6 +761,7 @@ function placeView(params, query, isCurrent) {
     if (!isCurrent()) return;
     clear(node).append(renderPlace(p, state, render));
   };
+  state.extras = placeExtras(p); // weather, Wikipedia, photos, street-level, departures
   render();
   data.findSaved(p).then((s) => { state.saved = s; render(); });
   const offData = data.onData((w) => { if (w === "places") data.findSaved(p).then((s) => { state.saved = s; render(); }); });
@@ -733,13 +806,20 @@ function renderPlace(p, state, rerender) {
   const sub = [p.pin ? "Dropped pin" : p.type, dist != null ? distText(dist) + " away" : null].filter(Boolean).join(" · ");
   const saved = state.saved && state.saved.length;
   const open = t.opening_hours ? isOpenNow(t.opening_hours) : null;
+  const status = t.opening_hours ? openStatusText(t.opening_hours) : null;
   const rows = [];
   const row = (icon, content, action) => rows.push(h("div.fm-row", ico(icon), h("div.grow", content), action || null));
   if (p.address) row("place", p.address, ibtn("copy", "Copy address", () => copyText(p.address, "Address copied"), "sm"));
   const coords = formatLatLon(p.lat, p.lon);
-  row("myLocation", h("span.mono", coords), ibtn("copy", "Copy coordinates", () => copyText(coords, "Coordinates copied"), "sm"));
+  const plus = olcEncode(p.lat, p.lon);
+  row("myLocation", h("div", h("span.mono", coords), h("div.muted.small.mono", plus)), ibtn("copy", "Copy coordinates", (e) => menu(e, [
+    { label: "Copy " + coords, icon: "copy", onclick: () => copyText(coords, "Coordinates copied") },
+    { label: "Copy Plus Code " + plus, icon: "copy", onclick: () => copyText(plus, "Plus Code copied") },
+    { label: "Copy link to this place", icon: "link", onclick: () => copyText(app.placeUrl(p), "Link copied") },
+  ]), "sm"));
   if (t.opening_hours) row("timer", h("div",
-    open != null ? h("b", { class: open ? "ok-text" : "danger-text" }, open ? "Open now" : "Closed now") : null,
+    status ? h("b", { class: status.open ? (status.soon ? "warn-text" : "ok-text") : "danger-text" }, status.text)
+      : open != null ? h("b", { class: open ? "ok-text" : "danger-text" }, open ? "Open now" : "Closed now") : null,
     h("div.fm-hours", formatHours(t.opening_hours).map((l) => h("div", l)))));
   const phone = t.phone || t["contact:phone"];
   if (phone) row("phone", phone.split(";").map((ph, i) => [i ? ", " : "", h("a", { href: "tel:" + ph.replace(/[^\d+]/g, "") }, ph.trim())]));
@@ -749,7 +829,8 @@ function renderPlace(p, state, rerender) {
   if (email) row("link", h("a", { href: "mailto:" + email }, email));
   const facts = [];
   if (t.cuisine) facts.push(["Cuisine", t.cuisine.replace(/_/g, " ").replace(/;/g, ", ")]);
-  if (t.wheelchair) facts.push(["Wheelchair", { yes: "Accessible", no: "Not accessible", limited: "Limited access" }[t.wheelchair] || t.wheelchair]);
+  if (t.wheelchair) row("accessible", h("span", { class: t.wheelchair === "yes" ? "ok-text" : t.wheelchair === "no" ? "danger-text" : "" }, "Wheelchair: " + ({ yes: "accessible", no: "not accessible", limited: "limited access" }[t.wheelchair] || t.wheelchair)));
+  if (t["toilets:wheelchair"] === "yes") facts.push(["Toilets", "Wheelchair accessible"]);
   if (t.operator) facts.push(["Operator", t.operator]);
   if (t.brand && t.brand !== p.name) facts.push(["Brand", t.brand]);
   if (t.fee) facts.push(["Fee", t.fee === "yes" ? "Yes" : t.fee === "no" ? "Free" : t.fee]);
@@ -771,12 +852,18 @@ function renderPlace(p, state, rerender) {
     { label: "Directions from here", icon: "directions", onclick: () => setDirections({ from: p }) },
     app.directionsActive && app.directionsActive() ? { label: "Add as a stop", icon: "add", onclick: () => setDirections({ addStop: p }) } : null,
     { label: "Measure distance from here", icon: "straighten", onclick: () => { app.measureStart = [p.lon, p.lat]; app.go("/measure"); } },
+    { label: "Weather here", icon: "cloud", onclick: () => app.go(`/weather?lat=${(+p.lat).toFixed(4)}&lon=${(+p.lon).toFixed(4)}&name=${enc(p.pin ? "" : p.name)}`) },
+    { label: "How far can I get from here?", icon: "reach", onclick: () => app.go(`/reach?lat=${(+p.lat).toFixed(5)}&lon=${(+p.lon).toFixed(5)}`) },
+    { label: "Transit by this place", icon: "bus", onclick: () => { app.focus(p.lon, p.lat, 16); app.go("/category/transit"); } },
     "-",
     { label: "Open in OpenStreetMap", icon: "openInNew", onclick: () => window.open(app.osmUrl(p), "_blank", "noopener") },
     { label: "Open in another app", icon: "openInNew", onclick: () => { location.href = app.geoUrl(p); } },
   ]);
   return h("div",
     header(title, { sub, onClose: app.back }),
+    p.parking ? h("div.fm-actions",
+      h("button.btn.primary", { type: "button", onclick: () => setDirections({ to: p, mode: "foot" }) }, ico("walk"), h("span", "Walk to car")),
+      h("button.btn", { type: "button", onclick: () => app.clearParking() }, ico("delete"), h("span", "Forget spot"))) : null,
     h("div.fm-actions",
       h("button.btn.primary", { type: "button", onclick: () => setDirections({ to: p }) }, ico("directions"), h("span", "Directions")),
       h("button.btn" + (saved ? ".on" : ""), { type: "button", onclick: () => saveDialog(p, state.saved), "aria-pressed": saved ? "true" : "false" }, ico("bookmark"), h("span", saved ? "Saved" : "Save")),
@@ -787,6 +874,7 @@ function renderPlace(p, state, rerender) {
     state.loading ? h("div.fm-loading.small", h("div.spinner.sm"), h("span.muted", p.osm ? "Loading details from OpenStreetMap…" : "Looking up the address…")) : null,
     facts.length ? h("dl.fm-facts", facts.map(([k, v]) => [h("dt", k), h("dd", v)])) : null,
     p.savedId || (saved && state.saved[0].note) ? (() => { const s = state.saved[0] || {}; return s.note ? h("p.fm-note", s.note) : null; })() : null,
+    state.extras ? (state.extras.update(), state.extras.el) : null,
     h("p.muted.small.fm-credit", "Data © ", h("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener" }, "OpenStreetMap contributors"),
       " · ", h("a", { href: app.osmUrl(p), target: "_blank", rel: "noopener" }, "View or edit on OSM")));
 }
@@ -882,23 +970,71 @@ function categoryView(params, query, isCurrent) {
 
 /* ================================================================ long-press / right-click */
 
+function whatsHere(lon, lat) {
+  const id = `pt:${lat.toFixed(6)},${lon.toFixed(6)}`;
+  app.placeCache.set(id, { id, name: "Dropped pin", lat, lon, address: "", type: "", icon: "place", tags: {}, pin: true });
+  app.go(`/place/${enc(id)}`);
+}
+// Right-click (desktop) menu with everything you can do at a point.
+function mapMenu(at, lon, lat) {
+  const pin = { id: `pt:${lat.toFixed(6)},${lon.toFixed(6)}`, name: formatLatLon(lat, lon), lat, lon };
+  menu(at, [
+    { label: "What's here?", icon: "info", onclick: () => whatsHere(lon, lat) },
+    { label: "Directions from here", icon: "directions", onclick: () => setDirections({ from: pin }) },
+    { label: "Directions to here", icon: "flag", onclick: () => setDirections({ to: pin }) },
+    app.directionsActive && app.directionsActive() ? { label: "Add as a stop", icon: "add", onclick: () => setDirections({ addStop: pin }) } : null,
+    { label: "How far can I get from here?", icon: "reach", onclick: () => app.go(`/reach?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`) },
+    { label: "Weather here", icon: "cloud", onclick: () => app.go(`/weather?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`) },
+    { label: "Measure distance from here", icon: "straighten", onclick: () => { app.measureStart = [lon, lat]; app.go("/measure"); } },
+    "-",
+    { label: "Copy coordinates  " + formatLatLon(lat, lon), icon: "copy", onclick: () => copyText(formatLatLon(lat, lon), "Coordinates copied") },
+    { label: "Copy Plus Code  " + olcEncode(lat, lon), icon: "copy", onclick: () => copyText(olcEncode(lat, lon), "Plus Code copied") },
+    { label: "Save parking spot here", icon: "parking", onclick: () => saveParking([lon, lat]) },
+    { label: "Centre map here", icon: "myLocation", onclick: () => map.easeTo({ center: [lon, lat] }) },
+  ]);
+}
 map.on("longpress", (e) => {
   if (root.dataset.nav || app.mode === "measure") return;
   const [lon, lat] = e.lngLat;
-  const id = `pt:${lat.toFixed(6)},${lon.toFixed(6)}`;
-  const pin = { id, name: "Dropped pin", lat, lon, address: "", type: "", icon: "place", tags: {}, pin: true };
-  if (!e.mouse) { app.placeCache.set(id, pin); app.go(`/place/${enc(id)}`); return; }
-  menu({ clientX: e.clientX, clientY: e.clientY }, [
-    { label: "What's here?", icon: "info", onclick: () => { app.placeCache.set(id, pin); app.go(`/place/${enc(id)}`); } },
-    { label: "Directions from here", icon: "directions", onclick: () => setDirections({ from: { ...pin, name: formatLatLon(lat, lon) } }) },
-    { label: "Directions to here", icon: "flag", onclick: () => setDirections({ to: { ...pin, name: formatLatLon(lat, lon) } }) },
-    app.directionsActive && app.directionsActive() ? { label: "Add as a stop", icon: "add", onclick: () => setDirections({ addStop: { ...pin, name: formatLatLon(lat, lon) } }) } : null,
-    { label: "Measure distance from here", icon: "straighten", onclick: () => { app.measureStart = [lon, lat]; app.go("/measure"); } },
-    "-",
-    { label: "Copy coordinates", icon: "copy", onclick: () => copyText(formatLatLon(lat, lon), "Coordinates copied") },
-    { label: "Centre map here", icon: "myLocation", onclick: () => map.easeTo({ center: [lon, lat] }) },
-  ]);
+  if (!e.mouse) { whatsHere(lon, lat); return; }
+  mapMenu({ clientX: e.clientX, clientY: e.clientY }, lon, lat);
 });
+
+/* ================================================================ parked car */
+
+app.parking = () => store.get("parking", null);
+let carMarker = null;
+function renderParking() {
+  carMarker && carMarker.remove(); carMarker = null;
+  const c = app.parking();
+  if (!c) return;
+  const el = poiMarker("parking", { title: `Your car, parked ${fmt.ago(c.t)}`, color: "#2f6fed", onclick: openParking });
+  carMarker = map.addMarker({ lon: c.lon, lat: c.lat, el, z: 3 });
+}
+async function saveParking(at) {
+  let lon, lat;
+  if (at) [lon, lat] = at;
+  else { try { const p = await app.locate(); lon = p.lon; lat = p.lat; } catch { return; } }
+  store.set("parking", { lon, lat, t: Date.now() });
+  renderParking(); haptic("success");
+  toast("Parking spot saved", { action: "Undo", onAction: () => { store.remove ? store.remove("parking") : store.set("parking", null); renderParking(); } });
+  if (root.dataset.view === "home") router.render();
+}
+function openParking() {
+  const c = app.parking();
+  if (!c) return;
+  const id = "pt:" + c.lat.toFixed(6) + "," + c.lon.toFixed(6);
+  app.placeCache.set(id, { id, name: "Your parked car", lat: c.lat, lon: c.lon, address: "Parked " + fmt.ago(c.t) + " · " + new Date(c.t).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }), type: "Parking spot", icon: "parking", tags: {}, parking: true });
+  app.go(`/place/${enc(id)}?name=${enc("Your parked car")}`);
+}
+async function clearParking() {
+  if (!(await confirmDialog("Forget your parking spot?", "The saved location of your car will be removed.", "Forget"))) return;
+  store.set("parking", null); renderParking(); toast("Parking spot removed");
+  if (root.dataset.view === "home") router.render();
+}
+app.clearParking = clearParking;
+const openWeatherHere = () => { const p = Loc.last && Date.now() - Loc.last.timestamp < 600000 && app.inView(Loc.last.lon, Loc.last.lat) ? [Loc.last.lon, Loc.last.lat] : map.getCenter(); app.go(`/weather?lat=${p[1].toFixed(4)}&lon=${p[0].toFixed(4)}`); };
+const openReachHere = () => { const p = Loc.last && Date.now() - Loc.last.timestamp < 600000 && app.inView(Loc.last.lon, Loc.last.lat) ? [Loc.last.lon, Loc.last.lat] : map.getCenter(); app.go(`/reach?lat=${p[1].toFixed(5)}&lon=${p[0].toFixed(5)}`); };
 map.on("click", (e) => {
   if (app.onMapClick && app.onMapClick(e) === true) return;
   closeSuggest();
@@ -907,14 +1043,20 @@ map.on("click", (e) => {
 
 /* ================================================================ menus, layers, settings */
 
+const IMPORT_ACCEPT = ".gpx,.kml,.geojson,.json,application/gpx+xml,application/vnd.google-earth.kml+xml,application/geo+json,application/json";
 function mainMenu(e) {
+  const car = app.parking();
   menu(e, [
     { label: "Saved places", icon: "bookmark", onclick: () => app.go("/saved") },
     { label: "Trips and tracks", icon: "route", onclick: () => app.go("/tracks") },
     recorderMenuItem(),
+    car ? { label: "Find my parked car", icon: "parking", onclick: openParking } : { label: "Save parking spot", icon: "parking", onclick: () => saveParking() },
+    { label: "Weather here", icon: "cloud", onclick: openWeatherHere },
+    { label: "How far can I get?", icon: "reach", onclick: openReachHere },
+    { label: "Transit stops nearby", icon: "bus", onclick: () => app.go("/category/transit") },
     { label: "Measure distance", icon: "straighten", onclick: () => app.go("/measure") },
     { label: "Share my location", icon: "share", onclick: shareMyLocation },
-    { label: "Import GPX or GeoJSON…", icon: "upload", onclick: async () => importFiles(await pickFiles({ accept: ".gpx,.geojson,.json,application/gpx+xml,application/geo+json,application/json" })) },
+    { label: "Import GPX, KML or GeoJSON…", icon: "upload", onclick: async () => importFiles(await pickFiles({ accept: IMPORT_ACCEPT })) },
     "-",
     { label: "Map layers", icon: "layers", onclick: layersDialog },
     { label: "Settings", icon: "settings", onclick: () => openSettings("maps") },
@@ -933,6 +1075,13 @@ async function shareMyLocation() {
 
 function layersDialog() {
   const cur = pref("layer");
+  const ov = pref("overlays");
+  const ovBtn = (id, icon) => {
+    const O = OVERLAYS[id], on = ov.includes(id);
+    return h("button.chip" + (on ? ".on" : ""), { type: "button", "aria-pressed": String(on), title: O.heavy && device.lowEnd ? "Off on this device to save power" : "",
+      onclick: (e) => { const l = pref("overlays"); store.set("overlays", l.includes(id) ? l.filter((x) => x !== id) : l.concat(id)); e.currentTarget.classList.toggle("on"); e.currentTarget.setAttribute("aria-pressed", String(!l.includes(id))); } },
+      ico(icon), O.name);
+  };
   const opt = (id, icon) => {
     const L = LAYERS[id];
     return h("button.fm-layeropt" + (cur === id ? ".on" : ""), { type: "button", "aria-pressed": cur === id ? "true" : "false", onclick: () => { store.set("layer", id); closeTopDialog(); } },
@@ -943,8 +1092,12 @@ function layersDialog() {
     return h("label.fm-switchrow", h("span.grow", label), h("span.switch", i, h("i")));
   };
   dialog({ title: "Map layers", body: h("div.stack",
-    h("div.fm-layergrid", opt("osm", "map"), opt("topo", "terrain"), opt("satellite", "satellite"), opt("dark", "moon"), opt("light", "sun")),
+    h("div.fm-layergrid", opt("osm", "map"), opt("topo", "terrain"), opt("satellite", "satellite"), opt("cycle", "bike"), opt("transit", "bus"), opt("dark", "moon"), opt("light", "sun")),
+    h("div.fm-sec", "On top"),
+    h("div.chips.wrap", ovBtn("hillshade", "terrain"), ovBtn("hiking", "hike"), ovBtn("cycling", "bike"), ovBtn("rail", "train")),
+    device.lowEnd ? h("p.muted.small", "Hillshade stays off on this device to keep the map fast.") : null,
     sw("darkAuto", "Dark map when the theme is dark"),
+    sw("northLock", "Keep north up (no rotating)"),
     sw("showSaved", "Show saved places on the map")) });
 }
 
@@ -974,11 +1127,26 @@ extraSettings.maps = () => {
     sw("showSaved", "Show saved places on the map"),
     sw("voice", "Voice guidance", Voice.supported ? "Spoken turn-by-turn instructions while navigating" : "Not supported by this browser"),
     Voice.supported ? h("div.field", h("span", "Voice"), h("div.row", voiceSel, h("button.btn.sm", { type: "button", onclick: () => Voice.speak("In 300 meters, turn left onto Main Street.", 2, true) }, "Test"))) : null,
-    h("p.muted.small", "Routes come from the free OSRM servers run by FOSSGIS. They can't avoid tolls, motorways or ferries, so routes avoid nothing."),
+    sw("nightAuto", "Night colours after sunset", "Darker map and navigation screen when it's dark outside"),
+    h("label.field", h("span", "Driving mode (big display while navigating)"), sel("driveMode", [["auto", "Automatic (phones, landscape tablets)"], ["on", "Always"], ["off", "Never"]])),
+    sw("northLock", "Keep north up", "Turns off map rotation"),
+    h("p.muted.small", "Routes come from the free Valhalla and OSRM servers run by FOSSGIS, public transport from Transitous, weather from Open-Meteo. No account, no tracking, no keys."),
+    storageRow(),
     h("div.row.wrap",
-      h("button.btn.ghost.sm", { type: "button", onclick: () => { data.clearRecent(); toast("Search history cleared"); } }, "Clear search history"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => { data.clearRecent(); store.set("recentQ", []); toast("Search history cleared"); } }, "Clear search history"),
       h("button.btn.ghost.sm", { type: "button", onclick: clearTileCache }, "Clear saved map tiles")));
 };
+// Offline storage: how much is used, and whether the browser promised to keep it.
+function storageRow() {
+  const el = h("div.fm-storage.muted.small", "Checking offline storage…");
+  const render = async () => {
+    const s = await storageInfo();
+    clear(el).append(h("span.grow", `Offline data: ${fmt.bytes(s.used)} used${s.quota ? " of " + fmt.bytes(s.quota) : ""} · ${s.persisted ? "kept by the browser" : "may be cleared when space runs low"}`),
+      s.persisted ? null : h("button.btn.ghost.sm", { type: "button", onclick: async () => { const ok = await persistStorage(); toast(ok ? "Your saved places, routes and tracks will be kept" : "The browser didn't allow it (installing the app usually helps)"); render(); } }, "Keep my data"));
+  };
+  render();
+  return el;
+}
 async function clearTileCache() {
   try { if ("caches" in window) await caches.delete("freemaps-runtime"); } catch {}
   map.clearTiles();
@@ -987,26 +1155,74 @@ async function clearTileCache() {
 
 /* ================================================================ keyboard */
 
+// On TVs / with a controller the arrows move focus between buttons, so they
+// only pan the map while the map itself has focus ("Move the map" button).
+const spatial = () => device.form === "tv" || device.form === "vr" || device.input === "gamepad";
+const mapFocused = () => document.activeElement === mapEl;
+const arrowsPan = () => !spatial() || mapFocused();
+const step = () => (device.form === "tv" ? 180 : 120);
 shortcut("/", "Search", (e) => { e.preventDefault(); app.focusSearch(); });
-shortcut("+", "Zoom in", () => map.zoomIn());
-shortcut("=", "", () => map.zoomIn());
+shortcut("+", "", () => map.zoomIn()); // no description: core's help can't print a bare "+"
+shortcut("=", "Zoom in (+ or =)", () => map.zoomIn());
 shortcut("-", "Zoom out", () => map.zoomOut());
-shortcut("arrowup", "Pan the map (arrow keys)", () => map.panBy(0, -120));
-shortcut("arrowdown", "", () => map.panBy(0, 120));
-shortcut("arrowleft", "", () => map.panBy(-120, 0));
-shortcut("arrowright", "", () => map.panBy(120, 0));
-shortcut("shift+arrowleft", "Rotate the map (Shift + ← / →)", () => map.easeTo({ bearing: map.bearing - 15, duration: 200 }));
-shortcut("shift+arrowright", "", () => map.easeTo({ bearing: map.bearing + 15, duration: 200 }));
+shortcut("arrowup", "Pan the map (arrow keys)", () => map.panBy(0, -step()), { when: arrowsPan });
+shortcut("arrowdown", "", () => map.panBy(0, step()), { when: arrowsPan });
+shortcut("arrowleft", "", () => map.panBy(-step(), 0), { when: arrowsPan });
+shortcut("arrowright", "", () => map.panBy(step(), 0), { when: arrowsPan });
+shortcut("shift+arrowleft", "Rotate the map (Shift + ← / →)", () => { if (!pref("northLock")) map.easeTo({ bearing: map.bearing - 15, duration: 200 }); });
+shortcut("shift+arrowright", "", () => { if (!pref("northLock")) map.easeTo({ bearing: map.bearing + 15, duration: 200 }); });
 shortcut("n", "North up", () => { if (app.follow === "heading") app.follow = "follow"; map.resetNorth(); updateLocateBtn(); });
 shortcut("l", "Show my location", () => locateCycle());
 shortcut("d", "Directions", () => app.go("/directions"));
 shortcut("m", "Measure distance", () => app.go("/measure"));
 shortcut("s", "Saved places", () => app.go("/saved"));
+shortcut("t", "Trips and tracks", () => app.go("/tracks"));
+shortcut("r", "Start or stop recording a trip", () => recorderMenuItem().onclick());
+shortcut("w", "Weather here", () => openWeatherHere());
+shortcut("h", "How far can I get from here", () => openReachHere());
+shortcut("p", "Find my parked car (or save the spot)", () => (app.parking() ? openParking() : saveParking()));
+shortcut("i", "What's at the map centre", () => { const [lon, lat] = map.getCenter(); whatsHere(lon, lat); });
+shortcut("c", "Copy the map centre's coordinates", () => { const [lon, lat] = map.getCenter(); copyText(formatLatLon(lat, lon), "Coordinates copied"); });
+shortcut("v", "Map layers", () => layersDialog());
+shortcut("k", "Map menu at the centre", () => { const [lon, lat] = map.getCenter(); const r = mapEl.getBoundingClientRect(); mapMenu({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }, lon, lat); });
+shortcut("g", "Focus the map (arrows pan, Enter: what's here)", () => focusMap());
+if (SR) shortcut("ctrl+m", "Search by voice", () => voiceSearch());
+shortcut("o", "Route overview while navigating", () => { const b = document.querySelector(".fm-navbottom [aria-label='Route overview']"); b && b.click(); });
 shortcut("escape", "Close the panel", () => {
   if (document.querySelector(".menu")) return;
   if (root.dataset.nav) return;
   if (root.dataset.view !== "home") app.back();
 });
+
+/* ================================================================ controllers */
+
+// Gamepad: left stick / D-pad move focus (core), right stick pans the map,
+// triggers zoom, bumpers rotate, X search, Y my location, View layers, Menu menu.
+gamepadMap[2] = () => app.focusSearch();
+gamepadMap[3] = () => locateCycle();
+gamepadMap[4] = () => { if (!pref("northLock")) map.easeTo({ bearing: map.bearing - 20, duration: 200 }); };
+gamepadMap[5] = () => { if (!pref("northLock")) map.easeTo({ bearing: map.bearing + 20, duration: 200 }); };
+gamepadMap[8] = () => layersDialog();
+gamepadMap[9] = () => mainMenu(document.querySelector(".fm-search .icon-btn") || root);
+let padRaf = 0;
+function padPoll() {
+  padRaf = 0;
+  const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
+  if (!pads.length) return;
+  const inPanel = document.activeElement && document.activeElement.closest && document.activeElement.closest(".fm-panel, .dialog, .menu");
+  for (const p of pads) {
+    const rx = p.axes[2] || 0, ry = p.axes[3] || 0;
+    if (!inPanel && (Math.abs(rx) > 0.18 || Math.abs(ry) > 0.18)) {
+      const k = 14;
+      map.panBy(Math.sign(rx) * Math.max(0, Math.abs(rx) - 0.18) * k, Math.sign(ry) * Math.max(0, Math.abs(ry) - 0.18) * k, false);
+      if (app.follow !== "off" && app.follow !== "nav") { app.follow = "off"; updateLocateBtn(); }
+    }
+    const lt = p.buttons[6] ? p.buttons[6].value : 0, rt = p.buttons[7] ? p.buttons[7].value : 0;
+    if (lt > 0.1 || rt > 0.1) map.zoomAround(map.W / 2, map.H / 2, map.zoom + (rt - lt) * 0.04);
+  }
+  padRaf = requestAnimationFrame(padPoll);
+}
+addEventListener("gamepadconnected", () => { if (!padRaf) padRaf = requestAnimationFrame(padPoll); });
 
 /* ================================================================ files: drag & drop import */
 
@@ -1032,17 +1248,46 @@ router
   .add("/tracks", tracksView)
   .add("/track/:id", trackView)
   .add("/measure", measureView)
+  .add("/weather", weatherView)
+  .add("/reach", reachView)
   .add("/:at", atView);
 
 initRouteLayer();
 initNavUI();
 initSavedMarkers();
 initRecorder();
+renderParking();
+app.importFiles = importFiles;
 
-// Incoming links: ?geo=geo:lat,lon?q=... (protocol handler / share target), ?q=text
+// Opened with a file (installed app, file_handlers in the manifest).
+if ("launchQueue" in window) {
+  window.launchQueue.setConsumer(async (params) => {
+    if (!params.files || !params.files.length) return;
+    const files = await Promise.all(params.files.map((fh) => fh.getFile()));
+    importFiles(files);
+  });
+}
+
+// Incoming links: ?geo=geo:lat,lon?q=... (protocol handler / share target), ?q=text,
+// ?action=navhome|record|search|parking (app shortcuts).
 (() => {
   const sp = new URLSearchParams(location.search);
-  const geo = sp.get("geo"), q = sp.get("q") || [sp.get("text"), sp.get("url")].filter(Boolean).join(" ") || sp.get("title");
+  const action = sp.get("action");
+  if (action) {
+    history.replaceState(null, "", location.pathname + location.hash);
+    setTimeout(async () => {
+      if (action === "search") app.focusSearch();
+      else if (action === "record") recorderMenuItem().onclick();
+      else if (action === "parking") app.parking() ? openParking() : saveParking();
+      else if (action === "navhome") { const home = await data.getKind("home"); if (home) setDirections({ to: { ...home, name: "Home" } }); else openKind("home"); }
+    }, 300);
+    return;
+  }
+  let geo = sp.get("geo");
+  const shared = [sp.get("text"), sp.get("url")].filter(Boolean).join(" ");
+  // Shared text that is itself a geo: URI (Android "share location").
+  if (!geo && /(^|\s)geo:/i.test(shared)) geo = shared.match(/geo:[^\s]+/i)[0];
+  const q = sp.get("q") || shared || sp.get("title");
   if (!geo && !q) return;
   history.replaceState(null, "", location.pathname + location.hash);
   if (geo) {

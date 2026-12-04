@@ -1,20 +1,31 @@
-// Directions: from / stops / to, travel modes, alternatives, step list,
-// the route line on the map, and the hand-off to navigation.
-import { h, clear, menu, debounce, shareOrCopy, downloadBlob, toast } from "../core/core.js";
+// Directions: from / stops / to (drag or buttons to reorder), travel modes
+// (drive, transit, cycle, walk, hike, scooter, truck), avoid options,
+// alternatives, elevation profile, weather and search along the route,
+// saving a route offline, the route line on the map, and the hand-off to
+// navigation.
+import { h, clear, menu, debounce, shareOrCopy, downloadBlob, toast, dialog, fmt, persistStorage } from "../core/core.js";
 import * as api from "./api.js";
+import * as svc from "./services.js";
 import * as data from "./data.js";
 import { Loc } from "./location.js";
-import { formatLatLon, haversine, toGPX, parseLatLon } from "./geo.js";
-import { app, ico, ibtn, header, errorBox, loadingBox, maneuverIcon, pinMarker, dotMarker, etaText, distText, durText } from "./ui.js";
+import { formatLatLon, haversine, toGPX, toKML, parseLatLon, sampleLine, cumulative } from "./geo.js";
+import { app, ico, ibtn, header, errorBox, loadingBox, maneuverIcon, pinMarker, dotMarker, poiMarker, etaText, distText, durText, lineChart, climb, lineBadge } from "./ui.js";
 import { startNavigation, navigating, stopNavigation } from "./navui.js";
+import { weatherAlongDialog } from "./weather.js";
 
 const MAX_STOPS = 8;
 const me = () => ({ me: true, label: "Your location" });
 const empty = () => ({ label: "" });
 const fromPlace = (p) => ({ label: p.name || formatLatLon(p.lat, p.lon), lon: +p.lon, lat: +p.lat, id: p.id });
 const isSet = (pt) => pt && (pt.me || (isFinite(pt.lat) && isFinite(pt.lon)));
+const isMobile = () => matchMedia("(max-width: 760px)").matches;
 
-export const D = { mode: null, points: [me(), empty()], routes: [], sel: 0, error: null, retryable: true, loading: false, key: null, ctl: null, active: false };
+export const D = {
+  mode: null, points: [me(), empty()], routes: [], its: [], sel: 0, error: null, retryable: true, loading: false, key: null, ctl: null, active: false,
+  avoid: null, when: { kind: "now", time: null }, along: null, elev: new Map(), fixed: null,
+};
+const avoidList = () => (D.avoid ||= app.store.get("avoid", []));
+const modeAvoid = () => avoidList().filter((a) => (api.MODES[D.mode].avoid || []).includes(a));
 
 /* ------------------------------------------------ URL <-> state */
 const ptParam = (pt) => pt.me ? "me" : isSet(pt) ? `${(+pt.lat).toFixed(6)},${(+pt.lon).toFixed(6)}` : "";
@@ -27,6 +38,8 @@ function toQuery() {
   if (to.label && !to.me) q.set("tn", to.label);
   if (via.length) { q.set("via", via.map(ptParam).join("|")); q.set("vn", via.map((v) => v.me ? "" : v.label || "").join("|")); }
   q.set("mode", D.mode || "car");
+  const av = D.mode && api.MODES[D.mode] && !api.MODES[D.mode].transit ? modeAvoid() : [];
+  if (av.length) q.set("avoid", av.join(","));
   return q.toString();
 }
 function parsePt(s, name) {
@@ -40,23 +53,36 @@ function fromQuery(q) {
   const via = q.via ? q.via.split("|") : [], vn = q.vn ? q.vn.split("|") : [];
   D.points = [parsePt(q.from || "me", q.fn), ...via.map((v, i) => parsePt(v, vn[i])), parsePt(q.to, q.tn)];
   if (api.MODES[q.mode]) D.mode = q.mode;
+  if (q.avoid != null) { D.avoid = q.avoid.split(",").filter((a) => a in api.AVOID_LABELS); }
   return true;
 }
 
 // Entry point used by place sheets and the map menu.
-export function setDirections({ to, from, addStop } = {}) {
+export function setDirections({ to, from, addStop, mode } = {}) {
   if (!D.mode) D.mode = app.store.get("mode", "car");
+  if (mode && api.MODES[mode]) D.mode = mode;
   if (to) D.points = [D.points[0] && isSet(D.points[0]) && D.active ? D.points[0] : me(), fromPlace(to)];
   if (from) D.points = [fromPlace(from), D.points.length && isSet(D.points[D.points.length - 1]) && !D.points[D.points.length - 1].me ? D.points[D.points.length - 1] : empty()];
   if (addStop) {
     if (D.points.length - 2 >= MAX_STOPS) { toast(`Up to ${MAX_STOPS} stops`); return; }
     D.points.splice(D.points.length - 1, 0, fromPlace(addStop));
   }
-  D.key = null;
+  D.key = null; D.fixed = null;
   const path = "/directions?" + toQuery();
   D.active ? app.replace(path) : app.go(path);
 }
 app.directionsActive = () => D.active;
+app.currentRoute = () => (D.active && !api.MODES[D.mode]?.transit ? D.routes[D.sel] : null);
+
+// Re-opens a route saved offline (no network needed).
+export function openSavedRoute(t) {
+  const q = Object.fromEntries(new URLSearchParams(t.query || ""));
+  fromQuery(q);
+  D.routes = [t.route]; D.its = []; D.sel = 0; D.error = null; D.loading = false;
+  D.fixed = t.query;
+  D.key = null;
+  app.go("/directions?" + t.query);
+}
 
 /* ------------------------------------------------ route layer */
 export function initRouteLayer() {
@@ -64,16 +90,32 @@ export function initRouteLayer() {
     id: "routes", z: 20,
     draw(ctx, m) {
       const nav = app.navRoute;
-      const routes = nav ? [nav.route] : D.active ? D.routes : [];
-      if (!routes.length) return;
-      const sel = nav ? 0 : D.sel;
-      const line = (pts, w, col) => {
+      const line = (pts, w, col, dash) => {
         ctx.beginPath();
         pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-        ctx.lineWidth = w; ctx.strokeStyle = col; ctx.stroke();
+        ctx.lineWidth = w; ctx.strokeStyle = col; ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
       };
       ctx.lineJoin = "round"; ctx.lineCap = "round";
       const W = m.zoom > 15 ? 8 : m.zoom > 12 ? 6.5 : 5;
+      // Transit: each leg in its line colour, walking dotted.
+      if (!nav && D.active && api.MODES[D.mode]?.transit) {
+        D.its.forEach((it, i) => {
+          if (i === D.sel) return;
+          const pts = m.projectLine(it.coords);
+          line(pts, W + 2, "rgba(255,255,255,.85)"); line(pts, W - 1, "#9aa4b1");
+        });
+        const it = D.its[D.sel];
+        if (!it) return;
+        for (const l of it.legs) {
+          const pts = m.projectLine(l.coords);
+          if (l.walk) { line(pts, W - 1, "rgba(255,255,255,.9)"); line(pts, W - 3, "#5b6472", [1, W + 1]); continue; }
+          line(pts, W + 3, "#fff"); line(pts, W, l.color || app.accent);
+        }
+        return;
+      }
+      const routes = nav ? [nav.route] : D.active ? D.routes : [];
+      if (!routes.length) return;
+      const sel = nav ? 0 : D.sel;
       routes.forEach((r, i) => {
         if (i === sel) return;
         const pts = m.projectLine(r.coords);
@@ -86,6 +128,11 @@ export function initRouteLayer() {
       line(pts, W + 4, "rgba(0,0,0,.25)");
       line(pts, W + 2.5, "#fff");
       line(pts, W, app.accent);
+      // Ferry segments dashed on top.
+      for (const s of r.steps) if (s.ferry) {
+        const end = r.coords.findIndex((_, k) => k > s.idx && r.cum[k] >= r.cum[s.idx] + s.distance);
+        line(pts.slice(s.idx, (end < 0 ? pts.length : end) + 1), W - 2, "#2f6fed", [6, 8]);
+      }
       // Navigation: grey out the part already driven.
       if (nav && nav.along > 0) {
         const done = [];
@@ -111,8 +158,9 @@ export function initRouteLayer() {
 // Picks the alternative route closest to a tap (within 16 px).
 function hitRoute(pt) {
   let best = -1, bestD = 16;
-  D.routes.forEach((r, i) => {
-    const pts = app.map.projectLine(r.coords);
+  const lines = api.MODES[D.mode]?.transit ? D.its.map((it) => it.coords) : D.routes.map((r) => r.coords);
+  lines.forEach((coords, i) => {
+    const pts = app.map.projectLine(coords);
     for (let k = 1; k < pts.length; k++) {
       const [ax, ay] = pts[k - 1], [bx, by] = pts[k];
       const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
@@ -133,17 +181,44 @@ export function directionsView(params, query, isCurrent) {
   app.view("directions", "half");
   app.setSearchText("");
   const modes = h("div.fm-modes", { role: "tablist", "aria-label": "Travel mode" });
+  const opts = h("div.fm-ropts");
   const wps = h("div.fm-wps");
   const results = h("div.fm-routes", { "aria-live": "polite" });
-  const node = h("div.fm-dir", header("Directions", { onClose: () => app.home() }), modes, wps, results);
-  let markers = [];
+  const node = h("div.fm-dir", header("Directions", { onClose: () => app.home() }), modes, wps, opts, results);
+  let markers = [], alongMarkers = [];
   let pickIndex = -1;
+  const M = () => api.MODES[D.mode] || api.MODES.car;
 
   const renderModes = () => {
     clear(modes).append(...Object.values(api.MODES).map((m) => h("button.chip" + (m.id === D.mode ? ".on" : ""), {
-      type: "button", role: "tab", "aria-selected": m.id === D.mode ? "true" : "false",
-      onclick: () => { if (D.mode === m.id) return; D.mode = m.id; app.store.set("mode", m.id); D.key = null; renderModes(); sync(); },
+      type: "button", role: "tab", "aria-selected": m.id === D.mode ? "true" : "false", title: m.label,
+      onclick: () => { if (D.mode === m.id) return; D.mode = m.id; app.store.set("mode", m.id); D.key = null; D.fixed = null; clearAlong(); renderModes(); renderOpts(); sync(); },
     }, ico(m.icon), m.label)));
+    modes.querySelector(".chip.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
+
+  // Avoid options (driving modes) or departure time (transit).
+  const renderOpts = () => {
+    clear(opts);
+    const m = M();
+    if (m.transit) {
+      const sel = h("select.input.sm", { "aria-label": "When", onchange: () => { D.when.kind = sel.value; tm.hidden = sel.value === "now"; if (sel.value !== "now" && !D.when.time) { D.when.time = new Date(Date.now() + 15 * 60e3); tm.value = localInput(D.when.time); } D.key = null; sync(); } },
+        h("option", { value: "now", selected: D.when.kind === "now" }, "Leave now"), h("option", { value: "depart", selected: D.when.kind === "depart" }, "Depart at"), h("option", { value: "arrive", selected: D.when.kind === "arrive" }, "Arrive by"));
+      const tm = h("input.input.sm", { type: "datetime-local", "aria-label": "Time", hidden: D.when.kind === "now", value: D.when.time ? localInput(D.when.time) : "",
+        onchange: () => { const t = new Date(tm.value); if (!isNaN(t)) { D.when.time = t; D.key = null; sync(); } } });
+      opts.append(h("div.fm-optrow", ico("timer"), sel, tm));
+      return;
+    }
+    if (!m.avoid || !m.avoid.length) return;
+    const cur = avoidList();
+    opts.append(h("div.fm-optrow", h("span.muted.small", "Avoid"), ...m.avoid.map((a) => h("button.chip.sm" + (cur.includes(a) ? ".on" : ""), {
+      type: "button", "aria-pressed": cur.includes(a) ? "true" : "false",
+      onclick: () => {
+        const l = avoidList();
+        D.avoid = l.includes(a) ? l.filter((x) => x !== a) : l.concat(a);
+        app.store.set("avoid", D.avoid); D.key = null; D.fixed = null; renderOpts(); sync();
+      },
+    }, AVOID_ICON[a] ? ico(AVOID_ICON[a]) : null, api.AVOID_LABELS[a]))));
   };
 
   const renderMarkers = () => {
@@ -167,18 +242,21 @@ export function directionsView(params, query, isCurrent) {
         "aria-label": role === "start" ? "Start" : role === "dest" ? "Destination" : "Stop " + i, autocomplete: "off", spellcheck: false, enterkeyhint: "go",
       });
       const drop = h("div.fm-wpdrop", { role: "listbox", hidden: true });
-      const row = h("div.fm-wp", { dataset: { role } },
+      const grip = n > 2 ? h("span.fm-grip", { title: "Drag to reorder", "aria-hidden": "true", html: "<svg viewBox='0 0 24 24'><path d='M9 4h2v2H9zm4 0h2v2h-2zM9 9h2v2H9zm4 0h2v2h-2zm-4 5h2v2H9zm4 0h2v2h-2zm-4 5h2v2H9zm4 0h2v2h-2z'/></svg>" }) : null;
+      const row = h("div.fm-wp", { dataset: { role, i: String(i) } },
+        grip,
         h("span.fm-wpdot", { dataset: { role } }, role === "stop" ? String(i) : ""),
         h("div.fm-wpin", inp, drop),
         n > 2 ? h("div.fm-wpbtns",
           ibtn("arrowUp", "Move up", () => move(i, -1), "sm"),
           ibtn("arrowDown", "Move down", () => move(i, 1), "sm"),
-          ibtn("close", "Remove", () => { D.points.splice(i, 1); D.key = null; renderWps(); sync(); }, "sm")) : null);
-      if (i === 0 && n === 2) row.append(ibtn("swap", "Swap start and destination", () => { D.points.reverse(); D.key = null; renderWps(); sync(); }, "fm-swap"));
+          ibtn("close", "Remove", () => { D.points.splice(i, 1); D.key = null; D.fixed = null; renderWps(); sync(); }, "sm")) : null);
+      if (grip) grip.addEventListener("pointerdown", (e) => dragRow(e, row, grip));
+      if (i === 0 && n === 2) row.append(ibtn("swap", "Swap start and destination", () => { D.points.reverse(); D.key = null; D.fixed = null; renderWps(); sync(); }, "fm-swap"));
       wireInput(inp, drop, i);
       wps.append(row);
     });
-    if (n - 2 < MAX_STOPS) wps.append(h("button.btn.ghost.sm.fm-addstop", { type: "button", onclick: () => {
+    if (n - 2 < MAX_STOPS && !M().transit) wps.append(h("button.btn.ghost.sm.fm-addstop", { type: "button", onclick: () => {
       D.points.splice(n - 1, 0, empty()); renderWps(); wps.querySelectorAll("input")[n - 1].focus();
     } }, ico("add"), "Add stop"));
   };
@@ -186,10 +264,33 @@ export function directionsView(params, query, isCurrent) {
     const j = i + d;
     if (j < 0 || j >= D.points.length) return;
     [D.points[i], D.points[j]] = [D.points[j], D.points[i]];
-    D.key = null; renderWps(); sync();
+    D.key = null; D.fixed = null; renderWps(); sync();
+    wps.querySelectorAll(".fm-wp")[j]?.querySelector(d < 0 ? "[aria-label='Move up']" : "[aria-label='Move down']")?.focus();
+  };
+  // Drag a stop by its grip to reorder (mouse, pen or touch).
+  const dragRow = (e, row, grip) => {
+    e.preventDefault();
+    try { grip.setPointerCapture(e.pointerId); } catch {}
+    row.classList.add("dragging");
+    const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+    const onMove = (ev) => {
+      const rows = [...wps.querySelectorAll(".fm-wp")].filter((r) => r !== row);
+      const idx = rows.findIndex((o) => ev.clientY < mid(o));
+      if (idx < 0) rows[rows.length - 1].after(row); else wps.insertBefore(row, rows[idx]);
+    };
+    const end = () => {
+      grip.removeEventListener("pointermove", onMove); grip.removeEventListener("pointerup", end); grip.removeEventListener("pointercancel", end);
+      row.classList.remove("dragging");
+      const order = [...wps.querySelectorAll(".fm-wp")].map((r) => +r.dataset.i);
+      if (order.some((v, k) => v !== k)) { D.points = order.map((k) => D.points[k]); D.key = null; D.fixed = null; }
+      renderWps(); sync();
+    };
+    grip.addEventListener("pointermove", onMove);
+    grip.addEventListener("pointerup", end);
+    grip.addEventListener("pointercancel", end);
   };
 
-  const choose = (i, pt) => { D.points[i] = pt; D.key = null; renderWps(); sync(); };
+  const choose = (i, pt) => { D.points[i] = pt; D.key = null; D.fixed = null; renderWps(); sync(); };
   const wireInput = (inp, drop, i) => {
     let ctl = null, items = [], active = -1;
     const option = (iconName, title, sub, pick) => {
@@ -203,9 +304,10 @@ export function directionsView(params, query, isCurrent) {
       clear(drop);
       drop.append(option("myLocation", "Your location", null, () => choose(i, me())));
       drop.append(option("place", "Choose on map", "Tap a point on the map", () => startPick(i)));
-      const home = await data.getKind("home"), work = await data.getKind("work");
+      const home = await data.getKind("home"), work = await data.getKind("work"), car = app.parking && app.parking();
       if (home) drop.append(option("home", "Home", home.address || home.name, () => choose(i, { ...fromPlace(home), label: "Home" })));
       if (work) drop.append(option("work", "Work", work.address || work.name, () => choose(i, { ...fromPlace(work), label: "Work" })));
+      if (car) drop.append(option("parking", "Your parked car", fmt.ago(car.t), () => choose(i, { lat: car.lat, lon: car.lon, label: "Parked car" })));
       data.getRecent().slice(0, 5).forEach((r) => drop.append(option("history", r.name, r.address, () => choose(i, fromPlace(r)))));
       drop.hidden = false;
     };
@@ -246,9 +348,8 @@ export function directionsView(params, query, isCurrent) {
   const startPick = (i) => {
     pickIndex = i;
     app.root.classList.add("picking");
-    const t = toast("Tap the map to choose the point", { ms: 8000, action: "Cancel", onAction: () => { pickIndex = -1; app.root.classList.remove("picking"); } });
-    if (window.matchMedia("(max-width: 760px)").matches) app.sheet.set("peek", { peek: 120 });
-    void t;
+    toast("Tap the map to choose the point", { ms: 8000, action: "Cancel", onAction: () => { pickIndex = -1; app.root.classList.remove("picking"); } });
+    if (isMobile()) app.sheet.set("peek", { peek: 120 });
   };
   app.onMapClick = (e) => {
     if (pickIndex >= 0) {
@@ -265,51 +366,163 @@ export function directionsView(params, query, isCurrent) {
     return false;
   };
 
+  /* ---- search along the route */
+  const clearAlong = () => { alongMarkers.forEach((m) => m.remove()); alongMarkers = []; D.along = null; };
+  const searchAlong = async (cat) => {
+    const r = D.routes[D.sel];
+    if (!r) return;
+    clearAlong();
+    D.along = { cat, loading: true };
+    renderResults();
+    try {
+      const pts = sampleLine(r.coords, 110, r.cum);
+      const line = pts.map((p) => p.point), cum = pts.map((p) => p.along);
+      const list = await api.categoryAlong(cat, line, cum, { radius: D.mode === "car" || D.mode === "truck" ? 700 : 400 });
+      if (!isCurrent() || !D.along || D.along.cat !== cat) return;
+      D.along = { cat, list };
+      list.forEach((p) => { app.placeCache.set(p.id, p); alongMarkers.push(app.map.addMarker({ lon: p.lon, lat: p.lat, el: poiMarker(cat.icon, { title: p.name, onclick: () => alongMenu(p) }), z: 2 })); });
+    } catch (e) { if (D.along) D.along = { cat, error: e.message }; }
+    if (isCurrent()) renderResults();
+  };
+  const alongMenu = (p) => {
+    const el = [...results.querySelectorAll(".fm-along .item")].find((b) => b.dataset.id === p.id);
+    el ? el.scrollIntoView({ block: "nearest" }) : null;
+    menu(el || results, [
+      { label: "Add as a stop", icon: "add", onclick: () => { if (D.points.length - 2 >= MAX_STOPS) return toast(`Up to ${MAX_STOPS} stops`); D.points.splice(D.points.length - 1, 0, fromPlace(p)); D.key = null; D.fixed = null; renderWps(); sync(); } },
+      { label: "Show details", icon: "info", onclick: () => app.openPlace(p) },
+    ]);
+  };
+  const alongDialog = () => {
+    const cats = api.CATEGORIES.filter((c) => c.along);
+    dialog({ title: "Search along the route", body: h("div.chips.fm-alongcats", cats.map((c) => h("button.chip", { type: "button", onclick: (e) => { e.currentTarget.closest(".backdrop").querySelector(".actions .btn")?.click(); searchAlong(c); } }, ico(c.icon), c.label))) });
+  };
+
+  /* ---- save offline */
+  const saveOffline = async (r) => {
+    const pts = D.points.map((p) => p.me && Loc.last ? { lat: Loc.last.lat, lon: Loc.last.lon, label: "Start" } : p);
+    const saved = D.points; D.points = pts; const query = toQuery(); D.points = saved;
+    const name = `${api.MODES[D.mode].label}: ${pts[0].label || "Start"} → ${pts.at(-1).label}`;
+    await data.saveTrack({ name, points: r.coords.map((c) => [c[0], c[1], null, null]), stats: { distance: r.distance, duration: r.duration, avgSpeed: 0, maxSpeed: 0, gain: 0, loss: 0, hasEle: false },
+      source: "route", route: r, query, mode: D.mode });
+    const ok = await persistStorage();
+    toast(ok ? "Route saved for offline use" : "Route saved on this device", { action: "View", onAction: () => app.go("/tracks") });
+  };
+
   /* ---- results */
   const renderResults = () => {
     clear(results);
-    if (D.loading) { results.append(loadingBox(D.loading === "locating" ? "Finding your location…" : "Planning your route…")); return; }
+    if (D.loading) { results.append(loadingBox(D.loading === "locating" ? "Finding your location…" : M().transit ? "Finding connections…" : "Planning your route…")); return; }
     if (D.error) { results.append(errorBox(D.error, D.retryable ? () => { D.key = null; sync(); } : null)); return; }
     if (!D.points.every(isSet)) { results.append(h("p.muted.fm-hint", D.points.filter((p) => !isSet(p)).length === D.points.length ? "Choose where you're going." : "Choose a start and a destination.")); return; }
+    if (M().transit) return renderTransit();
     if (!D.routes.length) return;
     const r = D.routes[D.sel];
+    if (r.fallback) results.append(h("p.fm-note-warn.small", ico("info"), h("span", r.ignoredAvoid ? "The main router is unavailable, so this backup route can't avoid tolls, motorways or ferries." : "Using the backup router (OSRM).")));
     results.append(h("div.fm-alts", D.routes.map((rt, i) => h("button.fm-alt" + (i === D.sel ? ".on" : ""), {
       type: "button", "aria-pressed": i === D.sel ? "true" : "false",
-      onclick: () => { D.sel = i; renderResults(); app.map.redraw(); },
+      onclick: () => { D.sel = i; clearAlong(); renderResults(); app.map.redraw(); },
     },
       h("span.fm-alt-time", durText(rt.duration)),
       h("span.fm-alt-sub", distText(rt.distance), " · arrive ", etaText(rt.duration)),
-      rt.summary ? h("span.fm-alt-via", "via " + rt.summary) : (i === 0 && D.routes.length > 1 ? h("span.fm-alt-via", "Fastest") : null)))));
+      rt.summary ? h("span.fm-alt-via", "via " + rt.summary) : (i === 0 && D.routes.length > 1 ? h("span.fm-alt-via", "Fastest") : null),
+      rt.steps.some((s) => s.ferry) ? h("span.fm-alt-via", "Includes a ferry") : null))));
     const startLabel = D.points[0].me ? "Start" : "Start from here";
     results.append(h("div.fm-actions",
       h("button.btn.primary", { type: "button", onclick: () => go(false) }, ico("navigation"), h("span", startLabel)),
       h("button.btn", { type: "button", onclick: () => go(true), title: "Replays the route with a simulated position, for testing without GPS" }, ico("play"), h("span", "Simulate")),
+      ibtn("cloud", "Weather along the route", () => weatherAlongDialog(r)),
+      ibtn("search", "Search along the route", alongDialog),
       ibtn("more", "More route options", (e) => menu(e, [
         { label: "Share directions", icon: "share", onclick: () => shareOrCopy({ title: "Directions", text: `Directions to ${D.points.at(-1).label}`, url: location.origin + location.pathname + "#/directions?" + toQuery() }) },
+        { label: "Save route offline", icon: "offline", onclick: () => saveOffline(r) },
+        { label: "Weather along the route", icon: "cloud", onclick: () => weatherAlongDialog(r) },
+        { label: "Search along the route…", icon: "search", onclick: alongDialog },
+        { label: "How far can I get from the start?", icon: "reach", onclick: () => { const p = D.points[0]; const ll = p.me ? Loc.last : p; if (ll) app.go(`/reach?lat=${(+ll.lat).toFixed(5)}&lon=${(+ll.lon).toFixed(5)}&mode=${D.mode}`); } },
+        "-",
         { label: "Download route as GPX", icon: "download", onclick: () => {
           const name = `Route to ${D.points.at(-1).label}`;
           downloadBlob(new Blob([toGPX({ name, points: r.coords.map((c) => [c[0], c[1], null, null]) })], { type: "application/gpx+xml" }), name.replace(/[^\w\- ]+/g, "").trim() + ".gpx");
         } },
+        { label: "Download route as KML", icon: "download", onclick: () => {
+          const name = `Route to ${D.points.at(-1).label}`;
+          downloadBlob(new Blob([toKML({ name, tracks: [{ name, points: r.coords }], places: D.points.filter((p) => !p.me && isSet(p)).map((p) => ({ name: p.label, lat: p.lat, lon: p.lon })) })], { type: "application/vnd.google-earth.kml+xml" }), name.replace(/[^\w\- ]+/g, "").trim() + ".kml");
+        } },
         { label: "Show whole route", icon: "route", onclick: () => app.fitBounds(r.bbox) },
       ]))));
+    // Elevation profile for bike / walk / hike.
+    if (M().elev) results.append(elevBox(r));
+    if (D.along) results.append(alongBox());
     results.append(h("div.fm-sec", `${r.steps.length} steps`));
-    results.append(h("ol.fm-steps", r.steps.map((s) => h("li", h("button.fm-step", { type: "button", onclick: () => { app.focus(s.location[0], s.location[1], 17); if (window.matchMedia("(max-width: 760px)").matches) app.sheet.set("peek", { peek: 220 }); } },
-      maneuverIcon(s), h("span.grow", s.text), s.type !== "arrive" && s.distance > 0 ? h("span.muted.small", distText(s.distance)) : null)))));
+    results.append(h("ol.fm-steps", r.steps.map((s) => h("li", h("button.fm-step", { type: "button", onclick: () => { app.focus(s.location[0], s.location[1], 17); if (isMobile()) app.sheet.set("peek", { peek: 220 }); } },
+      maneuverIcon(s), h("span.grow", s.text, s.lanes ? lanesEl(s.lanes, true) : null), s.type !== "arrive" && s.distance > 0 ? h("span.muted.small", distText(s.distance)) : null)))));
+  };
+
+  const elevBox = (r) => {
+    const box = h("div.fm-elevbox");
+    const show = (prof) => {
+      clear(box);
+      if (!prof || prof.length < 2) { box.append(h("p.muted.small.fm-hint", "No elevation data for this route.")); return; }
+      const c = climb(prof.map((p) => p[1]));
+      box.append(h("div.fm-sec", "Elevation"), h("div.fm-stats", h("div.fm-stat", h("span", "Climb"), h("b", "↑ " + fmt.distance(c.gain))), h("div.fm-stat", h("span", "Descent"), h("b", "↓ " + fmt.distance(c.loss))),
+        h("div.fm-stat", h("span", "Highest"), h("b", fmt.distance(Math.max(...prof.map((p) => p[1])))))),
+      lineChart(prof, { label: "Elevation", yText: (v) => fmt.distance(v), xText: (v) => distText(v) }));
+    };
+    const cached = D.elev.get(r);
+    if (cached) show(cached);
+    else {
+      box.append(h("div.fm-loading.small", h("div.spinner.sm"), h("span.muted", "Loading elevation…")));
+      api.elevationProfile(r.coords).then((prof) => { D.elev.set(r, prof); if (box.isConnected) show(prof); })
+        .catch((e) => { clear(box).append(h("p.muted.small.fm-hint", e.message)); });
+    }
+    return box;
+  };
+
+  const alongBox = () => {
+    const a = D.along;
+    const box = h("div.fm-along", h("div.fm-sec.row", h("span.grow", `${a.cat.label} along the route`), h("button.linkbtn", { type: "button", onclick: () => { clearAlong(); renderResults(); } }, "Clear")));
+    if (a.loading) box.append(loadingBox("Searching along the route…"));
+    else if (a.error) box.append(errorBox(a.error, () => searchAlong(a.cat)));
+    else if (!a.list.length) box.append(h("p.muted.small.fm-hint", "Nothing found near the route."));
+    else box.append(h("div.list", a.list.slice(0, 30).map((p) => h("button.item", { type: "button", dataset: { id: p.id }, onclick: (e) => alongMenu({ ...p, _el: e.currentTarget }) },
+      h("span.thumb", ico(a.cat.icon)), h("span.meta", h("span.title", p.name), h("span.sub", `${distText(p.along)} along · ${distText(p.dist)} off route`))))));
+    return box;
+  };
+
+  /* ---- transit results */
+  const renderTransit = () => {
+    if (!D.its.length) { results.append(h("p.muted.fm-hint", "No public transport connections found. Transitous covers many, but not all, regions.")); return; }
+    results.append(h("div.fm-alts", D.its.map((it, i) => h("button.fm-alt.fm-tralt" + (i === D.sel ? ".on" : ""), {
+      type: "button", "aria-pressed": i === D.sel ? "true" : "false", onclick: () => { D.sel = i; renderResults(); app.map.redraw(); app.fitBounds(it.bbox); },
+    },
+      h("span.fm-alt-time", durText(it.duration)),
+      h("span.fm-alt-sub", `${fmt.clock(it.start)} – ${fmt.clock(it.end)} · ${it.transfers ? it.transfers + (it.transfers === 1 ? " change" : " changes") : "direct"}`),
+      h("span.fm-legs", it.legs.filter((l) => !l.walk || l.duration > 120).map((l) => l.walk ? h("span.fm-walkleg", ico("walk"), Math.round(l.duration / 60) + "") : lineBadge(l)))))));
+    const it = D.its[D.sel];
+    results.append(h("div.fm-sec", "Journey"), h("ol.fm-tlegs", it.legs.map((l) => h("li" + (l.walk ? ".walk" : ""), { style: !l.walk && l.color ? { "--leg": l.color } : null },
+      h("div.fm-tltime", fmt.clock(l.start), l.realTime && l.schedStart && Math.abs(l.start - l.schedStart) > 59e3 ? h("s.muted.small", fmt.clock(l.schedStart)) : null),
+      h("div.fm-tlbody",
+        h("b", l.from + (l.fromTrack ? ` · platform ${l.fromTrack}` : "")),
+        l.walk ? h("div.muted.small", `Walk ${durText(l.duration)}${l.distance ? " · " + distText(l.distance) : ""}`)
+          : h("div.row.small", lineBadge(l), h("span", `${l.label}${l.headsign ? " towards " + l.headsign : ""}`)),
+        !l.walk ? h("div.muted.small", `${l.stops ? l.stops + " stops · " : ""}${durText(l.duration)}${l.agency ? " · " + l.agency : ""}${l.realTime ? " · live" : ""}${l.cancelled ? " · CANCELLED" : ""}`) : null)))),
+    h("div.fm-tldest", h("span.fm-tltime", fmt.clock(it.end)), h("b", D.points.at(-1).label || "Destination")),
+    h("p.muted.small.fm-credit", "Timetables from ", h("a", { href: "https://transitous.org", target: "_blank", rel: "noopener" }, "Transitous"), " (community-run, open data). Check with the operator before you travel."));
   };
 
   const go = (simulate) => {
     const r = D.routes[D.sel];
     if (!r) return;
     const waypoints = D.points.map((p) => p.me ? null : [p.lon, p.lat]);
-    startNavigation({ route: r, waypoints, mode: D.mode, destName: D.points.at(-1).me ? "" : D.points.at(-1).label, simulate });
+    startNavigation({ route: r, waypoints, mode: D.mode, destName: D.points.at(-1).me ? "" : D.points.at(-1).label, simulate, avoid: modeAvoid() });
   };
 
   /* ---- routing */
   const sync = async () => {
     app.setHash("/directions?" + toQuery());
     renderMarkers();
-    if (!D.points.every(isSet)) { D.routes = []; D.error = null; D.loading = false; renderResults(); app.map.redraw(); return; }
-    let pts;
+    if (!D.points.every(isSet)) { D.routes = []; D.its = []; D.error = null; D.loading = false; renderResults(); app.map.redraw(); return; }
+    // A route opened from "saved offline": keep it as long as nothing changed.
+    if (D.fixed && D.fixed === toQuery() && D.routes.length) { D.loading = false; D.error = null; renderResults(); app.map.redraw(); app.fitBounds(D.routes[0].bbox, 17); return; }
     if (D.points.some((p) => p.me)) {
       const fresh = Loc.last && Date.now() - Loc.last.timestamp < 60000;
       if (!fresh) {
@@ -317,28 +530,37 @@ export function directionsView(params, query, isCurrent) {
         try { await app.locate({ quiet: true }); }
         catch (e) {
           if (!isCurrent()) return;
-          D.loading = false; D.error = e.message + " You can also type a starting point."; D.retryable = true; D.routes = []; renderResults(); app.map.redraw();
+          D.loading = false; D.error = e.message + " You can also type a starting point."; D.retryable = true; D.routes = []; D.its = []; renderResults(); app.map.redraw();
           return;
         }
         if (!isCurrent()) return;
       }
     }
-    pts = D.points.map((p) => p.me ? [Loc.last.lon, Loc.last.lat] : [p.lon, p.lat]);
-    const key = D.mode + "|" + pts.map((p) => p.map((x) => x.toFixed(5)).join(",")).join(";");
-    if (key === D.key && D.routes.length) { renderResults(); app.map.redraw(); return; }
+    const pts = D.points.map((p) => p.me ? [Loc.last.lon, Loc.last.lat] : [p.lon, p.lat]);
+    const transit = M().transit;
+    const key = D.mode + "|" + modeAvoid().join(",") + "|" + (transit ? D.when.kind + (D.when.time ? +D.when.time : "") : "") + "|" + pts.map((p) => p.map((x) => x.toFixed(5)).join(",")).join(";");
+    if (key === D.key && (D.routes.length || D.its.length)) { renderResults(); app.map.redraw(); return; }
     D.ctl && D.ctl.abort();
     const ctl = D.ctl = new AbortController();
     D.loading = true; D.error = null; renderResults();
     try {
-      const routes = await api.route(D.mode, pts, { signal: ctl.signal });
-      if (ctl.signal.aborted || !isCurrent()) return;
-      D.routes = routes; D.sel = 0; D.key = key; D.loading = false;
-      renderResults();
-      app.fitBounds(routes[0].bbox, 17);
+      if (transit) {
+        const res = await svc.transitPlan(pts[0], pts[pts.length - 1], { time: D.when.kind === "now" ? null : D.when.time, arriveBy: D.when.kind === "arrive", signal: ctl.signal });
+        if (ctl.signal.aborted || !isCurrent()) return;
+        D.its = res.itineraries; D.routes = []; D.sel = 0; D.key = key; D.loading = false;
+        renderResults();
+        if (D.its[0]) app.fitBounds(D.its[0].bbox, 17);
+      } else {
+        const routes = await api.route(D.mode, pts, { signal: ctl.signal, avoid: modeAvoid() });
+        if (ctl.signal.aborted || !isCurrent()) return;
+        D.routes = routes; D.its = []; D.sel = 0; D.key = key; D.loading = false;
+        renderResults();
+        app.fitBounds(routes[0].bbox, 17);
+      }
       app.map.redraw();
     } catch (e) {
       if (e.name === "AbortError" || !isCurrent()) return;
-      D.loading = false; D.routes = []; D.error = e.message; D.retryable = e.retryable !== false;
+      D.loading = false; D.routes = []; D.its = []; D.error = e.message; D.retryable = e.retryable !== false;
       renderResults(); app.map.redraw();
     }
   };
@@ -347,24 +569,39 @@ export function directionsView(params, query, isCurrent) {
     D.active = false;
     D.ctl && D.ctl.abort();
     markers.forEach((mk) => mk.remove());
+    clearAlong();
     app.root.classList.remove("picking");
     if (navigating()) stopNavigation({ toDirections: false });
     app.map.redraw();
   });
 
   renderModes();
+  renderOpts();
   renderWps();
-  if (D.routes.length && D.key) { renderResults(); renderMarkers(); }
+  if ((D.routes.length || D.its.length) && D.key) { renderResults(); renderMarkers(); }
   sync();
   // Focus the first empty field on desktop.
   setTimeout(() => {
     if (!isCurrent()) return;
     const i = D.points.findIndex((p) => !isSet(p));
-    if (i >= 0 && !window.matchMedia("(pointer: coarse)").matches) wps.querySelectorAll("input")[i]?.focus();
+    if (i >= 0 && !matchMedia("(pointer: coarse)").matches) wps.querySelectorAll("input")[i]?.focus();
   }, 50);
   return node;
 }
 
+const AVOID_ICON = { tolls: "atm", highways: "car", ferries: "directions" };
+const localInput = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+
+// Lane guidance: arrows for each lane, the ones to use highlighted.
+const LANE_ROT = { left: -90, "slight left": -45, "sharp left": -135, straight: 0, right: 90, "slight right": 45, "sharp right": 135, uturn: 180, none: 0 };
+export function lanesEl(lanes, small = false) {
+  return h("span.fm-lanes" + (small ? ".sm" : ""), { "aria-label": `${lanes.filter((l) => l.valid).length} of ${lanes.length} lanes` },
+    lanes.map((l) => {
+      const dir = l.ind.find((x) => l.valid && x) || l.ind[0] || "straight";
+      return h("i.fm-lane" + (l.valid ? ".ok" : ""), { html: `<svg viewBox="0 0 24 24" style="transform:rotate(${LANE_ROT[dir] ?? 0}deg)"><path d="M12 3l6 7h-4v11h-4V10H6z"/></svg>` });
+    }));
+}
+
 export const directionsQuery = toQuery;
 export const directionsState = D;
-void haversine;
+void haversine; void cumulative;

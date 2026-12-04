@@ -2,21 +2,50 @@
   "id": "./",
   "name": "FreeMusic",
   "short_name": "FreeMusic",
-  "description": "Live radio, free legal music, your own library, lyrics and an equalizer. Free, no ads, no account.",
+  "description": "Live radio, podcasts, free audiobooks, free legal music, your own library, lyrics and an equalizer. Free, no ads, no account.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "launch_handler": { "client_mode": "focus-existing" },
   "background_color": "#0f1115",
   "theme_color": "#e0405e",
-  "categories": ["music", "entertainment"],
+  "categories": ["music", "entertainment", "books", "news"],
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "shortcuts": [
-    { "name": "Radio", "url": "./#/radio" },
-    { "name": "Your library", "url": "./#/library" },
-    { "name": "Now playing", "url": "./#/now" }
-  ]
+    { "name": "Radio", "short_name": "Radio", "description": "Live radio from 50,000 stations", "url": "./#/radio", "icons": [{ "src": "icons/radio.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "Podcasts", "short_name": "Podcasts", "description": "Your podcasts and new episodes", "url": "./#/podcasts", "icons": [{ "src": "icons/podcast.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "Audiobooks", "short_name": "Audiobooks", "description": "Free LibriVox audiobooks", "url": "./#/books", "icons": [{ "src": "icons/bookmark.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "Your library", "short_name": "Library", "url": "./#/library", "icons": [{ "src": "icons/library.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "Search", "short_name": "Search", "url": "./#/search", "icons": [{ "src": "icons/search.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "Car mode", "short_name": "Car", "description": "Big buttons and voice search", "url": "./#/car", "icons": [{ "src": "icons/car.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "Now playing", "short_name": "Playing", "url": "./#/now", "icons": [{ "src": "icons/music.svg", "sizes": "any", "type": "image/svg+xml" }] }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "audio/mpeg": [".mp3"],
+        "audio/mp4": [".m4a", ".m4b"],
+        "audio/ogg": [".ogg", ".oga"],
+        "audio/opus": [".opus"],
+        "audio/flac": [".flac"],
+        "audio/wav": [".wav"],
+        "audio/x-mpegurl": [".m3u", ".m3u8"],
+        "audio/x-scpls": [".pls"]
+      },
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }],
+      "launch_type": "single-client"
+    }
+  ],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  }
 }

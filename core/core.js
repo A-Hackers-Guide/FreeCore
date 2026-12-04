@@ -467,7 +467,8 @@ addEventListener("keydown", (e) => {
   if (k) { e.preventDefault(); k.fn(e); }
 });
 export function shortcutsHelp() {
-  const pretty = (c) => c === " " ? "Space" : c.split("+").map((p) => p.length === 1 ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1)).join(" + ");
+  // Split on "+" but keep a literal "+" key (e.g. "+" or "shift++").
+  const pretty = (c) => c === " " ? "Space" : (c.match(/\+$|[^+]+/g) || [c]).map((p) => p.length === 1 ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1)).join(" + ");
   dialog({ title: "Keyboard shortcuts", body: h("div.list", keys.filter((k) => k.desc && (!k.when || k.when())).map((k) => h("div.item", h("div.meta", k.desc), h("kbd.badge", pretty(k.combo))))) });
 }
 // Overlays go inside the fullscreen element when there is one, so menus,
@@ -488,14 +489,19 @@ export function downloadBlob(blob, name) {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
+// Screen wake lock, shared by owners: keepAwake(true, "karaoke") ... keepAwake(false, "karaoke").
+// The screen stays awake while ANY owner wants it, so features can't switch it off for each other.
 let wakeLock = null;
-export async function keepAwake(on) {
+const wakeOwners = new Set();
+export async function keepAwake(on, owner = "default") {
+  if (on) wakeOwners.add(owner); else wakeOwners.delete(owner);
+  keepAwake.want = wakeOwners.size > 0;
   try {
-    if (on && !wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.addEventListener("release", () => { wakeLock = null; }); }
-    if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+    if (keepAwake.want && !wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.addEventListener("release", () => { wakeLock = null; }); }
+    if (!keepAwake.want && wakeLock) { await wakeLock.release(); wakeLock = null; }
   } catch {}
 }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && keepAwake.want) keepAwake(true); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && keepAwake.want && !wakeLock) keepAwake(true, [...wakeOwners][0]); });
 export function pickFiles({ accept = "", multiple = true, directory = false } = {}) {
   return new Promise((res) => {
     const i = h("input", { type: "file", accept, multiple, style: "display:none" });

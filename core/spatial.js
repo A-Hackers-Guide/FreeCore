@@ -77,6 +77,8 @@ function focus(el) {
 }
 
 export function back() {
+  // Let the app handle Back first (e.g. leave map-pan mode): window.addEventListener("fc:back", e => { ...; e.preventDefault(); })
+  if (!dispatchEvent(new Event("fc:back", { cancelable: true }))) return;
   const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   const layers = document.querySelectorAll(".backdrop, .menu");
   if (layers.length) { (document.activeElement || document.body).dispatchEvent(esc); return; }
@@ -140,8 +142,10 @@ function poll(t) {
       markGamepadInput();
       const k = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight" }[dir];
       const el = document.activeElement;
-      // Sliders and videos take left/right as adjustments.
-      if (el && (el.type === "range" || el.tagName === "VIDEO") && (dir === "left" || dir === "right")) key(k); else move(dir);
+      // Sliders and videos take left/right as adjustments; elements that opted
+      // out of spatial nav (data-nav="off", e.g. a map) get raw arrow keys.
+      if (el && el.closest && el.closest('[data-nav="off"]')) key(k);
+      else if (el && (el.type === "range" || el.tagName === "VIDEO") && (dir === "left" || dir === "right")) key(k); else move(dir);
       repeatAt = t + (dir === heldDir ? 120 : 380);
     }
     heldDir = dir;

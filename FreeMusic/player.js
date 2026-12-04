@@ -6,8 +6,16 @@
 // graph (10-band EQ + analyser) once it's needed. Radio streams and other web
 // URLs usually lack CORS, so they play on a separate plain <audio> (R) that is
 // never routed through Web Audio (routing it would make them silent).
+// Podcast episodes also play on R (their hosts rarely allow CORS) unless
+// they've been downloaded for offline use, which turns them into local blobs.
+//
+// Extras: volume normalisation (compressor + make-up gain), A-B repeat,
+// separate speeds for music and spoken word (pitch preserved), resume and
+// intro/outro skipping for podcasts and audiobooks, smart shuffle, and a
+// listening log ("listen" events) for the stats screen.
 import { toast, clamp, shuffleArray, uid, throttle } from "../core/core.js";
-import { store, emit, history, isStream, pageIsHttps, prefs, snapshot } from "./store.js";
+import { store, emit, history, isStream, isSpoken, pageIsHttps, prefs, snapshot, positions, podPrefs, liked } from "./store.js";
+import { isDownloaded, offlineURL } from "./offline.js";
 import { registerClick } from "./sources.js";
 import { localFile, artURL, fixDuration } from "./library.js";
 
@@ -20,12 +28,21 @@ export const PRESETS = {
   electronic: { name: "Electronic", g: [5, 4, 1, 0, -2, 2, 1, 2, 4, 5] },
   classical: { name: "Classical", g: [4, 3, 2, 1, -1, -1, 0, 2, 3, 4] },
   treble: { name: "Treble", g: [0, 0, 0, 0, 0, 1, 3, 5, 6, 7] },
+  pop: { name: "Pop", g: [-1, 1, 3, 4, 3, 0, -1, -1, 1, 2] },
+  hiphop: { name: "Hip hop", g: [6, 5, 2, 3, -1, -1, 1, -1, 2, 3] },
+  jazz: { name: "Jazz", g: [3, 2, 1, 2, -1, -1, 0, 1, 2, 3] },
+  acoustic: { name: "Acoustic", g: [4, 3, 2, 1, 1, 1, 2, 3, 3, 2] },
+  loudness: { name: "Loudness", g: [6, 4, 0, 0, -2, 0, -1, -4, 4, 2] },
+  podcast: { name: "Podcast / spoken", g: [-6, -4, -2, 1, 3, 4, 4, 3, 1, -2] },
+  night: { name: "Late night (soft bass)", g: [-4, -3, -2, 0, 1, 2, 2, 1, 0, -1] },
 };
 
 function mk(cors) {
   const a = new Audio();
   a.preload = "auto";
   if (cors) a.crossOrigin = "anonymous";
+  // Changing speed keeps voices at their natural pitch.
+  a.preservesPitch = a.mozPreservesPitch = a.webkitPreservesPitch = true;
   a.setAttribute("aria-hidden", "true");
   a.style.display = "none";
   a._mul = 1;
@@ -42,7 +59,10 @@ let shuffle = store.get("shuffle", false);
 let repeat = store.get("repeat", "off"); // off | all | one
 let volume = store.get("volume", 0.9);
 let muted = store.get("muted", false);
-let rate = store.get("rate", 1);
+let rate = store.get("rate", 1);              // music speed
+let spokenRate = store.get("spokenRate", 1);  // podcasts + audiobooks
+let ab = null;     // { a, b } A-B repeat points (seconds) for the current track
+let listenAcc = 0, listenT = null; // seconds listened to the current track (stats)
 let cur = null;   // element in use
 let pre = null;   // { el, qid } next song preloaded on the idle element
 let fading = null; // { el, t0, dur } element fading out during a crossfade
@@ -55,6 +75,27 @@ let sleep = null, sleepTimer = null, sleepMul = 1;
 const state = { playing: false, buffering: false };
 
 const withQid = (t) => ({ ...snapshot(t), qid: uid() });
+// Smart shuffle: random, but liked songs come up a little sooner, songs you
+// just heard drift to the end, and the same artist rarely plays twice in a row.
+function shuffled(list) {
+  if (!prefs.smartShuffle || list.length < 3) return shuffleArray(list);
+  const recent = new Map(history.tracks().slice(0, 40).map((x, i) => [x.id, i]));
+  const scored = list.map((t) => {
+    let s = Math.random();
+    if (liked.has(t.id)) s -= 0.25;
+    if (recent.has(t.id)) s += 0.6 - recent.get(t.id) * 0.01;
+    return { t, s };
+  }).sort((a, b) => a.s - b.s).map((x) => x.t);
+  const out = [];
+  const pool = scored.slice();
+  while (pool.length) {
+    const last = out.length ? out[out.length - 1].artist : null;
+    let k = pool.findIndex((t) => !last || t.artist !== last);
+    if (k < 0 || k > 6) k = 0;
+    out.push(pool.splice(k, 1)[0]);
+  }
+  return out;
+}
 const current = () => queue[index] || null;
 const nextIndex = () => (index + 1 < queue.length ? index + 1 : repeat === "all" && queue.length ? 0 : -1);
 const emitState = () => {
@@ -63,7 +104,7 @@ const emitState = () => {
 };
 
 /* ------------------------------------------------------------- web audio */
-let ctx = null, preamp, eqNodes = [], analyser, master;
+let ctx = null, preamp, eqNodes = [], analyser, master, comp, makeup;
 const eqDefault = { enabled: false, preset: "flat", gains: PRESETS.flat.g.slice() };
 let eq = { ...eqDefault, ...store.get("eq", {}) };
 const eqActive = () => eq.enabled && eq.gains.some((g) => g !== 0);
@@ -83,13 +124,21 @@ export function ensureGraph() {
       b.gain.value = 0;
       return b;
     });
+    // Volume normalisation: a gentle compressor evens out loud and quiet
+    // songs, the make-up gain brings the level back up. Neutral when off.
+    comp = ctx.createDynamicsCompressor();
+    comp.attack.value = 0.005;
+    comp.release.value = 0.3;
+    makeup = ctx.createGain();
     analyser = ctx.createAnalyser();
     analyser.fftSize = 2048;
     analyser.smoothingTimeConstant = 0.82;
     master = ctx.createGain();
     let n = preamp;
     for (const f of eqNodes) { n.connect(f); n = f; }
-    n.connect(analyser);
+    n.connect(comp);
+    comp.connect(makeup);
+    makeup.connect(analyser);
     analyser.connect(master);
     master.connect(ctx.destination);
     for (const el of [A, B]) {
@@ -99,6 +148,7 @@ export function ensureGraph() {
     }
     ctx.addEventListener("statechange", () => { if (ctx.state !== "running" && state.playing && cur !== R) ctx.resume().catch(() => {}); });
     applyEQ();
+    applyNormalize();
     applyLevels();
     if (state.playing || ctx.state !== "running") ctx.resume().catch(() => {});
     return true;
@@ -116,6 +166,20 @@ function applyEQ() {
   const peak = Math.max(0, ...g);
   preamp.gain.setTargetAtTime(Math.pow(10, (-peak * 0.6) / 20), t, 0.05);
 }
+function applyNormalize() {
+  if (!ctx) return;
+  const on = prefs.normalize;
+  comp.threshold.value = on ? -26 : 0;
+  comp.knee.value = on ? 24 : 0;
+  comp.ratio.value = on ? 4 : 1;
+  makeup.gain.value = on ? 1.7 : 1;
+}
+export function setNormalize(on) {
+  store.set("normalize", !!on);
+  if (on) ensureGraph();
+  applyNormalize();
+  emit("mode");
+}
 export const getEQ = () => ({ ...eq, gains: eq.gains.slice() });
 export function setEQ(patch) {
   eq = { ...eq, ...patch };
@@ -128,12 +192,12 @@ export function setEQ(patch) {
 // The analyser for the visualizer (null for radio / when Web Audio isn't available).
 export function getAnalyser() {
   const t = current();
-  if (!t || isStream(t)) return null;
+  if (!t || needsPlain(t)) return null;
   if (!ensureGraph()) return null;
   if (ctx.state !== "running" && state.playing) ctx.resume().catch(() => {});
   return analyser;
 }
-export const processingAvailable = () => { const t = current(); return !!t && !isStream(t); };
+export const processingAvailable = () => processingFor(current());
 
 function applyLevels() {
   const base = (muted ? 0 : volume) * sleepMul;
@@ -161,7 +225,13 @@ function stopEl(el) {
   try { el.load(); } catch {}
   if (pre && pre.el === el) pre = null;
 }
+// Played on the plain element (no Web Audio): live streams, and podcast
+// episodes that aren't downloaded (their hosts rarely send CORS headers).
+const needsPlain = (t) => isStream(t) || (t.kind === "podcast" && !isDownloaded(t.id));
+export const processingFor = (t) => !!t && !needsPlain(t);
+export const rateFor = (t) => (!t || isStream(t) ? 1 : isSpoken(t) ? spokenRate : rate);
 async function srcFor(t, ask) {
+  if (t.kind !== "radio" && isDownloaded(t.id)) { const u = await offlineURL(t.id); if (u) return u; }
   if (t.kind === "local") return URL.createObjectURL(await localFile(t, ask));
   if (t.kind === "radio") {
     const u = t.src || (t.station && t.station.url_resolved) || "";
@@ -175,10 +245,15 @@ async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true }
   const t = queue[i];
   if (!t) return;
   const tok = ++loadTok;
+  flushListen();
   index = i;
+  ab = null;
   clearTimeout(stallTimer);
   const old = cur;
-  const plain = isStream(t);
+  const plain = needsPlain(t);
+  // Podcasts / audiobooks pick up where you left off; podcasts can skip their intro.
+  if (!at && isSpoken(t)) at = positions.resumeAt(t.id);
+  if (!at && t.kind === "podcast" && t.podId) at = podPrefs.get(t.podId).intro || 0;
   let el, ready = false;
   if (plain) el = R;
   else if (pre && pre.qid === t.qid && pre.el._qid === t.qid && pre.el !== old) { el = pre.el; ready = true; }
@@ -208,11 +283,12 @@ async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true }
     setSrc(el, url);
     el._qid = t.qid;
   }
-  el.defaultPlaybackRate = el.playbackRate = plain ? 1 : rate;
+  el.defaultPlaybackRate = el.playbackRate = rateFor(t);
+  el._outro = false;
   applyLevels();
-  if (at > 0 && !plain) seekWhenReady(el, at);
+  if (at > 0 && !isStream(t)) seekWhenReady(el, at);
   if (t.kind === "radio" && t.uuid) registerClick(t.uuid);
-  if (plain) stallTimer = setTimeout(() => { if (cur === el && current() === t && !state.playing && state.buffering) failed(t, `"${t.title}" isn't responding.`); }, 20000);
+  if (isStream(t)) stallTimer = setTimeout(() => { if (cur === el && current() === t && !state.playing && state.buffering) failed(t, `"${t.title}" isn't responding.`); }, 20000);
   if (autoplay) await doPlay();
   else { state.buffering = false; emitState(); }
 }
@@ -222,7 +298,7 @@ function seekWhenReady(el, at) {
 }
 async function doPlay() {
   if (!cur) return;
-  if (cur !== R && eqActive()) ensureGraph();
+  if (cur !== R && (eqActive() || prefs.normalize)) ensureGraph();
   if (ctx && cur !== R && ctx.state !== "running") ctx.resume().catch(() => {});
   try { await cur.play(); }
   catch (e) {
@@ -255,7 +331,7 @@ async function preloadNext() {
   const ni = nextIndex();
   if (ni < 0 || ni === index) return;
   const t = queue[ni];
-  if (isStream(t) || (pre && pre.qid === t.qid)) return;
+  if (needsPlain(t) || (pre && pre.qid === t.qid)) return;
   const el = cur === A ? B : A;
   if (fading && fading.el === el) return;
   const tok = loadTok;
@@ -282,7 +358,7 @@ for (const el of EL) {
     emitState();
     positionState();
   });
-  el.addEventListener("pause", () => { if (el !== cur) return; state.playing = false; emitState(); save(); });
+  el.addEventListener("pause", () => { if (el !== cur) return; state.playing = false; emitState(); save(); savePos(true); flushListen(); });
   el.addEventListener("waiting", () => { if (el !== cur) return; state.buffering = true; emitState(); });
   el.addEventListener("canplay", () => { if (el !== cur || !state.buffering || el.paused) return; state.buffering = false; emitState(); });
   el.addEventListener("timeupdate", () => { if (el === cur) onTime(); });
@@ -294,6 +370,7 @@ for (const el of EL) {
     positionState();
   });
   el.addEventListener("ratechange", () => { if (el === cur) positionState(); });
+  el.addEventListener("seeked", () => { if (el === cur) positionState(); });
   el.addEventListener("ended", () => { if (el === cur) onEnded(); });
   el.addEventListener("error", () => {
     if (el === cur && el.getAttribute("src")) onError(el);
@@ -317,16 +394,57 @@ function onTime() {
   if (isStream(t)) return;
   const el = cur, d = el.duration, rem = d - el.currentTime;
   if (!isFinite(d)) return;
+  // A-B repeat: jump back to A whenever B is reached.
+  if (ab && ab.b != null && el.currentTime >= ab.b) { try { el.currentTime = ab.a; } catch {} return; }
+  if (isSpoken(t)) {
+    savePos();
+    // Skip the outro: treat the episode as finished that many seconds early.
+    const outro = t.kind === "podcast" && t.podId ? podPrefs.get(t.podId).outro : 0;
+    if (outro > 0 && d > outro + 60 && rem <= outro && !el._outro) { el._outro = true; onEnded(); return; }
+  }
   if (el.currentTime > 3 && (rem < 45 || el.currentTime > d / 2)) preloadNext();
   const f = prefs.fade;
-  if (f > 0 && !fading && d > f * 2 + 5 && rem <= f && rem > 0.25 && repeat !== "one" && !(sleep && sleep.mode === "track") && !el.paused) {
+  if (f > 0 && !isSpoken(t) && cur !== R && !fading && d > f * 2 + 5 && rem <= f && rem > 0.25 && repeat !== "one" && !(sleep && sleep.mode === "track") && !el.paused) {
     const ni = nextIndex();
-    if (ni >= 0 && ni !== index && !isStream(queue[ni])) startAt(ni, { xfade: true, ask: false });
+    if (ni >= 0 && ni !== index && !needsPlain(queue[ni]) && !isSpoken(queue[ni])) startAt(ni, { xfade: true, ask: false });
   }
+}
+// Remember the spot in podcasts / audiobooks (at most every 5 s unless forced).
+let posAt = 0;
+function savePos(force) {
+  const t = current();
+  if (!t || !isSpoken(t) || !cur || cur._qid !== t.qid) return;
+  const now = Date.now();
+  if (!force && now - posAt < 5000) return;
+  posAt = now;
+  const d = isFinite(cur.duration) ? cur.duration : t.duration || 0;
+  if (cur.currentTime > 1) positions.set(t.id, cur.currentTime, d);
+}
+/* ------------------------------------------------------- listening log */
+// Counts real listening time per track; stats.js records it on "listen".
+setInterval(() => {
+  if (!state.playing || !current()) { listenT = null; return; }
+  const now = performance.now();
+  if (listenT != null) listenAcc += Math.min(10, (now - listenT) / 1000);
+  listenT = now;
+  // Long listens (radio, podcasts) are logged in 2-minute chunks so nothing is lost on close.
+  if (listenAcc >= 120) flushListen();
+}, 2000);
+let listenQid = null; // the queue entry already logged once (later chunks are continuations)
+function flushListen() {
+  const t = current();
+  if (listenT != null && state.playing) listenAcc += Math.min(10, (performance.now() - listenT) / 1000);
+  listenT = state.playing ? performance.now() : null;
+  if (t && listenAcc >= 5) {
+    emit("listen", { track: snapshot(t), sec: Math.round(listenAcc), cont: listenQid === t.qid });
+    listenQid = t.qid;
+  }
+  listenAcc = 0;
 }
 
 function onEnded() {
   const t = current();
+  if (t && isSpoken(t)) { positions.markDone(t.id); flushListen(); }
   if (sleep && sleep.mode === "track") {
     setSleep(null);
     state.playing = false; emitState();
@@ -381,8 +499,9 @@ async function updateMediaSession() {
   const seekable = !isStream(t);
   const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
   set("seekto", seekable ? (d) => { if (d.fastSeek && "fastSeek" in cur) cur.fastSeek(d.seekTime); else seek(d.seekTime); } : null);
-  set("seekbackward", seekable ? (d) => seekBy(-(d.seekOffset || 10)) : null);
-  set("seekforward", seekable ? (d) => seekBy(d.seekOffset || 10) : null);
+  const sp = isSpoken(t);
+  set("seekbackward", seekable ? (d) => seekBy(-(d.seekOffset || (sp ? 15 : 10))) : null);
+  set("seekforward", seekable ? (d) => seekBy(d.seekOffset || (sp ? 30 : 10)) : null);
 }
 function positionState() {
   if (!("mediaSession" in navigator) || !navigator.mediaSession.setPositionState) return;
@@ -407,14 +526,18 @@ function save() {
   pendingPos = cur && cur.getAttribute("src") && t && !isStream(t) ? cur.currentTime : pendingPos;
   store.set("session", { queue: queue.map((q) => ({ ...snapshot(q), qid: q.qid })), index, pos: t && !isStream(t) ? pendingPos : 0, orig });
 }
-addEventListener("pagehide", save);
+addEventListener("pagehide", () => { save(); savePos(true); flushListen(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") save(); });
 
 export function restore() {
   const s = store.get("session");
   if (!s || !Array.isArray(s.queue) || !s.queue.length) return;
-  queue = s.queue.map((q) => (q.qid ? q : { ...q, qid: uid() }));
-  index = clamp(s.index | 0, 0, queue.length - 1);
+  // Files opened from the OS (blob: URLs) don't survive a reload.
+  const curQ = s.queue[s.index | 0];
+  queue = s.queue.filter((q) => !q.transient).map((q) => (q.qid ? q : { ...q, qid: uid() }));
+  if (!queue.length) return;
+  index = clamp(curQ && !curQ.transient ? queue.findIndex((q) => q.qid === curQ.qid) : 0, 0, queue.length - 1);
+  if (curQ && curQ.transient) s.pos = 0;
   orig = Array.isArray(s.orig) ? s.orig : null;
   pendingPos = +s.pos || 0;
   emit("queue");
@@ -470,7 +593,7 @@ export const seekBy = (d) => seek(times().time + d);
 
 // opts.shuffle true/false also switches shuffle mode; keepOrder plays in list
 // order without touching the mode (used for radio station lists).
-export function setQueue(tracks, start = 0, { shuffle: sh, autoplay = true, keepOrder = false } = {}) {
+export function setQueue(tracks, start = 0, { shuffle: sh, autoplay = true, keepOrder = false, at = 0 } = {}) {
   if (!tracks.length) return;
   const q = tracks.map(withQid);
   const useShuffle = keepOrder ? false : sh != null ? sh : shuffle;
@@ -478,13 +601,13 @@ export function setQueue(tracks, start = 0, { shuffle: sh, autoplay = true, keep
   if (useShuffle) {
     orig = q.map((x) => x.qid);
     const first = sh === true && start === 0 ? q[(Math.random() * q.length) | 0] : q[start];
-    queue = [first, ...shuffleArray(q.filter((x) => x !== first))];
+    queue = [first, ...shuffled(q.filter((x) => x !== first))];
     index = 0;
   } else { orig = null; queue = q; index = clamp(start, 0, q.length - 1); }
   pendingPos = 0;
   errors = 0;
   emit("queue");
-  startAt(index, { autoplay });
+  startAt(index, { autoplay, at });
 }
 export function playNext(tracks) {
   if (!queue.length) return setQueue(tracks);
@@ -538,7 +661,7 @@ export function setShuffle(on) {
   const t = current();
   if (on && queue.length > 1) {
     orig = queue.map((q) => q.qid);
-    const rest = shuffleArray(queue.filter((q) => q !== t));
+    const rest = shuffled(queue.filter((q) => q !== t));
     queue = t ? [t, ...rest] : rest;
     index = t ? 0 : -1;
   } else if (!on && orig) {
@@ -567,13 +690,29 @@ export function setVolume(v) {
 }
 const storeVol = throttle(() => { store.set("volume", volume); store.set("muted", muted); }, 500);
 export function toggleMute() { muted = !muted; applyLevels(); storeVol(); emit("mode"); return muted; }
-export function setRate(r) {
-  rate = clamp(+r || 1, 0.5, 2);
-  store.set("rate", rate);
+// Sets the speed for the kind of thing playing now (music or spoken word).
+export function setRate(r, spoken = isSpoken(current())) {
+  r = Math.round(clamp(+r || 1, 0.5, 3) * 100) / 100;
+  if (spoken) { spokenRate = r; store.set("spokenRate", r); } else { rate = r; store.set("rate", r); }
   const t = current();
-  if (cur && t && !isStream(t)) cur.defaultPlaybackRate = cur.playbackRate = rate;
+  if (cur && t && !isStream(t)) cur.defaultPlaybackRate = cur.playbackRate = rateFor(t);
   emit("mode");
 }
+
+/* ------------------------------------------------------------ A-B repeat */
+// First call sets A at the current time, second sets B (and starts looping), third clears.
+export function cycleAB() {
+  const t = current();
+  if (!t || isStream(t) || !cur) return null;
+  const now = cur.currentTime;
+  if (!ab) ab = { a: now, b: null };
+  else if (ab.b == null) { if (now - ab.a < 1) return abInfo(); ab = { a: ab.a, b: now }; try { cur.currentTime = ab.a; } catch {} }
+  else ab = null;
+  emit("ab", abInfo());
+  return abInfo();
+}
+export const abInfo = () => (ab ? { ...ab } : null);
+export function clearAB() { ab = null; emit("ab", null); }
 
 /* ------------------------------------------------------------ sleep timer */
 export function setSleep(v) {
@@ -610,5 +749,8 @@ export const player = {
   get repeat() { return repeat; },
   get volume() { return volume; },
   get muted() { return muted; },
-  get rate() { return rate; },
+  get rate() { return rateFor(current()); },
+  get musicRate() { return rate; },
+  get spokenRate() { return spokenRate; },
+  get normalize() { return prefs.normalize; },
 };

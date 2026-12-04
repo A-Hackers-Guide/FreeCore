@@ -1,10 +1,12 @@
 // Radio pages: browse by genre / country / language, near me, favourites,
 // recently played, search, and a page per station.
-import { h, icon, dialog, debounce, clear, fmt, toast } from "../core/core.js";
+import { h, icon, iconBtn, dialog, debounce, clear, fmt, toast, menu, shareOrCopy, downloadBlob, pickFiles } from "../core/core.js";
 import * as P from "./player.js";
-import { favStations, history, stationTrack, compactStation, onWhile, store } from "./store.js";
-import { searchStations, topStations, stationTags, stationCountries, stationLanguages, stationsByUuid, nearCountry, countryName, flag, GENRES, isInsecure } from "./sources.js";
+import { favStations, history, stationTrack, compactStation, onWhile, store, emit, hashStr, plural } from "./store.js";
+import { searchStations, topStations, stationTags, stationCountries, stationLanguages, stationsByUuid, stationsNear, nearCountry, countryName, flag, GENRES, isInsecure } from "./sources.js";
 import { stationList, stationRow, skeletonRows, emptyState, errorState, loadInto, section, btn, likeButton, artBox, friendly, go } from "./ui.js";
+import { parseM3U, parsePLS, toM3U } from "./library.js";
+import { startRadio } from "./radiofrom.js";
 
 const TABS = [["popular", "Popular"], ["near", "Near me"], ["favourites", "Your stations"], ["recent", "Recent"], ["countries", "Countries"], ["languages", "Languages"]];
 
@@ -81,7 +83,7 @@ export function radioPage(query) {
   const tabs = h("div.chips.tabs", { role: "tablist", "aria-label": "Radio sections" }, TABS.map(([k, l]) =>
     h("a.chip" + (k === tab ? ".on" : ""), { href: "#/radio" + (k === "popular" ? "" : "?tab=" + k), role: "tab", "aria-selected": k === tab ? "true" : "false" }, l)));
   const page = h("div.page.radio-page",
-    h("div.page-head", h("h1", "Radio")),
+    h("div.page-head", h("h1", "Radio"), h("a.btn.ghost.sm", { href: "#/alarm" }, h("span", { html: icon("timer"), style: "display:contents" }), "Alarm clock")),
     s.box, s.results,
     h("div.section", h("h2", "Genres")), genreChips(),
     h("div.tabs-wrap", tabs),
@@ -106,9 +108,27 @@ function nearView() {
     wrap.append(emptyState("place", "Where are you?", "Your browser didn't say which country you're in. Pick one to see local stations.", change));
     return wrap;
   }
-  wrap.append(h("div.row.wrap", h("h2.grow", flag(code) + " Stations in " + countryName(code)), change),
+  const geoBox = h("div");
+  const useGeo = btn("myLocation", "Stations near my location", () => geoStations(geoBox, useGeo), "ghost sm");
+  if (!("geolocation" in navigator)) useGeo.hidden = true;
+  wrap.append(h("div.row.wrap", h("h2.grow", flag(code) + " Stations in " + countryName(code)), useGeo, change), geoBox,
     pagedStations((offset, limit) => searchStations({ countrycode: code }, { offset, limit })));
   return wrap;
+}
+// Precise "near me": the browser's location (asked once, never stored or sent
+// anywhere except as rounded coordinates to Radio Browser's search).
+function geoStations(box, button) {
+  button.disabled = true;
+  clear(box).append(h("div.loading", h("div.spinner"), h("p.muted.small", "Finding your location…")));
+  navigator.geolocation.getCurrentPosition((pos) => {
+    const { latitude: lat, longitude: lon } = pos.coords;
+    button.hidden = true;
+    clear(box).append(section("Within 150 km of you", null,
+      pagedStations((offset, limit) => stationsNear(lat, lon, { km: 150, offset, limit }), { empty: emptyState("place", "No stations nearby", "No stations within 150 km list their location. Try the country list below.") })));
+  }, (err) => {
+    button.disabled = false;
+    clear(box).append(h("p.note.small", h("span", { html: icon("warning") }), err.code === 1 ? "Location access was blocked. You can still browse by country." : "Couldn't get your location."));
+  }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
 }
 async function chooseCountry() {
   let resolve;
@@ -137,13 +157,45 @@ function favouritesView() {
   const wrap = h("div");
   const render = () => {
     const favs = favStations.all();
+    const io = iconBtn("more", "Import or export stations", (e) => menu(e, [
+      { label: "Export stations (JSON)", icon: "download", onclick: () => exportStations("json") },
+      { label: "Export stations (M3U playlist)", icon: "download", onclick: () => exportStations("m3u") },
+      { label: "Import stations…", icon: "upload", onclick: importStations },
+    ]));
     clear(wrap).append(favs.length ? h("div.stack", h("div.row", h("p.muted.grow", `${favs.length} saved station${favs.length === 1 ? "" : "s"}`),
-      btn("play", "Play all", () => P.setQueue(favs.map(stationTrack), 0, { keepOrder: true }), "sm")), stationList(favs))
-      : emptyState("heart", "No saved stations yet", "Tap the heart next to a station to keep it here, and on the home page."));
+      btn("play", "Play all", () => P.setQueue(favs.map(stationTrack), 0, { keepOrder: true }), "sm"), io), stationList(favs))
+      : emptyState("heart", "No saved stations yet", "Tap the heart next to a station to keep it here, and on the home page.", btn("upload", "Import stations", importStations, "ghost sm")));
   };
   render();
   onWhile(wrap, "favs", render);
   return wrap;
+}
+// Station favourites as a file: FreeMusic JSON (full details) or M3U (any player).
+function exportStations(fmtName) {
+  const favs = favStations.all();
+  if (!favs.length) return toast("No saved stations to export.");
+  if (fmtName === "json") downloadBlob(new Blob([JSON.stringify({ format: "freemusic-stations", version: 1, exported: new Date().toISOString(), stations: favs }, null, 2)], { type: "application/json" }), "freemusic-stations.json");
+  else downloadBlob(new Blob([toM3U("FreeMusic stations", favs.map(stationTrack))], { type: "audio/x-mpegurl" }), "freemusic-stations.m3u8");
+}
+export async function importStations(file) {
+  if (!(file instanceof Blob)) [file] = await pickFiles({ accept: ".json,.m3u,.m3u8,.pls,application/json,audio/x-mpegurl,audio/x-scpls", multiple: false });
+  if (!file) return;
+  const text = await file.text();
+  let list = [];
+  try {
+    if (text.trim().startsWith("{") || text.trim().startsWith("[")) {
+      const j = JSON.parse(text);
+      list = (Array.isArray(j) ? j : j.stations || []).filter((s) => s && (s.url_resolved || s.url) && s.name);
+    } else {
+      const m = /^\s*\[playlist\]/i.test(text) ? parsePLS(text) : parseM3U(text);
+      list = m.entries.filter((e) => /^https?:\/\//i.test(e.loc)).map((e) => ({ stationuuid: "u" + hashStr(e.loc), name: e.info.title || e.loc.split("/")[2], url_resolved: e.loc, url: e.loc }));
+    }
+  } catch { return toast("That file couldn't be read."); }
+  const have = new Set(favStations.all().map((s) => s.stationuuid));
+  const add = list.map(compactStation).filter((s) => !have.has(s.stationuuid));
+  store.set("favStations", [...favStations.all(), ...add]);
+  emit("favs");
+  toast(add.length ? `Imported ${plural(add.length, "station")}.` : "No new stations in that file.");
 }
 function recentView() {
   const wrap = h("div");
@@ -236,6 +288,8 @@ export function stationPage({ id }) {
           h("div.row.wrap.actions",
             btn("play", "Listen", () => P.setQueue([t], 0, { keepOrder: true }), "primary"),
             likeButton(t),
+            btn("radio", "Station radio", () => startRadio(t), "ghost"),
+            iconBtn("share", "Share station", () => shareOrCopy({ title: s.name, text: `${s.name} (live radio)`, url: location.origin + location.pathname + "#/radio/station/" + encodeURIComponent(s.stationuuid) })),
             s.homepage ? h("a.btn.ghost", { href: s.homepage, target: "_blank", rel: "noopener noreferrer" }, h("span", { html: icon("link"), style: "display:contents" }), "Website") : null),
           isInsecure(s) ? h("p.note.small", h("span", { html: icon("warning") }), "Streams over plain HTTP only; it may be blocked on secure pages.") : null)),
       tags.length ? h("div.chips.wrap", tags.slice(0, 20).map((tg) => h("a.chip", { href: "#/radio/tag/" + encodeURIComponent(tg) }, tg))) : null,

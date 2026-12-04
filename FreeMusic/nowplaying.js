@@ -1,15 +1,38 @@
 // Player UI: the mini player in the dock, the full-screen "Now playing" view
 // (big art, visualizer, synced lyrics, queue), the equalizer, speed and sleep timer.
-import { h, icon, iconBtn, clear, menu, dialog, fmt, rangeFill, toast, debounce, promptDialog, keepAwake } from "../core/core.js";
+import { h, icon, iconBtn, clear, menu, dialog, fmt, rangeFill, toast, debounce, promptDialog, keepAwake, device } from "../core/core.js";
 import * as P from "./player.js";
-import { on, onWhile, store, isStream, snapshot, plural } from "./store.js";
+import { on, onWhile, store, isStream, isSpoken, snapshot, plural, hrefFor } from "./store.js";
 import { getLyrics, lyricsSearch, setLyricsChoice } from "./sources.js";
 import { albumKey, playlists } from "./library.js";
 import { artBox, likeButton, toggleLike, trackRow, trackMenu, addToPlaylist, emptyState, errorState, sortable, refocus, chunked, btn, go } from "./ui.js";
+import { bookmarkNow } from "./books.js";
+import { openKaraoke, openAmbient } from "./karaoke.js";
+import { canPiP, openPiP } from "./pip.js";
+import { startRadio } from "./radiofrom.js";
 
-const RATES = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+const RATES = [0.5, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const SLEEP = [5, 10, 15, 30, 45, 60, 90, 120];
-const albumHref = (t) => t.kind === "archive" ? "#/album/" + encodeURIComponent(t.ident) : t.kind === "local" ? "#/local-album/" + albumKey(t) : t.kind === "radio" ? "#/radio/station/" + encodeURIComponent(t.uuid) : null;
+const albumHref = (t) => t.kind === "local" ? "#/local-album/" + albumKey(t) : hrefFor(t);
+// Books and podcasts get a bookmark button where songs have a heart.
+const likeOrMark = (t, cls) => isSpoken(t) ? iconBtn("bookmark", "Bookmark this spot", () => bookmarkNow(), cls) : likeButton(t, cls);
+// "More" menu shared by Now playing and the mini player.
+export function playerMenu(e) {
+  const t = P.player.current;
+  if (!t) return;
+  menu(e, [
+    !isStream(t) ? { label: "Full-screen lyrics", icon: "lyrics", onclick: () => openKaraoke() } : null,
+    { label: "Ambient view", icon: "tv", onclick: () => openAmbient() },
+    { label: "Car mode", icon: "car", onclick: () => go("#/car") },
+    canPiP() ? { label: "Mini player window", icon: "pip", onclick: () => openPiP() } : null,
+    !isSpoken(t) ? { label: t.kind === "radio" ? "Start station radio" : "Start radio from this song", icon: "radio", onclick: () => startRadio(t) } : null,
+    "-",
+    { label: "Alarm clock…", icon: "timer", onclick: () => go("#/alarm") },
+    { label: "Equalizer…", icon: "tune", onclick: () => openEQ() },
+    "-",
+    { label: "Song options…", icon: "more", onclick: () => setTimeout(() => trackMenu(e, t), 0) },
+  ]);
+}
 
 function playIcon(btnEl) {
   const playing = P.player.playing || P.player.buffering;
@@ -69,6 +92,7 @@ function seekBar(cls, onTimeText) {
 /* ------------------------------------------------------------ mini player */
 export function buildDock(dock) {
   const art = h("button.mini-art", { type: "button", "aria-label": "Open Now playing", onclick: () => go("#/now") });
+  const pipB = canPiP() ? iconBtn("pip", "Mini player window (P)", () => openPiP(), "hide-sm") : null;
   const title = h("a.mini-title.ellipsis", { href: "#/now" });
   const sub = h("div.mini-sub.ellipsis");
   const likeSlot = h("span.like-slot");
@@ -88,6 +112,7 @@ export function buildDock(dock) {
         h("div.mini-seekrow.hide-sm", timeEl, seek.el, durEl)),
       h("div.mini-right.hide-sm", volumeControl(),
         iconBtn("queue", "Queue (Q)", () => go("#/now?tab=queue")),
+        pipB,
         iconBtn("fullscreen", "Now playing", () => go("#/now")))),
     h("div.mini-progress-line", h("i")));
   const line = el.querySelector(".mini-progress-line i");
@@ -98,7 +123,7 @@ export function buildDock(dock) {
     clear(art).append(artBox(t, "thumb"));
     title.textContent = t.title;
     sub.textContent = t.kind === "radio" ? "Live radio · " + (t.artist || "") : t.artist || "";
-    clear(likeSlot).append(likeButton(t));
+    clear(likeSlot).append(likeOrMark(t));
     el.classList.toggle("radio", t.kind === "radio");
   };
   on("track", onTrack);
@@ -137,18 +162,29 @@ export function nowPage(query) {
   const sleepB = iconBtn("sleep", "Sleep timer", (e) => sleepMenu(e));
   const vizB = iconBtn("equalizer", "Visualizer", () => toggleViz());
   const eqB = iconBtn("tune", "Equalizer", () => openEQ());
+  // A-B repeat: tap at A, tap at B, tap again to clear.
+  const abB = h("button.btn.ghost.sm.ab-btn", { type: "button", title: "A-B repeat", "aria-label": "A-B repeat", onclick: () => {
+    const r = P.cycleAB();
+    toast(!r ? "A-B repeat off." : r.b == null ? `A set at ${fmt.time(r.a)}. Tap again to set B.` : `Repeating ${fmt.time(r.a)} to ${fmt.time(r.b)}.`, { ms: 1600 });
+  } }, "A-B");
+  const syncAB = () => { const r = P.abInfo(); abB.classList.toggle("on", !!r); abB.textContent = !r ? "A-B" : r.b == null ? "A-…" : "A-B ✓"; };
+  // Spoken word: replay 15 s / skip 30 s instead of shuffle / repeat.
+  const backB = h("button.icon-btn.skip-btn", { type: "button", "aria-label": "Back 15 seconds", title: "Back 15 seconds", onclick: () => P.seekBy(-15) }, "−15");
+  const fwdB = h("button.icon-btn.skip-btn", { type: "button", "aria-label": "Forward 30 seconds", title: "Forward 30 seconds", onclick: () => P.seekBy(30) }, "+30");
+  const ctrls = h("div.np-controls");
   const side = h("div.np-side");
   const tabsEl = h("div.chips.tabs.np-tabs", { role: "tablist" });
   const panel = h("div.np-panel");
   const page = h("div.np",
     bg,
     h("div.np-main",
-      h("div.np-top", iconBtn("back", "Close", () => (history.length > 1 ? history.back() : go("#/"))), h("span.np-from.muted.small"), iconBtn("more", "More options", (e) => trackMenu(e, P.player.current))),
+      h("div.np-top", iconBtn("back", "Close", () => (history.length > 1 ? history.back() : go("#/"))), h("span.np-from.muted.small"),
+        h("div.row.np-top-actions", iconBtn("car", "Car mode (C)", () => go("#/car"), "hide-xs"), canPiP() ? iconBtn("pip", "Mini player window (P)", () => openPiP()) : null, iconBtn("more", "More options", (e) => playerMenu(e)))),
       stage,
       h("div.np-meta", h("div.grow", titleEl, subEl), likeSlot),
       h("div.np-seekrow", timeEl, seek.el, durEl),
-      h("div.np-controls", shuffleB, iconBtn("prev", "Previous", () => P.prev(), "lg2"), playB, iconBtn("next", "Next", () => P.next(), "lg2"), repeatB),
-      h("div.np-extras", volumeControl(), h("span.grow"), speedB, sleepB, eqB, vizB, iconBtn("playlistAdd", "Add to playlist", () => P.player.current && addToPlaylist([P.player.current]))),
+      ctrls,
+      h("div.np-extras", volumeControl(), h("span.grow"), speedB, abB, sleepB, eqB, vizB, iconBtn("playlistAdd", "Add to playlist", () => P.player.current && addToPlaylist([P.player.current]))),
       note),
     h("div.np-side-wrap", side));
   side.append(tabsEl, panel);
@@ -157,17 +193,19 @@ export function nowPage(query) {
   let vizOn = store.get("viz", false);
   const viz = makeVisualizer(canvas);
   function toggleViz() {
+    if (device.lowEnd && !vizOn) { toast("The visualizer is off to save battery and data on this device. Change it in Settings → This device."); return; }
     vizOn = !vizOn;
     store.set("viz", vizOn);
     applyViz();
   }
   function applyViz() {
     const t = P.player.current;
-    const ok = t && !isStream(t);
+    const ok = t && P.processingFor(t) && !device.lowEnd;
+    vizB.hidden = device.lowEnd;
     vizB.classList.toggle("on", vizOn && ok);
     vizB.setAttribute("aria-pressed", String(vizOn && ok));
     if (vizOn && ok && viz.start()) stage.classList.add("viz");
-    else { viz.stop(); stage.classList.remove("viz"); if (vizOn && t && !ok) toast("The visualizer isn't available for radio: stations don't allow audio analysis."); }
+    else { viz.stop(); stage.classList.remove("viz"); if (vizOn && t && !ok && !device.lowEnd) toast(t.kind === "podcast" ? "The visualizer works for podcast episodes once they're downloaded." : "The visualizer isn't available for radio: stations don't allow audio analysis."); }
   }
 
   const drawTrack = () => {
@@ -181,15 +219,23 @@ export function nowPage(query) {
     titleEl.textContent = t.title;
     const ah = albumHref(t);
     clear(subEl).append(
-      t.kind !== "radio" && t.kind !== "url" && t.artist ? h("a", { href: "#/artist/" + encodeURIComponent(t.artist) }, t.artist) : h("span", t.artist || ""),
-      t.album && ah ? h("span.muted", " · ") : null, t.album && ah ? h("a", { href: ah }, t.album) : null);
-    page.querySelector(".np-from").textContent = t.kind === "radio" ? "Live radio" : t.kind === "archive" ? "Internet Archive" : t.kind === "local" ? "Your library" : "Web stream";
-    clear(likeSlot).append(likeButton(t, "lg2"));
+      (t.kind === "local" || t.kind === "archive") && t.artist ? h("a", { href: "#/artist/" + encodeURIComponent(t.artist) }, t.artist)
+        : isSpoken(t) && ah && t.artist === t.album ? null : h("span", t.artist || ""),
+      t.album && ah && !(isSpoken(t) && t.artist === t.album) ? h("span.muted", " · ") : null, t.album && ah ? h("a", { href: ah }, t.album) : null);
+    page.querySelector(".np-from").textContent = { radio: "Live radio", archive: "Internet Archive", local: "Your library", podcast: "Podcast", book: "Audiobook · LibriVox" }[t.kind] || "Web stream";
+    clear(likeSlot).append(likeOrMark(t, "lg2"));
     const stream = isStream(t);
-    note.textContent = stream ? "Equalizer and visualizer don't apply to radio streams: most stations don't allow browsers to process their audio." : "";
-    note.hidden = !stream;
-    speedB.disabled = stream; eqB.disabled = stream;
+    const spoken = isSpoken(t);
+    const fx = P.processingFor(t);
+    note.textContent = stream ? "Equalizer and visualizer don't apply to radio streams: most stations don't allow browsers to process their audio."
+      : !fx ? "Equalizer, normalisation and visualizer apply to this episode once it's downloaded (its host doesn't allow audio processing while streaming)." : "";
+    note.hidden = !note.textContent;
+    speedB.disabled = stream; eqB.disabled = !fx; abB.disabled = stream;
     speedB.textContent = (stream ? 1 : P.player.rate) + "×";
+    clear(ctrls).append(spoken ? backB : shuffleB, iconBtn("prev", spoken ? "Previous chapter / episode" : "Previous", () => P.prev(), "lg2"), playB,
+      iconBtn("next", spoken ? "Next chapter / episode" : "Next", () => P.next(), "lg2"), spoken ? fwdB : repeatB);
+    page.classList.toggle("spoken", spoken);
+    syncAB();
     applyViz();
   };
   const drawTabs = () => {
@@ -208,6 +254,7 @@ export function nowPage(query) {
   seek.update(P.times());
   onWhile(page, "track", () => { drawTrack(); if (tab === "lyrics") drawPanel(); });
   onWhile(page, "queue", drawTabs);
+  onWhile(page, "ab", syncAB);
   onWhile(page, "state", () => playIcon(playB));
   onWhile(page, "time", (tm) => seek.update(tm));
   onWhile(page, "mode", () => { shuffleBtn(shuffleB); repeatBtn(repeatB); const t = P.player.current; speedB.textContent = (t && !isStream(t) ? P.player.rate : 1) + "×"; });
@@ -220,8 +267,14 @@ export function nowPage(query) {
 function speedMenu(e) {
   const t = P.player.current;
   if (!t || isStream(t)) return;
-  menu(e, RATES.map((r) => ({ label: (r === 1 ? "Normal (1×)" : r + "×") + (Math.abs(P.player.rate - r) < 0.01 ? "  ✓" : ""), icon: "speed", onclick: () => P.setRate(r) })));
+  const sp = isSpoken(t);
+  menu(e, [
+    { label: sp ? "Speed for podcasts & audiobooks" : "Speed for music", icon: "speed" },
+    "-",
+    ...RATES.map((r) => ({ label: (r === 1 ? "Normal (1×)" : r + "×") + (Math.abs(P.player.rate - r) < 0.01 ? "  ✓" : ""), icon: "speed", onclick: () => P.setRate(r) })),
+  ]);
 }
+const endLabel = () => { const t = P.player.current; return t && t.kind === "podcast" ? "End of this episode" : t && t.kind === "book" ? "End of this chapter" : "End of this song"; };
 function sleepMenu(e) {
   const s = P.sleepInfo();
   menu(e, [
@@ -229,7 +282,7 @@ function sleepMenu(e) {
     s ? { label: "Turn off sleep timer", icon: "close", onclick: () => { P.setSleep(null); toast("Sleep timer off."); } } : null,
     s ? "-" : null,
     ...SLEEP.map((m) => ({ label: m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? "s" : ""}`, icon: "sleep", onclick: () => { P.setSleep(m); toast(`Playback will stop in ${m} minutes.`); } })),
-    { label: "End of this song", icon: "sleep", onclick: () => { P.setSleep("track"); toast("Playback will stop at the end of this song."); } },
+    { label: endLabel(), icon: "sleep", onclick: () => { P.setSleep("track"); toast(`Playback will stop at the ${endLabel().toLowerCase()}.`); } },
   ]);
 }
 
@@ -247,7 +300,11 @@ function queuePanel() {
         idx: i, drag: true, noLike: true,
         sub: (t.kind === "radio" ? "Radio · " : "") + (t.artist || ""),
         onPlay: () => P.jump(i),
-        actions: iconBtn("close", "Remove " + t.title + " from the queue", (e) => { e.stopPropagation(); P.removeAt(i); }),
+        // Up / down buttons reorder with a remote or keyboard (drag works too).
+        actions: h("span.q-actions",
+          i > 0 ? iconBtn("back", "Move " + t.title + " up", (e) => { e.stopPropagation(); box._qfocus = { i: i - 1, cls: ".q-up" }; P.move(i, i - 1); }, "q-move q-up") : null,
+          i < q.length - 1 ? iconBtn("back", "Move " + t.title + " down", (e) => { e.stopPropagation(); box._qfocus = { i: i + 1, cls: ".q-down" }; P.move(i, i + 1); }, "q-move q-down") : null,
+          iconBtn("close", "Remove " + t.title + " from the queue", (e) => { e.stopPropagation(); P.removeAt(i); })),
         ctx: { extra: [{ label: "Remove from queue", icon: "remove", onclick: () => P.removeAt(i) }], noRemove: true },
       });
       row.classList.toggle("current", i === idx);
@@ -263,7 +320,13 @@ function queuePanel() {
         btn("playlistAdd", "Save", () => saveQueue(), "ghost sm"),
         btn("delete", "Clear", () => { P.clearQueue(); toast("Cleared the queue. The current song keeps playing."); }, "ghost sm")),
       wrap);
-    if (prevFocus != null) { list.dataset.refocus = prevFocus; refocus(list); }
+    if (box._qfocus) {
+      // Keep focus on the same move button after reordering with a remote.
+      const { i, cls } = box._qfocus; box._qfocus = null;
+      const row = list.querySelector(`[data-idx="${i}"]`);
+      const b = row && (row.querySelector(cls) || row.querySelector(".q-move") || row.querySelector("button"));
+      if (b) b.focus();
+    } else if (prevFocus != null) { list.dataset.refocus = prevFocus; refocus(list); }
     else requestAnimationFrame(() => { const c = list.querySelector(".current"); if (c && box.isConnected) box.scrollTop = Math.max(0, c.offsetTop - 60); });
   };
   render();
@@ -301,7 +364,8 @@ function lyricsPanel() {
       const wrap = h("div.lrc", { role: "list" });
       els = lines.map((l) => h("button.lrc-line" + (l.text ? "" : ".gap"), { type: "button", role: "listitem", onclick: () => { P.seek(l.t); userScroll = 0; }, title: "Jump to " + fmt.time(l.t) }, l.text || "♪"));
       wrap.append(...els);
-      clear(box).append(h("p.lyrics-badge.small.muted", h("span", { html: icon("lyrics"), style: "display:contents" }), "Synced lyrics: tap a line to jump there"), wrap, foot);
+      clear(box).append(h("p.lyrics-badge.small.muted", h("span", { html: icon("lyrics"), style: "display:contents" }), h("span.grow", "Synced lyrics: tap a line to jump there"),
+        h("button.btn.ghost.sm", { type: "button", onclick: () => openKaraoke() }, h("span", { html: icon("fullscreen"), style: "display:contents" }), "Full screen")), wrap, foot);
       sync(P.times().time);
     } else if (v.plain) {
       clear(box).append(h("p.lyrics-badge.small.muted", "Lyrics (not time-synced)"), h("div.plain-lyrics", v.plain), foot);
@@ -328,6 +392,7 @@ function lyricsPanel() {
   const load = async (force) => {
     const my = ++tok;
     if (!t) return;
+    if (isSpoken(t)) { clear(box).append(emptyState(t.kind === "podcast" ? "podcast" : "bookmark", t.kind === "podcast" ? "Podcast episode" : "Audiobook chapter", "Speed, skip ±15/30 s, bookmarks (B) and the sleep timer's “end of episode” are in the controls.", t.kind === "podcast" ? h("a.btn.ghost.sm", { href: albumHref(t) }, "All episodes") : h("a.btn.ghost.sm", { href: albumHref(t) }, "All chapters"))); return; }
     if (isStream(t)) { clear(box).append(emptyState("radio", "Lyrics aren't available for live radio", "Play a song from your library or the Internet Archive to see its lyrics.")); return; }
     clear(box).append(h("div.loading", h("div.spinner"), h("p.muted.small", "Looking for lyrics…")));
     try {
@@ -432,6 +497,8 @@ export function openEQ() {
   preset.addEventListener("change", () => { if (preset.value !== "custom") { P.setEQ({ preset: preset.value, enabled: true }); sw.checked = true; syncSliders(); } });
   const body = h("div.stack.eq",
     h("div.row", h("label.row.grow", h("span.switch", sw, h("i")), h("span", "Equalizer")), preset),
+    h("label.row.setting", h("div.grow", h("div", "Volume normalisation"), h("div.muted.small", "Evens out loud and quiet songs (Internet Archive, your library, downloads).")),
+      h("span.switch", h("input", { type: "checkbox", checked: P.player.normalize, onchange: (e) => P.setNormalize(e.target.checked), "aria-label": "Volume normalisation" }), h("i"))),
     h("div.eq-bands", { role: "group", "aria-label": "Equalizer bands" }, sliders.map((s) => s.el)),
     h("div.row.wrap", btn("history", "Reset to flat", () => { P.setEQ({ preset: "flat" }); preset.value = "flat"; syncSliders(); }, "ghost sm"), h("span.grow"), h("span.muted.small", "Saved automatically")),
     t && isStream(t) ? h("p.note.small", h("span", { html: icon("info") }), "The equalizer works on your own music and Internet Archive songs. Radio stations don't allow browsers to process their audio, so it doesn't apply to them.") : null,

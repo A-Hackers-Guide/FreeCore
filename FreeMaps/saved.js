@@ -1,17 +1,17 @@
 // Saved places: Home, Work, custom lists, markers on the map, GeoJSON
 // export/import.
-import { h, clear, dialog, confirmDialog, promptDialog, menu, toast, downloadBlob, pickFiles, debounce } from "../core/core.js";
+import { h, clear, dialog, confirmDialog, promptDialog, menu, toast, downloadBlob, pickFiles, debounce, persistStorage } from "../core/core.js";
 import * as data from "./data.js";
 import * as api from "./api.js";
 import { Loc } from "./location.js";
-import { haversine, formatLatLon } from "./geo.js";
+import { haversine, formatLatLon, toGPX, toKML } from "./geo.js";
 import { app, ico, ibtn, header, errorBox, loadingBox, poiMarker, distText } from "./ui.js";
 import { setDirections } from "./directions.js";
 
 const placeId = (p) => p.osm ? "osm:" + p.osm : "saved:" + p.id;
 function openSaved(p) {
   const id = placeId(p);
-  app.placeCache.set(id, { ...p, id, savedId: p.id, tags: (app.placeCache.get(id) || {}).tags || {} });
+  app.placeCache.set(id, { ...p, id, savedId: p.id, tags: (app.placeCache.get(id) || {}).tags || p.tags || {} });
   app.openPlace(app.placeCache.get(id));
 }
 
@@ -127,7 +127,8 @@ export async function saveDialog(place, existing = []) {
     if (!n) return;
     list = (await data.saveList({ name: n.trim().slice(0, 60) })).id;
   }
-  await data.savePlace({ ...strip(place), ...(cur || {}), name: name.value.trim() || place.name, list, note: note.value.trim(), kind: null, id: cur ? cur.id : undefined });
+  await data.savePlace({ ...strip(place), ...(cur || {}), name: name.value.trim() || place.name, list, note: note.value.trim(), kind: null, id: cur ? cur.id : undefined, tags: place.tags || (cur && cur.tags) });
+  persistStorage(); // ask the browser to keep saved data
   toast(cur ? "Saved place updated" : "Saved to " + ((await data.getLists()).find((l) => l.id === list) || {}).name, { action: "View", onAction: () => app.go("/saved/" + list) });
 }
 const strip = (p) => ({ name: p.name, lat: p.lat, lon: p.lon, address: p.address, type: p.type, icon: p.icon, osm: p.osm });
@@ -150,8 +151,8 @@ export function savedView(params, query, isCurrent) {
         h("span.meta", h("span.title", l.name), h("span.sub", `${count(l.id)} place${count(l.id) === 1 ? "" : "s"}`))))),
       h("div.row.wrap.fm-gap",
         h("button.btn.ghost.sm", { type: "button", onclick: newList }, ico("add"), "New list"),
-        h("button.btn.ghost.sm", { type: "button", onclick: () => exportAll() }, ico("download"), "Export GeoJSON"),
-        h("button.btn.ghost.sm", { type: "button", onclick: importGeo }, ico("upload"), "Import GeoJSON")),
+        h("button.btn.ghost.sm", { type: "button", onclick: (e) => exportMenu(e) }, ico("download"), "Export…"),
+        h("button.btn.ghost.sm", { type: "button", onclick: importGeo }, ico("upload"), "Import…")),
       h("label.fm-switchrow", h("span.grow", "Show saved places on the map"), h("span.switch", sw, h("i"))),
       !places.length ? h("p.muted.small", "Open any place and tap Save to keep it here. Everything stays on this device.") : null);
   };
@@ -166,21 +167,29 @@ async function newList() {
   if (n && n.trim()) { const l = await data.saveList({ name: n.trim().slice(0, 60), icon: "bookmark" }); app.go("/saved/" + l.id); }
 }
 
-async function exportAll(listId) {
+function exportMenu(e, listId) {
+  menu(e, [
+    { label: "GeoJSON (keeps lists and notes)", icon: "download", onclick: () => exportAll(listId, "geojson") },
+    { label: "GPX (GPS devices, OsmAnd…)", icon: "download", onclick: () => exportAll(listId, "gpx") },
+    { label: "KML (Google Earth, My Maps)", icon: "download", onclick: () => exportAll(listId, "kml") },
+  ]);
+}
+async function exportAll(listId, format = "geojson") {
   const [places, lists] = await Promise.all([data.getPlaces(), data.getLists()]);
   const chosen = listId ? places.filter((p) => p.list === listId) : places;
   if (!chosen.length) { toast("Nothing to export yet"); return; }
-  const name = listId ? (lists.find((l) => l.id === listId) || {}).name || "places" : "freemaps-saved-places";
-  downloadBlob(new Blob([JSON.stringify(data.placesToGeoJSON(chosen, lists), null, 1)], { type: "application/geo+json" }), name.replace(/[^\w\- ]+/g, "").trim() + ".geojson");
+  const name = (listId ? (lists.find((l) => l.id === listId) || {}).name || "places" : "freemaps-saved-places").replace(/[^\w\- ]+/g, "").trim();
+  if (format === "gpx") {
+    const gpx = toGPX({ name, points: [], waypoints: chosen.map((p) => ({ name: p.name, lat: p.lat, lon: p.lon })) }).replace(/\s*<trk>[\s\S]*<\/trk>/, "");
+    downloadBlob(new Blob([gpx], { type: "application/gpx+xml" }), name + ".gpx");
+  } else if (format === "kml") {
+    downloadBlob(new Blob([toKML({ name, places: chosen.map((p) => ({ name: p.name, lat: p.lat, lon: p.lon, description: [p.address, p.note].filter(Boolean).join("\n") })) })], { type: "application/vnd.google-earth.kml+xml" }), name + ".kml");
+  } else downloadBlob(new Blob([JSON.stringify(data.placesToGeoJSON(chosen, lists), null, 1)], { type: "application/geo+json" }), name + ".geojson");
 }
+// GeoJSON / GPX / KML: points become saved places, lines become tracks.
 async function importGeo() {
-  const [f] = await pickFiles({ accept: ".geojson,.json,application/geo+json,application/json", multiple: false });
-  if (!f) return;
-  try {
-    const gj = JSON.parse(await f.text());
-    const n = await data.importPlacesGeoJSON(gj);
-    toast(n ? `Imported ${n} place${n === 1 ? "" : "s"}` : "No new points found in that file");
-  } catch (e) { dialog({ title: "Couldn't import", body: "That file isn't valid GeoJSON. " + (e.message || "") }); }
+  const files = await pickFiles({ accept: ".geojson,.json,.gpx,.kml,application/geo+json,application/json,application/gpx+xml,application/vnd.google-earth.kml+xml", multiple: true });
+  if (files.length && app.importFiles) app.importFiles(files);
 }
 
 export function savedListView(params, query, isCurrent) {
@@ -197,7 +206,7 @@ export function savedListView(params, query, isCurrent) {
     const listMenu = (e) => menu(e, [
       { label: "Rename list", icon: "edit", onclick: async () => { const n = await promptDialog("Rename list", { value: l.name }); if (n && n.trim()) data.saveList({ ...l, name: n.trim().slice(0, 60) }); } },
       { label: "Change icon and colour", icon: "star", onclick: () => styleList(l) },
-      { label: "Export this list", icon: "download", onclick: () => exportAll(l.id) },
+      { label: "Export this list…", icon: "download", onclick: (ev) => exportMenu(ev || e, l.id) },
       l.builtin ? null : { label: "Delete list", icon: "delete", danger: true, onclick: async () => {
         if (await confirmDialog("Delete list?", `“${l.name}” will be deleted. Its places move to Favourites.`, "Delete", true)) { await data.deleteList(l.id); app.go("/saved"); }
       } },

@@ -1,17 +1,23 @@
 // FreeMaps service worker. App + core files are network-first with an
 // offline copy; map tiles you've viewed are cached (capped) so the map still
-// works offline in places you've already seen. No bulk tile downloading.
+// works offline in places you've already seen. No bulk tile downloading
+// (the OSM tile policy forbids it).
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freemaps",
-  version: 1,
-  shell: ["./", "index.html", "app.js", "style.css", "map.js", "geo.js", "api.js", "data.js", "location.js", "nav.js", "navui.js",
-    "ui.js", "icons.js", "directions.js", "saved.js", "tracks.js", "measure.js", "manifest.webmanifest", "icon.svg"],
+  version: 2,
+  shell: ["./", "index.html", "app.js", "style.css", "map.js", "geo.js", "api.js", "services.js", "data.js", "location.js", "nav.js", "navui.js",
+    "ui.js", "icons.js", "directions.js", "saved.js", "tracks.js", "measure.js", "weather.js", "reach.js", "placeinfo.js",
+    "manifest.webmanifest", "icon.svg", "icon-192.png"],
   runtime: [
     /^https:\/\/tile\.openstreetmap\.org\//,
     /^https:\/\/[abc]\.tile\.opentopomap\.org\//,
-    /^https:\/\/server\.arcgisonline\.com\/ArcGIS\/rest\/services\/World_Imagery\//,
+    /^https:\/\/server\.arcgisonline\.com\/ArcGIS\/rest\/services\//,
     /^https:\/\/[abcd]\.basemaps\.cartocdn\.com\//,
+    /^https:\/\/[abc]\.tile-cyclosm\.openstreetmap\.fr\//,
+    /^https:\/\/tileserver\.memomaps\.de\//,
+    /^https:\/\/tile\.waymarkedtrails\.org\//,
+    /^https:\/\/[abc]\.tiles\.openrailwaymap\.org\//,
   ],
   runtimeMax: 1500,
 });

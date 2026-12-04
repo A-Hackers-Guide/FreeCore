@@ -95,7 +95,8 @@ export function installBanner(meta, ui) {
     h("div.grow", h("strong", `Get ${meta.name} as an app`), h("div.small.muted", device.mobile ? "Home Screen icon, full screen, offline" : "Own window, Dock/taskbar icon, offline")),
     h("button.btn.primary.sm", { type: "button", onclick: () => { close(); installGuide(meta, ui); } }, deferred ? "Install" : "How"),
     h("button.icon-btn", { type: "button", "aria-label": "Not now", onclick: close, html: icon("close") }));
-  setTimeout(() => { if (!device.standalone) document.body.append(bar); }, 4000);
+  // Shows for 15 s then slides away on its own (it can cover maps and players).
+  setTimeout(() => { if (!device.standalone) { document.body.append(bar); setTimeout(() => bar.remove(), 15000); } }, 4000);
 }
 
 // iOS shows a white screen while a home-screen app starts unless the page
