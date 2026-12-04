@@ -1,6 +1,6 @@
 // FreeGames: player-facing pages and cards beyond the hub: level & XP, weekly
 // goals, achievements, personal-record graphs, local leaderboards per profile,
-// per-game settings, profiles and party mode (2–4 players taking turns).
+// per-game settings, profiles and party mode (2–6 players taking turns).
 import { h, icon, toast, dialog, promptDialog, confirmDialog, device } from "../core/core.js";
 import { GAMES, byId } from "./games/index.js";
 import * as data from "./lib/data.js";
@@ -156,21 +156,21 @@ const soloMode = (g) => (g.modes ? g.modes.find((m) => (m.players || 1) === 1 &&
 
 export function partyPage() {
   if (party) return partyBoard();
-  const names = data.mem.profiles.slice(0, 4).map((p) => p.name);
+  const names = data.mem.profiles.slice(0, 6).map((p) => p.name);
   while (names.length < 2) names.push("Player " + (names.length + 1));
-  let count = Math.min(4, Math.max(2, names.length)), rounds = 3;
+  let count = Math.min(6, Math.max(2, names.length)), rounds = 3;
   const chosen = new Set();
   const page = h("div.page.g-party");
-  const nameInputs = [0, 1, 2, 3].map((i) => h("input.input", { value: names[i] || "Player " + (i + 1), "aria-label": "Player " + (i + 1) + " name", maxlength: "24" }));
+  const nameInputs = [0, 1, 2, 3, 4, 5].map((i) => h("input.input", { value: names[i] || "Player " + (i + 1), "aria-label": "Player " + (i + 1) + " name", maxlength: "24" }));
   const pool = partyGames();
   const pickGrid = h("div.g-partypick");
   function renderPick() {
     pickGrid.replaceChildren(...pool.map((g) => h("button.g-pick" + (chosen.has(g.id) ? ".on" : ""), { type: "button", "aria-pressed": String(chosen.has(g.id)), onclick: () => { chosen.has(g.id) ? chosen.delete(g.id) : chosen.add(g.id); renderPick(); } }, art(g, ".mini"), h("span", g.name))));
   }
   renderPick();
-  const countChips = h("div.chips", [2, 3, 4].map((n) => h("button.chip" + (n === count ? ".on" : ""), { type: "button", onclick: (e) => { count = n; [...countChips.children].forEach((c, i) => c.classList.toggle("on", i + 2 === n)); nameInputs.forEach((inp, i) => (inp.closest(".field").hidden = i >= count)); } }, n + " players")));
+  const countChips = h("div.chips", [2, 3, 4, 5, 6].map((n) => h("button.chip" + (n === count ? ".on" : ""), { type: "button", onclick: (e) => { count = n; [...countChips.children].forEach((c, i) => c.classList.toggle("on", i + 2 === n)); nameInputs.forEach((inp, i) => (inp.closest(".field").hidden = i >= count)); } }, n + " players")));
   const roundChips = h("div.chips", [1, 3, 5].map((n) => h("button.chip" + (n === rounds ? ".on" : ""), { type: "button", onclick: () => { rounds = n; [...roundChips.children].forEach((c) => c.classList.toggle("on", c.textContent.startsWith(String(n)))); } }, n + (n === 1 ? " game" : " games"))));
-  const versus = GAMES.filter((g) => g.versus || g.modes?.some((m) => m.players > 1));
+  const versus = GAMES.filter((g) => !g.pass && (g.versus || g.modes?.some((m) => m.players > 1)));
   const startBtn = () => h("button.btn.primary.g-big", { type: "button", onclick: () => {
       const players = nameInputs.slice(0, count).map((i, k) => i.value.trim() || "Player " + (k + 1));
       let games = [...chosen];
@@ -188,6 +188,8 @@ export function partyPage() {
       h("div.row", h("h2", "Games"), h("span.muted.small", "Pick some, or leave empty for a random mix")),
       h("div.row.wrap", roundChips, startBtn()), pickGrid),
     h("div.row.wrap", startBtn()),
+    h("div.section", h("h2", "Pass-and-play games"), h("span.muted.small", "Turn-based games for 2–6 players on one device: trivia, drawing, dice, cards and more")),
+    h("div.grid.g-grid", GAMES.filter((g) => g.pass).map((g) => h("a.tile.g-tile", { href: "#/game/" + g.id }, h("div.art", art(g)), h("div.title", g.name), h("div.sub", g.genre)))),
     h("div.section", h("h2", "Head-to-head games"), h("span.muted.small", "Two players at once: split keyboard or one controller each")),
     h("div.grid.g-grid", versus.map((g) => h("a.tile.g-tile", { href: "#/game/" + g.id }, h("div.art", art(g)), h("div.title", g.name), h("div.sub", g.genre)))));
   return page;

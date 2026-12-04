@@ -1,0 +1,73 @@
+// Round-3 registry: arcade games (merged into games/index.js).
+const svg = (c1, c2, body) => `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/>${body}</svg>`;
+const W = "#fff";
+
+export default [
+  {
+    id: "rink", name: "Puck Rink", cat: "arcade", genre: "Air hockey", color: "#3b82c4",
+    desc: "Fast table air hockey on a glowing rink. Slam the puck off the rails past the computer, or face a friend on one screen, each guarding your own half. First to 7 goals.",
+    help: ["Move your mallet in your own half and hit the puck into the other goal.", "The puck takes your mallet's speed: swing into it for a hard shot, bank it off the side rails.", "After a goal the puck is placed in the half of the player who let it in.", "First to 7 goals wins. On a phone the rink stands upright; on wide screens it lies sideways."],
+    keys: [["Arrows / WASD", "Move mallet (solo)"], ["Hold Space", "Move faster"], ["Mouse", "Move mallet (solo)"], ["W A S D / Arrows", "Player 1 / Player 2 (2 players)"]],
+    touchHelp: "Touch: drag your mallet anywhere in your half. In 2-player mode each player drags in their own half at the same time.",
+    padHelp: "Controller: D-pad or left stick moves your mallet, hold A to move faster. With two controllers each one drives a player (one controller drives Player 2 so Player 1 can use the keyboard). B pauses.",
+    modes: [{ id: "ai", label: "vs Computer", players: 1 }, { id: "versus", label: "2 players, split", players: 2, split: true }],
+    diffs: ["Easy", "Normal", "Hard"], score: "none", tv: true, versus: true,
+    badges: [{ id: "win", label: "Rink rookie", desc: "Beat the computer" }, { id: "hard", label: "Ice cold", desc: "Beat the computer on Hard" }, { id: "shutout", label: "Brick wall", desc: "Win 7–0" }, { id: "rocket", label: "Rocket shot", desc: "Score with a really fast shot against the computer" }],
+    art: svg("#5aa7e6", "#173b6b", `<rect x="10" y="4" width="44" height="56" rx="10" fill="#e8f4ff" stroke="#22324d" stroke-width="3"/><path d="M10 32h44" stroke="#e5484d" stroke-width="2"/><circle cx="32" cy="32" r="7" fill="none" stroke="#e5484d" stroke-width="1.5"/><rect x="24" y="2" width="16" height="4" rx="2" fill="#0b0f18"/><rect x="24" y="58" width="16" height="4" rx="2" fill="#0b0f18"/><circle cx="26" cy="46" r="7" fill="#2f6fed"/><circle cx="26" cy="46" r="3" fill="#8fb4ff"/><circle cx="40" cy="17" r="7" fill="#e5484d"/><circle cx="40" cy="17" r="3" fill="#ff9a9d"/><circle cx="34" cy="31" r="4" fill="#1b2233" stroke="#ffd43b" stroke-width="1.2"/>`),
+  },
+  {
+    id: "trails", name: "Trailblaze", cat: "arcade", genre: "Light-trail arena", color: "#6d4cff",
+    desc: "Riders streak across a neon grid leaving solid walls of light. Box your rivals in and stay alive longest. Take on up to three computer riders or a friend; best of five rounds.",
+    help: ["Your rider never stops; you can only turn left or right (no U-turns).", "Hitting any light trail or the arena wall knocks you out of the round. Two riders meeting head-on both crash.", "Last rider still moving wins the round; a crashed rider's trail fades away. First to 3 round wins takes the match.", "Difficulty sets how clever the computer riders are (and the speed). The number of computer riders is in the game settings."],
+    keys: [["Arrows / WASD", "Turn (solo)"], ["W A S D / Arrows", "Player 1 / Player 2 (2 players)"]],
+    touchHelp: "Touch: D-pad or swipe on the arena to turn. In 2-player mode each player has a D-pad and can swipe on their own side.",
+    padHelp: "Controller: D-pad or left stick turns. With two controllers each one drives a player. B pauses.",
+    modes: [{ id: "solo", label: "Solo vs computer", players: 1 }, { id: "versus", label: "2 players, split", players: 2, split: true }],
+    diffs: ["Easy", "Normal", "Hard"], score: "none", tv: true, versus: true,
+    settings: [
+      { id: "bots", label: "Computer riders (solo)", options: [[1, "1"], [2, "2"], [3, "3"]], def: 3 },
+      { id: "vsbots", label: "Computer riders (2 players)", options: [[0, "None"], [1, "1"], [2, "2"]], def: 0 },
+    ],
+    badges: [{ id: "match", label: "Lightrunner", desc: "Win a solo match" }, { id: "sweep", label: "Clean sweep", desc: "Win a solo match without losing a round" }, { id: "hard3", label: "Grid master", desc: "Beat three Hard computer riders" }],
+    art: svg("#2a1a7a", "#07051a", `<g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M6 50h18V22h20v14h14" stroke="#e5484d" stroke-width="4"/><path d="M58 12H40v18" stroke="#2f6fed" stroke-width="4"/><path d="M6 50h18V22h20v14h14" stroke="#fff" stroke-width="1.2" opacity=".8"/></g><circle cx="58" cy="36" r="3.5" fill="#fff"/><circle cx="40" cy="30" r="3.5" fill="#fff"/><path d="M0 60h64M0 4h64" stroke="#8c9cff" stroke-width="1" opacity=".4"/>`),
+  },
+  {
+    id: "fizzpop", name: "Fizzpop", cat: "arcade", genre: "Bubble shooter", color: "#e2458f",
+    desc: "Aim, bank and pop! Fire fizzy bubbles into the honeycomb, match three or more of a colour and drop whole clusters for big bonuses before the ceiling creeps down.",
+    help: ["Fire a bubble; when it touches the pack it sticks to the nearest gap.", "Three or more touching bubbles of the same colour pop. Anything left hanging with no link to the ceiling falls for a bonus.", "Bank shots off the side walls; the dotted line shows the path.", "The ceiling drops one row every few shots. If the bubbles reach the dashed line, the game is over.", "Swap to the next bubble any time. Clear the board for a big bonus and a fresh, harder wave."],
+    keys: [["← →", "Aim"], ["Space / ↑", "Fire"], ["X", "Swap bubble"], ["Mouse", "Point to aim, click to fire"]],
+    touchHelp: "Touch: drag anywhere to aim (the dotted line shows the bank shots), lift your finger to fire. Drag back down below the launcher to cancel. Tap the next bubble to swap.",
+    padHelp: "Controller / TV remote: left / right aims (hold to sweep), A fires, X swaps the next bubble. B pauses.",
+    diffs: ["Easy", "Normal", "Hard"], score: "high", daily: true, tv: true,
+    badges: [{ id: "clear", label: "Clean sweep", desc: "Clear a whole board" }, { id: "drop10", label: "Avalanche", desc: "Drop 10 bubbles with one shot" }, { id: "s10k", label: "Fizz master", desc: "Score 10,000 points in one game" }],
+    art: svg("#ff7ab8", "#5b1a6e", `${[[12, 10, "#ffd43b"], [24, 10, "#ffd43b"], [36, 10, "#4dabf7"], [48, 10, "#69db7c"], [18, 20, "#4dabf7"], [30, 20, "#ff6b6b"], [42, 20, "#69db7c"], [24, 30, "#ff6b6b"], [36, 30, "#ff6b6b"]].map(([x, y, c]) => `<circle cx="${x}" cy="${y}" r="5.6" fill="${c}"/><circle cx="${x - 2}" cy="${y - 2}" r="1.6" fill="${W}" opacity=".7"/>`).join("")}<path d="M32 54l-6-14" stroke="${W}" stroke-width="1.5" stroke-dasharray="2 3"/><circle cx="32" cy="55" r="6" fill="#ff6b6b"/><circle cx="30" cy="53" r="1.7" fill="${W}" opacity=".7"/>`),
+  },
+  {
+    id: "tanks", name: "Tank Tussle", cat: "arcade", genre: "Top-down tanks", color: "#6b8e23",
+    desc: "Little tanks, big ricochets. Roll through a fresh maze of blocks every round, bank shells off the walls and be the last tank rolling. Battle up to three computer tanks or a friend.",
+    help: ["Your tank turns to face the direction you press and drives that way.", "Shells bounce off walls (once or twice; see the game settings). Watch out: your own shells can hit you too.", "Three hits destroys a tank. Last tank (or team) standing wins the round; first to 3 rounds wins.", "Every round is a new arena. Difficulty sets how sharp the computer tanks are."],
+    keys: [["Arrows / WASD", "Drive (solo)"], ["Space", "Fire"], ["W A S D + F", "Player 1 (2 players)"], ["Arrows + Enter / L", "Player 2 (2 players)"]],
+    touchHelp: "Touch: the D-pad turns and drives your tank, Fire shoots. In 2-player mode each player has their own D-pad and Fire button.",
+    padHelp: "Controller: D-pad or left stick drives, A fires. With two controllers each one drives a player. B pauses.",
+    modes: [{ id: "ai", label: "vs Computer", players: 1 }, { id: "versus", label: "2 players, split", players: 2, split: true }],
+    diffs: ["Easy", "Normal", "Hard"], score: "none", tv: true, versus: true,
+    settings: [
+      { id: "foes", label: "Computer tanks", options: [[1, "1"], [2, "2"], [3, "3"]], def: 2 },
+      { id: "bounces", label: "Shell ricochets", options: [[1, "Once"], [2, "Twice"]], def: 1 },
+    ],
+    badges: [{ id: "win", label: "Tank commander", desc: "Win a match against the computer" }, { id: "hard", label: "Iron will", desc: "Win a match against three Hard computer tanks" }, { id: "bank", label: "Bank shot", desc: "Destroy a tank with a ricochet" }, { id: "clean", label: "Not a scratch", desc: "Win a round without taking a hit" }],
+    art: svg("#9bb54a", "#2f3d12", `<rect x="4" y="4" width="10" height="10" fill="#5c4a2f"/><rect x="50" y="40" width="10" height="20" fill="#5c4a2f"/><rect x="26" y="4" width="10" height="10" fill="#5c4a2f"/><g transform="translate(24 40) rotate(-30)"><rect x="-11" y="-9" width="22" height="18" rx="3" fill="#2f6fed"/><rect x="-12" y="-11" width="24" height="4" rx="2" fill="#1b2233"/><rect x="-12" y="7" width="24" height="4" rx="2" fill="#1b2233"/><circle r="5.5" fill="#8fb4ff"/><rect x="2" y="-2" width="16" height="4" rx="2" fill="#8fb4ff"/></g><path d="M38 31L52 18 60 26" fill="none" stroke="#ffd43b" stroke-width="1.6" stroke-dasharray="2 2.5"/><circle cx="60" cy="26" r="2.2" fill="#ffd43b"/>`),
+  },
+  {
+    id: "cove", name: "Quiet Cove", cat: "arcade", genre: "Relaxing fishing", color: "#2e9c9a",
+    desc: "Cast a line from a little dock as the day drifts from dawn to starlight. Twenty-four made-up fish to discover, from pebble perch to the fabled moonwhisker. Fill your log, or race the clock for a top catch.",
+    help: ["Hold to charge the cast and let go: a longer cast reaches deeper water, where bigger fish live.", "Wait for a bite. When the bobber dips and the ring flashes, strike straight away.", "Reeling: hold to reel in and the tension rises; let go when the bar runs hot or the line snaps. Fish surge now and then.", "Different fish come out at dawn, by day, at dusk and at night. Rarer fish pull harder and score more.", "Session: catch as much as you can in 3 minutes. Relax: no clock; tap Finish when you're done. Every species you land goes in your log."],
+    keys: [["Hold Space", "Charge cast / reel"], ["Space", "Strike"], ["C", "Fish log"], ["X", "Finish (Relax)"]],
+    touchHelp: "Touch: hold anywhere on the water to charge the cast and let go to throw; tap to strike; hold to reel and let go to ease off. Log and Finish buttons sit at the top.",
+    padHelp: "Controller / TV remote: hold A to charge, cast and reel; A strikes. Y opens the fish log, X finishes a Relax outing. B pauses.",
+    modes: [{ id: "session", label: "Session (3 min)", players: 1 }, { id: "relax", label: "Relax (no timer)", players: 1 }],
+    score: "high", tv: true,
+    badges: [{ id: "first", label: "First catch", desc: "Land your first fish" }, { id: "rare", label: "Rare find", desc: "Land a rare fish" }, { id: "legend", label: "Tall tale", desc: "Land a legendary fish" }, { id: "log12", label: "Naturalist", desc: "Fill 12 pages of the fish log" }],
+    art: svg("#f6b26b", "#1f5f7a", `<circle cx="46" cy="18" r="8" fill="#ffe8a8"/><path d="M0 34h64v30H0z" fill="#1d6f86"/><path d="M0 38c8 2 14 2 22 0s14-2 22 0 14 2 20 0" stroke="#7fd3e6" stroke-width="1.5" fill="none" opacity=".7"/><path d="M4 30h22v4H4z" fill="#7a4e2a"/><path d="M8 34v10M22 34v10" stroke="#5a3a1e" stroke-width="2"/><path d="M14 30L40 8" stroke="#3a2a1a" stroke-width="1.6"/><path d="M40 8Q48 26 44 44" stroke="${W}" stroke-width=".8" fill="none"/><circle cx="44" cy="44" r="2.4" fill="#e5484d"/><path d="M28 54c4-4 10-4 14 0-4 4-10 4-14 0zM42 54l5-3v6z" fill="#ffd43b"/>`),
+  },
+];

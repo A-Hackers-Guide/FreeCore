@@ -30,10 +30,14 @@
 //          pal (colour-blind aware palette, lib/palette.js), opt(id) (game setting from meta.settings),
 //          lefty (left-handed layout wanted), bigUI (VR / couch: larger targets), profile (player name),
 //          ghost.load(key) → Promise<data|null> / ghost.save(key, data) (best-run replays),
-//          beat (score from a "beat my score" link, or null), tv (couch / remote mode) }
+//          beat (score from a "beat my score" link, or null), tv (couch / remote mode),
+//          names (player names for pass-and-play, from the device's profiles, 6 long), celebrate(msg) (confetti + toast) }
+//   A first-run tour (core onboarding) runs before create() the first time a game is opened; it uses
+//   meta.tour (one-paragraph rules) or the first help lines, plus keys / touchHelp / padHelp.
+//   ctx.end({ won: true }) and new bests get confetti automatically (pass quiet: true to skip).
 //   ctx.end({ won: true|false|undefined, score, title, detail }) finishes the game: records
 //   stats/scores/daily, shows the game-over overlay (play again, share, send to FreeMessenger).
-import { h, icon, iconBtn, keepAwake, device, haptic, toast, shareOrCopy, sendToMessenger, dialog, clear } from "../../core/core.js";
+import { h, icon, iconBtn, keepAwake, device, haptic, toast, shareOrCopy, sendToMessenger, dialog, clear, celebrate, onboarding } from "../../core/core.js";
 import { mulberry32, randomSeed, dailySeed, todayKey } from "./rng.js";
 import * as data from "./data.js";
 import { sfx, music } from "./audio.js";
@@ -124,6 +128,9 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     pal: palette(data.mem.settings.palette), opt: (k) => data.gameOpt(meta, k), lefty: !!data.mem.settings.lefty,
     bigUI: !!data.mem.settings.bigUI || device.form === "vr" || device.form === "tv", tv: device.form === "tv" || !!device.tenFoot,
     profile: party ? party.player : data.profileName(), beat,
+    // Names for multi-player (pass-and-play) modes: the device's player profiles, padded to 6.
+    names: (() => { const n = data.mem.profiles.map((p) => p.name); for (let i = n.length; i < 6; i++) n.push("Player " + (i + 1)); return n; })(),
+    celebrate: (msg) => celebrate(msg, { colors: [meta.color, "#ffd43b", "#ffffff", "#4dabf7"] }),
     ghost: { load: (k) => data.loadGhost(meta.id, k), save: (k, v) => data.saveGhost(meta.id, k, v) },
     get W() { return W; }, get H() { return H; },
     held: (b, p = 0) => input.held(b, p),
@@ -271,6 +278,8 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     const scoreVal = kind === "time" ? Math.round(ctx.time) : r.score;
     const beaten = beat != null && scoreVal != null && (kind === "high" ? scoreVal > beat : scoreVal < beat) && r.won !== false;
     if (r.won === false) { sfx("lose"); haptic("error"); } else { sfx("win"); haptic("success"); }
+    // Confetti for a real win or a new best (core skips it with reduced motion / trims it on low-end devices).
+    if ((r.won === true || (res.newBest && kind !== "none" && r.won !== false)) && !r.quiet) { try { celebrate(null, { colors: [meta.color, "#ffd43b", "#ffffff", "#4dabf7"], count: ctx.lowFx ? 40 : 90 }); } catch {} }
     if (res.levelUp) setTimeout(() => { toast("Level up! You're level " + res.level.level); sfx("power"); }, 700);
     const title = r.title || (r.won === true ? "You win!" : r.won === false || kind === "high" ? "Game over" : "Finished!");
     const valueText = kind === "time" ? fmtTime(ctx.time) : r.score != null ? Number(r.score).toLocaleString() : null;
@@ -366,13 +375,35 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
 
   current = { quit, root, meta, togglePause, ctx, exit: () => exit(), party: !!party, get inst() { return inst; }, get paused() { return paused; }, get over() { return over; } };
   // Start once the screen is in the document so sizes are real.
-  requestAnimationFrame(() => {
+  requestAnimationFrame(async () => {
     if (!alive) return;
     ro && ro.observe(stage);
+    if (!saved && !party) await firstRunTour();
+    if (!alive) return;
     create(saved ? saved.state : null);
     stage.focus({ preventScroll: true });
     raf = requestAnimationFrame(frame);
   });
+  // First time a game is opened: a short tour (rules, this device's controls, where help lives).
+  // Shown once per game (core remembers it); the game starts when it's closed.
+  async function firstRunTour() {
+    if (data.getStats(meta.id).plays) return;
+    const touchy = !!controls || device.input === "touch";
+    const pad = device.form === "tv" || device.input === "gamepad";
+    const rules = meta.tour || (meta.help || []).slice(0, 3).join(" ");
+    const how = pad ? (meta.padHelp || "D-pad or stick moves, A acts, X is the second action, B pauses.")
+      : touchy ? (meta.touchHelp || "Tap, drag or use the on-screen buttons.")
+      : (meta.keys || []).slice(0, 5).map(([k, d]) => k + ": " + d).join(" · ") || "Use the mouse or the keyboard.";
+    const steps = [
+      { title: meta.name, text: rules || meta.desc },
+      { title: pad ? "Controller / remote" : touchy ? "Touch controls" : "Controls", text: how + (meta.modes?.some((m) => m.split) ? " Two players can share one keyboard or use a controller each." : "") },
+      { target: bar.querySelector(".gs-actions .icon-btn"), title: "Help any time", text: "The ⓘ button shows the full rules. Esc / P (or B / Back) pauses." },
+    ];
+    setCapture(false);
+    try { await onboarding("games." + meta.id, steps); } catch {}
+    setCapture(true);
+    stage.focus({ preventScroll: true });
+  }
   // links built after restarts use the live seed
   function challengeLinkLive() { return challengeLink(meta, curSeed(), diff, daily, { mode: meta.modes?.length > 1 ? modeId : undefined }); }
   current.link = challengeLinkLive;

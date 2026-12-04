@@ -21,10 +21,11 @@ const { main } = shell({
     { href: "#/party", label: "Party mode", icon: "person" },
     "-",
     { label: "Categories" },
-    ...CATS.map((c) => ({ href: "#/cat/" + c.id, label: c.label, icon: { arcade: "rocket", puzzle: "grid", board: "apps", cards: "layers" }[c.id] })),
+    ...CATS.map((c) => ({ href: "#/cat/" + c.id, label: c.label, icon: { arcade: "rocket", puzzle: "grid", board: "apps", cards: "layers", sim: "build" }[c.id] })),
     { href: "#/cat/words", label: "Word games", icon: "book" },
     { href: "#/cat/new", label: "New games", icon: "star" },
     { href: "#/cat/versus", label: "2 players", icon: "person" },
+    { href: "#/cat/pass", label: "Pass & play", icon: "person" },
   ],
 });
 boot("games");
@@ -64,10 +65,10 @@ function hubPage(filter = "all", query = {}) {
   const page = h("div.page.g-hub");
   const search = h("input.input.search", { type: "search", placeholder: "Search games", value: q, "aria-label": "Search games", id: "game-search",
     oninput: () => renderGrid() });
-  const chips = h("div.chips", [["all", "All"], ["new", "New"], ...CATS.map((c) => [c.id, c.label]), ["words", "Words"], ["versus", "2 players"], ["favourites", "Favourites"], tv() ? ["tv", "Remote friendly"] : null].filter(Boolean).map(([id, label]) =>
+  const chips = h("div.chips", [["all", "All"], ["new", "New"], ...CATS.map((c) => [c.id, c.label]), ["words", "Words"], ["versus", "2 players"], ["pass", "Pass & play"], ["favourites", "Favourites"], tv() ? ["tv", "Remote friendly"] : null].filter(Boolean).map(([id, label]) =>
     h("a.chip" + (filter === id ? ".on" : ""), { href: id === "all" ? "#/" : id === "favourites" ? "#/favourites" : "#/cat/" + id }, label)));
   const grid = h("div.grid.g-grid");
-  const pick = (g) => filter === "all" ? true : filter === "versus" ? g.versus || g.modes?.some((m) => m.players > 1) : filter === "favourites" ? data.isFav(g.id) : filter === "tv" ? g.tv : filter === "words" ? g.words : filter === "new" ? g.isNew : g.cat === filter;
+  const pick = (g) => filter === "all" ? true : filter === "versus" ? g.versus || g.modes?.some((m) => m.players > 1) : filter === "favourites" ? data.isFav(g.id) : filter === "tv" ? g.tv : filter === "words" ? g.words : filter === "new" ? g.isNew : filter === "pass" ? g.pass : g.cat === filter;
   function renderGrid() {
     const list = GAMES.filter((g) => pick(g) && matches(g, search.value));
     grid.replaceChildren(...list.map(tile));
@@ -98,7 +99,7 @@ function hubPage(filter = "all", query = {}) {
     if (favs.length) top.push(h("div.section", h("h2", "Favourites"), h("a.small", { href: "#/favourites" }, "See all")), h("div.shelf", favs.map(tile)));
     top.push(h("div.section", h("h2", "All games"), h("span.muted.small", GAMES.length + " games")));
   } else {
-    top.push(h("div.section", h("h2", filter === "all" ? "Search" : filter === "versus" ? "2-player games" : filter === "favourites" ? "Favourites" : filter === "tv" ? "Remote-friendly games" : filter === "words" ? "Word games" : filter === "new" ? "New games" : catLabel(filter) + " games")));
+    top.push(h("div.section", h("h2", filter === "all" ? "Search" : filter === "versus" ? "2-player games" : filter === "favourites" ? "Favourites" : filter === "tv" ? "Remote-friendly games" : filter === "words" ? "Word games" : filter === "new" ? "New games" : filter === "pass" ? "Pass-and-play games" : catLabel(filter) + " games")));
   }
   page.append(h("div.page-head", h("h1", "FreeGames"), search), chips, ...top, grid,
     h("p.muted.small.g-foot", "Every game here is original, free and works offline. No ads, no accounts, no tracking. Scores stay on this device."));
@@ -284,10 +285,12 @@ registerCommand({ id: "games:hub", label: "All games", icon: "gamepad", run: () 
 registerCommand({ id: "games:stats", label: "Stats & badges", icon: "star", keywords: ["achievements", "scores"], run: () => { location.hash = "#/stats"; } });
 registerCommand({ id: "games:favs", label: "Favourite games", icon: "heart", run: () => { location.hash = "#/favourites"; } });
 registerCommand({ id: "games:achievements", label: "Achievements", icon: "flag", keywords: ["badges", "trophies"], run: () => { location.hash = "#/achievements"; } });
-registerCommand({ id: "games:party", label: "Party mode (2–4 players)", icon: "person", keywords: ["friends", "family", "hot seat", "pass and play", "multiplayer"], run: () => { location.hash = "#/party"; } });
+registerCommand({ id: "games:party", label: "Party mode (2–6 players)", icon: "person", keywords: ["friends", "family", "hot seat", "pass and play", "multiplayer"], run: () => { location.hash = "#/party"; } });
 registerCommand({ id: "games:players", label: "Switch player / add a player", icon: "person", keywords: ["profile", "who is playing", "account"], run: () => profilesDialog() });
 registerCommand({ id: "games:weekly", label: "Weekly goals & level", icon: "star", keywords: ["xp", "level", "challenges", "week"], run: () => { location.hash = "#/stats"; } });
 registerCommand({ id: "games:new", label: "New games", icon: "star", keywords: ["latest"], run: () => { location.hash = "#/cat/new"; } });
+registerCommand({ id: "games:pass", label: "Pass-and-play games (2–6 players)", icon: "person", keywords: ["party", "family", "turns", "trivia", "drawing", "dice"], run: () => { location.hash = "#/cat/pass"; } });
+registerCommand({ id: "games:sim", label: "Strategy & sim games", icon: "build", keywords: ["roguelike", "farm", "city", "deck"], run: () => { location.hash = "#/cat/sim"; } });
 registerCommand({ id: "games:words", label: "Word games", icon: "book", keywords: ["letters", "vocabulary"], run: () => { location.hash = "#/cat/words"; } });
 registerCommand({ id: "games:palette", label: "Colour-blind friendly game colours on / off", icon: "contrast", keywords: ["colorblind", "colour blind", "accessibility", "palette"], run: () => { data.setSetting("palette", data.mem.settings.palette === "safe" ? "standard" : "safe"); applyPrefs(); toast(data.mem.settings.palette === "safe" ? "Colour-blind safe colours on" : "Standard colours"); } });
 registerCommand({ id: "games:lefty", label: "Left-handed controls on / off", icon: "gamepad", keywords: ["left hand", "mirror"], run: () => { data.setSetting("lefty", !data.mem.settings.lefty); applyPrefs(); toast(data.mem.settings.lefty ? "Left-handed controls on" : "Left-handed controls off"); } });

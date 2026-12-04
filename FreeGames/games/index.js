@@ -5,7 +5,16 @@
 // modes[{id, label, players, split}], diffs[] (difficulty names; default index 1),
 // score: "high" | "low" | "time" | "none", winnable (high-score games that can be won),
 // daily (seeded daily challenge), tv (fully playable with a remote), versus (2 players),
-// orient ("landscape"|"portrait" lock in full screen), badges[{id,label,desc}], color, art (SVG).
+// orient ("landscape"|"portrait" lock in full screen), badges[{id,label,desc}], color, art (SVG),
+// pass (pass-and-play: several players take turns on one device; listed in Party mode),
+// tour (optional one-paragraph rules for the first-run tour; defaults to the first help lines).
+//
+// Round-3 games are registered in reg-*.js (one file per group) and merged in below.
+import ARCADE3 from "./reg-arcade3.js";
+import PUZZLE3 from "./reg-puzzle3.js";
+import WORDS3 from "./reg-words3.js";
+import BOARD3 from "./reg-board3.js";
+import SIM3 from "./reg-sim3.js";
 
 const svg = (c1, c2, body) => `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/>${body}</svg>`;
 const W = "#fff";
@@ -15,6 +24,7 @@ export const CATS = [
   { id: "puzzle", label: "Puzzle" },
   { id: "board", label: "Board" },
   { id: "cards", label: "Cards" },
+  { id: "sim", label: "Strategy & sim" },
 ];
 
 const AI_MODES = [{ id: "ai", label: "vs Computer", players: 1 }, { id: "pvp", label: "2 players, one device", players: 2 }];
@@ -555,9 +565,11 @@ export const GAMES = [
   },
 ];
 
-// Round-2 games get a "New" flag on the hub until they've been played.
-const NEW = new Set(["rally", "tumble", "putt", "peaks", "mosswall", "pulse", "typesprint", "hexfuse", "pollen", "thaw", "inkwell", "thread", "cages", "maze", "jigsaw", "hexbridge", "go", "riverrun", "boneyard", "fleet", "spider", "pyramid"]);
-const WORDY = new Set(["wordhunt", "letterlock", "pollen", "thaw", "inkwell", "thread", "typesprint"]);
+// Round-3 games get a "New" flag on the hub until they've been played.
+const ROUND3 = [...ARCADE3, ...PUZZLE3, ...WORDS3, ...BOARD3, ...SIM3];
+for (const g of ROUND3) if (!GAMES.some((x) => x.id === g.id)) GAMES.push(g);
+const NEW = new Set(ROUND3.map((g) => g.id));
+const WORDY = new Set(["wordhunt", "letterlock", "pollen", "thaw", "inkwell", "thread", "typesprint", ...ROUND3.filter((g) => g.words).map((g) => g.id)]);
 // Keep the registry grouped by category (arcade, puzzle, board, cards).
 GAMES.sort((a, b) => CATS.findIndex((c) => c.id === a.cat) - CATS.findIndex((c) => c.id === b.cat));
 for (const g of GAMES) {
