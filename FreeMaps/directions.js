@@ -16,7 +16,9 @@ import { rainNote } from "./radar.js";
 import { bikeShareSuggestion } from "./bikes.js";
 import { stepFreeNote } from "./access.js";
 import { shareRoute } from "./share.js";
-import { routeExtras, landmarkDialog } from "./navextra.js";
+import { routeExtras, landmarkDialog, routeMarks } from "./navextra.js";
+import { compareBox } from "./compare.js";
+import { routeFlags } from "./routeflags.js";
 import { profileLocal } from "./terrain.js";
 
 const MAX_STOPS = 8;
@@ -28,7 +30,7 @@ const isMobile = () => matchMedia("(max-width: 760px)").matches;
 
 export const D = {
   mode: null, points: [me(), empty()], routes: [], its: [], sel: 0, error: null, retryable: true, loading: false, key: null, ctl: null, active: false,
-  avoid: null, when: { kind: "now", time: null }, along: null, elev: new Map(), fixed: null,
+  avoid: null, when: { kind: "now", time: null }, along: null, elev: new WeakMap(), fixed: null, // elevation profiles per route object (weak: old routes can be freed)
 };
 const avoidList = () => (D.avoid ||= app.store.get("avoid", []));
 const modeAvoid = () => avoidList().filter((a) => (api.MODES[D.mode].avoid || []).includes(a));
@@ -191,7 +193,7 @@ export function directionsView(params, query, isCurrent) {
   const wps = h("div.fm-wps");
   const results = h("div.fm-routes", { "aria-live": "polite" });
   const node = h("div.fm-dir", header("Directions", { onClose: () => app.home() }), modes, wps, opts, results);
-  let markers = [], alongMarkers = [];
+  let markers = [], alongMarkers = [], extraMarkers = [];
   let pickIndex = -1;
   const M = () => api.MODES[D.mode] || api.MODES.car;
 
@@ -368,8 +370,40 @@ export function directionsView(params, query, isCurrent) {
       return true;
     }
     const hit = hitRoute(e.point);
-    if (hit >= 0 && hit !== D.sel) { D.sel = hit; renderResults(); app.map.redraw(); return true; }
+    if (hit >= 0 && hit !== D.sel) { selectAlt(hit); return true; }
     return false;
+  };
+
+  // Speed cameras / break suggestions of the selected alternative only (they
+  // used to stay on the map after switching to another route).
+  const clearRouteMarks = () => { extraMarkers.forEach((m) => m.remove()); extraMarkers = []; };
+  const showRouteMarks = () => {
+    clearRouteMarks();
+    const r = !M().transit && D.active && !D.loading && !D.error ? D.routes[D.sel] : null;
+    if (r) for (const m of routeMarks(r)) extraMarkers.push(app.map.addMarker({ ...m, z: 2 }));
+  };
+  const onMarks = (r) => { if (isCurrent() && D.routes[D.sel] === r) showRouteMarks(); };
+  const selectAlt = (i) => {
+    if (i === D.sel) return;
+    D.sel = i; clearAlong(); renderResults(); app.map.redraw();
+    if (M().transit && D.its[i]) app.fitBounds(D.its[i].bbox);
+  };
+
+  // Side-by-side comparison (kept open across re-renders while you look).
+  const compareSection = () => {
+    const transit = M().transit;
+    const n = transit ? D.its.length : D.routes.length;
+    if (!n) return null;
+    const d = h("details.fm-more.fm-cmpdetails", h("summary", ico(n > 1 ? "compare" : "leaf"), h("span", n > 1 ? `Compare ${n} ${transit ? "connections" : "routes"} · CO₂` : "CO₂ and other ways to go")));
+    // Filled once the box is on the page (it's built before results are attached).
+    const fill = (tries = 0) => {
+      if (d.querySelector(".fm-compare")) return;
+      if (!d.isConnected) { if (tries < 40 && isCurrent()) setTimeout(() => fill(tries + 1), 25); return; }
+      d.append(compareBox({ routes: transit ? [] : D.routes, its: transit ? D.its : null, mode: D.mode, sel: D.sel, elev: D.elev, onSelect: selectAlt, isCurrent: () => isCurrent() && d.isConnected }));
+    };
+    if (D.cmpOpen) { d.open = true; fill(); }
+    d.addEventListener("toggle", () => { D.cmpOpen = d.open; if (d.open) fill(); });
+    return d;
   };
 
   /* ---- search along the route */
@@ -417,6 +451,7 @@ export function directionsView(params, query, isCurrent) {
   /* ---- results */
   const renderResults = () => {
     clear(results);
+    showRouteMarks();
     if (D.loading) { results.append(loadingBox(D.loading === "locating" ? "Finding your location…" : M().transit ? "Finding connections…" : "Planning your route…")); return; }
     if (D.error) { results.append(errorBox(D.error, D.retryable ? () => { D.key = null; sync(); } : null)); return; }
     if (!D.points.every(isSet)) { results.append(h("p.muted.fm-hint", D.points.filter((p) => !isSet(p)).length === D.points.length ? "Choose where you're going." : "Choose a start and a destination.")); return; }
@@ -426,12 +461,13 @@ export function directionsView(params, query, isCurrent) {
     if (r.fallback) results.append(h("p.fm-note-warn.small", ico("info"), h("span", r.ignoredAvoid ? "The main router is unavailable, so this backup route can't avoid tolls, motorways or ferries." : "Using the backup router (OSRM).")));
     results.append(h("div.fm-alts", D.routes.map((rt, i) => h("button.fm-alt" + (i === D.sel ? ".on" : ""), {
       type: "button", "aria-pressed": i === D.sel ? "true" : "false",
-      onclick: () => { D.sel = i; clearAlong(); renderResults(); app.map.redraw(); },
+      onclick: () => selectAlt(i),
     },
       h("span.fm-alt-time", durText(rt.duration)),
       h("span.fm-alt-sub", distText(rt.distance), " · arrive ", etaText(rt.duration)),
       rt.summary ? h("span.fm-alt-via", "via " + rt.summary) : (i === 0 && D.routes.length > 1 ? h("span.fm-alt-via", "Fastest") : null),
-      rt.steps.some((s) => s.ferry) ? h("span.fm-alt-via", "Includes a ferry") : null))));
+      altFlags(rt)))));
+    results.append(compareSection());
     const startLabel = D.points[0].me ? "Start" : "Start from here";
     results.append(h("div.fm-actions",
       h("button.btn.primary", { type: "button", onclick: () => go(false) }, ico("navigation"), h("span", startLabel)),
@@ -494,7 +530,7 @@ export function directionsView(params, query, isCurrent) {
     const k = D.mode + "|" + toQuery();
     const hit = extrasMemo.get(r);
     if (hit && hit.k === k) return hit.el;
-    const el = routeExtras(r, D.mode, { destName: D.points.at(-1).label });
+    const el = routeExtras(r, D.mode, { onMarks });
     extrasMemo.set(r, { k, el });
     return el;
   };
@@ -536,11 +572,12 @@ export function directionsView(params, query, isCurrent) {
   const renderTransit = () => {
     if (!D.its.length) { results.append(h("p.muted.fm-hint", "No public transport connections found. Transitous covers many, but not all, regions.")); return; }
     results.append(h("div.fm-alts", D.its.map((it, i) => h("button.fm-alt.fm-tralt" + (i === D.sel ? ".on" : ""), {
-      type: "button", "aria-pressed": i === D.sel ? "true" : "false", onclick: () => { D.sel = i; renderResults(); app.map.redraw(); app.fitBounds(it.bbox); },
+      type: "button", "aria-pressed": i === D.sel ? "true" : "false", onclick: () => selectAlt(i),
     },
       h("span.fm-alt-time", durText(it.duration)),
       h("span.fm-alt-sub", `${fmt.clock(it.start)} – ${fmt.clock(it.end)} · ${it.transfers ? it.transfers + (it.transfers === 1 ? " change" : " changes") : "direct"}`),
       h("span.fm-legs", it.legs.filter((l) => !l.walk || l.duration > 120).map((l) => l.walk ? h("span.fm-walkleg", ico("walk"), Math.round(l.duration / 60) + "") : lineBadge(l)))))));
+    results.append(compareSection());
     const it = D.its[D.sel];
     results.append(h("div.fm-sec", "Journey"), h("ol.fm-tlegs", it.legs.map((l) => h("li" + (l.walk ? ".walk" : ""), { style: !l.walk && l.color ? { "--leg": l.color } : null },
       h("div.fm-tltime", fmt.clock(l.start), l.realTime && l.schedStart && Math.abs(l.start - l.schedStart) > 59e3 ? h("s.muted.small", fmt.clock(l.schedStart)) : null),
@@ -614,6 +651,7 @@ export function directionsView(params, query, isCurrent) {
     D.ctl && D.ctl.abort();
     markers.forEach((mk) => mk.remove());
     clearAlong();
+    clearRouteMarks();
     app.root.classList.remove("picking");
     if (navigating()) stopNavigation({ toDirections: false });
     app.map.redraw();
@@ -634,6 +672,12 @@ export function directionsView(params, query, isCurrent) {
 }
 
 const AVOID_ICON = { tolls: "atm", highways: "car", ferries: "directions", unpaved: "terrain" };
+// Short "Tolls · Ferry · Unpaved" line on each alternative's card.
+function altFlags(rt) {
+  const f = routeFlags(rt);
+  const tags = [f.toll > 0 ? "Tolls" : null, f.ferry > 0 ? "Ferry" : null, f.unpaved > 0 ? "Unpaved roads" : null].filter(Boolean);
+  return tags.length ? h("span.fm-alt-via.fm-altflags", tags.join(" · ")) : null;
+}
 const localInput = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
 // Lane guidance: arrows for each lane, the ones to use highlighted.

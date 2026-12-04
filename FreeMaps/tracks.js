@@ -57,7 +57,7 @@ export function initRecorder() {
   });
   // Re-show tracks that were visible last time.
   const ids = app.store.get("shownTracks", []);
-  if (ids.length) data.getTracks().then((all) => all.filter((t) => ids.includes(t.id)).forEach((t) => showTrack(t, true)));
+  if (ids.length) data.getTracks().then((all) => all.filter((t) => ids.includes(t.id)).forEach((t) => showTrack(t, true))).catch(() => {});
   // Resume an interrupted recording.
   data.getState("recording").then((st) => {
     if (!st || !st.points) return;
@@ -160,13 +160,17 @@ export function recorderMenuItem() {
 export async function importFiles(files) {
   if (!files || !files.length) return;
   let firstId = null, nTracks = 0, nPlaces = 0;
+  const placeFiles = []; // points only, Google Takeout and CSV files: the saved-places importer (lists, labels, notes, preview)
   for (const f of files) {
+    if (/.csv$/i.test(f.name) && app.importPlacesFlow) { placeFiles.push(f); continue; }
     try {
       const text = await f.text();
+      if (app.importPlacesFlow && /^s*{/.test(text.slice(0, 50)) && /google_maps_url|"Google Maps URL"|"Location"s*:/.test(text.slice(0, 20000))) { placeFiles.push(f); continue; }
       const isXml = /\.(gpx|kml)$/i.test(f.name) || text.trimStart().startsWith("<");
       const isKml = /\.kml$/i.test(f.name) || /<kml\b/i.test(text.slice(0, 600));
       const parsed = isKml ? parseKML(text) : isXml ? parseGPX(text) : parseGeoJSON(text);
       const base = (f.name || "Imported").replace(/\.(gpx|kml|geojson|json)$/i, "");
+      if (!parsed.tracks.length && parsed.waypoints.length && app.importPlacesFlow) { placeFiles.push(f); continue; }
       if (!parsed.tracks.length && parsed.waypoints.length) {
         // Points only → saved places.
         const gj = { type: "FeatureCollection", features: parsed.waypoints.map((w) => ({ type: "Feature", properties: { ...(w.props || {}), name: w.name, list: (w.props && w.props.list) || base }, geometry: { type: "Point", coordinates: [w.lon, w.lat] } })) };
@@ -187,6 +191,7 @@ export async function importFiles(files) {
       dialog({ title: "Couldn't import " + f.name, body: "This file isn't a GPX, KML or GeoJSON file FreeMaps can read. " + (e.message || "") });
     }
   }
+  if (placeFiles.length) app.importPlacesFlow(placeFiles);
   if (nPlaces) toast(`Imported ${nPlaces} place${nPlaces === 1 ? "" : "s"} into Saved`, { action: "View", onAction: () => app.go("/saved") });
   if (nTracks) { toast(`Imported ${nTracks} track${nTracks === 1 ? "" : "s"}`); app.go(nTracks === 1 ? "/track/" + firstId : "/tracks"); }
 }

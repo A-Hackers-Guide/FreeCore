@@ -13,7 +13,7 @@ import { h, clear, toast, dialog, fmt, settings, device, devicePrefs } from "../
 import * as api from "./api.js";
 import { Voice } from "./nav.js";
 import { Loc } from "./location.js";
-import { haversine, formatLatLon, compassName, bearing, cumulative, routeChunks, snapToLine } from "./geo.js";
+import { haversine, formatLatLon, compassName, bearing, cumulative, routeChunks, snapToLine, pointBoxes } from "./geo.js";
 import { app, ico, ibtn, header, distText, durText, maneuverIcon, poiMarker, pinMarker, dotMarker } from "./ui.js";
 import { shareSheet } from "./share.js";
 
@@ -63,7 +63,16 @@ export async function restStops(route, { signal } = {}) {
 /* ------------------------------------------------ directions panel extras */
 
 // Extra block under the route summary (driving modes).
-export function routeExtras(route, mode, { destName, toQuery } = {}) {
+// Map markers (speed cameras, suggested breaks) are not added to the map
+// here: they're kept on route.marks and onMarks(route) is called, so the
+// directions panel shows only the selected alternative's markers and
+// removes them when you switch routes or leave.
+const setMarks = (route, kind, list, onMarks) => {
+  route.marks = { ...(route.marks || {}), [kind]: list };
+  onMarks && onMarks(route);
+};
+export const routeMarks = (route) => Object.values((route && route.marks) || {}).flat();
+export function routeExtras(route, mode, { onMarks } = {}) {
   const box = h("div.fm-routeextras");
   if (!DRIVE.test(mode)) return box;
   // Leave by / arrive at
@@ -84,11 +93,11 @@ export function routeExtras(route, mode, { destName, toQuery } = {}) {
   const showCams = async () => {
     clear(camBox).append(h("div.fm-loading.small", h("span.spinner.sm"), h("span.muted", "Looking for speed cameras on OpenStreetMap…")));
     try {
-      const cams = await speedCameras(route);
+      const cams = route.cameras || await speedCameras(route);
       route.cameras = cams;
       clear(camBox).append(h("div.row.small", ico("speedcam"), h("span.grow", cams.length ? `${cams.length} speed camera${cams.length === 1 ? "" : "s"} mapped on this route` : "No speed cameras mapped on this route"),
         cams.length ? h("button.linkbtn", { type: "button", onclick: () => camerasDialog(cams) }, "Show") : null));
-      for (const c of cams) app.addViewMarker({ lon: c.lon, lat: c.lat, el: poiMarker("speedcam", { title: "Speed camera" + (c.maxspeed ? " · " + c.maxspeed.text : ""), small: true, color: "#e0405e" }) });
+      setMarks(route, "cams", cams.map((c) => ({ lon: c.lon, lat: c.lat, el: poiMarker("speedcam", { title: "Speed camera" + (c.maxspeed ? " · " + c.maxspeed.text : ""), small: true, color: "#e0405e" }) })), onMarks);
     } catch (e) { clear(camBox).append(h("p.muted.small", e.message)); }
   };
   if (camerasWanted()) showCams();
@@ -108,10 +117,9 @@ export function routeExtras(route, mode, { destName, toQuery } = {}) {
         picks.length ? h("div.list.fm-restlist", picks.map((s) => h("button.item", { type: "button", onclick: () => app.focus(s.lon, s.lat, 15) },
           h("span.thumb", ico(s.services ? "fuel" : "cafe")), h("span.meta", h("span.title", s.name), h("span.sub", `after ${distText(s.along)} · ~${durText(s.along / speed)}`)))))
           : h("div.muted", stops.length ? `${stops.length} rest areas are mapped along the way.` : "No rest areas are mapped along this route."))));
-      for (const s of picks) app.addViewMarker({ lon: s.lon, lat: s.lat, el: poiMarker(s.services ? "fuel" : "cafe", { title: s.name, small: true }) });
+      setMarks(route, "rest", picks.map((s) => ({ lon: s.lon, lat: s.lat, el: poiMarker(s.services ? "fuel" : "cafe", { title: s.name, small: true, onclick: () => app.focus(s.lon, s.lat, 15) }) })), onMarks);
     }).catch(() => rb.remove());
   }
-  void destName; void toQuery;
   return box;
 }
 
@@ -242,18 +250,27 @@ export function etaView(params, query) {
 
 /* ------------------------------------------------ accessible steps with landmarks */
 
+// Named shops and amenities near each turn. One Overpass query with a few
+// small bounding boxes around groups of turns (cheap for the public servers;
+// the old per-turn "around" filters were slow and often timed out), and
+// "out body" so the nodes come with coordinates (with "out tags" they
+// didn't, so no landmark could ever be matched).
 export async function landmarkSteps(route, { signal } = {}) {
-  const steps = route.steps.filter((s) => !s.silent).slice(0, 45);
+  const steps = route.steps.filter((s) => !s.silent && s.location).slice(0, 45);
   if (!steps.length) return [];
-  const qs = steps.map((s) => `node(around:35,${s.location[1].toFixed(5)},${s.location[0].toFixed(5)})["name"]["amenity"~"^(cafe|restaurant|pharmacy|bank|fuel|post_office|school|place_of_worship|fast_food|pub|bar|library|townhall|police|hospital|cinema|theatre)$"];node(around:35,${s.location[1].toFixed(5)},${s.location[0].toFixed(5)})["name"]["shop"];`).join("");
-  const j = await api.overpass(`[out:json][timeout:30];(${qs});out tags 400;`, { signal });
-  const nodes = (j.elements || []).filter((n) => n.tags && n.tags.name);
+  const boxes = pointBoxes(steps.map((s) => s.location), { maxSpan: 0.012, pad: 0.0005 }).slice(0, 30);
+  const bb = (b) => `(${b[1].toFixed(5)},${b[0].toFixed(5)},${b[3].toFixed(5)},${b[2].toFixed(5)})`;
+  const AM = '["name"]["amenity"~"^(cafe|restaurant|pharmacy|bank|fuel|post_office|school|place_of_worship|fast_food|pub|bar|library|townhall|police|hospital|cinema|theatre)$"]';
+  const qs = boxes.map((b) => `node${AM}${bb(b)};node["name"]["shop"]${bb(b)};`).join("");
+  const j = await api.overpass(`[out:json][timeout:30];(${qs});out body 800;`, { signal });
+  const nodes = (j.elements || []).filter((n) => n.tags && n.tags.name && isFinite(n.lat) && isFinite(n.lon));
   return steps.map((s) => {
     let best = null, bd = 36;
     for (const n of nodes) { const d = haversine(s.location, [n.lon, n.lat]); if (d < bd) { bd = d; best = n; } }
     let side = "";
-    if (best && s.bearing_after != null) {
-      const rel = ((bearing(s.location, [best.lon, best.lat]) - s.bearing_before + 540) % 360) - 180;
+    const heading = s.bearing_before != null && (s.type !== "depart") ? s.bearing_before : s.bearing_after;
+    if (best && heading != null && isFinite(heading)) {
+      const rel = ((bearing(s.location, [best.lon, best.lat]) - heading + 540) % 360) - 180;
       side = Math.abs(rel) < 25 ? "ahead" : rel > 0 ? "on your right" : "on your left";
     }
     return { step: s, landmark: best ? { name: best.tags.name, kind: (best.tags.amenity || best.tags.shop || "").replace(/_/g, " "), side, dist: bd } : null };

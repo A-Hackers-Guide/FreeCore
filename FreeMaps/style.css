@@ -854,3 +854,67 @@ span.fm-star svg { width: 15px; height: 15px; }
 .fm-notephoto.add .ico svg { width: 24px; height: 24px; fill: var(--muted); }
 .fm-notephoto:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .fm-photobig { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: 10px; }
+
+/* ================================================================ round 6 */
+/* Route comparison */
+.fm-cmpdetails { margin: 4px 12px 6px; }
+.fm-altflags { color: var(--text); opacity: .8; }
+.fm-compare { padding: 2px 0 6px; }
+.fm-cmpwrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; padding: 0 2px; }
+.fm-cmptable { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; }
+.fm-cmptable th, .fm-cmptable td { padding: 7px 8px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.fm-cmptable tbody th { font-weight: 600; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.fm-cmptable td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fm-cmptable .sel { background: var(--accent-soft); }
+.fm-cmptable td.best { font-weight: 800; color: color-mix(in srgb, var(--accent) 60%, var(--text)); } /* readable contrast in light and dark */
+.fm-cmppick { font: inherit; font-weight: 800; text-align: left; padding: 2px 0; max-width: 128px; color: var(--text); }
+.fm-cmppick .ellipsis { max-width: 128px; font-weight: 500; }
+.fm-cmpflag { display: inline-flex; align-items: center; gap: 4px; }
+.fm-cmpflag .ico svg { width: 15px; height: 15px; fill: currentColor; }
+.fm-cmpflag.yes { color: color-mix(in srgb, var(--warn) 55%, var(--text)); font-weight: 700; }
+.fm-cmpflag.no { color: var(--muted); }
+.fm-cmpbar { padding: 8px 2px 0; gap: 8px; align-items: center; }
+.fm-cmpocc { display: inline-flex; align-items: center; gap: 6px; }
+.fm-cmpocc select { width: auto; }
+.fm-co2list { list-style: none; margin: 0; padding: 0 4px; display: grid; gap: 6px; }
+.fm-co2list li { display: grid; grid-template-columns: 92px 1fr auto; align-items: center; gap: 4px 10px; }
+.fm-co2name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.fm-co2name .ico svg { width: 18px; height: 18px; fill: currentColor; }
+.fm-co2bar { height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; }
+.fm-co2bar i { display: block; height: 100%; min-width: 2px; background: var(--accent); border-radius: 4px; }
+.fm-co2val { font-variant-numeric: tabular-nums; }
+.fm-co2note { grid-column: 2 / -1; margin-top: -4px; }
+
+/* Indoor floors */
+.fm-levelbar { position: absolute; z-index: 16; right: 14px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 2px;
+  padding: 4px; border-radius: 14px; background: var(--panel); box-shadow: 0 3px 12px rgba(15,17,21,.22); max-height: 46vh; overflow-y: auto; }
+.fm-levelbar[hidden] { display: none; }
+.fm-levelbtn { min-width: 40px; min-height: 40px; border-radius: 10px; font-weight: 800; font-size: 15px; color: var(--text); }
+.fm-levelbtn:hover { background: var(--panel-2); }
+.fm-levelbtn.on { background: var(--accent); color: #fff; }
+.fm-levelbtn:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.fm-levelchips, .fm-facil { padding: 2px 14px 6px; }
+.fm-indoor .item[aria-current="true"] { background: var(--accent-soft); }
+.fm-indoorrow { padding-top: 0; }
+@media (max-width: 760px) {
+  /* Left edge on phones: the right edge has the layers/locate buttons. */
+  .fm-levelbar { right: auto; left: 10px; top: calc(var(--top-safe, 0px) + 80px); transform: none; max-height: calc(100% - var(--map-bottom, 0px) - var(--top-safe, 0px) - 130px); }
+}
+.fm[data-sheet="full"] .fm-levelbar { display: none; }
+:root[data-form="tv"] .fm-levelbtn { min-width: 56px; min-height: 52px; font-size: 20px; }
+
+/* Saved places: labels and the all-places screen */
+.fm-labelchips { padding: 2px 14px 8px; }
+.fm-labelchips .badge { margin-left: 4px; }
+.fm-labeleditor { gap: 8px; }
+.fm-labeled { gap: 6px; }
+.fm-chipx { margin-left: 4px; width: 22px; height: 22px; border-radius: 50%; font-size: 16px; line-height: 1; color: inherit; display: inline-grid; place-items: center; }
+.fm-chipx:hover, .fm-chipx:focus-visible { background: rgba(0,0,0,.12); }
+.fm-labelsugg:empty { display: none; }
+.fm-labelline { display: flex; align-items: center; gap: 4px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fm-labelline .ico svg { width: 13px; height: 13px; fill: currentColor; }
+.fm-pad { padding: 6px 14px; }
+.fm-placefilters { padding: 0 14px 4px; display: grid; gap: 6px; }
+.fm-placefilters .fm-labelchips { padding: 0; }
+.fm-placefilters select { width: auto; max-width: 48%; }
+.fm-steps-plain { margin: 0; padding-left: 20px; display: grid; gap: 6px; }

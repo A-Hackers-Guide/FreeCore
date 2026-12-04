@@ -65,6 +65,13 @@ export const EXTRA = {
   speedcam: "M4 6h11l3 3v6H4V6zm2 2v5h10V9.8L14.2 8H6zm5 1.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6zM7 16h2v5H7zm11-5h4v2h-4z",
   mirror: "M11 2h2v20h-2zM3 6l6 6-6 6V6zm2 4.8v2.4L6.2 12 5 10.8zM21 6v12l-6-6 6-6z",
   coords: "M11 2h2v3.1A7 7 0 0 1 18.9 11H22v2h-3.1A7 7 0 0 1 13 18.9V22h-2v-3.1A7 7 0 0 1 5.1 13H2v-2h3.1A7 7 0 0 1 11 5.1V2zm1 5a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4z",
+  // Round 6: route comparison, CO2, indoor floors, entrances, 3D buildings, labels.
+  compare: "M3 5h8v14H3V5zm2 2v10h4V7H5zm8-2h8v14h-8V5zm2 2v10h4V7h-4z",
+  leaf: "M17 8C8 10 5.9 16.2 3.8 21.3l1.9.7.9-2.2c.5.2 1 .2 1.4.2C19 20 22 3 22 3c-1 2-8 2.3-13 3.3S2 11.5 2 13.5s1.8 3.8 1.8 3.8C7 8 17 8 17 8z",
+  floors: "M12 3L2 8l10 5 10-5-10-5zm-7.4 8.3L2 12.6l10 5 10-5-2.6-1.3L12 15l-7.4-3.7zm0 4L2 16.6l10 5 10-5-2.6-1.3L12 19l-7.4-3.7z",
+  door: "M19 19V5c0-1.1-.9-2-2-2H7c-1.1 0-2 .9-2 2v14H3v2h18v-2h-2zm-4-6h-2v-2h2v2zm-8 6V5h10v14H7z",
+  building: "M15 11V5l-3-3-3 3v2H3v14h18V11h-6zm-8 8H5v-2h2v2zm0-4H5v-2h2v2zm0-4H5V9h2v2zm6 8h-2v-2h2v2zm0-4h-2v-2h2v2zm0-4h-2V9h2v2zm0-4h-2V5h2v2zm6 12h-2v-2h2v2zm0-4h-2v-2h2v2z",
+  label: "M17.6 5.8C17.2 5.3 16.6 5 16 5H5c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h11c.6 0 1.2-.3 1.6-.8L22 12l-4.4-6.2zM16 17H5V7h11l3.6 5-3.6 5z",
   sunrise: "M12 7a5 5 0 0 0-5 5h10a5 5 0 0 0-5-5zM2 13h20v2H2zm9-11h2v3h-2zM3.5 5.9l1.4-1.4 2.1 2.1-1.4 1.4zm13.1.7l2.1-2.1 1.4 1.4-2.1 2.1zM6 17h12v2H6z",
 };
 

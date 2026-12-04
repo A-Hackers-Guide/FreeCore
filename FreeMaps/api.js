@@ -6,10 +6,14 @@
 // human-readable message on failure.
 import { fetchJSON, sleep } from "../core/core.js";
 import { cumulative, bboxOf, maneuverIcon, instruction, haversine, sampleLine } from "./geo.js";
+import { stepClassShares, unpavedFromEdges } from "./routeflags.js";
+import { nameFromTags, kindKey } from "./placename.js";
 
 export const PHOTON = "https://photon.komoot.io/api/";
 export const NOMINATIM = "https://nominatim.openstreetmap.org";
-export const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
+// Public Overpass instances listed on the OSM wiki (keyless, CORS). private.coffee is the
+// last resort: its data can lag a few months behind, but it answers when the others are full.
+export const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
 export const VALHALLA = "https://valhalla1.openstreetmap.de";
 export const OSRM = {
   car: "https://routing.openstreetmap.de/routed-car/route/v1/driving/",
@@ -102,11 +106,13 @@ export function placeFromNominatim(j) {
 export function placeFromOverpass(el) {
   const t = el.tags || {};
   const lat = el.lat ?? el.center?.lat, lon = el.lon ?? el.center?.lon;
-  const key = ["amenity", "shop", "tourism", "leisure", "healthcare", "historic", "emergency"].find((k) => t[k]) || "amenity";
+  const key = kindKey(t);
   const street = [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" ");
   const address = joinAddr([street, t["addr:city"], t["addr:postcode"]]);
   const osm = OSM_T[el.type] + el.id;
-  return { id: "osm:" + osm, name: t.name || t.brand || t.operator || typeName(key, t[key]), lat, lon, address,
+  const named = nameFromTags(t);
+  // Unnamed things (viewpoints, toilets, benches...) are labelled by their type; unnamed: true stops the type being shown twice.
+  return { id: "osm:" + osm, name: named || typeName(key, t[key]), unnamed: !named, lat, lon, address,
     type: typeName(key, t[key]), icon: placeIcon(key, t[key]), osm, bbox: null, tags: t, source: "overpass" };
 }
 
@@ -337,6 +343,7 @@ export function normalizeRoute(r, mode = "car") {
         type: m.type, modifier: m.modifier, exit: m.exit, location: m.location, bearing_after: m.bearing_after, bearing_before: m.bearing_before,
         name: s.name || "", ref: s.ref || "", destinations: s.destinations || "", rotary_name: s.rotary_name || "",
         distance: s.distance, duration: s.duration, idx, leg: li, lanes, ferry: s.mode === "ferry",
+        cls: stepClassShares(ints), // share of toll / motorway / tunnel / ferry intersections (route comparison)
       };
       const isLastLeg = li === r.legs.length - 1;
       step.text = instruction({ ...step, maneuver: m }, { stop: m.type === "arrive" && !isLastLeg ? li + 1 : 0 });
@@ -439,6 +446,27 @@ async function osrmRoute(profile, points, { alternatives = true, bearing = null,
     throw new ApiError(msg, { retryable: !["NoRoute", "NoSegment", "TooBig", "InvalidValue"].includes(j.code) });
   }
   return j.routes.map((r) => Object.assign(normalizeRoute(r, mode), { source: "osrm" }));
+}
+
+// Metres of unpaved road along a Valhalla route (trace_attributes with
+// edge_walk on the route's own shape). On demand only, cached on the route.
+export async function unpavedAlong(route, { signal } = {}) {
+  if (route.unpaved != null) return route.unpaved;
+  if (route.source !== "valhalla") throw new ApiError("Road surfaces can only be checked on routes from the main router.", { retryable: false });
+  const M = MODES[route.mode] || MODES.car;
+  const shape = [];
+  for (const c of route.coords) { const l = shape[shape.length - 1]; if (!l || l.lon !== c[0] || l.lat !== c[1]) shape.push({ lat: c[1], lon: c[0] }); }
+  if (shape.length > 16000) throw new ApiError("This route is too long to check road surfaces.", { retryable: false });
+  let j;
+  try {
+    const r = await fetch(VALHALLA + "/trace_attributes", { method: "POST", signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ shape, costing: M.valhalla || "auto", shape_match: "edge_walk", filters: { attributes: ["edge.unpaved", "edge.surface", "edge.length"], action: "include" } }) });
+    if (r.status === 429) throw new Error("HTTP 429");
+    j = await r.json().catch(() => { throw new Error("HTTP " + (r.ok ? 502 : r.status)); });
+  } catch (e) { throw explain(e, "road surface"); }
+  if (!Array.isArray(j.edges)) throw new ApiError(j.error || "Couldn't check the road surfaces on this route.", { retryable: false });
+  route.unpaved = unpavedFromEdges(j.edges);
+  return route.unpaved;
 }
 
 /* ------------------------------------------------ isochrones + heights (Valhalla) */

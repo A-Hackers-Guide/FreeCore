@@ -392,9 +392,10 @@ export function drawView(params, query, isCurrent) {
   };
   app.onLeave(() => { finishDraft(false); DR.tool = null; DR.sel = null; clearHandles(); app.onMapEnter = null; map.doubleClickZoom = true; app.root.classList.remove("drawing", "picking"); map.redraw(); });
   load().then(() => {
+    if (!isCurrent()) return;
     render();
     if (query.f) { const f = DR.doc.features.find((x) => x.id === query.f); if (f) { select(f.id); if (isMobile()) app.sheet.set("half"); } }
-  });
+  }).catch((e) => { if (isCurrent()) toast("Couldn't open your drawings: " + (e.message || e)); });
   return node;
 }
 // Elevation profile for any drawn or measured line: online elevation services

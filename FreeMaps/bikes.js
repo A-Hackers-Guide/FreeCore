@@ -1,13 +1,17 @@
-// Bike share: live stations from the CityBikes API (free, keyless, CORS;
-// about 800 systems worldwide). Nearest stations with bikes and free docks
-// on the map and in a list (#/bikes), and suggestions for bike routes.
+// Bike share: live stations from the operators' own GBFS feeds where a
+// keyless, CORS-enabled one is known (gbfs.js: 20 cities such as New York,
+// Chicago, Oslo and Barcelona), and from the CityBikes API everywhere else (free,
+// keyless, CORS; about 800 systems worldwide). Nearest stations with bikes
+// and free docks on the map and in a list (#/bikes), and suggestions for
+// bike routes.
 import { h, clear, fetchJSON, fmt, toast } from "../core/core.js";
 import { haversine } from "./geo.js";
 import { app, ico, ibtn, header, errorBox, loadingBox, distText } from "./ui.js";
+import { systemsNear, systemStations, dedupeStations, GBFS_SYSTEMS } from "./gbfs.js";
 
 const API = "https://api.citybik.es/v2/networks";
 const NET_KEY = "fm-cache-bikenets"; // outside the freemaps.* namespace so backups stay small
-const B = { on: false, nets: null, stations: new Map(), loadedNets: [], loading: null, sel: null };
+const B = { on: false, nets: null, stations: new Map(), loadedNets: [], view: [], loading: null, sel: null };
 export const bikesOn = () => B.on;
 
 // CityBikes sometimes double-encodes UTF-8 ("ChÃ¢teau"); repair it.
@@ -43,17 +47,29 @@ async function stationsOf(net, force = false) {
   B.stations.set(net.id, { t: Date.now(), list });
   return list;
 }
-// Live stations near a point from the closest systems.
+// Live stations near a point: operator GBFS feeds first, then the closest
+// CityBikes systems (minus the ones a working GBFS feed already covers, and
+// minus stations that sit on top of a GBFS station).
 export async function stationsNear(lon, lat, { km = 40, force = false } = {}) {
-  const nets = await networksNear(lon, lat, km);
-  if (!nets.length) return { nets, list: [] };
+  const gsys = systemsNear(lon, lat, km);
+  const gres = await Promise.allSettled(gsys.map((s) => systemStations(s, { force })));
+  const okSys = gsys.filter((s, i) => gres[i].status === "fulfilled");
+  const covered = new Set(okSys.map((s) => s.cb));
+  let nets = [];
+  try { nets = (await networksNear(lon, lat, km)).filter((n) => !covered.has(n.id)); }
+  catch (e) { if (!okSys.length) throw e; }
   const res = await Promise.allSettled(nets.map((n) => stationsOf(n, force)));
+  const glist = gres.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  const clist = dedupeStations(glist, res.flatMap((r) => (r.status === "fulfilled" ? r.value : [])));
   // Copies: the cached station objects are shared, and dist depends on the point asked about.
-  const list = res.flatMap((r) => (r.status === "fulfilled" ? r.value : [])).map((s) => ({ ...s, dist: haversine([lon, lat], [s.lon, s.lat]) }));
+  const list = glist.concat(clist).map((s) => ({ ...s, dist: haversine([lon, lat], [s.lon, s.lat]) }));
   list.sort((a, b) => a.dist - b.dist);
-  B.loadedNets = nets;
-  return { nets, list };
+  const all = okSys.map((s) => ({ id: "gbfs:" + s.id, name: `${s.name} (${s.city})`, source: "gbfs" })).concat(nets);
+  B.loadedNets = all;
+  B.view = list;
+  return { nets: all, list };
 }
+export const gbfsCities = () => GBFS_SYSTEMS.map((s) => s.city);
 
 /* ------------------------------------------------ map layer */
 const colorFor = (s, want = "bikes") => {
@@ -61,7 +77,7 @@ const colorFor = (s, want = "bikes") => {
   const v = want === "docks" ? s.docks : s.bikes;
   return v == null ? "#2f6fed" : v === 0 ? "#e0405e" : v < 3 ? "#f0a020" : "#1f9d6b";
 };
-function allStations() { return B.loadedNets.flatMap((n) => (B.stations.get(n.id) || { list: [] }).list); }
+const allStations = () => B.view;
 function drawLayer(ctx, m) {
   if (!B.on || m.zoom < 12) return;
   const big = m.zoom >= 14.5;
@@ -105,7 +121,7 @@ export function initBikes() {
   app.mapHitTests.push((e) => {
     const s = hitStation(e.point);
     if (!s) return false;
-    app.go(`/bikes?st=${encodeURIComponent(s.net + ":" + s.id)}`);
+    app.go(`/bikes?st=${encodeURIComponent(s.net + "|" + s.id)}`);
     return true;
   });
   if (app.store.get("bikesOn", false)) setBikes(true);
@@ -113,7 +129,8 @@ export function initBikes() {
 }
 
 /* ------------------------------------------------ list view: #/bikes */
-const avail = (s) => [s.bikes != null ? `${s.bikes} bike${s.bikes === 1 ? "" : "s"}` : null, s.ebikes ? `${s.ebikes} e-bike${s.ebikes === 1 ? "" : "s"}` : null,
+// E-bikes are part of the bike count in both GBFS and CityBikes: "10 bikes (2 electric)".
+const avail = (s) => [s.bikes != null ? `${s.bikes} bike${s.bikes === 1 ? "" : "s"}${s.ebikes ? ` (${s.ebikes === s.bikes ? "all" : s.ebikes} electric)` : ""}` : s.ebikes ? `${s.ebikes} e-bike${s.ebikes === 1 ? "" : "s"}` : null,
   s.docks != null ? `${s.docks} free dock${s.docks === 1 ? "" : "s"}` : null, !s.renting ? "closed" : null].filter(Boolean).join(" · ");
 const stationThumb = (s) => h("span.thumb", { style: { background: colorFor(s) } }, h("b.fm-white.fm-mag", s.bikes != null ? String(s.bikes) : "?"));
 
@@ -121,7 +138,7 @@ export function bikesView(params, query, isCurrent) {
   app.view("bikes", "half");
   app.setSearchText("");
   if (!B.on) setBikes(true);
-  const sub = h("span", "CityBikes");
+  const sub = h("span", "Live availability");
   const body = h("div.fm-results", loadingBox("Finding bike share stations…"));
   const node = h("div.fm-bikes", header("Bike share", { sub, onClose: app.back, actions: [ibtn("history", "Refresh", () => run(true))] }), body);
   const near = () => (Loc() && app.inView(Loc().lon, Loc().lat) ? [Loc().lon, Loc().lat] : app.map.getCenter());
@@ -142,28 +159,28 @@ export function bikesView(params, query, isCurrent) {
         h("button.btn.primary", { type: "button", onclick: () => app.setDirections({ to: { name: s.name, lat: s.lat, lon: s.lon, id: "bike:" + s.id }, mode: "foot" }) }, ico("walk"), h("span", "Walk here")),
         h("button.btn", { type: "button", onclick: () => app.setDirections({ from: { name: s.name, lat: s.lat, lon: s.lon, id: "bike:" + s.id }, mode: "bike" }) }, ico("bike"), h("span", "Cycle from here")),
         h("button.btn", { type: "button", onclick: () => { B.sel = null; app.setHash("/bikes"); render(); } }, ico("listView"), h("span", "All stations"))),
-      h("p.muted.small.fm-credit", "Live data from ", h("a", { href: "https://citybik.es", target: "_blank", rel: "noopener" }, "CityBikes"), ". Availability can change quickly."));
+      h("p.muted.small.fm-credit", ...(s.source === "gbfs" ? ["Live from the operator's open GBFS feed (", s.netName, ")"] : ["Live data from ", h("a", { href: "https://citybik.es", target: "_blank", rel: "noopener" }, "CityBikes")]), ". Availability can change quickly."));
   };
   let data = null;
   const render = () => {
     if (!isCurrent() || !data) return;
     if (query.st && !B.sel) {
-      const [net, ...rest] = query.st.split(":"), id = rest.join(":");
-      const s = data.list.find((x) => x.net === net && x.id === id) || allStations().find((x) => x.net === net && x.id === id);
+      const key = query.st, match = (x) => x.net + "|" + x.id === key || x.net + ":" + x.id === key; // ":" = links from before round 6
+      const s = data.list.find(match) || allStations().find(match);
       query.st = null;
       if (s) { showStation(s); return; }
     }
     clear(body);
-    if (!data.nets.length) { body.append(h("div.empty", ico("bike"), h("h3", "No bike share here"), h("p", "CityBikes doesn't list a bike share system near this part of the map."))); return; }
+    if (!data.nets.length) { body.append(h("div.empty", ico("bike"), h("h3", "No bike share here"), h("p", "Neither CityBikes nor the operator feeds FreeMaps knows list a bike share system near this part of the map."))); return; }
     sub.textContent = data.nets.map((n) => n.name).join(", ");
     const withBikes = data.list.filter((s) => s.renting && s.bikes > 0).slice(0, 5);
     const withDocks = data.list.filter((s) => s.returning && s.docks > 0).slice(0, 5);
     body.append(
       h("div.fm-sec", "Nearest with bikes"), h("div.list", withBikes.map((s) => row(s))),
       h("div.fm-sec", "Nearest with free docks"), h("div.list", withDocks.map((s) => row(s, "docks"))),
-      h("p.muted.small.fm-credit", `${data.list.length} stations · live data from `, h("a", { href: "https://citybik.es", target: "_blank", rel: "noopener" }, "CityBikes")));
+      h("p.muted.small.fm-credit", `${data.list.length} stations · live data from `, ...sourceCredit(data.nets)));
   };
-  const row = (s, want) => h("button.item", { type: "button", onclick: () => { app.setHash(`/bikes?st=${encodeURIComponent(s.net + ":" + s.id)}`); showStation(s); } },
+  const row = (s, want) => h("button.item", { type: "button", onclick: () => { app.setHash(`/bikes?st=${encodeURIComponent(s.net + "|" + s.id)}`); showStation(s); } },
     h("span.thumb", { style: { background: colorFor(s, want) } }, h("b.fm-white.fm-mag", String(want === "docks" ? s.docks : s.bikes))),
     h("span.meta", h("span.title", s.name), h("span.sub", avail(s))), h("span.muted.small", distText(s.dist)));
   const run = async (force) => {
@@ -182,6 +199,15 @@ export function bikesView(params, query, isCurrent) {
   return node;
 }
 const Loc = () => app.lastPos && app.lastPos();
+// "the operator's GBFS feed (Citi Bike) and CityBikes", as link nodes.
+function sourceCredit(nets) {
+  const g = nets.filter((n) => n.source === "gbfs"), c = nets.filter((n) => n.source !== "gbfs");
+  const out = [];
+  if (g.length) out.push(`the operator's open GBFS feed${g.length > 1 ? "s" : ""} (${g.map((n) => n.name).join(", ")})`);
+  if (g.length && c.length) out.push(" and ");
+  if (c.length || !g.length) out.push(h("a", { href: "https://citybik.es", target: "_blank", rel: "noopener" }, "CityBikes"));
+  return out;
+}
 
 /* ------------------------------------------------ directions: bike share suggestion */
 // For a bike route: the nearest station with bikes to the start and with free

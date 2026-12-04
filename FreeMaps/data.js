@@ -1,6 +1,7 @@
 // FreeMaps storage: saved places + lists + tracks in IndexedDB, small
 // preferences and recent searches in localStorage (core makeStore).
 import { openDB, makeStore, uid } from "../core/core.js";
+import { normLabels, planImport } from "./placesio.js";
 
 export const store = makeStore("freemaps");
 export const db = openDB("freemaps", ["places", "lists", "tracks", "state"]);
@@ -38,12 +39,15 @@ export async function deleteList(id) {
 }
 
 /* ------------------------------------------------ places */
-// place: { id, name, lat, lon, address, type, icon, osm, list, kind: "home"|"work"|undefined, note, created }
+// place: { id, name, lat, lon, address, type, icon, osm, list, kind: "home"|"work"|undefined, note, labels: [], created }
+// labels (round 6) are free-text tags across lists; records saved before
+// round 6 simply have none (read as []), so no migration step is needed.
 export async function getPlaces() { return (await db.all("places")).sort((a, b) => (b.created || 0) - (a.created || 0)); }
 export async function savePlace(p) {
   const rec = { id: p.id || uid(), name: p.name || "Saved place", lat: +p.lat, lon: +p.lon, address: p.address || "", type: p.type || "",
     icon: p.icon || "place", osm: p.osm || null, list: p.list || (p.kind ? null : "favourites"), kind: p.kind || null, note: p.note || "", created: p.created || Date.now(),
-    tags: p.tags && Object.keys(p.tags).length ? p.tags : null }; // OSM details kept for offline viewing
+    tags: p.tags && Object.keys(p.tags).length ? p.tags : null, // OSM details kept for offline viewing
+    labels: normLabels(p.labels) };
   if (rec.kind) {
     // only one home and one work
     for (const o of await db.all("places")) if (o.kind === rec.kind && o.id !== rec.id) await db.del("places", o.id);
@@ -66,7 +70,7 @@ export function placesToGeoJSON(places, lists) {
     features: places.map((p) => ({
       type: "Feature",
       properties: { name: p.name, address: p.address || undefined, type: p.type || undefined, list: p.kind ? undefined : ln[p.list] || p.list, kind: p.kind || undefined,
-        note: p.note || undefined, osm: p.osm || undefined, created: new Date(p.created || Date.now()).toISOString() },
+        note: p.note || undefined, labels: p.labels && p.labels.length ? p.labels : undefined, osm: p.osm || undefined, created: new Date(p.created || Date.now()).toISOString() },
       geometry: { type: "Point", coordinates: [+p.lon.toFixed(7), +p.lat.toFixed(7)] },
     })),
   };
@@ -92,10 +96,45 @@ export async function importPlacesGeoJSON(gj) {
     const dup = existing.find((e) => Math.abs(e.lat - lat) < 1e-6 && Math.abs(e.lon - lon) < 1e-6 && e.name === (pr.name || pr.title));
     if (dup) continue;
     await savePlace({ name: pr.name || pr.title || "Imported place", lat, lon, address: pr.address || pr.description || "", type: pr.type || "", osm: pr.osm || null,
-      list: pr.kind ? null : listId, kind: pr.kind === "home" || pr.kind === "work" ? pr.kind : null, note: pr.note || "", created: Date.parse(pr.created) || Date.now() });
+      list: pr.kind ? null : listId, kind: pr.kind === "home" || pr.kind === "work" ? pr.kind : null, note: pr.note || "", labels: pr.labels, created: Date.parse(pr.created) || Date.now() });
     n++;
   }
   return n;
+}
+
+// Bulk import of parsed records ({ name, lat, lon, address, note, labels,
+// list?: name, created }): one write and one change event. Records without
+// a list name go to listId; extraLabels are added to every record.
+// Returns { added, dupes, lookup } (lookup = records that still need coordinates).
+export async function importPlaces(records, { listId = "favourites", extraLabels = [], icon = "place" } = {}) {
+  const existing = await db.all("places");
+  const plan = planImport(records, existing);
+  const lists = await getLists();
+  const byName = new Map(lists.map((l) => [l.name.toLowerCase(), l]));
+  const listFor = async (name) => {
+    if (!name) return listId;
+    let l = byName.get(String(name).toLowerCase());
+    if (!l) { l = await saveList({ name: String(name).slice(0, 60) }); byName.set(l.name.toLowerCase(), l); }
+    return l.id;
+  };
+  const recs = [];
+  for (const r of plan.fresh) {
+    const rec = { id: uid(), name: String(r.name || "Imported place").slice(0, 200), lat: +r.lat, lon: +r.lon, address: r.address || "", type: r.type || "", icon,
+      osm: r.osm || null, list: await listFor(r.list), kind: null, note: r.note || "", created: r.created || Date.now(), tags: null,
+      labels: normLabels([...(r.labels || []), ...extraLabels]) };
+    recs.push([rec.id, rec]);
+  }
+  if (recs.length) { await db.putMany("places", recs); changed("places"); }
+  return { added: recs.length, dupes: plan.dupes.length, lookup: plan.lookup };
+}
+// Replaces a place's labels.
+export async function setLabels(id, labels) {
+  const p = await db.get("places", id);
+  if (!p) return null;
+  const rec = { ...p, labels: normLabels(labels) };
+  await db.put("places", id, rec);
+  changed("places");
+  return rec;
 }
 
 /* ------------------------------------------------ recent searches */

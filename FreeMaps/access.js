@@ -7,6 +7,7 @@ import * as api from "./api.js";
 import { haversine, bearing, compassName, sampleLine, isOpenNow } from "./geo.js";
 import { app, ico, distText, durText } from "./ui.js";
 import { Voice } from "./nav.js";
+import { distinctType } from "./placename.js";
 
 /* ------------------------------------------------ step-free check */
 // Steps (highway=steps) within ~4 m of the route. → [{ lat, lon, count?, along }]
@@ -47,7 +48,8 @@ export function describePlace(p) {
   const t = p.tags || {};
   const parts = [];
   const name = p.pin ? (p.title || "A dropped pin") : p.name;
-  parts.push(p.type && !p.pin ? `${name}, ${p.type.toLowerCase()}.` : `${name}.`);
+  const type = p.pin ? "" : distinctType(p);
+  parts.push(type ? `${name}, ${type.toLowerCase()}.` : p.unnamed ? `${name}, with no name on the map.` : `${name}.`);
   if (p.address) parts.push(`Address: ${p.address}.`);
   const me = app.lastPos && app.lastPos();
   if (me) {

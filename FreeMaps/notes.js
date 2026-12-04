@@ -97,7 +97,7 @@ export function notesBox(p) {
   };
   render();
   drawPhotos();
-  getNote(p).then((r) => { rec = r; render(); });
+  getNote(p).then((r) => { rec = r; render(); }).catch(() => {});
   app.onLeave(freeUrls);
   return box;
 }

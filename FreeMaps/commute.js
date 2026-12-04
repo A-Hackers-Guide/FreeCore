@@ -91,7 +91,7 @@ export function commuteStrip() {
         else if (i.needLocation) sub.textContent = "Turn on location for travel time";
         else if (i.error) sub.textContent = "Travel time unavailable";
         else sub.textContent = `${durText(i.duration)} by ${api.MODES[c.mode].label.toLowerCase()}${i.leaveBy ? " · " + leaveText(i) : ""}${i.why ? " · " + i.why : ""}`;
-      });
+      }).catch(() => { const sub = r.querySelector(".sub"); if (sub) sub.textContent = "Travel time unavailable"; });
       return r;
     };
     el.append(h("div.fm-sec.row", h("span.grow", "Commute"), h("button.linkbtn", { type: "button", onclick: () => app.go("/commute") }, "Settings")), ...[home && "home", work && "work"].filter(Boolean).map(row));

@@ -88,7 +88,7 @@ export function compassView(params, query, isCurrent) {
       if (p.speed != null && p.speed > 0.3) stat("Speed", fmt.speed(p.speed));
       if (!terrainAt || haversine(terrainAt, [p.lon, p.lat]) > 60) {
         terrainAt = [p.lon, p.lat];
-        elevationAt(p.lon, p.lat, 14).then((e) => { if (e != null) { terrainEle = e; render(); } });
+        elevationAt(p.lon, p.lat, 14).then((e) => { if (e != null) { terrainEle = e; render(); } }).catch(() => {});
       }
     }
   };

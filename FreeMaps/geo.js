@@ -531,6 +531,25 @@ const declination = (l) => Math.asin(Math.sin(OBL) * Math.sin(l));
 const rightAsc = (l) => Math.atan2(Math.sin(l) * Math.cos(OBL), Math.cos(l));
 
 // Degrees above the horizon (negative = below).
+// Groups points (in order) into small bounding boxes [w, s, e, n] no wider
+// or taller than maxSpan degrees, each padded by pad degrees. For cheap
+// Overpass bbox queries around many nearby points (turns of a route).
+export function pointBoxes(points, { maxSpan = 0.01, pad = 0.0005 } = {}) {
+  const out = [];
+  let b = null;
+  for (const p of points || []) {
+    if (!p || !isFinite(p[0]) || !isFinite(p[1])) continue;
+    if (b) {
+      const nb = [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])];
+      if (nb[2] - nb[0] <= maxSpan && nb[3] - nb[1] <= maxSpan) { b = nb; continue; }
+      out.push(b);
+    }
+    b = [p[0], p[1], p[0], p[1]];
+  }
+  if (b) out.push(b);
+  return out.map((x) => [x[0] - pad, x[1] - pad, x[2] + pad, x[3] + pad]);
+}
+
 export function sunAltitude(date, lat, lon) {
   const d = toDays(date), L = eclLon(meanAnomaly(d)), dec = declination(L);
   const H = D2R * (280.16 + 360.9856235 * d) - D2R * -lon - rightAsc(L), phi = lat * D2R;
