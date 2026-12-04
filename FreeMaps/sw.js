@@ -1,13 +1,15 @@
 // FreeMaps service worker. App + core files are network-first with an
 // offline copy; map tiles you've viewed are cached (capped) so the map still
 // works offline in places you've already seen. No bulk tile downloading
-// (the OSM tile policy forbids it).
+// (the OSM tile policy forbids it). Rain-radar tiles are not cached: they
+// go stale within minutes.
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freemaps",
-  version: 2,
+  version: 3,
   shell: ["./", "index.html", "app.js", "style.css", "map.js", "geo.js", "api.js", "services.js", "data.js", "location.js", "nav.js", "navui.js",
     "ui.js", "icons.js", "directions.js", "saved.js", "tracks.js", "measure.js", "weather.js", "reach.js", "placeinfo.js",
+    "radar.js", "events.js", "bikes.js", "hike.js", "sky.js", "iss.js", "draw.js", "qr.js", "share.js", "travel.js", "access.js", "quiz.js", "commute.js", "countries.js",
     "manifest.webmanifest", "icon.svg", "icon-192.png"],
   runtime: [
     /^https:\/\/tile\.openstreetmap\.org\//,

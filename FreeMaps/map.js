@@ -17,6 +17,11 @@ export const LAYERS = {
   // recoloured on the device (see recolorTile) — keyless and always in sync.
   dark: { id: "dark", name: "Dark", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "", dark: true, recolor: "dark" },
   light: { id: "light", name: "Light", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "", recolor: "light" },
+  // Label-free relief map, used by the geo quiz (hidden from the layer pickers).
+  physical: { id: "physical", name: "Relief (no labels)", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}", maxZoom: 8, hidden: true,
+    credit: 'Relief © <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a>, US National Park Service' },
+  // Low-vision style: OSM tiles pushed to strong contrast on the device (dark roads/labels on white, saturated water and parks).
+  contrast: { id: "contrast", name: "High contrast", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "", recolor: "contrast" },
   // CyclOSM (OSM France): bike lanes, surfaces, parking. Normal interactive use is allowed with credit.
   cycle: { id: "cycle", name: "Cycling", url: "https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png", subdomains: "abc", maxZoom: 20,
     credit: 'Map style: <a href="https://www.cyclosm.org" target="_blank" rel="noopener">CyclOSM</a>, hosted by <a href="https://openstreetmap.fr" target="_blank" rel="noopener">OSM France</a>' },
@@ -78,6 +83,7 @@ export class MapView {
     this.doubleClickZoom = true;
     this.interactive = true;
     this.overlays = [];   // active OVERLAYS entries
+    this.extraTiles = []; // app-managed tile layers on top (rain radar frames...): { id, url, maxZoom, opacity, overlay: true }
     this.lowEnd = false;  // no tile fades, lower resolution canvas
     this.setLayer(layer);
     this._bind();
@@ -107,8 +113,10 @@ export class MapView {
     this.updateAttribution();
     this.redraw();
   }
+  // App-managed tile layers drawn above the overlays (e.g. animated rain radar).
+  setExtraTiles(list) { this.extraTiles = list || []; this.updateAttribution(); this.redraw(); }
   updateAttribution() {
-    const extra = [this.layer, ...this.overlays].map((l) => l.credit).filter(Boolean).map((c) => " | " + c).join("");
+    const extra = [this.layer, ...this.overlays, ...(this.extraTiles || [])].map((l) => l.credit).filter(Boolean).map((c) => " | " + c).join("");
     this.attribEl.innerHTML = OSM_CREDIT + extra;
   }
   _clampState() {
@@ -200,6 +208,7 @@ export class MapView {
     this.frameNo++;
     let fading = this._renderTiles(now, this.layer);
     for (const o of this.overlays) fading = this._renderTiles(now, o, true) || fading;
+    for (const o of this.extraTiles) if (!o.hidden) fading = this._renderTiles(now, o, true) || fading;
     this._renderOverlays();
     this._placeMarkers();
     if (this._moved) {
@@ -224,7 +233,7 @@ export class MapView {
     if (t) { this.tiles.delete(k); this.tiles.set(k, t); }
     if (t && t.error && load && performance.now() > t.retryAt && t.tries < 4) { t.error = false; this._load(t); }
     if (!t && load) {
-      t = { k, z, x, y, img: null, loaded: false, error: false, tries: 0, loadedAt: 0, frame: 0, url: this._tileUrl(L, z, x, y), cors: L.cors !== false, recolor: L.recolor || null, overlay: L.id in OVERLAYS };
+      t = { k, z, x, y, img: null, loaded: false, error: false, tries: 0, loadedAt: 0, frame: 0, url: this._tileUrl(L, z, x, y), cors: L.cors !== false, recolor: L.recolor || null, overlay: L.id in OVERLAYS || !!L.overlay };
       this.tiles.set(k, t);
       this._load(t);
     }
@@ -264,7 +273,8 @@ export class MapView {
     const ctx = this.ctx, dpr = this.dpr, W = this.W, H = this.H;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (!overlay) { ctx.fillStyle = this.background || "#dcdcdc"; ctx.fillRect(0, 0, W, H); }
-    const tz = Math.max(0, Math.min(L.maxZoom, Math.round(this.zoom)));
+    // zoomOffset -1 with 512 px tiles: same sharpness, a quarter of the requests.
+    const tz = Math.max(0, Math.min(L.maxZoom, Math.round(this.zoom) + (L.zoomOffset || 0)));
     const n = 2 ** tz;
     const scale = 2 ** (this.zoom - tz);
     // world (tile-pixel) coordinates at tz of the 4 screen corners
@@ -646,7 +656,13 @@ export function recolorTile(img, mode) {
     const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
     for (let i = 0; i < p.length; i += 4) {
       let r = p[i], gr = p[i + 1], b = p[i + 2];
-      if (mode === "dark") {
+      if (mode === "contrast") {
+        const y = 0.3 * r + 0.59 * gr + 0.11 * b, mx = Math.max(r, gr, b), mn = Math.min(r, gr, b), sat = mx - mn;
+        if (sat > 28) { // coloured areas (water, parks, major roads): deepen and saturate
+          const k = 1.6; r = (r - y) * k + y * 0.78; gr = (gr - y) * k + y * 0.78; b = (b - y) * k + y * 0.78;
+        } else if (y > 200) { r = gr = b = 255; } // background → white
+        else { const v = Math.max(0, (y - 70) * 1.9); r = gr = b = v > 190 ? 235 : v; } // lines + text → near black
+      } else if (mode === "dark") {
         const shift = 255 - Math.max(r, gr, b) - Math.min(r, gr, b); // HSL lightness inversion
         r = (r + shift) * 0.82 + 8; gr = (gr + shift) * 0.82 + 10; b = (b + shift) * 0.82 + 16;
       } else {

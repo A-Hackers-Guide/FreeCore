@@ -305,7 +305,7 @@ export function toGPX(track) {
     if (p[3] != null && isFinite(p[3])) s += `<time>${new Date(p[3]).toISOString()}</time>`;
     return s + "</trkpt>";
   }).join("\n");
-  const wpts = (track.waypoints || []).map((w) => `  <wpt lat="${(+w.lat).toFixed(7)}" lon="${(+w.lon).toFixed(7)}"><name>${xmlEsc(w.name)}</name></wpt>`).join("\n");
+  const wpts = (track.waypoints || []).map((w) => `  <wpt lat="${(+w.lat).toFixed(7)}" lon="${(+w.lon).toFixed(7)}">${w.ele != null && isFinite(w.ele) ? `<ele>${(+w.ele).toFixed(1)}</ele>` : ""}<name>${xmlEsc(w.name)}</name>${w.note ? `<desc>${xmlEsc(w.note)}</desc>` : ""}</wpt>`).join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="FreeMaps" xmlns="http://www.topografix.com/GPX/1/1">
   <metadata><name>${xmlEsc(track.name)}</name>${track.created ? `<time>${new Date(track.created).toISOString()}</time>` : ""}</metadata>

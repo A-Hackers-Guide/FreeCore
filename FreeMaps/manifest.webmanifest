@@ -126,6 +126,30 @@
           "type": "image/png"
         }
       ]
+    },
+    {
+      "name": "Rain radar",
+      "short_name": "Radar",
+      "url": "./?action=radar",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Commute times",
+      "short_name": "Commute",
+      "url": "./#/commute",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ],
   "screenshots": [

@@ -39,6 +39,8 @@ export const loadingBox = (text = "Loading…") => h("div.fm-loading", { role: "
 export const etaText = (sec) => fmt.clock(new Date(Date.now() + sec * 1000));
 export const durText = (sec) => fmt.duration(sec);
 export const distText = (m) => fmt.distance(m);
+// Heights (elevation, climb) stay in feet or metres, never miles/km.
+export const eleText = (m) => { const imp = fmt.distance(1609.344).endsWith("mi"); return imp ? Math.round(m * 3.28084).toLocaleString() + " ft" : Math.round(m).toLocaleString() + " m"; };
 
 export async function copyText(text, what = "Copied") {
   try { await navigator.clipboard.writeText(text); toast(what); }

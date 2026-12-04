@@ -3,15 +3,19 @@
 // alternatives, elevation profile, weather and search along the route,
 // saving a route offline, the route line on the map, and the hand-off to
 // navigation.
-import { h, clear, menu, debounce, shareOrCopy, downloadBlob, toast, dialog, fmt, persistStorage } from "../core/core.js";
+import { h, clear, menu, debounce, downloadBlob, toast, dialog, fmt, persistStorage } from "../core/core.js";
 import * as api from "./api.js";
 import * as svc from "./services.js";
 import * as data from "./data.js";
 import { Loc } from "./location.js";
 import { formatLatLon, haversine, toGPX, toKML, parseLatLon, sampleLine, cumulative } from "./geo.js";
-import { app, ico, ibtn, header, errorBox, loadingBox, maneuverIcon, pinMarker, dotMarker, poiMarker, etaText, distText, durText, lineChart, climb, lineBadge } from "./ui.js";
+import { app, ico, ibtn, header, errorBox, loadingBox, maneuverIcon, pinMarker, dotMarker, poiMarker, etaText, distText, durText, eleText, lineChart, climb, lineBadge } from "./ui.js";
 import { startNavigation, navigating, stopNavigation } from "./navui.js";
 import { weatherAlongDialog } from "./weather.js";
+import { rainNote } from "./radar.js";
+import { bikeShareSuggestion } from "./bikes.js";
+import { stepFreeNote } from "./access.js";
+import { shareRoute } from "./share.js";
 
 const MAX_STOPS = 8;
 const me = () => ({ me: true, label: "Your location" });
@@ -433,7 +437,7 @@ export function directionsView(params, query, isCurrent) {
       ibtn("cloud", "Weather along the route", () => weatherAlongDialog(r)),
       ibtn("search", "Search along the route", alongDialog),
       ibtn("more", "More route options", (e) => menu(e, [
-        { label: "Share directions", icon: "share", onclick: () => shareOrCopy({ title: "Directions", text: `Directions to ${D.points.at(-1).label}`, url: location.origin + location.pathname + "#/directions?" + toQuery() }) },
+        { label: "Share directions…", icon: "share", onclick: () => shareRoute(D.points.at(-1).label, location.origin + location.pathname + "#/directions?" + toQuery()) },
         { label: "Save route offline", icon: "offline", onclick: () => saveOffline(r) },
         { label: "Weather along the route", icon: "cloud", onclick: () => weatherAlongDialog(r) },
         { label: "Search along the route…", icon: "search", onclick: alongDialog },
@@ -449,6 +453,7 @@ export function directionsView(params, query, isCurrent) {
         } },
         { label: "Show whole route", icon: "route", onclick: () => app.fitBounds(r.bbox) },
       ]))));
+    results.append(routeNotes(r));
     // Elevation profile for bike / walk / hike.
     if (M().elev) results.append(elevBox(r));
     if (D.along) results.append(alongBox());
@@ -457,15 +462,37 @@ export function directionsView(params, query, isCurrent) {
       maneuverIcon(s), h("span.grow", s.text, s.lanes ? lanesEl(s.lanes, true) : null), s.type !== "arrive" && s.distance > 0 ? h("span.muted.small", distText(s.distance)) : null)))));
   };
 
+  // Rain at arrival, bike-share stations (bike mode) and steps on walking routes.
+  // Kept per route so re-renders (selecting an alternative, etc.) don't refetch.
+  const notesFor = new WeakMap();
+  const routeNotes = (r) => {
+    const k = D.mode + "|" + toQuery();
+    const hit = notesFor.get(r);
+    if (hit && hit.k === k) return hit.el;
+    const dest = D.points.at(-1), start = D.points[0].me ? (app.lastPos && app.lastPos()) : D.points[0];
+    const el = h("div.fm-routenotes");
+    if (dest && !dest.me) el.append(rainNote(+dest.lat, +dest.lon, { arriveIn: r.duration }));
+    if (D.mode === "bike" && start && dest && !dest.me && D.points.length === 2) {
+      el.append(bikeShareSuggestion([+start.lon, +start.lat], [+dest.lon, +dest.lat], (pick, drop) => {
+        D.points = [D.points[0], fromPlace({ name: pick.name, lat: pick.lat, lon: pick.lon }), fromPlace({ name: drop.name, lat: drop.lat, lon: drop.lon }), D.points[1]];
+        D.key = null; D.fixed = null; renderWps(); sync();
+        toast("Cycling between the bike-share stations. Walk the first and last bits.");
+      }));
+    }
+    if (["foot", "wheelchair", "hike"].includes(D.mode) && r.distance < 25000) el.append(stepFreeNote(r, D.mode));
+    notesFor.set(r, { k, el });
+    return el;
+  };
+
   const elevBox = (r) => {
     const box = h("div.fm-elevbox");
     const show = (prof) => {
       clear(box);
       if (!prof || prof.length < 2) { box.append(h("p.muted.small.fm-hint", "No elevation data for this route.")); return; }
       const c = climb(prof.map((p) => p[1]));
-      box.append(h("div.fm-sec", "Elevation"), h("div.fm-stats", h("div.fm-stat", h("span", "Climb"), h("b", "↑ " + fmt.distance(c.gain))), h("div.fm-stat", h("span", "Descent"), h("b", "↓ " + fmt.distance(c.loss))),
-        h("div.fm-stat", h("span", "Highest"), h("b", fmt.distance(Math.max(...prof.map((p) => p[1])))))),
-      lineChart(prof, { label: "Elevation", yText: (v) => fmt.distance(v), xText: (v) => distText(v) }));
+      box.append(h("div.fm-sec", "Elevation"), h("div.fm-stats", h("div.fm-stat", h("span", "Climb"), h("b", "↑ " + eleText(c.gain))), h("div.fm-stat", h("span", "Descent"), h("b", "↓ " + eleText(c.loss))),
+        h("div.fm-stat", h("span", "Highest"), h("b", eleText(Math.max(...prof.map((p) => p[1])))))),
+      lineChart(prof, { label: "Elevation", yText: (v) => eleText(v), xText: (v) => distText(v) }));
     };
     const cached = D.elev.get(r);
     if (cached) show(cached);

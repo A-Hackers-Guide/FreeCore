@@ -7,6 +7,8 @@ import * as svc from "./services.js";
 import { formatLatLon, formatDMS, toUTM, olcEncode } from "./geo.js";
 import { app, ico, ibtn, copyText, errorBox, loadingBox, distText, lineBadge } from "./ui.js";
 import { weatherCard } from "./weather.js";
+import { rainNote } from "./radar.js";
+import { travelBox, isCityLike } from "./travel.js";
 
 const isStop = (p) => {
   const t = p.tags || {};
@@ -39,8 +41,9 @@ export function placeExtras(p) {
     return d;
   };
   el.append(
-    h("div.fm-sec", "Weather"), weatherCard(p.lat, p.lon, p.pin ? "" : p.name),
+    h("div.fm-sec", "Weather"), weatherCard(p.lat, p.lon, p.pin ? "" : p.name), rainNote(p.lat, p.lon),
     depBox, wikiBox,
+    isCityLike(p) ? travelBox(p) : details("Local time and country", "guide", (box) => box.append(travelBox(p))),
     details("Photos nearby", "camera", (box) => photos(box, p)),
     details("Street-level imagery", "visibility", (box) => street(box, p)),
     details("Nearby on Wikipedia", "article", (box) => nearbyWiki(box, p)),

@@ -155,6 +155,20 @@ export async function reverse(lat, lon, { signal, zoom = 18 } = {}) {
   } catch (e) { throw explain(e, "address lookup"); }
 }
 
+// Country (ISO code + name) at a point, e.g. for travel info. Cached per ~0.25°.
+const countryCache = new Map();
+export async function countryAt(lat, lon, { signal } = {}) {
+  const key = `${(Math.round(lat * 4) / 4).toFixed(2)},${(Math.round(lon * 4) / 4).toFixed(2)}`;
+  if (countryCache.has(key)) return countryCache.get(key);
+  try {
+    const j = await nominatim("/reverse", { format: "jsonv2", lat: (+lat).toFixed(5), lon: (+lon).toFixed(5), zoom: 3, addressdetails: 1 }, signal);
+    const a = (j && j.address) || {};
+    const r = a.country_code ? { code: a.country_code.toUpperCase(), name: a.country || "" } : null;
+    countryCache.set(key, r);
+    return r;
+  } catch (e) { throw explain(e, "country lookup"); }
+}
+
 // Full OSM details (opening hours, phone, website...) for "N123"/"W123"/"R123".
 const detailCache = new Map();
 export async function details(osm, { signal } = {}) {
@@ -289,6 +303,9 @@ export const MODES = {
   foot: { id: "foot", label: "Walk", icon: "walk", speed: 1.4, valhalla: "pedestrian", osrm: "foot", avoid: ["ferries"], elev: true },
   hike: { id: "hike", label: "Hike", icon: "hike", speed: 1.2, valhalla: "pedestrian", osrm: "foot", avoid: ["ferries"], elev: true,
     costing: { max_hiking_difficulty: 6, walking_speed: 4.2, use_tracks: 1, walkway_factor: 1.5 } },
+  // Step-free walking: Valhalla's wheelchair pedestrian type avoids steps and steep slopes where OSM knows about them.
+  wheelchair: { id: "wheelchair", label: "Wheelchair", icon: "accessible", speed: 1.1, valhalla: "pedestrian", osrm: "foot", avoid: ["ferries"], elev: true, stepFree: true,
+    costing: { type: "wheelchair", max_grade: 6, step_penalty: 1800, use_ferry: 0.2 } },
   scooter: { id: "scooter", label: "Scooter", icon: "scooter", speed: 9, valhalla: "motor_scooter", osrm: "car", avoid: ["ferries"] },
   truck: { id: "truck", label: "Truck", icon: "truck", speed: 11, valhalla: "truck", osrm: "car", avoid: ["tolls", "highways", "ferries"] },
 };
