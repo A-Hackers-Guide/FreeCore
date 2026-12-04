@@ -101,6 +101,9 @@ export const LINKS = [
   ["math", "#/worksheet", "Printable worksheets", "print"],
   ["math", "#/helper", "Homework helper", "solve"],
   ["math", "#/games", "Learning games"],
+  ["math", "#/path", "Learning adventure path", "skill map"],
+  ["math", "#/quests", "Learning quests", "daily goals badges"],
+  ["math", "#/glossary", "Glossary", "vocabulary words definitions"],
   ["messenger", "", "Chats", "messages text call"],
 ];
 

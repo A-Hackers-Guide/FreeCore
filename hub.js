@@ -304,7 +304,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 const NEWS = [
   ["FreeCore", "A Today view (continue watching, reading and listening, today's tasks, weather, streaks), pin and arrange your apps, search every app's screens from the hub, storage used by each app, and privacy, accessibility and keyboard pages."],
   ["Every app", "Ctrl+K now finds the main screens of every Free app: type \"radar\", \"calendar\" or \"podcasts\" from anywhere."],
-  ["FreeArithmetic", "New app: every school subject for every grade, Pre-K to college, with 2,300+ skills, lessons, 53 science and maths labs, practice, tests, games and printable worksheets."],
+  ["FreeArithmetic", "New app: every school subject for every grade, Pre-K to college, with 3,300+ skills, lessons, 77 science and maths labs, practice, tests, games and printable worksheets."],
   ["FreeWeather", "New app: forecasts, rain radar, air quality, pollen, UV and severe-weather alerts."],
   ["FreeBooks", "New app: 70,000+ free classic ebooks and your own EPUBs, with read-aloud and highlights."],
   ["FreeNotes", "New app: notes, to-dos, checklists and a calendar that stay on your device."],
