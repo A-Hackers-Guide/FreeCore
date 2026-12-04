@@ -35,7 +35,7 @@ Run `node tools/make-icons.mjs` to generate its PNG icons.
 | `makeRouter(outlet)` | Hash router: `.add("/artist/:id", (params, query, isCurrent) => Node)`, `.go(path)`, `.render()`. |
 | `boot(app)` | Theme, service worker, `?` shortcut help, online/offline toasts. |
 | `toast(msg, { action, onAction, ms })` | Snackbar. |
-| `dialog({ title, body, actions, wide })` → Promise | Modal (bottom sheet on phones). Also `confirmDialog`, `promptDialog`, `menu(eventOrEl, items)`. |
+| `dialog({ title, body, actions, wide })` → Promise | Modal (bottom sheet on phones). Also `confirmDialog`, `promptDialog`, `menu(eventOrEl, items)` (item `icon` is a core icon name or a raw `<svg>` string). |
 | `makeStore(ns)` | Namespaced localStorage JSON: `get/set/update/remove/on`. |
 | `settings` | Suite-wide settings (`theme`, `units`). `extraSettings[app] = () => Node` adds rows to the Settings dialog. |
 | `openDB(name, stores)` | IndexedDB key-value: `get/put/del/all/keys/entries/clear/putMany`. Stores Blobs and file handles. |

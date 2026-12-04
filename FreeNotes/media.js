@@ -5,13 +5,18 @@ import { ico } from "./ui.js";
 
 /* --------------------------------------------------------------- sketch */
 const PENS = ["#15171c", "#e08a00", "#d63031", "#2f6fed", "#1f9d6b", "#7a4dff", "#ffffff"];
-export function openSketch() {
-  return new Promise((resolve) => {
-    const W = 1600, H = 1000;
+// openSketch({ background: Blob }) draws on top of an image (annotate).
+export function openSketch({ background } = {}) {
+  return new Promise(async (resolve) => {
+    let bg = null;
+    if (background) { try { bg = await createImageBitmap(background); } catch { bg = null; } }
+    const scale = bg ? Math.min(1, 1600 / bg.width, 1600 / bg.height) : 1;
+    const W = bg ? Math.max(1, Math.round(bg.width * scale)) : 1600, H = bg ? Math.max(1, Math.round(bg.height * scale)) : 1000;
     const canvas = h("canvas.sketch-canvas", { width: W, height: H, "aria-label": "Drawing area", "data-nav": "off" });
     const ctx = canvas.getContext("2d");
-    const paper = () => { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H); };
+    const paper = () => { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H); if (bg) ctx.drawImage(bg, 0, 0, W, H); };
     paper();
+    if (bg) canvas.style.aspectRatio = W + " / " + H;
     let color = PENS[0], size = 6, eraser = false;
     const undo = [], redo = [];
     const snap = () => { undo.push(ctx.getImageData(0, 0, W, H)); if (undo.length > 30) undo.shift(); redo.length = 0; };
@@ -23,7 +28,8 @@ export function openSketch() {
       snap();
       drawing = true; dirty = true;
       last = pos(e);
-      // a dot for taps
+      // a dot for taps (the eraser over an image restores the image instead)
+      if (eraser && bg) { ctx.save(); ctx.beginPath(); ctx.arc(last.x, last.y, size * 2, 0, Math.PI * 2); ctx.clip(); ctx.drawImage(bg, 0, 0, W, H); ctx.restore(); return; }
       ctx.beginPath();
       ctx.fillStyle = eraser ? "#ffffff" : color;
       ctx.arc(last.x, last.y, (size * (0.4 + last.p)) / 2, 0, Math.PI * 2);
@@ -34,6 +40,7 @@ export function openSketch() {
       const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
       for (const ev of evs.length ? evs : [e]) {
         const p = pos(ev);
+        if (eraser && bg) { ctx.save(); ctx.beginPath(); ctx.arc(p.x, p.y, size * 2, 0, Math.PI * 2); ctx.clip(); ctx.drawImage(bg, 0, 0, W, H); ctx.restore(); last = p; continue; }
         ctx.strokeStyle = eraser ? "#ffffff" : color;
         ctx.lineCap = "round"; ctx.lineJoin = "round";
         ctx.lineWidth = eraser ? size * 4 : size * (0.4 + p.p); // pen pressure → width
@@ -58,8 +65,8 @@ export function openSketch() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); bar.querySelectorAll(".icon-btn")[e.shiftKey ? 2 : 1].click(); }
     };
     document.addEventListener("keydown", keys, true);
-    dialog({ title: "Sketch", wide: true, body: h("div.stack.sketch", bar, canvas, h("p.small.muted", "Draw with a finger, mouse or pen — pen pressure changes the line width.")),
-      actions: [{ label: "Cancel", value: false }, { label: "Insert drawing", value: true, primary: true }] })
+    dialog({ title: bg ? "Annotate image" : "Sketch", wide: true, body: h("div.stack.sketch", bar, canvas, h("p.small.muted", "Draw with a finger, mouse or pen — pen pressure changes the line width.")),
+      actions: [{ label: "Cancel", value: false }, { label: bg ? "Save annotated copy" : "Insert drawing", value: true, primary: true }] })
       .then((ok) => {
         document.removeEventListener("keydown", keys, true);
         if (!ok || !dirty) return resolve(null);

@@ -6,6 +6,8 @@ import { openDB, makeStore, uid } from "../core/core.js";
 import { extractTags, extractWikiLinks, guessTitle, attachmentIds } from "./md.js";
 import { todayYmd, addDays } from "./dates.js";
 import { nextOccurrence } from "./recur.js";
+import { extractBlocks } from "./outline.js";
+import { mergeRecords, mergeMeta } from "./merge.js";
 
 export const db = openDB("freenotes", ["notes", "tasks", "events", "versions", "meta"]);
 export const filesDB = openDB("freenotes-files", ["files"]);
@@ -14,6 +16,8 @@ export const prefs = makeStore("freenotes");
 export const state = {
   notes: new Map(), tasks: new Map(), events: new Map(),
   folders: [], templates: [], lists: ["Inbox"], categories: [], log: [],
+  // newer features (all in the "meta" store, so backups and sync include them)
+  collections: [], canvases: [], habits: [], moods: {}, goals: [], pomo: [], smart: [], calsubs: [], boards: {},
   loaded: false,
 };
 // Unlocked note bodies for this session only: id → { key, body }
@@ -23,19 +27,20 @@ const subs = {};
 export const on = (ev, fn) => { (subs[ev] = subs[ev] || []).push(fn); return () => { subs[ev] = subs[ev].filter((f) => f !== fn); }; };
 export const emit = (ev, data) => (subs[ev] || []).forEach((f) => { try { f(data); } catch (e) { console.error(e); } });
 
-const META_KEYS = ["folders", "templates", "lists", "categories", "log"];
+export const META_KEYS = ["folders", "templates", "lists", "categories", "log", "collections", "canvases", "habits", "moods", "goals", "pomo", "smart", "calsubs", "boards"];
+const META_DEFAULTS = () => ({ folders: [], templates: [], lists: ["Inbox"], categories: [], log: [], collections: [], canvases: [], habits: [], moods: {}, goals: [], pomo: [], smart: [], calsubs: [], boards: {} });
 export async function load() {
   const [notes, tasks, events, meta] = await Promise.all([db.all("notes"), db.all("tasks"), db.all("events"), db.entries("meta")]);
   for (const n of notes) state.notes.set(n.id, n);
   for (const t of tasks) state.tasks.set(t.id, t);
   for (const e of events) state.events.set(e.id, e);
-  for (const [k, v] of meta) if (META_KEYS.includes(k)) state[k] = v;
+  for (const [k, v] of meta) if (META_KEYS.includes(k) && v != null) state[k] = v;
   if (!state.lists.includes("Inbox")) state.lists.unshift("Inbox");
   state.loaded = true;
   await purgeTrash();
   emit("loaded");
 }
-export const saveMeta = (k) => db.put("meta", k, state[k]);
+export const saveMeta = (k) => { emit("meta:" + k, state[k]); return db.put("meta", k, state[k]); };
 
 /* ------------------------------------------------------------------ notes */
 export function newNote(fields = {}) {
@@ -89,6 +94,18 @@ export function findNoteByTitle(title) {
 export function backlinks(n) {
   const t = noteTitle(n).toLowerCase();
   return liveNotes().filter((o) => o.id !== n.id && (o.links || []).some((l) => l.toLowerCase() === t));
+}
+// Block references: id → { id, text, noteId } for every " ^id" block in live notes.
+let blockCache = null;
+on("notes", () => { blockCache = null; });
+export function blockIndex() {
+  if (blockCache) return blockCache;
+  blockCache = new Map();
+  for (const n of state.notes.values()) {
+    if (n.trashed || n.locked || !n.body || !n.body.includes("^")) continue;
+    for (const b of extractBlocks(n.body)) if (!blockCache.has(b.id)) blockCache.set(b.id, { ...b, noteId: n.id });
+  }
+  return blockCache;
 }
 export function allTags() {
   const m = new Map();
@@ -204,7 +221,8 @@ export async function deleteEvent(e) { state.events.delete(e.id); await db.del("
 export async function exportAll() {
   return { app: "FreeNotes", format: 1, exported: new Date().toISOString(),
     notes: [...state.notes.values()], tasks: [...state.tasks.values()], events: [...state.events.values()],
-    folders: state.folders, templates: state.templates, lists: state.lists, categories: state.categories };
+    folders: state.folders, templates: state.templates, lists: state.lists, categories: state.categories,
+    ...Object.fromEntries(META_KEYS.filter((k) => !["folders", "templates", "lists", "categories"].includes(k)).map((k) => [k, state[k]])) };
 }
 export async function importAll(data) {
   let n = 0;
@@ -215,14 +233,36 @@ export async function importAll(data) {
     const merged = k === "templates" ? [...state[k], ...data[k].filter((t) => !state[k].some((s) => s.id === t.id))] : [...new Set([...state[k], ...data[k]])];
     state[k] = merged; await saveMeta(k);
   }
+  for (const k of META_KEYS) if (!["folders", "templates", "lists", "categories"].includes(k) && data[k] != null) { state[k] = mergeMeta(k, state[k], data[k]); await saveMeta(k); }
   emit("notes"); emit("tasks"); emit("events");
   return n;
+}
+// Merge data from another device: newer copy of each item wins, nothing is deleted.
+export async function mergeAll(data) {
+  const res = { notes: 0, tasks: 0, events: 0, meta: 0, skipped: 0 };
+  const n = mergeRecords(state.notes, data.notes);
+  for (const x of n.write) { derive(x); state.notes.set(x.id, x); await db.put("notes", x.id, x); }
+  const t = mergeRecords(state.tasks, data.tasks);
+  for (const x of t.write) { state.tasks.set(x.id, x); await db.put("tasks", x.id, x); }
+  const e = mergeRecords(state.events, data.events);
+  for (const x of e.write) { state.events.set(x.id, x); await db.put("events", x.id, x); }
+  res.notes = n.write.length; res.tasks = t.write.length; res.events = e.write.length;
+  res.skipped = n.same + n.older + t.same + t.older + e.same + e.older;
+  for (const k of META_KEYS) {
+    if (data[k] == null) continue;
+    const before = JSON.stringify(state[k]);
+    state[k] = mergeMeta(k, state[k], data[k]);
+    if (JSON.stringify(state[k]) !== before) { res.meta++; await saveMeta(k); }
+  }
+  if (!state.lists.includes("Inbox")) state.lists.unshift("Inbox");
+  emit("notes"); emit("tasks"); emit("events");
+  return res;
 }
 export async function wipeAll() {
   await Promise.all(["notes", "tasks", "events", "versions", "meta"].map((s) => db.clear(s)));
   await filesDB.clear("files");
   state.notes.clear(); state.tasks.clear(); state.events.clear();
-  Object.assign(state, { folders: [], templates: [], lists: ["Inbox"], categories: [], log: [] });
+  Object.assign(state, META_DEFAULTS());
   unlocked.clear();
   emit("notes"); emit("tasks"); emit("events");
 }

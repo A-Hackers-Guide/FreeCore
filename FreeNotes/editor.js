@@ -1,30 +1,56 @@
 // The note editor: title, Markdown source with a formatting toolbar and
 // shortcuts, live preview (Edit / Split / Read), backlinks + outline, word
 // count, focus & typewriter modes, attachments (paste/drop images, sketches,
-// voice memos), locking, version history, export and sharing.
+// voice memos), locking, version history, export and sharing. Plus: "/" block
+// menu, outline mode, find & replace, dictation, word goals, writing stats,
+// unlinked mentions, local graph, block references, image annotation.
 import { h, toast, menu, dialog, promptDialog, debounce, pickFiles, sendToMessenger, device, keepAwake, fmt, uid } from "../core/core.js";
 import { render, toggleTask, countWords, readingMinutes, headings, stripMarkdown, taskStats } from "./md.js";
-import { state, prefs, saveNote, noteTitle, trashNote, findNoteByTitle, backlinks, snapshot, versions, putFile, fileURL, allFolders, unlocked, on, newNote } from "./store.js";
+import { state, prefs, saveNote, noteTitle, trashNote, findNoteByTitle, backlinks, snapshot, versions, putFile, fileURL, allFolders, unlocked, on, newNote, blockIndex } from "./store.js";
 import { ico, ibtn, btn, go, colorDots, plural, popover } from "./ui.js";
 import { setLock, unlockNote, bodyOf, saveLockedBody, removeLock } from "./lock.js";
 import { openSketch, recordVoice, canRecord } from "./media.js";
 import { saveAsTemplate } from "./templates.js";
 import { lineDiff, compact, diffStats } from "./diff.js";
 import { exportNoteMd, exportNoteTxt, printNote, shareNote, noteToMarkdown } from "./io.js";
+import { slashMenu } from "./slash.js";
+import { outliner } from "./outliner.js";
+import { linkFirstMention, moveBlockLines } from "./outline.js";
+import { goalProgress } from "./writing.js";
+import { rowPropsPanel } from "./collections.js";
+import { findBar, canDictate, dictate, stopDictation, writingPanel, mentionsPanel, localGraph, sortableTables, blockHandles, annotateAttachment, exportHtml } from "./edtools.js";
 
 let current = null; // { note, el, destroy }
 export const currentEditor = () => current;
 
 // Hydrate a rendered preview: attachments, copy buttons, task toggles, links.
-export function hydrate(root, note, { onToggle, readOnly } = {}) {
-  root.querySelectorAll("img.att[data-att]").forEach(async (img) => {
+export function hydrateAtts(root) {
+  root.querySelectorAll("img.att[data-att]:not([src])").forEach(async (img) => {
     const f = await fileURL(img.dataset.att);
     if (!f) { img.replaceWith(h("span.att-missing", "⚠ attachment not on this device")); return; }
     if (f.type.startsWith("audio/")) {
       img.replaceWith(h("div.voice-memo", h("span", { html: ico("mic") }), h("span.small", img.alt || "Voice memo"), h("audio", { controls: true, preload: "metadata", src: f.url })));
     } else img.src = f.url;
   });
+}
+export function hydrate(root, note, { onToggle, readOnly, onImage } = {}) {
+  hydrateAtts(root);
   root.addEventListener("click", (e) => {
+    const bref = e.target.closest("a.blockref");
+    if (bref) {
+      e.preventDefault();
+      const id = bref.dataset.block;
+      go(bref.getAttribute("href"));
+      // show the referenced block once its note is open
+      setTimeout(() => {
+        const el = document.getElementById("blk-" + id);
+        const blk = el && el.closest("[data-ln], li, p");
+        if (blk) { blk.scrollIntoView({ behavior: "smooth", block: "center" }); blk.classList.add("blk-flash"); setTimeout(() => blk.classList.remove("blk-flash"), 1600); }
+      }, 350);
+      return;
+    }
+    const img = e.target.closest("img.att[data-att]");
+    if (img && onImage && !readOnly) { onImage(img.dataset.att, e); return; }
     const copy = e.target.closest("[data-copy]");
     if (copy) {
       const code = copy.parentNode.querySelector("code").textContent;
@@ -53,7 +79,19 @@ export async function openWiki(target) {
   go("#/note/" + n.id);
 }
 const resolveWiki = (t) => { const n = findNoteByTitle(t); return n ? { href: "#/note/" + n.id } : null; };
-export const renderNote = (body, opts = {}) => render(body, { resolveWiki, lines: true, ...opts });
+const resolveBlock = (id) => {
+  const b = blockIndex().get(id);
+  if (!b) return null;
+  const n = state.notes.get(b.noteId);
+  return { text: b.text || "(empty block)", href: "#/note/" + b.noteId, from: n ? "From " + noteTitle(n) : "" };
+};
+export const renderNote = (body, opts = {}) => render(body, { resolveWiki, resolveBlock, lines: true, ...opts });
+// One outline block → HTML (a leading [ ] / [x] becomes a checkbox).
+const renderBlock = (t) => {
+  const m = /^\[([ xX])\]\s+([\s\S]*)$/.exec(t);
+  const inner = renderNote(m ? m[2] : t, { lines: false }).html;
+  return m ? `<span class="ol-task${m[1] !== " " ? " done" : ""}"><label class="task-box"><input type="checkbox"${m[1] !== " " ? " checked" : ""} aria-label="Done"><span></span></label><span class="ol-task-text">${inner}</span></span>` : inner;
+};
 
 /* ------------------------------------------------------------ textarea ops */
 function insertText(ta, text) {
@@ -156,6 +194,30 @@ function toggleTaskAtCursor(ta) {
   insertText(ta, next.split("\n")[ln]);
   ta.setSelectionRange(pos, pos);
 }
+// Alt+↑/↓: move the selected line(s) up or down.
+function moveLines(ta, dir) {
+  const [s, e] = lineRange(ta);
+  const v = ta.value;
+  if (dir < 0 && s === 0) return;
+  if (dir > 0 && e >= v.length) return;
+  const block = v.slice(s, e);
+  const selS = ta.selectionStart - s, selE = ta.selectionEnd - s;
+  if (dir < 0) {
+    const ps = v.lastIndexOf("\n", s - 2) + 1;
+    const prev = v.slice(ps, s - 1);
+    ta.setSelectionRange(ps, e);
+    insertText(ta, block + "\n" + prev);
+    ta.setSelectionRange(ps + selS, ps + selE);
+  } else {
+    let ne = v.indexOf("\n", e + 1);
+    if (ne < 0) ne = v.length;
+    const next = v.slice(e + 1, ne);
+    ta.setSelectionRange(s, ne);
+    insertText(ta, next + "\n" + block);
+    const ns = s + next.length + 1;
+    ta.setSelectionRange(ns + selS, ns + selE);
+  }
+}
 function caretLine(ta) { return ta.value.slice(0, ta.selectionStart).split("\n").length - 1; }
 function gotoLine(ta, ln) {
   const lines = ta.value.split("\n");
@@ -222,7 +284,7 @@ function wikiSuggest(ta, getNotes) {
 export function noteEditor(note, { onBack } = {}) {
   if (current) current.destroy();
   const tv = device.form === "tv";
-  let mode = prefs.get("mode", "edit"); // edit | split | read
+  let mode = note.outline ? "outline" : prefs.get("mode", "edit"); // edit | split | read | outline
   if (tv || device.form === "watch") mode = "read";
   if (note.trashed) mode = "read";
   let focusMode = false, typewriter = prefs.get("typewriter", false);
@@ -245,13 +307,24 @@ export function noteEditor(note, { onBack } = {}) {
 
   let body = bodyOf(note) ?? "";
   const title = h("input.note-title", { value: note.title || "", placeholder: "Title", "aria-label": "Title", maxlength: "300", readOnly: !!note.trashed });
-  const ta = h("textarea.note-body", { placeholder: "Start writing… Markdown works: **bold**, - [ ] task, [[link]], #tag", "aria-label": "Note text", spellcheck: "true" });
+  const ta = h("textarea.note-body", { placeholder: "Start writing… Type / for blocks. Markdown works: **bold**, - [ ] task, [[link]], #tag", "aria-label": "Note text", spellcheck: String(prefs.get("spellcheck", true)) });
   ta.value = body;
   const preview = h("div.md.preview", { "aria-label": "Preview" });
   const stats = h("div.editor-stats.small.muted", { "aria-live": "off" });
   const saved = h("span.saved.small.muted", "");
   const side = h("aside.editor-side");
   const wikiBox = wikiSuggest(ta, () => [...state.notes.values()].filter((n) => !n.trashed && n.id !== note.id).map(noteTitle));
+  const goalBox = h("div.goal-bar", { hidden: true });
+  const fbar = findBar(ta, { onReplace: (text, caret) => { ta.focus(); ta.setSelectionRange(0, ta.value.length); insertText(ta, text); ta.setSelectionRange(caret, caret); } });
+  let ol = null; // outline view (made on first use)
+  const olPane = h("div.outline-pane");
+  const ensureOutline = () => {
+    if (!ol) {
+      ol = outliner({ note, getBody: () => body, setBody: (b) => { body = b; ta.value = b; changed(); updateStats(); }, renderInline: renderBlock, hydrateLinks: hydrateAtts });
+      olPane.append(ol.el);
+      hydrate(olPane, note, { readOnly: true });
+    } else ol.reload();
+  };
 
   /* ---- saving */
   let dirty = false;
@@ -279,27 +352,37 @@ export function noteEditor(note, { onBack } = {}) {
   const hydratePreview = () => {
     if (!hydrated) {
       hydrated = true;
-      hydrate(preview, note, { readOnly: !!note.trashed, onToggle: (ln, checked) => { body = toggleTask(body, ln, checked); ta.value = body; changed(); updateStats(); setTimeout(renderPreview, 120); } });
+      hydrate(preview, note, { readOnly: !!note.trashed, onToggle: (ln, checked) => { body = toggleTask(body, ln, checked); ta.value = body; changed(); updateStats(); setTimeout(renderPreview, 120); },
+        onImage: (att, e) => menu(e, [
+          { label: "Annotate (draw on a copy)", icon: "brush", onclick: async () => {
+            const id = await annotateAttachment(att);
+            if (!id) return;
+            body = body.replace("(att:" + att + ")", "(att:" + id + ")");
+            ta.value = body; changed(); renderPreview();
+            toast("Annotated copy saved in the note. The original image is kept in older versions.");
+          } },
+          { label: "Open full size", icon: "image", onclick: async () => { const f = await fileURL(att); if (f) window.open(f.url, "_blank", "noopener"); } },
+        ]) });
+      sortableTables(preview);
+      if (!note.trashed) blockHandles(preview, (from, to, starts) => { body = moveBlockLines(body, from, to, starts); ta.value = body; changed(); renderPreview(); });
       preview.addEventListener("dblclick", (e) => {
         if (note.trashed || e.target.closest("a, input, button, audio")) return;
         const b = e.target.closest("[data-ln]");
         setMode("edit");
         if (b) gotoLine(ta, +b.dataset.ln);
       });
-    } else {
-      preview.querySelectorAll("img.att[data-att]").forEach(async (img) => {
-        const f = await fileURL(img.dataset.att);
-        if (!f) return;
-        if (f.type.startsWith("audio/")) img.replaceWith(h("div.voice-memo", h("span", { html: ico("mic") }), h("span.small", img.alt || "Voice memo"), h("audio", { controls: true, preload: "metadata", src: f.url })));
-        else img.src = f.url;
-      });
-    }
+    } else hydrateAtts(preview);
   };
   const updateStats = () => {
     const words = countWords(body);
     const chars = body.length;
     const ts = taskStats(body);
     stats.textContent = `${plural(words, "word")} · ${plural(chars, "character")} · ${readingMinutes(words)} min read` + (ts.total ? ` · ${ts.done}/${ts.total} done` : "");
+    const g = goalProgress(words, note.goal);
+    goalBox.hidden = !g;
+    if (g) goalBox.replaceChildren(h("div.meter", { role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(g.pct), "aria-label": "Word goal" }, h("i", { style: { width: g.pct + "%" }, class: g.done ? "done" : "" })),
+      h("span.small.muted", g.done ? `Goal reached: ${note.goal} words 🎉` : `${g.left} words to your goal of ${note.goal}`));
+    fbar.refresh();
   };
   const renderPreviewSoon = debounce(renderPreview, 160);
   const updateSide = () => {
@@ -317,8 +400,12 @@ export function noteEditor(note, { onBack } = {}) {
         } }, x.text)))) : null,
       note.links && note.links.length ? h("details.side-sec", { open: false }, h("summary", `Links (${note.links.length})`),
         h("div.side-list", note.links.map((t) => { const n = findNoteByTitle(t); return h("a", { href: n ? "#/note/" + n.id : "#", class: n ? "" : "missing", onclick: (e) => { e.preventDefault(); openWiki(t); } }, h("span", { html: ico("link") }), h("span.ellipsis", t + (n ? "" : " (new)"))); }))) : null,
+      note.trashed ? null : localGraph(note),
+      note.trashed || note.locked ? null : mentionsPanel(note, (t) => { const nb = linkFirstMention(body, t); if (nb !== body) { body = nb; ta.value = nb; changed(); renderPreview(); updateSide(); toast(`Linked to “${t}”.`); } }),
+      writingPanel(body, note.goal),
     );
   };
+  const updateSideSoon = debounce(updateSide, 1500);
 
   /* ---- input handling */
   const autoGrow = () => { ta.style.height = "auto"; ta.style.height = Math.max(ta.scrollHeight, 240) + "px"; };
@@ -328,7 +415,7 @@ export function noteEditor(note, { onBack } = {}) {
     const y = ta.offsetTop + caretY(ta);
     pane.scrollTo({ top: y - pane.clientHeight / 2 + 12, behavior: "auto" });
   };
-  ta.addEventListener("input", () => { body = ta.value; changed(); updateStats(); autoGrow(); renderPreviewSoon(); scrollTypewriter(); });
+  ta.addEventListener("input", () => { body = ta.value; changed(); updateStats(); autoGrow(); renderPreviewSoon(); scrollTypewriter(); updateSideSoon(); });
   ta.addEventListener("click", scrollTypewriter);
   ta.addEventListener("keyup", (e) => { if (/Arrow|Page|Home|End/.test(e.key)) scrollTypewriter(); });
   title.addEventListener("input", () => { changed(); });
@@ -374,6 +461,17 @@ export function noteEditor(note, { onBack } = {}) {
       insertText(ta, `\n![Voice memo ${fmt.time(r.seconds)}](att:${id})\n`);
     },
     indent: () => indent(ta, false), outdent: () => indent(ta, true),
+    dictate: () => dictate((t) => { if (mode === "read" || mode === "outline") setMode("edit"); insertText(ta, t); }, { onState: (on) => { root.classList.toggle("dictating", on); } }),
+    find: () => { if (mode === "read" || mode === "outline") setMode("edit"); fbar.open(false); },
+    replace: () => { if (mode === "read" || mode === "outline") setMode("edit"); fbar.open(true); },
+    template: async () => {
+      const { pickTemplate, fill } = await import("./templates.js");
+      const s = ta.selectionStart, e = ta.selectionEnd;
+      const t = await pickTemplate();
+      if (!t) return;
+      ta.setSelectionRange(s, e);
+      insertText(ta, fill(t).body.replace(/\u0000/g, ""));
+    },
   };
   async function attach(file) {
     if (!file.type.startsWith("image/") && !file.type.startsWith("audio/")) { toast("Only images and audio can be attached."); return; }
@@ -413,6 +511,9 @@ export function noteEditor(note, { onBack } = {}) {
     else if (mod && k === "enter") { e.preventDefault(); toggleTaskAtCursor(ta); }
     else if (mod && k === "s") { e.preventDefault(); flush().then(() => snapshot(note, true)).then(() => toast("Saved a version.", { ms: 1400 })); }
     else if (mod && k === "p" && e.shiftKey) { e.preventDefault(); setMode(mode === "read" ? "edit" : "read"); }
+    else if (mod && !e.shiftKey && !e.altKey && k === "f") { e.preventDefault(); fbar.open(false); }
+    else if (mod && !e.shiftKey && k === "h") { e.preventDefault(); fbar.open(true); }
+    else if (e.altKey && !mod && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); moveLines(ta, e.key === "ArrowUp" ? -1 : 1); }
     else if (e.key === "Enter" && !mod && !e.shiftKey && !e.altKey) { if (continueList(ta)) e.preventDefault(); }
     else if (e.key === "Tab" && !mod && !e.altKey) {
       const line = ta.value.slice(ta.value.lastIndexOf("\n", ta.selectionStart - 1) + 1, ta.selectionStart);
@@ -421,6 +522,8 @@ export function noteEditor(note, { onBack } = {}) {
     }
     else if (e.key === "Escape") { if (focusMode) { e.preventDefault(); setFocus(false); } else ta.blur(); }
   });
+
+  const slashBox = slashMenu(ta, { run: (a) => actions[a] && actions[a](), insert: (t) => insertText(ta, t), caretY: () => caretY(ta) });
 
   /* ---- toolbar */
   const tb = (icon, label, act) => h("button.tb", { type: "button", title: label, "aria-label": label, html: ico(icon), onmousedown: (e) => e.preventDefault(), onclick: () => { if (mode === "read") setMode("edit"); actions[act](); } });
@@ -431,19 +534,29 @@ export function noteEditor(note, { onBack } = {}) {
     h("span.tb-sep"),
     tb("link", "Link (Ctrl+K)", "link"), tb("graph", "Link to a note [[…]]", "wiki"), tb("code", "Code (Ctrl+E)", "code"), tb("table", "Table", "table"), tb("hr", "Divider", "hr"),
     h("span.tb-sep"),
-    tb("image", "Image (or paste / drop one)", "image"), tb("brush", "Sketch", "sketch"), canRecord() ? tb("mic", "Voice memo", "voice") : null);
+    tb("image", "Image (or paste / drop one)", "image"), tb("brush", "Sketch", "sketch"), canRecord() ? tb("mic", "Voice memo", "voice") : null,
+    canDictate() ? tb("dictate", "Dictate (speech to text)", "dictate") : null,
+    h("span.tb-sep"),
+    tb("findreplace", "Find & replace (Ctrl+F / Ctrl+H)", "replace"),
+    h("span.tb-hint.small.muted", "Type / for blocks"));
 
   /* ---- mode switch */
   const modeBtns = h("div.seg", { role: "group", "aria-label": "View" },
-    ...[["edit", "edit", "Edit"], ["split", "split", "Split: edit + preview"], ["read", "eye", "Read (Ctrl+Shift+P)"]].map(([m, i, l]) =>
+    ...[["edit", "edit", "Edit"], ["split", "split", "Split: edit + preview"], ["read", "eye", "Read (Ctrl+Shift+P)"], ["outline", "outline", "Outline: bullets you can fold, move and reference"]].map(([m, i, l]) =>
       h("button", { type: "button", title: l, "aria-label": l, "aria-pressed": String(mode === m), dataset: { m }, html: ico(i), onclick: () => setMode(m) })));
   function setMode(m) {
+    const was = mode;
+    if (was === "outline" && ol) ol.flush();
     mode = m;
-    if (!tv && !note.trashed) prefs.set("mode", m);
+    if (!tv && !note.trashed && m !== "outline") prefs.set("mode", m);
+    // Outline mode is remembered per note.
+    if (!note.trashed && !!note.outline !== (m === "outline") && (m === "outline" || was === "outline")) { note.outline = m === "outline"; saveNote(note, { touch: false, quiet: true }); }
     root.dataset.mode = m;
     modeBtns.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.m === m)));
-    if (m !== "edit") renderPreview();
-    if (m !== "read") requestAnimationFrame(autoGrow);
+    if (m === "outline") { stopDictation(); fbar.hidden = true; ensureOutline(); }
+    else if (was === "outline") ta.value = body;
+    if (m !== "edit" && m !== "outline") renderPreview();
+    if (m !== "read" && m !== "outline") requestAnimationFrame(autoGrow);
   }
   function setFocus(on) {
     focusMode = on;
@@ -471,12 +584,24 @@ export function noteEditor(note, { onBack } = {}) {
     "-",
     { label: focusMode ? "Leave focus mode" : "Focus mode", icon: "focus", onclick: () => setFocus(!focusMode) },
     { label: (typewriter ? "✓ " : "") + "Typewriter scrolling", icon: "edit", onclick: () => { typewriter = !typewriter; prefs.set("typewriter", typewriter); toast(typewriter ? "Typewriter scrolling on" : "Typewriter scrolling off", { ms: 1200 }); scrollTypewriter(); } },
+    { label: (prefs.get("spellcheck", true) ? "✓ " : "") + "Spellcheck", icon: "check", onclick: () => { const v = !prefs.get("spellcheck", true); prefs.set("spellcheck", v); ta.spellcheck = v; ta.blur(); ta.focus(); toast(v ? "Spellcheck on" : "Spellcheck off", { ms: 1200 }); } },
+    { label: "Find & replace", icon: "findreplace", onclick: () => actions.replace() },
+    { label: note.goal ? `Word goal (${note.goal})…` : "Set a word goal…", icon: "target", onclick: async () => {
+      const v = await promptDialog("Word goal for this note", { label: "Words (0 to remove)", value: String(note.goal || 500), type: "number", okLabel: "Set goal" });
+      if (v == null) return;
+      note.goal = Math.max(0, Math.round(+v || 0)) || null;
+      await saveNote(note, { touch: false });
+      updateStats(); updateSide();
+    } },
+    { label: mode === "outline" ? "Leave outline mode" : "Outline mode", icon: "outline", onclick: () => setMode(mode === "outline" ? prefs.get("mode", "edit") : "outline") },
     "-",
     { label: "Share…", icon: "share", onclick: () => flush().then(() => shareNote(note)) },
     { label: "Send in FreeMessenger", icon: "chat", onclick: () => flush().then(() => sendToMessenger({ text: noteToMarkdown(note, { frontMatter: false }).slice(0, 6000) })) },
     { label: "Copy as Markdown", icon: "copy", onclick: () => navigator.clipboard.writeText(noteToMarkdown(note, { frontMatter: false })).then(() => toast("Copied."), () => toast("Couldn't copy.")) },
     { label: "Download .md", icon: "download", onclick: () => flush().then(() => exportNoteMd(note)) },
     { label: "Download .txt", icon: "download", onclick: () => flush().then(() => exportNoteTxt(note)) },
+    { label: "Download web page (.html)", icon: "download", onclick: () => flush().then(() => exportHtml(note, body, false)) },
+    { label: "Download for Word (.doc)", icon: "download", onclick: () => flush().then(() => exportHtml(note, body, true)) },
     { label: "Print / save as PDF", icon: "print", onclick: () => flush().then(() => printNote(note)) },
     "-",
     { label: "Save as template", icon: "template", onclick: async () => { await flush(); const name = await promptDialog("Template name", { value: noteTitle(note) }); if (name) saveAsTemplate({ ...note, body }, name); } },
@@ -504,7 +629,11 @@ export function noteEditor(note, { onBack } = {}) {
         h("div.editor-main",
           title,
           h("div.editor-meta.row.wrap", folderChip, note.daily ? h("span.badge", "Journal · " + note.daily) : null, h("span.small.muted", "Edited " + fmt.ago(note.updated))),
-          h("div.editor-panes", h("div.source", ta, wikiBox), preview),
+          note.coll ? rowPropsPanel(note) : null,
+          fbar,
+          h("div.editor-panes", h("div.source", ta, wikiBox, slashBox), preview),
+          olPane,
+          goalBox,
           h("div.editor-foot.row", stats, h("span.grow"), saved)),
         side)));
   root.dataset.mode = mode;
@@ -520,8 +649,10 @@ export function noteEditor(note, { onBack } = {}) {
   current = {
     note, el: root, flush, focus: () => (note.title || body ? ta : title).focus(),
     focusBody(pos) { if (mode === "read") setMode("edit"); ta.focus(); if (pos != null) ta.setSelectionRange(pos, pos); },
-    setMode, toggleFocus: () => setFocus(!focusMode), actions,
+    setMode, toggleFocus: () => setFocus(!focusMode), actions, insert: (t) => { if (mode === "read" || mode === "outline") setMode("edit"); insertText(ta, t); },
     destroy() {
+      if (ol) ol.flush();
+      stopDictation();
       flush();
       if (focusMode) setFocus(false);
       removeEventListener("resize", onResize);

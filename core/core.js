@@ -349,7 +349,7 @@ export async function promptDialog(title, { label = "", value = "", placeholder 
 export function menu(at, items) {
   document.querySelectorAll(".menu").forEach((m) => m.remove());
   const m = h("div.menu", { role: "menu" }, items.filter(Boolean).map((it) => it === "-" ? h("hr") :
-    h("button", { type: "button", role: "menuitem", class: it.danger ? "danger-text" : "", onclick: () => { m.remove(); it.onclick && it.onclick(); }, html: (it.icon ? icon(it.icon) : "") + `<span>${escapeHtml(it.label)}</span>` })));
+    h("button", { type: "button", role: "menuitem", class: it.danger ? "danger-text" : "", onclick: () => { m.remove(); it.onclick && it.onclick(); }, html: (it.icon ? (String(it.icon).trim().startsWith("<svg") ? it.icon : icon(it.icon)) : "") + `<span>${escapeHtml(it.label)}</span>` })));
   overlayRoot().append(m);
   let x, y;
   if (at && at.clientX != null && (at.clientX || at.clientY)) { x = at.clientX; y = at.clientY; }

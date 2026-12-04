@@ -17,7 +17,20 @@ import { lockAll } from "./lock.js";
 import { allTemplates, fill } from "./templates.js";
 import { ico, go, emptyState, btn } from "./ui.js";
 import { newEvent } from "./store.js";
-import { todayYmd } from "./dates.js";
+import { todayYmd, minutes, hhmm } from "./dates.js";
+import { databasesPage, databasePage, createDatabase, importCSVDatabase } from "./collections.js";
+import { tagsPage, kanbanPage, bulkTag, duplicatesDialog } from "./organize.js";
+import { canvasesPage, canvasPage, newCanvas } from "./canvas.js";
+import { trackersPage, editHabit, editGoal, habitCheckins } from "./habits.js";
+import { focusPage, focusPicker, mountFocusDock, stopFocus } from "./pomodoro.js";
+import { reviewPage } from "./review.js";
+import { syncPage, encryptedExport, mergeFromFile } from "./sync.js";
+import { initAppLock, whenUnlocked, appLockOn, appLockSettings, lockNow } from "./applock.js";
+import { loadSubs, manageSubscriptions, addSubscription } from "./subs.js";
+import { availabilityDialog } from "./calendar.js";
+import { parseQuickAdd } from "./nlp.js";
+import { parseOpts } from "./tasks.js";
+import { saveTask, saveEvent } from "./store.js";
 
 const { main, dock } = shell({
   app: "notes",
@@ -34,14 +47,27 @@ const { main, dock } = shell({
     { href: "#/tasks/board", label: "Board", icon: "grid" },
     { href: "#/tasks/stats", label: "Stats & streaks", icon: "equalizer" },
     "-",
+    { label: "Organise" },
+    { href: "#/db", label: "Databases", icon: "grid" },
+    { href: "#/canvas", label: "Canvases", icon: "grid" },
+    { href: "#/kanban", label: "Notes board", icon: "grid" },
+    { href: "#/tags", label: "Tags", icon: "bookmark" },
     { href: "#/graph", label: "Graph", icon: "share" },
+    "-",
+    { label: "Trackers" },
+    { href: "#/habits", label: "Habits & mood", icon: "star" },
+    { href: "#/focus", label: "Focus timer", icon: "timer" },
+    { href: "#/review", label: "Weekly review", icon: "check" },
+    "-",
+    { href: "#/sync", label: "Sync & move", icon: "backup" },
     { href: "#/notes?view=archive", label: "Archive", icon: "folder" },
     { href: "#/notes?view=trash", label: "Trash", icon: "delete" },
   ],
 });
 boot("notes");
 // Our own icons in the shell nav where core has no good match.
-for (const [href, name] of [["#/calendar", "calendar"], ["#/tasks/today", "today"], ["#/tasks/upcoming", "upcoming"], ["#/tasks/all", "inbox"], ["#/tasks/board", "board"], ["#/tasks/stats", "stats"], ["#/graph", "graph"], ["#/notes?view=archive", "archive"]]) {
+for (const [href, name] of [["#/calendar", "calendar"], ["#/tasks/today", "today"], ["#/tasks/upcoming", "upcoming"], ["#/tasks/all", "inbox"], ["#/tasks/board", "board"], ["#/tasks/stats", "stats"], ["#/graph", "graph"], ["#/notes?view=archive", "archive"],
+  ["#/db", "database"], ["#/canvas", "canvas"], ["#/kanban", "board"], ["#/tags", "tag"], ["#/habits", "fire"], ["#/focus", "timer"], ["#/review", "review"], ["#/sync", "sync"]]) {
   document.querySelectorAll(`a[href="${href}"] > span:first-child`).forEach((s) => { s.innerHTML = ico(name); });
 }
 
@@ -75,8 +101,16 @@ async function fromTemplate() {
 const notFound = () => h("div.page", emptyState("info", "Page not found", "That link doesn't lead anywhere in FreeNotes.", h("a.btn.primary", { href: "#/notes" }, "Go to notes")));
 const router = makeRouter(main, { notFound });
 const watch = () => device.form === "watch";
+// Watch: today's checklist plus one-tap habit check-ins.
+function watchHome() {
+  const page = watchPage();
+  const hs = habitCheckins();
+  if (hs.length) page.append(h("h2", "Habits"), h("div.watch-list", hs.map((x) => h("button.watch-item", { type: "button", class: x.done ? "done" : "", "aria-pressed": String(x.done),
+    onclick: async (e) => { e.currentTarget.classList.toggle("done"); await x.toggle(); } }, h("span.t-check", { html: ico("check") }), h("span", (x.hb.icon ? x.hb.icon + " " : "") + x.hb.name)))));
+  return page;
+}
 router
-  .add("/", () => { if (watch()) return watchPage(); go(prefs.get("home", "#/notes")); })
+  .add("/", () => { if (watch()) return watchHome(); go(prefs.get("home", "#/notes")); })
   .add("/notes", (p, q) => notesPage({}, q))
   .add("/note/:id", (p, q) => notesPage(p, q))
   .add("/wiki/:title", (p) => { openWiki(p.title); })
@@ -90,7 +124,17 @@ router
   .add("/journal/:date", (p) => journalPage(p, {}))
   .add("/graph", () => graphPage())
   .add("/search", (p, q) => searchPage(p, q))
-  .add("/watch", () => watchPage());
+  .add("/watch", () => watchHome())
+  .add("/db", () => databasesPage())
+  .add("/db/:id", (p, q) => databasePage(p, q))
+  .add("/canvas", () => canvasesPage())
+  .add("/canvas/:id", (p) => canvasPage(p))
+  .add("/tags", () => tagsPage())
+  .add("/kanban", (p, q) => kanbanPage(q))
+  .add("/habits", (p, q) => trackersPage(p, q))
+  .add("/focus", (p, q) => focusPage(p, q))
+  .add("/review", (p, q) => reviewPage(p, q))
+  .add("/sync", () => syncPage());
 router.onChange((path) => {
   const top = path.split("/")[1] || "home";
   document.documentElement.dataset.route = top;
@@ -103,13 +147,17 @@ router.onChange((path) => {
 
 /* --------------------------------------------------------------- startup */
 main.append(h("div.loading-page", h("div.spinner")));
+initAppLock();
+mountFocusDock(dock);
 load().then(async () => {
+  await whenUnlocked();
   if (location.hash === "" || location.hash === "#" || location.hash === "#/") {
     if (watch()) router.render(); else go(prefs.get("home", "#/notes"));
   }
   router.render();
   await handleShared();
   startReminders();
+  loadSubs();
   if (!prefs.get("welcomed", false) && state.notes.size === 0) welcome();
   if (device.standalone) persistStorage();
 }).catch((e) => {
@@ -207,6 +255,55 @@ cmd("focus", "Focus mode (current note)", "edit", () => currentEditor()?.toggleF
 cmd("read", "Read view (current note)", "edit", () => currentEditor()?.setMode?.("read"));
 cmd("edit", "Edit view (current note)", "edit", () => currentEditor()?.setMode?.("edit"));
 cmd("split", "Split view: edit + preview (current note)", "edit", () => currentEditor()?.setMode?.("split"));
+cmd("outline", "Outline view (current note)", "edit", () => currentEditor()?.setMode?.("outline"), { keywords: ["outliner", "bullets", "logseq", "workflowy"] });
+cmd("find", "Find in note", "search", () => currentEditor()?.actions?.find?.(), { keywords: ["search"], when: () => !!currentEditor()?.actions });
+cmd("replace", "Find & replace in note (regex)", "search", () => currentEditor()?.actions?.replace?.(), { keywords: ["regex", "substitute"], when: () => !!currentEditor()?.actions });
+cmd("dictate", "Dictate into the note (voice)", "mic", () => currentEditor()?.actions?.dictate?.(), { keywords: ["voice", "speech", "microphone"], when: () => !!currentEditor()?.actions });
+// New screens
+cmd("databases", "Databases", "grid", () => go("#/db"), { keywords: ["notion", "table", "board", "gallery", "collection"] });
+cmd("new-db", "New database", "add", () => createDatabase(), { keywords: ["notion", "table", "collection"] });
+cmd("import-csv", "Import CSV as a database", "upload", importCSVDatabase, { keywords: ["spreadsheet", "excel"] });
+cmd("canvases", "Canvases (whiteboards)", "grid", () => go("#/canvas"), { keywords: ["whiteboard", "mind map", "miro"] });
+cmd("new-canvas", "New canvas", "add", () => newCanvas(), { keywords: ["whiteboard", "mind map"] });
+cmd("tags", "Manage tags", "bookmark", () => go("#/tags"), { keywords: ["rename tag", "merge tags"] });
+cmd("bulk-tag", "Tag many notes at once", "bookmark", () => bulkTag(), { keywords: ["bulk", "batch"] });
+cmd("duplicates", "Find duplicate notes", "search", duplicatesDialog, { keywords: ["similar", "dedupe"] });
+cmd("kanban", "Notes board (Kanban by tag or folder)", "grid", () => go("#/kanban"), { keywords: ["kanban", "board"] });
+cmd("habits", "Habits", "star", () => go("#/habits?tab=habits"), { keywords: ["tracker", "streak", "heatmap"] });
+cmd("new-habit", "New habit", "add", () => { go("#/habits?tab=habits"); editHabit(); }, { keywords: ["tracker"] });
+cmd("mood", "Mood journal", "star", () => go("#/habits?tab=mood"), { keywords: ["feelings", "diary"] });
+cmd("goals", "Goals & milestones", "star", () => go("#/habits?tab=goals"), { keywords: ["objectives", "okr"] });
+cmd("new-goal", "New goal", "add", () => { go("#/habits?tab=goals"); editGoal(); });
+cmd("focus-start", "Start a focus timer (Pomodoro)", "timer", focusPicker, { keywords: ["pomodoro", "timer", "work"] });
+cmd("focus-stop", "Stop the focus timer", "stop", () => stopFocus(true), { keywords: ["pomodoro"], when: () => !!prefs.get("focusTimer", null) });
+cmd("focus-report", "Focus report (time per task)", "timer", () => go("#/focus"), { keywords: ["pomodoro", "time tracking"] });
+cmd("review", "Weekly review", "check", () => go("#/review"), { keywords: ["gtd", "reflect", "retro"] });
+cmd("free-time", "Find free time (availability)", "timer", () => availabilityDialog(), { keywords: ["availability", "slots", "schedule meeting"] });
+cmd("subs", "Calendar subscriptions (.ics URL)", "history", manageSubscriptions, { keywords: ["webcal", "holidays", "subscribe"] });
+cmd("subscribe", "Subscribe to a calendar by URL", "add", addSubscription, { keywords: ["webcal", "ics"] });
+cmd("sync", "Sync & move between devices", "backup", () => go("#/sync"), { keywords: ["p2p", "webrtc", "transfer", "merge"] });
+cmd("enc-export", "Encrypted export", "download", encryptedExport, { keywords: ["password", "backup", "secure"] });
+cmd("merge", "Merge from another device's export", "upload", mergeFromFile, { keywords: ["sync", "import"] });
+cmd("app-lock", "App lock (passcode / fingerprint)", "settings", appLockSettings, { keywords: ["security", "pin", "biometric", "webauthn"] });
+cmd("lock-now", "Lock FreeNotes now", "settings", () => lockNow(), { when: appLockOn, keywords: ["app lock"] });
+// Commands that take what you type in the palette
+registerCommand({ id: "notes:quick-note", input: true, icon: "add", label: (q) => `Quick note: “${q}”`, run: async (q) => { q = q.trim(); if (!q) return; const [first, ...rest] = q.split(/\s*\/\/\s*/); const n = newNote({ title: first.slice(0, 120), body: rest.join("\n") }); await saveNote(n); toast("Note saved.", { action: "Open", onAction: () => go("#/note/" + n.id) }); } });
+registerCommand({ id: "notes:quick-task", input: true, icon: "check", label: (q) => `Add task: “${q}”`, run: async (q) => {
+  const p = parseQuickAdd(q, new Date(), parseOpts());
+  if (!p.title) return;
+  const t = newTask({ title: p.title, due: p.due, time: p.time, priority: p.priority, tags: p.tags, list: p.list || "Inbox", recur: p.recur, remind: p.remind ?? (p.time ? 0 : null), order: Date.now() });
+  await saveTask(t);
+  toast(`Task added${p.due ? " · " + p.due : ""}${p.time ? " " + p.time : ""}.`);
+} });
+registerCommand({ id: "notes:quick-event", input: true, icon: "calendar", label: (q) => `Add event: “${q}”`, run: async (q) => {
+  const p = parseQuickAdd(q, new Date(), parseOpts());
+  if (!p.title) return;
+  const d = p.due || todayYmd();
+  const e = newEvent({ title: p.title, start: d, end: d, allDay: !p.time, startTime: p.time || null, endTime: p.time ? hhmm(Math.min(minutes(p.time) + 60, 1439)) : null, recur: p.recur, category: p.tags[0] ? p.tags[0][0].toUpperCase() + p.tags[0].slice(1) : "" });
+  await saveEvent(e);
+  toast(`Event added: ${e.title} · ${d}${p.time ? " " + p.time : ""}.`, { action: "Edit", onAction: () => editEvent(e) });
+} });
+registerCommand({ id: "notes:search-for", input: true, icon: "search", label: (q) => `Search notes for “${q}”`, run: (q) => go("#/search?q=" + encodeURIComponent(q.trim())) });
 
 /* ------------------------------------------------------------- shortcuts */
 const noDialog = () => !document.querySelector(".backdrop");
@@ -227,6 +324,12 @@ shortcut("4", "Calendar", () => go("#/calendar"));
 shortcut("5", "Journal", () => go("#/journal"));
 shortcut("6", "Board", () => go("#/tasks/board"));
 shortcut("g", "Graph", () => go("#/graph"));
+shortcut("7", "Habits & mood", () => go("#/habits"));
+shortcut("8", "Databases", () => go("#/db"));
+shortcut("9", "Canvases", () => go("#/canvas"));
+shortcut("shift+f", "Start a focus timer", focusPicker);
+shortcut("shift+r", "Weekly review", () => go("#/review"));
+shortcut("ctrl+shift+l", "Lock FreeNotes (app lock)", () => lockNow(), { when: appLockOn });
 shortcut("c", "New calendar event", () => editEvent(newEvent({ start: new URLSearchParams(location.hash.split("?")[1] || "").get("d") || todayYmd() })), { when: () => route().startsWith("/calendar") });
 shortcut("arrowleft", "Calendar: previous", () => document.querySelector(".cal-page")?.calStep(-1), { when: () => route().startsWith("/calendar") && noDialog() });
 shortcut("arrowright", "Calendar: next", () => document.querySelector(".cal-page")?.calStep(1), { when: () => route().startsWith("/calendar") && noDialog() });
@@ -239,6 +342,7 @@ gamepadMap[3] = () => go("#/search");              // Y: search
 gamepadMap[4] = () => document.querySelector(".cal-page")?.calStep(-1); // LB
 gamepadMap[5] = () => document.querySelector(".cal-page")?.calStep(1);  // RB
 gamepadMap[9] = () => go("#/tasks/today");         // Menu: today
+gamepadMap[8] = () => go("#/habits");              // View/Back-select: trackers
 
 /* -------------------------------------------------------------- settings */
 extraSettings.notes = () => {
@@ -254,6 +358,15 @@ extraSettings.notes = () => {
       sel("Notes open in", "mode", "edit", [["edit", "Edit view"], ["split", "Split view"], ["read", "Read view"]]),
       sel("Week starts on", "weekStart", 1, [[1, "Monday"], [0, "Sunday"], [6, "Saturday"]], Number),
       sel("Journal template", "journalTpl", "b:journal", allTemplates().map((t) => [t.id, t.name]))),
+    h("div.row.wrap",
+      sel("Spellcheck while writing", "spellcheck", true, [[true, "On"], [false, "Off"]], (v) => v === "true"),
+      sel("Voice dictation", "cloudDictation", prefs.get("cloudDictation", "") === true ? "yes" : "", [["", "Ask first"], ["no", "On-device only (never online)"], ["yes", "Allow online recognition"]]),
+      sel("Schedule on Today", "todayAgenda", true, [[true, "Show"], [false, "Hide"]], (v) => v === "true")),
+    h("div.row.wrap",
+      h("button.btn.ghost.sm", { type: "button", onclick: appLockSettings }, appLockOn() ? "App lock settings" : "Turn on app lock"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => go("#/sync") }, "Sync & move"),
+      h("button.btn.ghost.sm", { type: "button", onclick: encryptedExport }, "Encrypted export"),
+      h("button.btn.ghost.sm", { type: "button", onclick: manageSubscriptions }, "Calendar subscriptions")),
     h("div.row.wrap",
       h("button.btn.ghost.sm", { type: "button", onclick: askNotifications }, "Reminder notifications"),
       h("button.btn.ghost.sm", { type: "button", onclick: importDialog }, "Import"),

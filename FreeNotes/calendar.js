@@ -9,6 +9,8 @@ import { ico, ibtn, btn, go, emptyState, EVENT_COLORS, PRIORITY } from "./ui.js"
 import { customRule, openTask } from "./tasks.js";
 import { importDialog, exportICS } from "./io.js";
 import { parseQuickAdd } from "./nlp.js";
+import { subEvents, manageSubscriptions, showSubEvent } from "./subs.js";
+import { freeSlots, slotText } from "./track.js";
 
 const HOUR = 48; // px per hour in week/day views
 const weekStart = () => prefs.get("weekStart", 1);
@@ -18,7 +20,7 @@ function catColor(c) { let x = 0; for (const ch of c) x = (x * 31 + ch.charCodeA
 // All event instances overlapping [from, to].
 export function instances(from, to) {
   const out = [];
-  for (const e of state.events.values()) {
+  for (const e of [...state.events.values(), ...subEvents()]) {
     const span = Math.max(0, daysBetween(e.start, e.end || e.start));
     for (const d of occurrences(e.recur, e.start, addDays(from, -span), to, { exdates: e.exdates || [] })) {
       out.push({ ev: e, date: d, end: addDays(d, span) });
@@ -49,6 +51,10 @@ export function calendarPage(params, query) {
         { label: (prefs.get("calDone", false) ? "✓ " : "   ") + "Show completed tasks", onclick: () => { prefs.set("calDone", !prefs.get("calDone", false)); draw(); } },
         { label: (prefs.get("calTasks", true) ? "✓ " : "   ") + "Show tasks", onclick: () => { prefs.set("calTasks", !prefs.get("calTasks", true)); draw(); } },
         { label: "Week starts on " + (weekStart() === 1 ? "Sunday" : "Monday"), onclick: () => { prefs.set("weekStart", weekStart() === 1 ? 0 : 1); draw(); } },
+        "-",
+        { label: "Subscriptions (.ics by URL)…", icon: "sync", onclick: manageSubscriptions },
+        { label: "Find free time…", icon: "timer", onclick: () => availabilityDialog(date) },
+        { label: "Second time zone…", icon: "history", onclick: async () => { if (await pickTz2()) draw(); } },
       ])),
       btn("add", "Event", () => editEvent(newEvent({ start: date, end: date })), "primary sm")),
     body);
@@ -179,19 +185,21 @@ function layoutColumns(items) {
 }
 function timeGrid(days) {
   const from = days[0], to = days[days.length - 1];
+  const tz2 = prefs.get("tz2", "");
   const inst = instances(from, to);
   const tasks = prefs.get("calTasks", true) ? tasksBetween(from, to) : [];
   const today = todayYmd();
-  const allDay = h("div.allday-row", h("div.gutter.small.muted", "all-day"), days.map((d) => {
+  const allDay = h("div.allday-row", tz2 ? h("div.gutter") : null, h("div.gutter.small.muted", "all-day"), days.map((d) => {
     const cell = h("div.allday-cell", { dataset: { date: d } },
       inst.filter((x) => (x.ev.allDay || !x.ev.startTime || x.date !== x.end) && x.date <= d && x.end >= d).map((x) => evChip(x, d)),
       tasks.filter((t) => t.due === d && !t.time).map(taskChip));
     dropTarget(cell, (m) => moveInstance(m, d, null));
     return cell;
   }));
-  const head = h("div.tg-head", h("div.gutter"), days.map((d) => h("a.tg-day", { href: `#/calendar/day?d=${d}`, class: d === today ? "today" : "" },
+  const head = h("div.tg-head", tz2 ? h("div.gutter.small.muted.tz-label", { title: tz2 }, tzShort(tz2)) : null, h("div.gutter"), days.map((d) => h("a.tg-day", { href: `#/calendar/day?d=${d}`, class: d === today ? "today" : "" },
     h("span.small.muted", parseYmd(d).toLocaleDateString(undefined, { weekday: "short" })), h("b", String(parseYmd(d).getDate())))));
   const hours = h("div.tg-hours", [...Array(24)].map((_, i) => h("div.tg-hour", { style: { height: HOUR + "px" } }, h("span.small.muted", i ? new Date(2000, 0, 1, i).toLocaleTimeString(undefined, { hour: "numeric" }) : ""))));
+  const hours2 = tz2 ? h("div.tg-hours.tg-hours2", { title: "Times in " + tz2 }, [...Array(24)].map((_, i) => h("div.tg-hour", { style: { height: HOUR + "px" } }, h("span.small.muted", tzHour(from, i, tz2))))) : null;
   const cols = days.map((d) => {
     const col = h("div.tg-col", { dataset: { date: d }, class: d === today ? "today" : "", style: { height: HOUR * 24 + "px" } });
     const timed = inst.filter((x) => !x.ev.allDay && x.ev.startTime && x.date === x.end && x.date === d).map((x) => ({ x, s: minutes(x.ev.startTime), e: Math.max(minutes(x.ev.endTime || hhmm(minutes(x.ev.startTime) + 60)), minutes(x.ev.startTime) + 20) }));
@@ -212,20 +220,15 @@ function timeGrid(days) {
       const now = new Date();
       col.append(h("div.now-line", { style: { top: ((now.getHours() * 60 + now.getMinutes()) / 60) * HOUR + "px" } }));
     }
-    // click an empty slot → new event there (snapped to 30 min)
-    col.addEventListener("click", (e) => {
-      if (e.target !== col) return;
-      const y = e.offsetY;
-      const m = Math.floor((y / HOUR) * 2) * 30;
-      editEvent(newEvent({ start: d, end: d, startTime: hhmm(m), endTime: hhmm(Math.min(m + 60, 1439)) }));
-    });
+    // click an empty slot → new 1-hour event there; drag → event covering the dragged range
+    dragCreate(col, d);
     dropTarget(col, (mv) => moveInstance(mv, d, null));
     return col;
   });
-  const scroller = h("div.tg-scroll", h("div.tg-grid", hours, cols));
+  const scroller = h("div.tg-scroll", h("div.tg-grid", hours2, hours, cols));
   requestAnimationFrame(() => { scroller.scrollTop = HOUR * 7.5; });
-  return h("div.timegrid", { style: { "--days": days.length }, "data-nav": "" }, head, allDay, scroller,
-    device.touch ? null : h("p.small.muted", "Click an empty time to add an event; drag an event to move it (snaps to 15 minutes)."));
+  return h("div.timegrid", { class: tz2 ? "has-tz2" : "", style: { "--days": days.length }, "data-nav": "" }, head, allDay, scroller,
+    device.touch ? null : h("p.small.muted", "Click or drag across empty time to add an event; drag an event to move it (snaps to 15 minutes)."));
 }
 // Pointer-drag a timed event to another time/day (mouse & pen).
 function dragBlock(block, x, startMin) {
@@ -259,6 +262,109 @@ function dragBlock(block, x, startMin) {
   });
 }
 
+// Press on empty time and drag down (or up) to draw a new event (15-minute steps).
+// A plain click/tap creates a one-hour event at the half hour.
+function dragCreate(col, d) {
+  col.addEventListener("pointerdown", (e) => {
+    if (e.target !== col || e.button !== 0) return;
+    const r = col.getBoundingClientRect();
+    const minAt = (y) => Math.max(0, Math.min(1440, Math.round((((y - r.top) / HOUR) * 60) / 15) * 15));
+    const m0 = minAt(e.clientY);
+    const y0 = e.clientY;
+    let ghost = null, a = m0, b = m0;
+    const draw = () => { const s = Math.min(a, b), en = Math.max(a, b); Object.assign(ghost.style, { top: (s / 60) * HOUR + "px", height: Math.max(12, ((en - s) / 60) * HOUR) + "px" }); ghost.textContent = fmtTime(hhmm(s)) + " – " + fmtTime(hhmm(Math.min(en, 1439))); };
+    const move = (ev) => {
+      if (!ghost) { if (Math.abs(ev.clientY - y0) < 8) return; ghost = h("div.tg-ghost"); col.append(ghost); }
+      if (ev.cancelable) ev.preventDefault();
+      b = minAt(ev.clientY); draw();
+    };
+    const up = () => {
+      removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", cancel);
+      if (ghost) {
+        ghost.remove();
+        const s = Math.min(a, b), en = Math.max(a, b);
+        if (en - s >= 15) { editEvent(newEvent({ start: d, end: d, startTime: hhmm(s), endTime: hhmm(Math.min(en, 1439)) })); return; }
+      }
+      const m = Math.floor((m0 / 60) * 2) * 30;
+      editEvent(newEvent({ start: d, end: d, startTime: hhmm(Math.min(m, 1380)), endTime: hhmm(Math.min(m + 60, 1439)) }));
+    };
+    const cancel = () => { ghost && ghost.remove(); ghost = null; removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", cancel); };
+    addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", cancel);
+  });
+}
+
+/* --------------------------------------------------------- time zones */
+// The hour label for local hour `i` on day `d` as shown in another time zone.
+function tzHour(d, i, tz) {
+  try {
+    const dt = parseYmd(d); dt.setHours(i, 0, 0, 0);
+    return dt.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: tz }).replace(/:00(?=\s|$)/, "");
+  } catch { return ""; }
+}
+function tzShort(tz) {
+  try { return new Intl.DateTimeFormat(undefined, { timeZone: tz, timeZoneName: "short" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value || tz; } catch { return tz; }
+}
+async function pickTz2() {
+  let zones = [];
+  try { zones = Intl.supportedValuesOf("timeZone"); } catch { zones = ["UTC", "Europe/London", "Europe/Paris", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "Asia/Tokyo", "Asia/Kolkata", "Australia/Sydney"]; }
+  const inp = h("input.input", { list: "fn-tzs", value: prefs.get("tz2", ""), placeholder: "e.g. Europe/London — empty to turn off", "aria-label": "Time zone" });
+  const v = await dialog({ title: "Second time zone", body: h("div.stack", h("p.small.muted", "Shown as an extra column of hours in Week and Day views. Your device's own zone: " + Intl.DateTimeFormat().resolvedOptions().timeZone + "."), inp, h("datalist#fn-tzs", zones.map((z) => h("option", { value: z })))),
+    actions: [{ label: "Cancel", value: null }, { label: "Save", primary: true, value: () => inp.value.trim() || "-" }] });
+  if (v == null) return false;
+  if (v === "-") { prefs.set("tz2", ""); return true; }
+  try { new Intl.DateTimeFormat(undefined, { timeZone: v }); } catch { toast("Unknown time zone: " + v); return false; }
+  prefs.set("tz2", v);
+  return true;
+}
+
+/* ------------------------------------------------------------ availability */
+// Free time in working hours for the next days, from your events (and
+// subscribed calendars). Copy it into a message to propose times.
+export async function availabilityDialog(from = todayYmd()) {
+  const start = h("input.input", { type: "time", value: prefs.get("workStart", "09:00"), "aria-label": "Day starts" });
+  const end = h("input.input", { type: "time", value: prefs.get("workEnd", "17:00"), "aria-label": "Day ends" });
+  const len = h("select.input", { "aria-label": "Shortest slot" }, [[30, "30 min"], [60, "1 hour"], [90, "1½ hours"], [120, "2 hours"]].map(([v, l]) => h("option", { value: v, selected: v === prefs.get("slotLen", 30) }, l)));
+  const days = h("select.input", { "aria-label": "Days" }, [[5, "Next 5 days"], [7, "Next 7 days"], [14, "Next 14 days"]].map(([v, l]) => h("option", { value: v, selected: v === 7 }, l)));
+  const weekends = h("input", { type: "checkbox", checked: prefs.get("slotWeekends", false) });
+  const out = h("div.avail-list");
+  let text = "";
+  const calc = () => {
+    prefs.set("workStart", start.value); prefs.set("workEnd", end.value); prefs.set("slotLen", +len.value); prefs.set("slotWeekends", weekends.checked);
+    const n = +days.value, to = addDays(from, n - 1);
+    const inst = instances(from, to);
+    const lines = [];
+    const rows = [];
+    for (let i = 0; i < n; i++) {
+      const d = addDays(from, i), wd = parseYmd(d).getDay();
+      if (!weekends.checked && (wd === 0 || wd === 6)) continue;
+      const busy = [];
+      for (const x of inst) {
+        if (x.date > d || x.end < d) continue;
+        const e = x.ev;
+        if (e.allDay || !e.startTime) { if (e.busy !== false && !e.readOnly) busy.push({ s: 0, e: 1440 }); continue; }
+        const s = x.date === d ? minutes(e.startTime) : 0;
+        const en = x.end === d ? minutes(e.endTime || hhmm(minutes(e.startTime) + 60)) : 1440;
+        busy.push({ s, e: en });
+      }
+      let slots = freeSlots(busy, start.value || "09:00", end.value || "17:00", +len.value);
+      if (d === todayYmd()) { const now = new Date(); const nm = now.getHours() * 60 + now.getMinutes(); slots = slots.map((x) => ({ s: Math.max(x.s, Math.ceil(nm / 15) * 15), e: x.e })).filter((x) => x.e - x.s >= +len.value); }
+      const label = fmtDate(d, { weekday: "short", month: "short", day: "numeric" });
+      rows.push(h("div.avail-day", h("b", label), slots.length ? h("div.row.wrap", slots.map((x) => h("button.chip", { type: "button", title: "Add an event here", onclick: () => editEvent(newEvent({ start: d, end: d, startTime: hhmm(x.s), endTime: hhmm(Math.min(x.e, x.s + 60)) })) }, slotText(x)))) : h("span.small.muted", "Busy")));
+      if (slots.length) lines.push(`${label}: ${slots.map(slotText).join(", ")}`);
+    }
+    text = lines.join("\n");
+    out.replaceChildren(...rows);
+  };
+  [start, end, len, days, weekends].forEach((x) => x.addEventListener("change", calc));
+  calc();
+  const v = await dialog({ title: "Find free time", wide: true, body: h("div.stack",
+    h("div.row.wrap", h("label.field", h("span", "From"), start), h("label.field", h("span", "To"), end), h("label.field", h("span", "At least"), len), h("label.field", h("span", "Look at"), days)),
+    h("label.row", h("span.switch", weekends, h("i")), "Include weekends"),
+    out, h("p.small.muted", "Uses your events and subscribed calendars on this device. All-day events from subscriptions (holidays…) don't block time.")),
+    actions: [{ label: "Close", value: null }, { label: "Copy as text", primary: true, value: "copy" }] });
+  if (v === "copy") { try { await navigator.clipboard.writeText(text || "No free time found."); toast("Copied your free times."); } catch { toast("Couldn't copy — select the times and copy them yourself."); } }
+}
+
 /* ----------------------------------------------------------------- agenda */
 function agendaView(from) {
   const to = addDays(from, 60);
@@ -288,6 +394,7 @@ function agendaView(from) {
 
 /* ------------------------------------------------------------ event editor */
 export async function editEvent(e, occurrence) {
+  if (e.readOnly) return showSubEvent(e);
   const isNew = !state.events.has(e.id);
   const f = (label, el) => h("label.field", h("span", label), el);
   const title = h("input.input", { value: e.title, placeholder: "Title — try “Lunch with Sam fri 1pm”", "aria-label": "Title" });

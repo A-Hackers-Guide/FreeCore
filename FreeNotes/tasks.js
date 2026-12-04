@@ -4,7 +4,9 @@
 import { h, toast, menu, dialog, confirmDialog, promptDialog, debounce, device, haptic, uid } from "../core/core.js";
 import { state, prefs, on, newTask, saveTask, deleteTask, completeTask, liveTasks, streak, saveMeta } from "./store.js";
 import { parseQuickAdd, describeParse } from "./nlp.js";
-import { describeRule, PRESETS, presetRule, rulePreset } from "./recur.js";
+import { describeRule, PRESETS, presetRule, rulePreset, nextOccurrence } from "./recur.js";
+import { instances, editEvent } from "./calendar.js";
+import { startFocus } from "./pomodoro.js";
 import { todayYmd, addDays, relDay, fmtTime, fmtDate, daysBetween, parseYmd } from "./dates.js";
 import { ico, ibtn, btn, go, emptyState, swipeable, onContext, PRIORITY, plural } from "./ui.js";
 
@@ -183,9 +185,23 @@ function taskMenu(e, t) {
     ...PRIORITY.slice().reverse().map((p) => ({ label: (t.priority === p.v ? "✓ " : "   ") + p.label + " priority", icon: "flag", onclick: async () => { t.priority = p.v; await saveTask(t); } })),
     "-",
     t.status !== "doing" && !t.done ? { label: "Start (in progress)", icon: "play", onclick: () => setStatus(t, "doing") } : null,
+    !t.done ? { label: "Focus on this (Pomodoro)", icon: "timer", onclick: () => startFocus(t) } : null,
+    t.recur && t.due ? { label: "Skip this occurrence", icon: "repeat", onclick: () => skipOccurrence(t) } : null,
+    t.recur ? { label: "Stop repeating after this", icon: "repeat", onclick: async () => { t.recur = null; delete t.recurStart; await saveTask(t); toast("No longer repeats."); } } : null,
     { label: "Duplicate", icon: "copy", onclick: async () => { await saveTask(newTask({ ...t, id: uid(), done: false, completedAt: null, status: "todo", order: (t.order || 0) + 0.5, created: Date.now() })); toast("Duplicated."); } },
     { label: "Delete", icon: "delete", danger: true, onclick: () => removeTask(t) },
   ]);
+}
+
+// Repeating tasks: move to the next date without counting it as done.
+export async function skipOccurrence(t) {
+  const next = nextOccurrence(t.recur, t.recurStart || t.due, t.due);
+  if (!next) { toast("That was the last occurrence."); return; }
+  const was = t.due;
+  t.recurStart = t.recurStart || t.due;
+  t.due = next; t.reminded = null;
+  await saveTask(t);
+  toast(`Skipped ${relDay(was)} — next: ${relDay(next)}.`, { action: "Undo", onAction: async () => { t.due = was; await saveTask(t); } });
 }
 
 /* ------------------------------------------------------------- task editor */
@@ -233,6 +249,22 @@ export async function openTask(t, { isNew = false } = {}) {
     { label: "Cancel", value: null }, { label: "Save", value: "save", primary: true }].filter(Boolean) });
   if (v === "delete") { removeTask(t); return; }
   if (v !== "save") return;
+  // Editing one occurrence of a repeating task: this one only, or the whole series?
+  if (!isNew && t.recur && t.due && rule) {
+    const changed = title.value.trim() !== t.title || (due.value || null) !== t.due || (time.value || null) !== (t.time || null) || +pri.value !== (t.priority || 0) || notes.value !== (t.notes || "");
+    if (changed) {
+      const which = await dialog({ title: "Change a repeating task", body: `“${t.title}” repeats ${describeRule(t.recur)}. Change only the ${relDay(t.due)} occurrence, or every occurrence?`,
+        actions: [{ label: "Cancel", value: null }, { label: "All occurrences", value: "all" }, { label: "Only this one", value: "one", primary: true }] });
+      if (!which) return;
+      if (which === "one") {
+        const single = newTask({ ...t, id: uid(), recur: null, recurStart: undefined, title: title.value.trim() || t.title, notes: notes.value, due: due.value || t.due, time: time.value || null, priority: +pri.value, subtasks: subs.filter((s) => s.title.trim()), reminded: null, created: Date.now() });
+        delete single.recurStart;
+        await saveTask(single, true);
+        await skipOccurrence(t);
+        return;
+      }
+    }
+  }
   let l = list.value;
   if (l === "\u0000") { l = ((await promptDialog("New list", { okLabel: "Create" })) || "").trim() || "Inbox"; }
   Object.assign(t, { title: title.value.trim() || t.title || "Untitled task", notes: notes.value, due: due.value || null, time: time.value || null, priority: +pri.value, list: l,
@@ -319,6 +351,7 @@ export function tasksPage(params) {
       const doneToday = all.filter((t) => t.done && t.completedAt && new Date(t.completedAt).toDateString() === new Date().toDateString());
       content = [
         streakBanner(),
+        todaySchedule(),
         group("Overdue", over, { after: over.length > 1 ? h("button.btn.ghost.sm.reschedule", { type: "button", onclick: async () => { for (const t of over) { t.due = today; t.reminded = null; await saveTask(t, true); } emitTasks(); toast("Moved to today."); } }, "Move all to today") : null }),
         group(over.length ? "Today" : "", tod, { date: today, keepEmpty: !over.length }),
         doneToday.length ? h("details.done-today", h("summary", `Completed today (${doneToday.length})`), h("div.task-list", doneToday.map((t) => taskRow(t, { draggable: false })))) : null,
@@ -366,6 +399,24 @@ export function tasksPage(params) {
   const off = on("tasks", debounce(draw, 40));
   draw();
   return page;
+}
+// Agenda widget: today's (and early tomorrow's) events above the Today list.
+function todaySchedule() {
+  if (!prefs.get("todayAgenda", true)) return null;
+  const today = todayYmd(), tom = addDays(today, 1);
+  const now = new Date().toTimeString().slice(0, 5);
+  const items = instances(today, tom).filter((x) => x.date <= tom && x.end >= today)
+    .filter((x) => !(x.date === today && x.end === today && x.ev.endTime && !x.ev.allDay && x.ev.endTime < now))
+    .slice(0, 6);
+  if (!items.length) return null;
+  return h("section.today-agenda", { "aria-label": "Schedule" },
+    h("div.row", h("h2.group-title.grow", "Schedule"), h("a.small", { href: "#/calendar/day" }, "Calendar"), ibtn("close", "Hide schedule here", () => { prefs.set("todayAgenda", false); document.querySelector(".today-agenda")?.remove(); toast("Hidden — turn it back on in Settings."); }, "sm")),
+    h("div.ta-list", items.map((x) => {
+      const e = x.ev;
+      const when = (x.date > today ? "Tomorrow " : "") + (e.allDay || !e.startTime ? "All day" : fmtTime(e.startTime) + (e.endTime ? "–" + fmtTime(e.endTime) : ""));
+      return h("button.ta-item", { type: "button", style: { "--ec": e.color || "var(--accent)" }, onclick: () => editEvent(e, x.date) },
+        h("span.ta-time.small", when), h("span.ellipsis", e.title || "(No title)"), e.subName ? h("span.small.muted", e.subName) : null);
+    })));
 }
 function streakBanner() {
   const s = streak();

@@ -70,7 +70,7 @@ test("task lists know their source line and toggle", () => {
 test("code blocks are escaped and get a copy button", () => {
   const html = md("```js\nconst a = '<b>';\n```");
   assert.match(html, /<button type="button" class="code-copy" data-copy>Copy<\/button>/);
-  assert.match(html, /<code class="lang-js">const a = &#39;&lt;b&gt;&#39;;<\/code>/);
+  assert.match(html, /<code class="lang-js"><span class="hl-k">const<\/span> a = <span class="hl-s">&#39;&lt;b&gt;&#39;<\/span>;<\/code>/);
   assert.match(md("~~~\n# not heading\n~~~"), /<code># not heading<\/code>/);
 });
 

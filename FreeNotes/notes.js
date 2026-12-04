@@ -9,16 +9,21 @@ import { ico, ibtn, btn, go, emptyState, swipeable, onContext, highlight, snippe
 import { pickTemplate, fill } from "./templates.js";
 import { importDialog, exportDialog, exportNoteMd } from "./io.js";
 import { todayYmd } from "./dates.js";
+import { parseQuery, hasOperators } from "./search.js";
+import { queryMatcher, saveSmartFolder, editSmartFolder, bulkTag, duplicatesDialog, searchHelp } from "./organize.js";
 
 let V = null; // the mounted view
 
 const SORTS = [["updated", "Last edited"], ["created", "Date created"], ["title", "Title (A–Z)"]];
-export const filterLabel = (f) => f.view === "archive" ? "Archive" : f.view === "trash" ? "Trash" : f.view === "pinned" ? "Pinned" :
+export const filterLabel = (f) => f.smart ? "★ " + ((state.smart.find((s) => s.id === f.smart) || {}).name || "Smart folder") : f.view === "archive" ? "Archive" : f.view === "trash" ? "Trash" : f.view === "pinned" ? "Pinned" :
   f.view === "journal" ? "Journal" : f.folder ? f.folder.split("/").pop() : f.tag ? "#" + f.tag : f.color ? (COLORS.find((c) => c[0] === f.color) || ["", "Colour"])[1] + " notes" : "All notes";
 
 function matches(n, f) {
   if (f.view === "trash") return !!n.trashed;
   if (n.trashed) return false;
+  // database rows live in their database (they still show up in searches)
+  if (n.coll && !f.q && !f.smart) return false;
+  if (f.smart) { const sf = state.smart.find((s) => s.id === f.smart); if (sf && !(f._sm || (f._sm = queryMatcher(sf.q)))(n)) return false; }
   if (f.view === "archive") { if (!n.archived) return false; }
   else if (n.archived) return false;
   if (f.view === "pinned" && !n.pinned) return false;
@@ -56,7 +61,7 @@ export function sortNotes(list, sort) {
 
 export function notesPage(params, query) {
   const f = {
-    view: query.view || "", folder: query.folder || "", tag: query.tag || "", color: query.color || "", has: query.has || "",
+    view: query.view || "", folder: query.folder || "", tag: query.tag || "", color: query.color || "", has: query.has || "", smart: query.smart || "",
     q: query.q || "",
   };
   const id = params.id || null;
@@ -84,7 +89,7 @@ function build(filter, openId) {
       if (opts.menu) onContext(a, opts.menu);
       return a;
     };
-    const isAll = !f.view && !f.folder && !f.tag && !f.color && !f.has;
+    const isAll = !f.view && !f.folder && !f.tag && !f.color && !f.has && !f.smart;
     const tree = allFolders();
     const tags = allTags();
     folders.replaceChildren(
@@ -112,10 +117,27 @@ function build(filter, openId) {
         });
         return a;
       }) : h("p.small.muted.fp-empty", "No folders yet."),
-      tags.length ? h("div.fp-head", h("span.grow", "Tags")) : null,
+      h("div.fp-head", h("span.grow", "Smart folders"), ibtn("add", "New smart folder (saved search)", () => saveSmartFolder(f.q || search.value).then((sf) => sf && go("#/notes?smart=" + sf.id)), "sm")),
+      state.smart.length ? state.smart.map((sf) => {
+        const fn = queryMatcher(sf.q);
+        return link("#/notes?smart=" + sf.id, "smart", sf.name, all.filter((n) => fn(n)).length, f.smart === sf.id, { menu: (e) => menu(e, [
+          { label: "Edit smart folder", icon: "edit", onclick: () => editSmartFolder(sf) },
+          { label: "Open as board", icon: "board", onclick: () => go("#/kanban?smart=" + sf.id) },
+        ]) });
+      }) : h("p.small.muted.fp-empty", "Search, then save it here."),
+      tags.length ? h("div.fp-head", h("span.grow", "Tags"), h("a.small.fp-more", { href: "#/tags" }, "Manage")) : null,
       tags.length ? h("div.fp-tags", tags.map(([t, n]) => h("a.chip.small", { href: "#/notes?tag=" + encodeURIComponent(t), class: f.tag === t ? "on" : "", title: plural(n, "note") }, "#" + t))) : null,
       h("div.fp-head", h("span.grow", "Colours")),
       h("div.fp-colors", COLORS.slice(1).map(([c, label]) => h("a.color-dot", { href: f.color === c ? "#/notes" : "#/notes?color=" + c, title: label, "aria-label": label + " notes", dataset: { color: c }, class: f.color === c ? "on" : "" }))),
+      h("div.fp-sep"),
+      link("#/db", "database", "Databases", state.collections.length || null, false),
+      link("#/canvas", "canvas", "Canvases", state.canvases.length || null, false),
+      link("#/kanban" + (f.tag ? "?tag=" + encodeURIComponent(f.tag) : f.folder ? "?folder=" + encodeURIComponent(f.folder) : ""), "board", "Notes board", null, false),
+      h("div.fp-sep"),
+      link("#/habits", "fire", "Habits & mood", null, false),
+      link("#/focus", "timer", "Focus timer", null, false),
+      link("#/review", "review", "Weekly review", null, false),
+      link("#/sync", "sync", "Sync & move", null, false),
       h("div.fp-sep"),
       link("#/notes?view=archive", "archive", "Archive", count((n) => n.archived), f.view === "archive"),
       link("#/notes?view=trash", "delete", "Trash", [...state.notes.values()].filter((n) => n.trashed).length, f.view === "trash"),
@@ -138,16 +160,24 @@ function build(filter, openId) {
   const newBtn = h("button.btn.primary.sm.new-note", { type: "button", onclick: () => createNote(), title: "New note (N)" }, h("span", { html: ico("add"), style: "display:contents" }), "New");
   const tplBtn = ibtn("template", "New from template (T)", () => createFromTemplate());
   const folderToggle = ibtn("folder", "Folders & tags", () => root.classList.toggle("show-folders"), "folder-toggle");
+  const saveSearchBtn = ibtn("smart", "Save this search as a smart folder", () => saveSmartFolder(search.value).then((sf) => sf && go("#/notes?smart=" + sf.id)), "save-search");
+  saveSearchBtn.hidden = !f.q;
   const moreBtn = ibtn("more", "More", (e) => menu(e, [
+    { label: "Board view of these notes", icon: "board", onclick: () => go("#/kanban" + (f.tag ? "?tag=" + encodeURIComponent(f.tag) : f.folder ? "?folder=" + encodeURIComponent(f.folder) : f.smart ? "?smart=" + f.smart : "")) },
+    { label: "Tag many notes…", icon: "tag", onclick: () => bulkTag(f.q || (f.folder ? "folder:" + JSON.stringify(f.folder) : f.tag ? "tag:" + f.tag : f.smart ? (state.smart.find((s) => s.id === f.smart) || {}).q || "" : "")) },
+    { label: "Find duplicates", icon: "copy", onclick: duplicatesDialog },
+    { label: "Manage tags", icon: "tag", onclick: () => go("#/tags") },
+    f.smart ? { label: "Edit smart folder", icon: "smart", onclick: () => editSmartFolder(state.smart.find((s) => s.id === f.smart)) } : null,
+    "-",
     { label: "Import notes (.md, .txt, Keep, .json, .ics)", icon: "upload", onclick: importDialog },
     { label: "Export…", icon: "download", onclick: exportDialog },
     f.view === "trash" ? { label: "Empty trash", icon: "delete", danger: true, onclick: emptyTrash } : null,
   ]));
   listPane.append(
     h("div.list-head", folderToggle, titleEl, countEl, h("span.grow"), sortBtn, moreBtn, tplBtn, newBtn),
-    h("div.search.list-search", h("span", { html: ico("search"), style: "display:contents" }), search),
+    h("div.search.list-search", h("span", { html: ico("search"), style: "display:contents" }), search, saveSearchBtn),
     listEl);
-  search.addEventListener("input", debounce(() => { f.q = search.value; drawList(); }, 120));
+  search.addEventListener("input", debounce(() => { f.q = search.value; saveSearchBtn.hidden = !f.q.trim(); drawList(); }, 120));
   search.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); const first = listEl.querySelector(".note-item"); first && first.focus(); }
     if (e.key === "Enter") { const first = listEl.querySelector(".note-item"); if (first) go("#/note/" + first.dataset.id); }
@@ -185,7 +215,11 @@ function build(filter, openId) {
   };
   const drawList = () => {
     let list = liveNotes().concat(f.view === "trash" ? [...state.notes.values()].filter((n) => n.trashed) : []).filter((n) => matches(n, f));
-    if (f.q) list = list.map((n) => [n, searchScore(n, f.q)]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1] || b[0].updated - a[0].updated).map((x) => x[0]);
+    if (f.q && hasOperators(parseQuery(f.q))) {
+      // search language: tag: folder: is: has: before: "phrase" -word …
+      const m = queryMatcher(f.q), words = parseQuery(f.q).words.join(" ");
+      list = list.filter(m).map((n) => [n, words ? searchScore(n, words) || 1 : 1]).sort((a, b) => b[1] - a[1] || b[0].updated - a[0].updated).map((x) => x[0]);
+    } else if (f.q) list = list.map((n) => [n, searchScore(n, f.q.replace(/\btag:/g, "#"))]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1] || b[0].updated - a[0].updated).map((x) => x[0]);
     else if (f.view === "trash") list.sort((a, b) => b.trashed - a.trashed);
     else if (f.view === "journal") list.sort((a, b) => (b.daily || "").localeCompare(a.daily || ""));
     else sortNotes(list, prefs.get("sort", "updated"));
@@ -194,7 +228,7 @@ function build(filter, openId) {
     listEl.classList.toggle("cards", prefs.get("cards", false));
     const nodes = list.slice(0, 600).map(noteItem);
     if (!list.length) {
-      nodes.push(f.q ? emptyState("search", "No matches", `Nothing found for “${f.q}”.`) :
+      nodes.push(f.q ? emptyState("search", "No matches", `Nothing found for “${f.q}”.`, searchHelp()) :
         f.view === "trash" ? emptyState("delete", "Trash is empty", "Deleted notes stay here for 30 days.") :
         f.view === "archive" ? emptyState("archive", "Nothing archived", "Archive notes you want to keep but not see every day.") :
         emptyState("note", "No notes here yet", "Write something — it stays on this device.", btn("add", "New note", () => createNote(), "primary")));
@@ -218,7 +252,7 @@ function build(filter, openId) {
   };
   const backHref = () => {
     const q = new URLSearchParams();
-    for (const k of ["view", "folder", "tag", "color"]) if (f[k]) q.set(k, f[k]);
+    for (const k of ["view", "folder", "tag", "color", "smart"]) if (f[k]) q.set(k, f[k]);
     if (f.view === "journal") return "#/journal";
     return "#/notes" + (q.toString() ? "?" + q : "");
   };
@@ -288,7 +322,7 @@ function build(filter, openId) {
   }
 
   const refresh = debounce(() => { if (!root.isConnected) return; drawFolders(); drawList(); }, 60);
-  const offs = [on("notes", refresh), on("unlocked", refresh)];
+  const offs = [on("notes", refresh), on("unlocked", refresh), on("meta:smart", () => { f._sm = null; refresh(); })];
   const mq = matchMedia("(max-width: 760px)");
   const onMq = () => drawEditor();
   mq.addEventListener("change", onMq);
@@ -298,7 +332,7 @@ function build(filter, openId) {
     update(nf, id, query) {
       const filterChanged = JSON.stringify(nf) !== JSON.stringify(lastQuery);
       // Opening a note keeps the current list filter.
-      if (id == null || filterChanged && Object.values(nf).some(Boolean)) { f = { ...nf, has: f.has && !filterChanged ? f.has : nf.has }; search.value = f.q; }
+      if (id == null || filterChanged && Object.values(nf).some(Boolean)) { f = { ...nf, has: f.has && !filterChanged ? f.has : nf.has }; search.value = f.q; saveSearchBtn.hidden = !f.q; }
       lastQuery = nf;
       const idChanged = id !== curId;
       curId = id;

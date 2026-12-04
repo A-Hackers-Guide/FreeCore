@@ -7,6 +7,7 @@ import { stripMarkdown, guessTitle, render } from "./md.js";
 import { bodyOf } from "./lock.js";
 import { parseICS, generateICS } from "./ics.js";
 import { todayYmd } from "./dates.js";
+import { isEncryptedExport, importEncrypted, encryptedExport } from "./sync.js";
 
 const safeName = (s) => (String(s || "note").replace(/[\\/:*?"<>|#^[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "note");
 const yaml = (v) => /^[\w ./-]*$/.test(v) && v.trim() === v ? v : JSON.stringify(v);
@@ -69,6 +70,7 @@ export async function exportDialog() {
       h("p.small.muted", "Attachments (images, sketches, voice memos) aren't inside these files. Locked notes are exported only while unlocked.")),
     actions: [
       { label: "Cancel", value: null },
+      { label: "Encrypted (.json)", value: "enc" },
       { label: "Calendar (.ics)", value: "ics" },
       { label: "Each note as .md", value: "each" },
       { label: "One combined .md", value: "md" },
@@ -85,6 +87,7 @@ export async function exportDialog() {
     toast(`Downloading ${notes.length} files… your browser may ask to allow multiple downloads.`);
     for (const n of notes) { exportNoteMd(n); await sleep(250); }
   } else if (v === "ics") exportICS();
+  else if (v === "enc") encryptedExport();
 }
 export function exportICS(events = [...state.events.values()], todos = liveTasks()) {
   const text = generateICS({ events, todos });
@@ -164,6 +167,7 @@ export async function importFiles(files) {
         other += r.events + r.todos;
       } else if (/\.json$/i.test(name) || /^\s*[[{]/.test(text)) {
         const data = JSON.parse(text);
+        if (isEncryptedExport(data)) { other += await importEncrypted(data); msgs.push("encrypted FreeNotes export"); }
         if (data && data.app === "FreeNotes") { other += await importAll(data); msgs.push("FreeNotes backup"); }
         else if (isKeepNote(data)) { last = await importKeep(data); notes++; }
         else if (Array.isArray(data) && data.some(isKeepNote)) { for (const o of data.filter(isKeepNote)) { last = await importKeep(o); notes++; } }

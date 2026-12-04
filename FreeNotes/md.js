@@ -7,7 +7,13 @@
 // lists, task lists (- [ ] / - [x], each checkbox knows its source line),
 // GFM tables with alignment, links, autolinks, images (incl. att:ID
 // attachments), horizontal rules, [[wiki links]] / [[target|alias]], #tags,
-// backslash escapes.
+// backslash escapes, code highlighting, ```flow diagrams, $math$ / $$math$$,
+// collapsible callouts (> [!note]- / [!note]+), link cards (@[Title](url)),
+// block ids (" ^id", hidden) and block references ((id)).
+
+import { highlight } from "./highlight.js";
+import { renderFlow } from "./diagram.js";
+import { renderMath } from "./math.js";
 
 export const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const escAttr = escapeHtml;
@@ -31,6 +37,16 @@ function inline(src, ctx) {
   let s = String(src);
   s = s.replace(/\\([\\`*_{}[\]()#+\-.!~=|<>])/g, (_, c) => put(escapeHtml(c)));
   s = s.replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_, b, c) => put(`<code>${escapeHtml(c.length > 2 && c[0] === " " && c[c.length - 1] === " " ? c.slice(1, -1) : c)}</code>`));
+  // block id marker at the end of a line: hidden anchor
+  s = s.replace(/\s\^([a-z0-9][a-z0-9-]{3,31})\s*$/i, (_, id) => put(`<span class="block-id" id="blk-${escAttr(id)}" data-block="${escAttr(id)}"></span>`));
+  // block references ((id))
+  s = s.replace(/\(\(([a-z0-9][a-z0-9-]{3,31})\)\)/gi, (m, id) => {
+    const b = ctx.resolveBlock ? ctx.resolveBlock(id) : null;
+    if (!b) return put(`<span class="blockref missing" title="Block not found">((${escapeHtml(id)}))</span>`);
+    return put(`<a class="blockref" href="${escAttr(b.href)}" data-block="${escAttr(id)}" title="${escAttr(b.from || "")}">${inline(b.text, { ...ctx, resolveBlock: null, wikiLinks: null })}</a>`);
+  });
+  // $inline math$ (not "$5 and $10": no space inside the dollars, no digit after the closing one)
+  if (ctx.math !== false) s = s.replace(/(^|[^\\$\w])\$(?=\S)([^$\n]*?\S)\$(?![\d$])/g, (_, pre, tex) => pre + put(renderMath(tex, false)));
   // images ![alt](src "title")
   s = s.replace(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"([^"]*)")?\s*\)/g, (_, alt, url, title) => put(image(alt, url, title)));
   // wiki links [[Target#heading|alias]]
@@ -84,11 +100,12 @@ const RE = {
   tableSep: /^ *\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/,
 };
 const isBlank = (l) => !l || /^\s*$/.test(l.t);
+const lnAttr = (ctx, line) => (ctx.lines ? ` data-ln="${line.ln}"` : "");
 const indentOf = (t) => (t.match(/^ */)[0].length);
 
 function startsBlock(line, next) {
   const t = line.t;
-  return RE.fence.test(t) || (RE.heading.test(t) && /^ {0,3}#{1,6}(\s|$)/.test(t)) || RE.hr.test(t) || RE.quote.test(t) || RE.list.test(t) ||
+  return RE.fence.test(t) || /^ {0,3}\$\$/.test(t) || /^ {0,3}@\[[^\]]*\]\(https?:/.test(t) || (RE.heading.test(t) && /^ {0,3}#{1,6}(\s|$)/.test(t)) || RE.hr.test(t) || RE.quote.test(t) || RE.list.test(t) ||
     (t.includes("|") && next && RE.tableSep.test(next.t) && next.t.includes("-"));
 }
 
@@ -124,8 +141,40 @@ function blocks(lines, ctx) {
       i++;
       while (i < lines.length && !new RegExp("^ {0,3}" + fence[0] + "{" + fence.length + ",}\\s*$").test(lines[i].t)) body.push(lines[i++].t);
       i++;
-      const code = escapeHtml(body.join("\n"));
-      out += `<div class="code-block"><button type="button" class="code-copy" data-copy>Copy</button>${lang ? `<span class="code-lang">${escapeHtml(lang)}</span>` : ""}<pre><code${lang ? ` class="lang-${escAttr(lang)}"` : ""}>${code}</code></pre></div>`;
+      const l = lang.toLowerCase();
+      if (l === "flow" || l === "mermaid" || l === "flowchart" || l === "diagram") {
+        out += `<div class="diagram"${lnAttr(ctx, line)}>${renderFlow(body.join("\n"))}</div>`;
+        continue;
+      }
+      if (l === "math" || l === "latex" || l === "tex") {
+        out += `<div class="math-block"${lnAttr(ctx, line)}>${body.join("\n").split(/\n\s*\n/).map((x) => renderMath(x, true)).join("")}</div>`;
+        continue;
+      }
+      const code = lang ? highlight(body.join("\n"), lang) : escapeHtml(body.join("\n"));
+      out += `<div class="code-block"${lnAttr(ctx, line)}><button type="button" class="code-copy" data-copy>Copy</button>${lang ? `<span class="code-lang">${escapeHtml(lang)}</span>` : ""}<pre><code${lang ? ` class="lang-${escAttr(lang)}"` : ""}>${code}</code></pre></div>`;
+      continue;
+    }
+    // $$ display math $$ (one line or several)
+    if (ctx.math !== false && /^ {0,3}\$\$/.test(t)) {
+      const one = /^ {0,3}\$\$(.+)\$\$\s*$/.exec(t);
+      if (one) { out += `<div class="math-block"${lnAttr(ctx, line)}>${renderMath(one[1], true)}</div>`; i++; continue; }
+      const body = [t.replace(/^ {0,3}\$\$/, "")];
+      let j = i + 1;
+      while (j < lines.length && !/\$\$\s*$/.test(lines[j].t)) body.push(lines[j++].t);
+      if (j < lines.length) {
+        body.push(lines[j].t.replace(/\$\$\s*$/, ""));
+        out += `<div class="math-block"${lnAttr(ctx, line)}>${renderMath(body.join(" "), true)}</div>`;
+        i = j + 1;
+        continue;
+      }
+    }
+    // link card: @[Title](https://…)
+    if ((m = /^ {0,3}@\[([^\]]*)\]\(\s*(https?:\/\/[^)\s]+)\s*\)\s*$/.exec(t))) {
+      const url = m[2];
+      let host = url;
+      try { host = new URL(url).hostname.replace(/^www\./, ""); } catch {}
+      out += `<a class="link-card" href="${escAttr(safeUrl(url))}" target="_blank" rel="noopener noreferrer"${lnAttr(ctx, line)}><span class="lc-letter" aria-hidden="true">${escapeHtml(host[0] || "?").toUpperCase()}</span><span class="lc-text"><span class="lc-title">${inline(m[1] || host, { ...ctx, tags: false })}</span><span class="lc-url">${escapeHtml(host)}</span></span></a>`;
+      i++;
       continue;
     }
     if ((m = RE.heading.exec(t)) && /^ {0,3}#{1,6}(\s|$)/.test(t)) {
@@ -135,7 +184,7 @@ function blocks(lines, ctx) {
       i++;
       continue;
     }
-    if (RE.hr.test(t)) { out += "<hr>"; i++; continue; }
+    if (RE.hr.test(t)) { out += `<hr${lnAttr(ctx, line)}>`; i++; continue; }
     // table
     if (t.includes("|") && lines[i + 1] && RE.tableSep.test(lines[i + 1].t) && lines[i + 1].t.includes("-")) {
       const head = splitRow(t);
@@ -144,25 +193,26 @@ function blocks(lines, ctx) {
       const rows = [];
       while (i < lines.length && !isBlank(lines[i]) && lines[i].t.includes("|")) rows.push(splitRow(lines[i++].t));
       const cell = (tag, c, k) => `<${tag}${align[k] ? ` style="text-align:${align[k]}"` : ""}>${inline(c || "", ctx)}</${tag}>`;
-      out += `<div class="table-wrap"><table><thead><tr>${head.map((c, k) => cell("th", c, k)).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${head.map((_, k) => cell("td", r[k], k)).join("")}</tr>`).join("")}</tbody></table></div>`;
+      out += `<div class="table-wrap"${lnAttr(ctx, line)}><table class="sortable"><thead><tr>${head.map((c, k) => cell("th", c, k)).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${head.map((_, k) => cell("td", r[k], k)).join("")}</tr>`).join("")}</tbody></table></div>`;
       continue;
     }
     // blockquote / callout
     if (RE.quote.test(t)) {
       const inner = [];
       while (i < lines.length && !isBlank(lines[i]) && (m = RE.quote.exec(lines[i].t))) { inner.push({ t: m[1], ln: lines[i].ln }); i++; }
-      const c = inner.length && /^\[!(\w+)\][+-]?\s*(.*)$/.exec(inner[0].t);
+      const c = inner.length && /^\[!(\w+)\]([+-]?)\s*(.*)$/.exec(inner[0].t);
       if (c) {
         const kind = c[1].toLowerCase();
-        const title = c[2] || kind[0].toUpperCase() + kind.slice(1);
-        out += `<div class="callout callout-${escAttr(kind)}"><div class="callout-title">${inline(title, ctx)}</div>${blocks(inner.slice(1), ctx)}</div>`;
-      } else out += `<blockquote>${blocks(inner, ctx)}</blockquote>`;
+        const title = c[3] || (kind === "toggle" ? "Details" : kind[0].toUpperCase() + kind.slice(1));
+        if (c[2]) out += `<details class="callout callout-${escAttr(kind)}"${c[2] === "+" ? " open" : ""}${lnAttr(ctx, line)}><summary class="callout-title">${inline(title, ctx)}</summary>${blocks(inner.slice(1), ctx)}</details>`;
+        else out += `<div class="callout callout-${escAttr(kind)}"${lnAttr(ctx, line)}><div class="callout-title">${inline(title, ctx)}</div>${blocks(inner.slice(1), ctx)}</div>`;
+      } else out += `<blockquote${lnAttr(ctx, line)}>${blocks(inner, ctx)}</blockquote>`;
       continue;
     }
     // lists
     if ((m = RE.list.exec(t))) {
       const res = list(lines, i, ctx);
-      out += res.html;
+      out += ctx.lines ? res.html.replace(/^<(ul|ol)/, `<$1 data-ln="${line.ln}"`) : res.html;
       i = res.next;
       continue;
     }
@@ -291,7 +341,9 @@ export function stripMarkdown(src) {
     .replace(/(\*\*|__|~~|==)(?=\S)([\s\S]*?\S)\1/g, "$2")
     .replace(/(^|[^*\w])[*_](?=\S)([^*_\n]*?\S)[*_](?!\w)/g, "$1$2")
     .replace(/`([^`]*)`/g, "$1")
-    .replace(/\\([\\`*_{}[\]()#+\-.!~=|])/g, "$1");
+    .replace(/\\([\\`*_{}[\]()#+\-.!~=|])/g, "$1")
+    .replace(/\s\^[a-z0-9][a-z0-9-]{3,31}[ \t]*$/gim, "")
+    .replace(/^ {0,3}@\[([^\]]*)\]\(([^)]*)\)/gm, (_, t, u) => t || u);
 }
 export function countWords(src) {
   const text = stripMarkdown(src).trim();
