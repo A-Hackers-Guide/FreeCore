@@ -2,6 +2,7 @@ import { h, fmt, toast, pickFiles, menu, promptDialog, confirmDialog, throttle }
 import * as local from "../local.js";
 import { S } from "../ctx.js";
 import { tile, emptyBox, vi, vbtn, pageHead } from "../ui.js";
+import { importPlaylistFile } from "./shows.js";
 
 const SORTS = { added: "Recently added", name: "Name", duration: "Length", size: "File size", folder: "Folder" };
 
@@ -58,8 +59,12 @@ export function libraryPage(_, query, isCurrent) {
     pageHead("My videos",
       h("button.btn.primary", { type: "button", onclick: importPicked }, vi("add"), "Add videos"),
       h("button.btn.ghost", { type: "button", onclick: importFolder }, vi("folder"), "Add folder"),
+      h("a.btn.ghost", { href: "#/shows" }, vi("tv"), "TV shows"),
+      h("button.btn.ghost", { type: "button", onclick: () => importPlaylistFile(), title: "Turn an M3U or XSPF playlist of your files into a collection" }, vi("playlist"), "Import playlist"),
       h("a.btn.ghost", { href: "#/studio" }, vi("record"), "Record")),
     dirBox, body);
+  // Folder watch: quietly rescan saved folders that haven't been scanned lately.
+  local.autoRescan({ maxAgeMin: 10 }).then((n) => { if (n) toast(`Found ${n} new video${n === 1 ? "" : "s"} in your folders.`); }).catch(() => {});
 
   // Drag & drop anywhere on the page
   root.addEventListener("dragover", (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); root.classList.add("drop"); } });

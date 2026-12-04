@@ -1,7 +1,9 @@
 // Home: a hero banner, Continue watching, recommendations computed on this
 // device, curated rows and the free sources. Profile-aware (Kids rows).
-import { h, fmt, device } from "../../core/core.js";
-import { S, jf, jfInfo, jfVisible, isKids, profiles, archiveSearch, archiveCurated, nasaSearch, commonsSearch, peertubeSearch, watchHref } from "../ctx.js";
+import { h, fmt, device, devicePrefs } from "../../core/core.js";
+import { S, prefs, jf, jfInfo, jfVisible, isKids, profiles, archiveSearch, archiveCurated, archiveItem, nasaSearch, commonsSearch, peertubeSearch, watchHref } from "../ctx.js";
+import { liveShelf } from "./live.js";
+import { nextUpCards } from "./shows.js";
 import { COLLECTIONS, CURATED } from "../sources/archive.js";
 import { TOPICS as NASA_TOPICS } from "../sources/nasa.js";
 import { TOPICS as WC_TOPICS } from "../sources/commons.js";
@@ -26,7 +28,47 @@ export function resumeTiles(entries, localMap = new Map()) {
 
 const searchIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>';
 
-// Big featured banner (Netflix style). Pictures only, never auto-playing video.
+// Netflix-style muted preview in the banner, only when it costs little:
+// not with data saver / reduced data, low-end devices, reduced motion or TVs.
+function previewAllowed() {
+  const dp = devicePrefs() || {};
+  const conn = navigator.connection || {};
+  const reduce = (typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches) || dp.motion === "reduce";
+  return prefs.get("heroPreview") && !prefs.get("dataSaver") && !device.lowEnd && !device.tenFoot && !reduce && dp.data !== "low" && !conn.saveData && !/(^|-)2g$/.test(conn.effectiveType || "");
+}
+function heroPreview(box, c) {
+  if (!previewAllowed()) return;
+  let v = null, io = null;
+  const start = async () => {
+    if (!box.isConnected || v) return;
+    try {
+      const { episodes } = await archiveItem(c.id);
+      const ep = (episodes || [])[0];
+      const q = ep && ep.qualities.filter((x) => x.rank <= 2 && /\.mp4$/i.test(x.name || x.url)).sort((a, b) => (a.height || 999) - (b.height || 999) || (a.size || 0) - (b.size || 0))[0];
+      if (!q || !box.isConnected) return;
+      v = h("video.feature-video", { muted: true, playsInline: true, preload: "auto", "aria-hidden": "true", tabindex: "-1" });
+      v.muted = true; v.setAttribute("playsinline", "");
+      v.src = q.url;
+      v.addEventListener("loadedmetadata", () => { try { v.currentTime = Math.min(v.duration * 0.12, 90); } catch {} }, { once: true });
+      v.addEventListener("playing", () => box.classList.add("previewing"), { once: true });
+      v.addEventListener("error", () => { box.classList.remove("previewing"); v.remove(); });
+      // Stop after 40 s: a taste, not a stream.
+      v.addEventListener("timeupdate", () => { if (v.currentTime > Math.min(v.duration * 0.12, 90) + 40) { v.pause(); box.classList.remove("previewing"); } });
+      const mute = h("button.icon-btn.feature-mute", { type: "button", "aria-label": "Unmute preview", title: "Unmute preview", html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/></svg>',
+        onclick: (e) => { e.preventDefault(); v.muted = !v.muted; mute.setAttribute("aria-label", v.muted ? "Unmute preview" : "Mute preview"); mute.classList.toggle("on", !v.muted); } });
+      box.prepend(v);
+      box.append(mute);
+      io = new IntersectionObserver((es) => { for (const en of es) { if (en.isIntersecting && document.visibilityState === "visible") v.play().catch(() => {}); else v.pause(); } }, { threshold: 0.4 });
+      io.observe(box);
+      const stop = () => { if (!box.isConnected) { v.pause(); v.removeAttribute("src"); try { v.load(); } catch {} io && io.disconnect(); removeEventListener("hashchange", onHash); } };
+      const onHash = () => setTimeout(stop, 150);
+      addEventListener("hashchange", onHash);
+    } catch {}
+  };
+  setTimeout(start, 2500);
+}
+
+// Big featured banner (Netflix style), with a short muted preview where allowed.
 function featured(root) {
   const box = h("section.feature", { "aria-label": "Featured" });
   const row = CURATED.find((r) => r.id === (isKids() ? "toons" : "blender")) || CURATED[0];
@@ -47,6 +89,7 @@ function featured(root) {
           h("div.row.wrap",
             h("a.btn.primary", { href: watchHref(c.source, c.id) }, vi("play"), "Play"),
             h("a.btn.ghost", { href: itemHref(c) }, vi("info"), "Details")))));
+    heroPreview(box, c);
   }).catch(() => box.remove());
   root.append(box);
 }
@@ -73,6 +116,32 @@ export function homePage() {
     (needLocal ? local.list() : Promise.resolve([])).then((recs) => {
       row.replaceChildren(...resumeTiles(cont, new Map(recs.map((r) => [r.id, r]))));
     }).catch(() => row.replaceChildren(...resumeTiles(cont)));
+  }
+
+  // Next episodes of your own TV shows.
+  const nuSec = h("div");
+  root.append(nuSec);
+  nextUpCards().then((cards) => {
+    if (!cards.length) return;
+    nuSec.replaceWith(h("section.shelf-sec", h("div.section", h("h2", "Next up in your shows"), h("a.small", { href: "#/shows" }, "All shows")),
+      h("div.shelf", cards.map((x) => tile(x.card, { href: x.href, progress: x.progress })))));
+  }).catch(() => {});
+
+  // Live channels, on right now.
+  const ls = liveShelf();
+  if (ls) root.append(ls);
+
+  // Top 10 on this device (your own watch time lately; nothing leaves the device).
+  const top10 = S.plays.top(10);
+  if (top10.length >= 3) {
+    root.append(h("section.shelf-sec.top10", h("div.section", h("h2", "Top 10 on this device"), h("span.muted.small", "from this profile's viewing lately")),
+      h("div.shelf.top10-row", top10.map((e, i) => {
+        const t = tile({ source: e.source || "archive", id: e.id || e.key, title: e.title, poster: e.source === "local" ? "" : e.poster, sub: e.sub || "", ratio: "16/9" }, { href: e.href, fit: e.source === "archive" ? "contain" : "cover", sub: fmt.duration(Math.round(e.sec)) + " watched" });
+        t.classList.add("ranked");
+        t.prepend(h("span.rank", { "aria-hidden": "true" }, String(i + 1)));
+        t.setAttribute("aria-label", `Number ${i + 1}: ${e.title}`);
+        return t;
+      }))));
   }
 
   // Recommendations (only once there is some history).

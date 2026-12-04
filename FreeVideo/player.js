@@ -20,6 +20,8 @@ import {
 import { AudioFX, SeekPreview } from "./fx.js";
 import { attachHls, isHlsURL, canNativeHls, hasMSE } from "./hlsplay.js";
 import { EQ_PRESETS, presetOf } from "./extras.js";
+import { heatCurve, heatBin, HEAT_BINS } from "./state.js";
+import { CAPTION_PRESETS, SUB_FONTS, SUB_EDGES, captionPresetOf, nextCueChoices, tapSyncDelay } from "./a11y.js";
 import { SPEED_PRESETS } from "./learn.js";
 
 const IS_TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
@@ -54,6 +56,8 @@ export class Player {
     this.audioOnly = false;
     this.locked = null;
     this.hlsCtl = null;
+    this.heatBins = null;      // this session's replay bins (merged into the heatmap on flush)
+    this.statsOn = false;
     this.build();
   }
 
@@ -82,13 +86,14 @@ export class Player {
     this.played = h("div.vp-played");
     this.abEl = h("div.vp-ab");
     this.ticks = h("div.vp-ticks");
+    this.heatEl = h("div.vp-heat", { "aria-hidden": "true" });
     this.knob = h("div.vp-knob");
     this.hoverCanvas = h("canvas.vp-prev", { width: 160, height: 90 });
     this.hoverTime = h("span");
     this.hoverChap = h("span.vp-tip-chap");
     this.tip = h("div.vp-tip", this.hoverCanvas, this.hoverChap, this.hoverTime);
     this.seek = h("div.vp-seek", { tabindex: "0", role: "slider", "aria-label": "Seek", "aria-valuemin": "0", "aria-valuemax": "0", "aria-valuenow": "0" },
-      h("div.vp-track", this.buffered, this.abEl, this.played), this.ticks, this.knob, this.tip);
+      this.heatEl, h("div.vp-track", this.buffered, this.abEl, this.played), this.ticks, this.knob, this.tip);
 
     this.playBtn = btn("play", "Play (k)", () => this.toggle(), "vp-play");
     this.prevBtn = btn("prev", "Previous (shift+p)", () => this.o.onPrev && this.o.onPrev());
@@ -130,13 +135,15 @@ export class Player {
     this.miniResize = h("div.vp-miniresize", { title: "Drag to resize", "aria-hidden": "true" });
     this.audioArt = h("div.vp-audioart", { "aria-hidden": "true" }, h("div.vp-aa-img"), h("div.vp-aa-text", h("strong"), h("span", "Audio only — the screen can turn off")));
 
+    this.statsEl = h("div.vp-stats", { role: "status", "aria-label": "Playback statistics" });
+    this.statsEl.hidden = true;
     this.el = h("div.vp", { tabindex: "-1", role: "region", "aria-label": "Video player" },
-      this.surface, this.subsEl, this.spinner, this.rippleL, this.rippleR, this.bigPlay, this.osd, this.gestureEl, this.skipBtn,
+      this.surface, this.subsEl, this.statsEl, this.spinner, this.rippleL, this.rippleR, this.bigPlay, this.osd, this.gestureEl, this.skipBtn,
       this.audioArt, this.top, this.controls, this.overlay, this.panel, this.miniBar, this.miniPlay, this.miniResize);
     this.makeVideo();
     this.applySubStyle();
     // Subtitle style can also be changed from the Settings dialog while playing.
-    for (const k of ["subSize", "subBg", "subColor", "subPos"]) this.prefs.on(k, () => { if (!this.destroyed) this.applySubStyle(); });
+    for (const k of ["subSize", "subBg", "subColor", "subPos", "subFont", "subEdge"]) this.prefs.on(k, () => { if (!this.destroyed) this.applySubStyle(); });
     this.bindUI();
     this.updateButtons();
     const hasCast = ("remote" in HTMLMediaElement.prototype) || typeof window.PresentationRequest === "function" || "webkitShowPlaybackTargetPicker" in HTMLMediaElement.prototype;
@@ -462,6 +469,8 @@ export class Player {
     }
     this.autoSubs();
     if (media.cors && (this.night || this.boost > 1)) this.applyAudio();
+    const reduce = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.setAmbient(!!this.prefs.get("ambient") && !device.lowEnd && !device.tenFoot && !reduce && !this.mini);
   }
 
   setSource(i, at = 0, play = true) {
@@ -528,12 +537,15 @@ export class Player {
     this.liveBtn.hidden = !live;
   }
   liveEdge() {
+    if (this.media && this.media.liveEdge) return this.media.liveEdge();
     if (this.hlsCtl && this.hlsCtl.liveEdge) return this.hlsCtl.liveEdge;
     const s = this.v.seekable;
     return s && s.length ? s.end(s.length - 1) - 1 : null;
   }
   goLive() {
     const e = this.liveEdge();
+    // Live channels: past the end of this programme means a new one is on.
+    if (this.media && this.media.channel && e >= this.duration - 0.5 && this.o.onRetune) { this.o.onRetune(); return; }
     if (e != null && isFinite(e)) { try { this.v.currentTime = e; } catch {} }
     if (this.v.paused) this.play();
     this.flash("tv", "Live");
@@ -673,6 +685,18 @@ export class Player {
       this.abEl.hidden = false;
     } else this.abEl.hidden = true;
     this.chapEl.hidden = !ch.length;
+    this.drawHeat();
+  }
+  // "Most replayed" curve over the seek bar, from your own replays.
+  drawHeat() {
+    const e = this.o.heat ? this.o.heat() : null;
+    const curve = e && !this.isLive() ? heatCurve(e.b) : null;
+    if (!curve) { this.heatEl.replaceChildren(); this.heatEl.hidden = true; return; }
+    const n = curve.length;
+    const pts = curve.map((y, i) => `${((i + 0.5) / n * 100).toFixed(2)},${(100 - y * 100).toFixed(1)}`).join(" ");
+    this.heatEl.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="0,100 ${pts} 100,100"/></svg>`;
+    this.heatEl.hidden = false;
+    this.heatEl.title = "Most replayed (by you)";
   }
 
   introMarks() { return this.o.marks && this.media && this.media.seriesKey ? this.o.marks.intro(this.media.seriesKey) : null; }
@@ -704,6 +728,13 @@ export class Player {
       const label = i >= 0 ? ch[i].title : "";
       if (this.chapEl.textContent !== label) this.chapEl.textContent = label ? "• " + label : "Chapters";
     }
+    // Replay heatmap: each part of the video counts once per pass.
+    if (this.o.onHeat && !this.v.paused && !this.v.seeking && !this.isLive()) {
+      const b = heatBin(t, this.duration);
+      if (b >= 0 && b !== this._lastBin) { if (!this.heatBins) this.heatBins = new Array(HEAT_BINS).fill(0); this.heatBins[b]++; this._lastBin = b; }
+    }
+    if (this.statsOn) this.drawStats();
+    if (this.ambient) this.tickAmbient();
     // Watch time (wall clock while actually playing).
     if (!this.v.paused && !this.v.seeking) {
       const now = performance.now();
@@ -713,6 +744,7 @@ export class Player {
     }
   }
   flushWatch() {
+    if (this.heatBins && this.o.onHeat) { const b = this.heatBins; this.heatBins = null; this.o.onHeat(b); this.drawHeat(); }
     if (this._watchAcc > 0 && this.o.onWatch) this.o.onWatch(this._watchAcc);
     this._watchAcc = 0;
     this._wall = performance.now();
@@ -939,6 +971,7 @@ export class Player {
   applySubStyle() {
     const size = this.prefs.get("subSize"), bg = this.prefs.get("subBg"), color = this.prefs.get("subColor"), pos = this.prefs.get("subPos") || "bottom";
     this.el.dataset.subSize = size; this.el.dataset.subBg = bg; this.el.dataset.subColor = color; this.el.dataset.subPos = pos;
+    this.el.dataset.subFont = this.prefs.get("subFont") || "default"; this.el.dataset.subEdge = this.prefs.get("subEdge") || "default";
     this.el.style.setProperty("--sub-scale", String(SUB_SCALE[size] || 1));
     this.el.style.setProperty("--sub-color", (SUB_COLORS[color] || SUB_COLORS.white)[1]);
   }
@@ -976,7 +1009,7 @@ export class Player {
         row("Speed", v.playbackRate === 1 ? "Normal" : v.playbackRate + "×", () => this.openPanel("speed"), { icon: "speed", more: true }),
         m.qualities.length > 1 || (this.hlsCtl && this.hlsCtl.levels().length > 1) ? row("Quality", this.qualityLabel(), () => this.openPanel("quality"), { icon: "hd", more: true }) : null,
         row("Subtitles", this.subIndex >= 0 ? m.subs[this.subIndex].label : "Off", () => this.openPanel("subs"), { icon: "subtitles", more: true }),
-        row("Subtitle style", SUB_SIZES[this.prefs.get("subSize")], () => this.openPanel("substyle"), { icon: "textsize", more: true }),
+        row("Subtitle style", (CAPTION_PRESETS.find((c) => c.id === captionPresetOf(this.prefs)) || { label: SUB_SIZES[this.prefs.get("subSize")] }).label, () => this.openPanel("substyle"), { icon: "textsize", more: true }),
         row("Audio track", m.audio && m.audio.length > 1 ? (m.audio.find((a) => a.on) || m.audio[0]).label : (this.nativeAudio().length > 1 ? "Choose" : "Default"), () => this.openPanel("audio"), { icon: "audiotrack", more: true }),
         row("Sound: boost & night mode", (this.night ? "Night · " : "") + pct(this.boost), () => this.openPanel("sound"), { icon: "equalizer", more: true }),
         row("Picture", isDefaultAdj(this.adj) ? "Normal" : (EQ_PRESETS.find((p) => p.id === presetOf(this.adj)) || { label: "Adjusted" }).label, () => this.openPanel("picture"), { icon: "tune", more: true }),
@@ -987,6 +1020,9 @@ export class Player {
         row("Sleep timer", sleepLabel(this.sleep), () => this.openPanel("sleep"), { icon: "sleep", more: true }),
         row("Loop video", v.loop ? "On" : "Off", () => { v.loop = !v.loop; this.flash("repeat", v.loop ? "Loop on" : "Loop off"); this.openPanel("root"); }, { icon: "repeat" }),
         row("Screenshot", null, () => { this.closePanel(); this.screenshot(); }, { icon: "camera" }),
+        row("Ambient glow", this.prefs.get("ambient") ? "On" : "Off", () => { this.setAmbient(!this.prefs.get("ambient"), true); this.openPanel("root"); }, { icon: "contrast" }),
+        row("Stats for nerds", this.statsOn ? "On" : "Off", () => { this.toggleStats(); this.openPanel("root"); }, { icon: "stats" }),
+        this.o.onCompanion ? row("Sign language / audio description…", this._companion ? "On" : null, () => { this.closePanel(); this.o.onCompanion(); }, { icon: "pip" }) : null,
         this.o.onShare ? row("Share at " + fmt.time(this.time), null, () => { this.closePanel(); this.o.onShare(this.time); }, { icon: "share" }) : null,
         this.o.onParty ? row("Watch together", null, () => { this.closePanel(); this.o.onParty(); }, { icon: "devices" }) : null,
         this.o.onNotes ? row("Notes & transcript", null, () => { this.closePanel(); this.o.onNotes(); }, { icon: "edit" }) : null,
@@ -1026,6 +1062,7 @@ export class Player {
           h("button.btn.sm.ghost", { type: "button", onclick: () => this.setSubDelay(this.subDelay + 0.1), "aria-label": "Subtitles 0.1 s later" }, "+0.1"),
           h("button.btn.sm.ghost", { type: "button", onclick: () => this.setSubDelay(this.subDelay + 0.5), "aria-label": "Subtitles 0.5 s later" }, "+0.5"),
           this.subDelay ? h("button.btn.sm.ghost", { type: "button", onclick: () => this.setSubDelay(0) }, "Reset") : null),
+        this.cues.length ? row("Sync by ear…", "tap when you hear a line", () => this.openPanel("subsync"), { icon: "timer", more: true }) : null,
         row("Subtitle style", null, () => this.openPanel("substyle"), { icon: "textsize", more: true }),
         ...(m.subNote ? [h("p.vp-note", m.subNote)] : []),
       ];
@@ -1038,9 +1075,22 @@ export class Player {
         ...subs.map((s, i) => i === this.subIndex ? null : row(s.label, null, () => { this.selectSub2(i); this.openPanel("subs2"); }, { radio: true, on: i === this.subIndex2 }))];
     } else if (page === "substyle") {
       const pick = (key, map, title, label = (x) => x) => [sec(title), ...Object.entries(map).map(([k, l]) => row(label(l), null, () => { this.prefs.set(key, k); this.applySubStyle(); this.openPanel("substyle"); }, { radio: true, on: (this.prefs.get(key) || "bottom") === k }))];
+      const cp = captionPresetOf(this.prefs);
       body = [head("Subtitle style"),
-        h("div.vp-subpreview", h("span.vp-cue", "The quick brown fox")),
-        ...pick("subSize", SUB_SIZES, "Size"), ...pick("subColor", SUB_COLORS, "Colour", (l) => l[0]), ...pick("subBg", SUB_BGS, "Background"), ...pick("subPos", SUB_POS, "Position")];
+        h("div.vp-subpreview", { dataset: { subFont: this.prefs.get("subFont") || "default", subEdge: this.prefs.get("subEdge") || "default" } }, h("span.vp-cue", "The quick brown fox")),
+        sec("Presets"),
+        h("div.vp-presets", CAPTION_PRESETS.map((c) => h("button.chip" + (cp === c.id ? ".on" : ""), { type: "button", "aria-pressed": String(cp === c.id), title: c.hint, onclick: () => { for (const [k, v] of Object.entries(c.set)) this.prefs.set(k, v); this.applySubStyle(); this.openPanel("substyle"); } }, c.label))),
+        ...pick("subSize", SUB_SIZES, "Size"), ...pick("subColor", SUB_COLORS, "Colour", (l) => l[0]), ...pick("subBg", SUB_BGS, "Background"),
+        ...pick("subFont", SUB_FONTS, "Font"), ...pick("subEdge", SUB_EDGES, "Edge"), ...pick("subPos", SUB_POS, "Position")];
+    } else if (page === "subsync") {
+      this.panelBack = "subs";
+      const choices = nextCueChoices(this.cues, this.time - this.subDelay, 4);
+      body = [head("Sync by ear", "subs"),
+        h("p.vp-note", "Play the video and tap a line the moment you hear it spoken. The subtitles shift to match. Current offset: " + (this.subDelay > 0 ? "+" : "") + this.subDelay.toFixed(1) + " s."),
+        ...(choices.length ? choices.map((c) => row("“" + c.text.slice(0, 70) + "”", fmt.time(c.start), () => { const d = tapSyncDelay(c.start, this.time); this.setSubDelay(d); this.openPanel("subsync"); }, { icon: "subtitles" }))
+          : [h("p.vp-note", "No upcoming lines. Go back a little and try again.")]),
+        row("Refresh lines", null, () => this.openPanel("subsync"), { icon: "refresh" }),
+        this.subDelay ? row("Reset offset", null, () => { this.setSubDelay(0); this.openPanel("subsync"); }, { icon: "close" }) : null].filter(Boolean);
     } else if (page === "audio") {
       const native = this.nativeAudio();
       if (m.audio && m.audio.length > 1) {
@@ -1084,7 +1134,8 @@ export class Player {
           h("button.vp-row", { type: "button", onclick: () => { this.seekTo(c.start); this.closePanel(); } }, vi(c.marker ? "bookmark" : "movie"), h("span.grow", c.title), h("span.vp-val", fmt.time(c.start))),
           c.marker ? btn("close", "Delete marker", () => { this.o.marks.removeMarker(m.key, c.start); this.drawTicks(); this.openPanel("chapters"); }, "sm") : null)),
         ch.length ? null : h("p.vp-note", "No chapters for this video. Add your own markers to jump back to favourite moments."),
-        this.o.marks ? row("Add marker at " + fmt.time(this.time), null, () => { this.addMarker(); this.openPanel("chapters"); }, { icon: "add" }) : null].filter(Boolean);
+        this.o.marks ? row("Add marker at " + fmt.time(this.time), null, () => { this.addMarker(); this.openPanel("chapters"); }, { icon: "add" }) : null,
+        this.o.onMarksFile ? row("Share markers & intro (file)…", null, () => { this.closePanel(); this.o.onMarksFile(); }, { icon: "share" }) : null].filter(Boolean);
     } else if (page === "ab") {
       const ab = this.ab;
       body = [head("A–B loop"),
@@ -1167,6 +1218,7 @@ export class Player {
       this.timeEl.textContent = behind > 8 ? "−" + fmt.time(behind) : "";
       this.timeEl.hidden = behind <= 8;
       this.liveBtn.classList.toggle("behind", behind > 8);
+      if (this.media && this.media.channel && d) { const pc = clamp(t / d, 0, 1) * 100; this.played.style.width = pc + "%"; this.knob.style.left = pc + "%"; this.seek.setAttribute("aria-valuetext", fmt.time(t) + " of " + fmt.time(d) + " (live channel)"); }
       this.updateCues();
       return;
     }
@@ -1259,6 +1311,7 @@ export class Player {
     this.mini = !!on;
     this.el.classList.toggle("mini", this.mini);
     this.closePanel();
+    if (this.ambientEl) this.ambientEl.hidden = this.mini;
     if (this.mini) { this.el.removeAttribute("data-nav"); this.skipBtn.hidden = true; if (this.isFullscreen()) document.exitFullscreen().catch(() => {}); this.applyMiniGeom(); }
     else { this.el.dataset.nav = "capture"; this.el.style.removeProperty("right"); this.el.style.removeProperty("bottom"); this.el.style.removeProperty("width"); }
     this.updateButtons();
@@ -1503,6 +1556,68 @@ export class Player {
     try { navigator.mediaSession.setPositionState({ duration: d, playbackRate: this.v.playbackRate || 1, position: clamp(this.time, 0, d) }); } catch {}
   }
 
+  /* ------------------------------------------ stats for nerds & ambient */
+
+  toggleStats(on = !this.statsOn) {
+    this.statsOn = !!on;
+    this.statsEl.hidden = !this.statsOn;
+    if (this.statsOn) this.drawStats(true);
+    this.flash("stats", this.statsOn ? "Stats for nerds" : "Stats hidden", 900);
+  }
+  drawStats(force = false) {
+    const now = performance.now();
+    if (!force && now - (this._statsT || 0) < 500) return;
+    this._statsT = now;
+    const v = this.v, m = this.media || {}, q = (m.qualities || [])[this.qi] || {};
+    let buf = 0;
+    for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime && v.currentTime <= v.buffered.end(i)) buf = v.buffered.end(i) - v.currentTime;
+    const pq = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
+    let host = "";
+    try { host = /^blob:/.test(v.currentSrc) ? "this device" : new URL(v.currentSrc || q.url || "").hostname; } catch {}
+    const lv = this.hlsCtl && this.hlsCtl.levels ? this.hlsCtl.levels() : [];
+    const cur = this.hlsCtl && this.hlsCtl.level ? lv[this.hlsCtl.level()] : null;
+    const rows = [
+      ["Video", v.videoWidth ? `${v.videoWidth}×${v.videoHeight}` + (this.fps ? ` @ ${this.fps} fps` : "") : "—"],
+      ["Viewport", `${this.el.clientWidth}×${this.el.clientHeight} · ×${(devicePixelRatio || 1).toFixed(2)}`],
+      ["Version", q.label || "—"],
+      ["Type", (q.mime || (q.kind === "hls" ? "HLS" : "")) + (this.hlsCtl ? " (hls.js)" : "") || "—"],
+      cur ? ["Stream level", cur.label + (cur.bitrate ? ` · ${Math.round(cur.bitrate / 1000)} kbps` : "")] : null,
+      ["Frames", pq ? `${pq.droppedVideoFrames} dropped of ${pq.totalVideoFrames}` : "—"],
+      ["Buffer", buf.toFixed(1) + " s"],
+      ["Speed", v.playbackRate + "×"],
+      ["Volume", Math.round(v.volume * 100) + "%" + (v.muted ? " (muted)" : "") + (this.boost > 1 ? ` · boost ${Math.round(this.boost * 100)}%` : "")],
+      ["Network", ["empty", "idle", "loading", "no source"][v.networkState] + " · ready " + v.readyState],
+      ["From", host || "—"],
+      ["CORS", m.cors && v.crossOrigin ? "yes (screenshots, sound processing)" : "no"],
+    ].filter(Boolean);
+    this.statsEl.replaceChildren(h("button.vp-stats-x", { type: "button", "aria-label": "Close stats", onclick: () => this.toggleStats(false) }, "×"),
+      ...rows.map(([k, val]) => h("div", h("b", k), h("span", val))));
+  }
+
+  // Ambient glow (Ambilight style): a tiny, blurred copy of the picture behind
+  // the player. Drawing a video onto a visible canvas works for every source.
+  setAmbient(on, save = false) {
+    if (save) { this.prefs.set("ambient", !!on); this.flash("contrast", on ? "Ambient glow on" : "Ambient glow off"); }
+    if (!on) { this.ambient = false; if (this.ambientEl) { this.ambientEl.remove(); this.ambientEl = null; } return; }
+    this.ambient = true;
+    if (!this.ambientEl) { this.ambientEl = h("canvas.vp-ambient", { width: 32, height: 18, "aria-hidden": "true" }); this._ambCtx = this.ambientEl.getContext("2d"); }
+    this.placeAmbient();
+    this.tickAmbient(true);
+  }
+  placeAmbient() {
+    if (!this.ambientEl || !this.el.parentNode || this.mini) return;
+    if (this.ambientEl.nextSibling !== this.el) this.el.before(this.ambientEl);
+    this.ambientEl.hidden = false;
+  }
+  tickAmbient(force = false) {
+    const now = performance.now();
+    if (!force && now - (this._ambT || 0) < 200) return;
+    this._ambT = now;
+    if (!this.ambientEl || this.mini || !this.v.videoWidth || this.audioOnly) return;
+    if (this.ambientEl.nextSibling !== this.el) this.placeAmbient();
+    try { this._ambCtx.drawImage(this.v, 0, 0, 32, 18); } catch {}
+  }
+
   destroy() {
     if (this.destroyed) return;
     this.flushWatch();
@@ -1520,6 +1635,7 @@ export class Player {
     try { this.v.load(); } catch {}
     if (this.preview) this.preview.destroy();
     if (this.fx) this.fx.close();
+    this.setAmbient(false);
     keepAwake(false, "video");
     if ("mediaSession" in navigator) {
       try { navigator.mediaSession.metadata = null; } catch {}

@@ -1,0 +1,44 @@
+// Accessibility helpers for captions: style presets (font, edge, colour,
+// background), and "sync by ear" — tap a line when you hear it and the
+// subtitle offset is worked out. Pure, unit-tested in node.
+
+export const SUB_FONTS = { default: "Default", readable: "Extra readable", serif: "Serif", mono: "Monospace", casual: "Casual", smallcaps: "Small capitals" };
+export const SUB_EDGES = { default: "Default", outline: "Outline", shadow: "Drop shadow", raised: "Raised", depressed: "Depressed", none: "None" };
+
+// Each preset sets several subtitle prefs at once.
+export const CAPTION_PRESETS = [
+  { id: "classic", label: "Classic", hint: "White text on a dark box", set: { subSize: "m", subColor: "white", subBg: "semi", subFont: "default", subEdge: "default" } },
+  { id: "cinema", label: "Cinema", hint: "White text with a drop shadow, no box", set: { subSize: "m", subColor: "white", subBg: "none", subFont: "default", subEdge: "shadow" } },
+  { id: "visibility", label: "High visibility", hint: "Large yellow text with a thick outline", set: { subSize: "l", subColor: "yellow", subBg: "none", subFont: "readable", subEdge: "outline" } },
+  { id: "lowvision", label: "Low vision", hint: "Huge, extra-readable text on a solid box", set: { subSize: "xxl", subColor: "white", subBg: "solid", subFont: "readable", subEdge: "none" } },
+  { id: "dyslexia", label: "Easy reading", hint: "Extra-readable font, roomy, on a solid box", set: { subSize: "l", subColor: "white", subBg: "solid", subFont: "readable", subEdge: "default" } },
+  { id: "compact", label: "Compact", hint: "Small text that covers less of the picture", set: { subSize: "s", subColor: "white", subBg: "semi", subFont: "default", subEdge: "default" } },
+];
+const DEF = { subSize: "m", subColor: "white", subBg: "semi", subFont: "default", subEdge: "default" };
+// The preset matching the current prefs ({ get(k) }), or "" for a custom style.
+export function captionPresetOf(prefs) {
+  const get = (k) => { const v = prefs && prefs.get ? prefs.get(k) : prefs && prefs[k]; return v == null || v === "" ? DEF[k] : v; };
+  const p = CAPTION_PRESETS.find((c) => Object.entries(c.set).every(([k, v]) => get(k) === v));
+  return p ? p.id : "";
+}
+
+// The next few cues starting after raw time t (cue time, before any offset),
+// plus the one on screen now: [{ start, text }].
+export function nextCueChoices(cues = [], t = 0, n = 4) {
+  const clean = (s) => String(s || "").replace(/<[^>]*>/g, "").replace(/\s*\n\s*/g, " ").trim();
+  const out = [];
+  for (const c of cues) {
+    if (c.end < t - 0.2) continue;
+    const text = clean(c.text);
+    if (!text) continue;
+    out.push({ start: c.start, text });
+    if (out.length >= n) break;
+  }
+  return out;
+}
+// You heard a line (cue time `cueStart`) at video time `heardAt`: the offset
+// that shows it right then, rounded to 0.1 s and kept within ±10 minutes.
+export function tapSyncDelay(cueStart, heardAt) {
+  const d = Math.round(((+heardAt || 0) - (+cueStart || 0)) * 10) / 10;
+  return Math.max(-600, Math.min(600, d));
+}

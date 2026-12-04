@@ -4,7 +4,13 @@ import { S, profiles, pinHash, isKids, jf } from "../ctx.js";
 import { wbConfig, wbActive, wbSummary } from "../wellbeing.js";
 import * as dl from "../downloads.js";
 import { buildTaste, topTerms } from "../recs.js";
+import { goalCard } from "./learnhub.js";
+import { prefs } from "../ctx.js";
 import { emptyBox, vi, vbtn, pageHead, SOURCES } from "../ui.js";
+import { avatarSVG, AVATARS, AVATAR_LABELS } from "../avatars.js";
+
+const PROFILE_COLORS = ["#7a4dff", "#e0405e", "#0ea5e9", "#16a34a", "#f29d38", "#eab308", "#64748b", "#db2777", "#0d9488"];
+const RATING_CHOICES = [["", "Any (no limit)"], ["G", "G / U / TV-G (all ages)"], ["PG", "PG / TV-PG"], ["PG-13", "PG-13 / 12 / TV-14"], ["R", "R / 15 / TV-MA"]];
 
 /* ------------------------------------------------------------ downloads */
 
@@ -12,7 +18,21 @@ export function downloadsPage() {
   const root = h("div.page.downloads");
   const store = h("div.card.storage");
   const listBox = h("div");
-  root.append(pageHead("Downloads"), store, listBox);
+  const tools = h("div.row.wrap.dl-tools");
+  let sortBy = "date";
+  root.append(pageHead("Downloads"), store, tools, listBox);
+  const smart = h("input", { type: "checkbox", checked: !!prefs.get("smartDownloads"), onchange: () => prefs.set("smartDownloads", smart.checked) });
+  const drawTools = (recs) => {
+    const watched = recs.filter((r) => S.resume.watched(r.key));
+    const bySrc = {};
+    for (const r of recs) bySrc[r.source] = (bySrc[r.source] || 0) + (r.size || 0);
+    tools.replaceChildren(
+      h("label.row.setting.smart-dl", h("div.grow", h("div", "Smart downloads"), h("div.muted.small", "Finish a downloaded episode and the next one downloads by itself.")), h("span.switch", smart, h("i"))),
+      recs.length ? h("div.row.wrap",
+        h("div.seg", ["date", "size"].map((k) => h("button.chip" + (sortBy === k ? ".on" : ""), { type: "button", "aria-pressed": String(sortBy === k), onclick: () => { sortBy = k; draw(); } }, k === "date" ? "Newest" : "Largest"))),
+        watched.length ? h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Delete watched downloads?", `${watched.length} download${watched.length === 1 ? "" : "s"} you've finished (${fmt.bytes(watched.reduce((a, r) => a + (r.size || 0), 0))}) will be removed from this device.`, "Delete", true)) { for (const r of watched) await dl.remove(r.key); toast("Deleted"); } } }, vi("delete"), `Delete watched (${watched.length})`) : null,
+        h("span.muted.small", Object.entries(bySrc).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${SOURCES[k]?.short || k} ${fmt.bytes(v)}`).join(" · "))) : null);
+  };
   const drawStore = async () => {
     const st = await storageInfo();
     const total = await dl.totalSize();
@@ -24,6 +44,8 @@ export function downloadsPage() {
   };
   const draw = async () => {
     const recs = (await dl.list()).filter((r) => !isKids() || r.kids);
+    if (sortBy === "size") recs.sort((a, b) => (b.size || 0) - (a.size || 0));
+    drawTools(recs);
     const act = dl.activeKeys();
     const rows = [
       ...act.filter((k) => !recs.some((r) => r.key === k)).map((k) => {
@@ -34,7 +56,7 @@ export function downloadsPage() {
       }),
       ...recs.map((r) => h("div.item",
         h("a.thumb.wide", { href: r.href, "aria-label": "Play " + r.title }, r.poster ? h("img", { src: r.poster, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : vi(SOURCES[r.source]?.icon || "movie")),
-        h("a.meta", { href: r.href }, h("div.title", r.title), h("div.sub", [SOURCES[r.source]?.short, r.label, fmt.bytes(r.size), "saved " + fmt.ago(r.at)].filter(Boolean).join(" · "))),
+        h("a.meta", { href: r.href }, h("div.title", r.title), h("div.sub", [SOURCES[r.source]?.short, r.label, fmt.bytes(r.size), "saved " + fmt.ago(r.at), S.resume.watched(r.key) ? "watched" : ""].filter(Boolean).join(" · "))),
         vbtn("delete", "Delete download", async () => { if (await confirmDialog("Delete download?", `“${r.title}” will be removed from this device. You can stream it again any time.`, "Delete", true)) { await dl.remove(r.key); toast("Download deleted"); } }))),
     ];
     listBox.replaceChildren(rows.length ? h("div.list", rows) : emptyBox("download", "No downloads yet", "Use “Download” on a film from the Internet Archive, NASA, Wikimedia Commons or PeerTube to watch it without a connection.", h("a.btn.primary", { href: "#/browse" }, "Browse")));
@@ -58,13 +80,15 @@ export function statsPage() {
   const ratings = Object.values(S.ratings.all());
   const card = (label, value, sub) => h("div.card.stat", h("div.muted.small", label), h("div.stat-v", value), sub ? h("div.muted.small", sub) : null);
   return h("div.page.stats",
-    pageHead("Your stats", h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Reset stats?", "Watch-time statistics for this profile will be cleared. History and lists stay.", "Reset", true)) { S.stats.clear(); location.reload(); } } }, "Reset")),
+    pageHead("Your stats", h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Reset stats?", "Watch-time statistics, the Top 10 and replay heatmaps for this profile will be cleared. History and lists stay.", "Reset", true)) { S.stats.clear(); S.plays.clear(); S.heat.clear(); location.reload(); } } }, "Reset")),
     h("p.muted", "Counted on this device only, for the “" + profiles.current().name + "” profile. Nothing is sent anywhere."),
     h("div.stat-grid",
       card("Watch time", hm(s.total), s.days + " day" + (s.days === 1 ? "" : "s") + " with viewing"),
       card("Finished", String(s.finished), "videos watched to the end"),
       card("Streak", s.streak + " day" + (s.streak === 1 ? "" : "s"), "in a row"),
       card("Ratings", String(ratings.length), `${ratings.filter((x) => x > 0).length} liked · ${ratings.filter((x) => x < 0).length} not for you`)),
+    goalCard(),
+    (() => { const top = S.plays.top(10); return top.length ? [h("div.section", h("h2", "Most watched lately")), h("ol.list.top-list", top.map((e) => h("li.item", h("a.meta", { href: e.href || "#/" }, h("div.title", e.title), h("div.sub", [SOURCES[e.source]?.short, hm(e.sec) + " watched"].filter(Boolean).join(" · "))))))] : null; })(),
     h("div.section", h("h2", "Last 7 days")),
     h("div.bars", s.last7.map((d) => h("div.bar", { title: d.day + ": " + hm(d.sec) },
       h("i", { style: { height: Math.max(2, (d.sec / max) * 100) + "%" } }),
@@ -86,7 +110,7 @@ export async function profilesDialog() {
     const cur = profiles.current();
     body.replaceChildren(
       h("div.profile-grid", profiles.list().map((p) => h("div.profile" + (p.id === cur.id ? ".on" : ""),
-        h("button.avatar", { type: "button", style: { "--c": p.color }, "aria-label": "Switch to " + p.name, onclick: () => switchTo(p) }, p.kids ? vi("kids") : (p.name[0] || "?").toUpperCase()),
+        h("button.avatar", { type: "button", style: { "--c": p.color }, "aria-label": "Switch to " + p.name, onclick: () => switchTo(p), html: avatarSVG(p) }),
         h("strong", p.name), h("span.muted.small", p.kids ? "Kids" : p.id === cur.id ? "Watching" : ""), wbActive(wbConfig(p)) ? h("span.muted.small.wb-sum", vi("timer"), wbSummary(wbConfig(p))) : null,
         isKids() ? null : h("button.btn.ghost.sm", { type: "button", onclick: () => editProfile(p).then(draw) }, "Edit")))),
       isKids() ? h("p.muted.small", "Kids profiles can't add or edit profiles.") :
@@ -112,6 +136,13 @@ export async function profilesDialog() {
 
 async function editProfile(p) {
   const name = h("input.input", { value: p.name, "aria-label": "Name" });
+  let av = p.avatar || "letter", col = p.color;
+  const avBox = h("div.av-pick", { role: "radiogroup", "aria-label": "Avatar" });
+  const drawAv = () => avBox.replaceChildren(
+    ...AVATARS.map((a) => h("button.av-opt" + (a === av ? ".on" : ""), { type: "button", role: "radio", "aria-checked": String(a === av), title: AVATAR_LABELS[a], "aria-label": AVATAR_LABELS[a], html: avatarSVG({ ...p, name: name.value || p.name, avatar: a, color: col }), onclick: () => { av = a; drawAv(); } })),
+    h("div.av-colors", PROFILE_COLORS.map((c) => h("button.av-col" + (c === col ? ".on" : ""), { type: "button", style: { background: c }, "aria-label": "Colour " + c, "aria-pressed": String(c === col), onclick: () => { col = c; drawAv(); } }))));
+  drawAv();
+  const maxRating = h("select.input", { "aria-label": "Maximum rating" }, RATING_CHOICES.map(([v, l]) => h("option", { value: v, selected: (p.maxRating || "") === v }, l)));
   const kids = h("input", { type: "checkbox", checked: !!p.kids });
   const pin = h("input.input", { type: "password", inputmode: "numeric", placeholder: p.pin ? "PIN set (leave empty to keep)" : "Optional 4-digit PIN", maxlength: "8", "aria-label": "PIN" });
   const allowLocal = h("input", { type: "checkbox", checked: !!p.allowLocal });
@@ -125,6 +156,8 @@ async function editProfile(p) {
   const v = await dialog({
     title: "Edit profile",
     body: h("div.stack", h("label.field", h("span", "Name"), name),
+      h("div.field", h("span", "Avatar & colour"), avBox),
+      h("label.field", h("span", "Maturity rating limit (where the video has a rating: your server, .nfo files)"), maxRating),
       sw(kids, "Kids profile", "Only family-friendly sources and titles."),
       h("label.field", h("span", "PIN (to leave Kids, or to add screen time)"), pin),
       sw(allowLocal, "Allow “My videos” in Kids", "Your own files can't be checked automatically."),
@@ -146,7 +179,7 @@ async function editProfile(p) {
     return;
   }
   if (v !== "save") return;
-  const patch = { name: name.value.trim() || p.name, kids: kids.checked, allowLocal: allowLocal.checked, allowServer: allowServer.checked };
+  const patch = { name: name.value.trim() || p.name, kids: kids.checked, allowLocal: allowLocal.checked, allowServer: allowServer.checked, avatar: av, color: col, maxRating: maxRating.value };
   const n = (el, max) => Math.max(0, Math.min(max, Math.round(+el.value || 0)));
   patch.wb = { limitMin: n(wbLimit, 1440), warnMin: n(wbWarn, 60) || 5, bedFrom: wbFrom.value && wbTo.value ? wbFrom.value : "", bedTo: wbFrom.value && wbTo.value ? wbTo.value : "", stillN: n(wbStill, 20), breakMin: n(wbBreak, 240) };
   if (pin.value.trim()) patch.pin = pinHash(pin.value.trim());

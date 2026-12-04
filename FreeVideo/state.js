@@ -23,6 +23,12 @@ export const PREF_DEFAULTS = {
   autoPiP: false,      // picture-in-picture when switching tabs / apps
   keymap: null,        // { actionId: combo } overrides for player keys
   miniGeom: null,      // { r, b, w } desktop mini-player position and width
+  ambient: true,       // ambient glow behind the player (off on low-end devices / TVs)
+  subFont: "default",  // see a11y.js SUB_FONTS
+  subEdge: "default",  // see a11y.js SUB_EDGES
+  smartDownloads: false, // finishing a downloaded episode downloads the next one
+  smartDelete: false,  // ...and deletes the one you finished
+  heroPreview: true,   // muted preview in the home page's featured banner
 };
 
 const RESUME_MAX = 300, HISTORY_MAX = 300;
@@ -216,8 +222,96 @@ export function makeState(store, now = () => Date.now()) {
     today: () => stats.raw().days[dayKey(now())] || 0,
   };
 
+  // Per-item watch time with a two-week half-life: the "Top 10 on this
+  // device" row. { key: { key, sec, w, n, at, source, id, ep, title, poster, sub, href } }
+  const PLAYS_MAX = 400, HALF = 14 * 86400000;
+  const decayed = (e, t = now()) => (e.w || 0) * Math.pow(0.5, Math.max(0, t - (e.at || t)) / HALF);
+  const plays = {
+    all: () => store.get("plays", {}),
+    add(key, sec, info = {}) {
+      if (!key || !(sec > 0) || sec > 600) return;
+      const all = plays.all();
+      const e = all[key] || { key, sec: 0, w: 0, n: 0 };
+      e.w = Math.round((decayed(e) + sec) * 10) / 10;
+      e.sec = Math.round((e.sec + sec) * 10) / 10;
+      for (const k of ["source", "id", "ep", "title", "poster", "sub", "href"]) if (info[k] != null && info[k] !== "") e[k] = info[k];
+      e.at = now();
+      all[key] = e;
+      const ks = Object.keys(all);
+      if (ks.length > PLAYS_MAX) for (const k of ks.sort((a, b) => decayed(all[a]) - decayed(all[b])).slice(0, ks.length - PLAYS_MAX)) delete all[k];
+      store.set("plays", all);
+    },
+    started(key) { const all = plays.all(); if (all[key]) { all[key].n = (all[key].n || 0) + 1; store.set("plays", all); } },
+    // The n most-watched items lately (at least `minSec` watched).
+    top(n = 10, { minSec = 120 } = {}) {
+      const t = now();
+      return Object.values(plays.all()).filter((e) => e.sec >= minSec && e.title).map((e) => ({ ...e, score: decayed(e, t) }))
+        .filter((e) => e.score > minSec / 8).sort((a, b) => b.score - a.score).slice(0, n);
+    },
+    remove(key) { const all = plays.all(); delete all[key]; store.set("plays", all); },
+    clear() { store.set("plays", {}); },
+  };
+
+  // Replay heatmaps ("most replayed", YouTube style) from your own viewing:
+  // 100 bins per video counting how often each part was played.
+  const HEAT_MAX = 150;
+  const heat = {
+    get: (key) => (store.get("heat", {})[key] || null),
+    merge(key, bins) {
+      if (!key || !bins || !bins.some((x) => x > 0)) return;
+      const all = store.get("heat", {});
+      const cur = all[key] && all[key].b && all[key].b.length === bins.length ? all[key].b : new Array(bins.length).fill(0);
+      all[key] = { b: cur.map((x, i) => Math.min(999, x + (bins[i] || 0))), at: now() };
+      const ks = Object.keys(all);
+      if (ks.length > HEAT_MAX) for (const k of ks.sort((a, b) => all[a].at - all[b].at).slice(0, ks.length - HEAT_MAX)) delete all[k];
+      store.set("heat", all);
+    },
+    clear() { store.set("heat", {}); },
+  };
+
+  // A weekly watch goal (Kanopy / Nebula-style learning habit): minutes per week.
+  const goal = {
+    get: () => store.get("goal", null) || { weeklyMin: 0, learnOnly: false },
+    set: (g) => store.set("goal", { weeklyMin: Math.max(0, Math.min(5000, Math.round(+g.weeklyMin || 0))), learnOnly: !!g.learnOnly }),
+    progress: () => weekProgress(stats.raw().days, goal.get().weeklyMin, now()),
+  };
+
   const finishedMap = () => store.get("watched", {});
-  return { prefs, resume, history, later, ratings, playlists, stats, marks, notes, wb, finishedMap };
+  return { prefs, resume, history, later, ratings, playlists, stats, marks, notes, wb, plays, heat, goal, finishedMap };
+}
+
+// Smooths replay bins into a 0-1 curve; null until some part was replayed.
+export const HEAT_BINS = 100;
+export function heatCurve(bins, { smooth = 2, minPeak = 2 } = {}) {
+  if (!bins || !bins.length) return null;
+  const max0 = Math.max(...bins);
+  if (!(max0 >= minPeak)) return null;
+  const out = bins.map((_, i) => {
+    let s = 0, n = 0;
+    for (let k = -smooth; k <= smooth; k++) { const j = i + k; if (j >= 0 && j < bins.length) { const w = smooth + 1 - Math.abs(k); s += bins[j] * w; n += w; } }
+    return s / n;
+  });
+  const lo = Math.min(...out), hi = Math.max(...out);
+  return out.map((x) => (hi > lo ? (x - lo) / (hi - lo) : 0));
+}
+// The bin a position falls in.
+export const heatBin = (t, dur, n = HEAT_BINS) => (dur > 0 && t >= 0 ? Math.min(n - 1, Math.floor((t / dur) * n)) : -1);
+
+// Watch time this week (Monday-based) against a goal: { sec, goalSec, pct, days: [{ day, sec }] }
+export function weekProgress(days = {}, weeklyMin = 0, now = Date.now()) {
+  const d = new Date(now);
+  const dow = (d.getDay() + 6) % 7; // 0 = Monday
+  const out = [];
+  let sec = 0;
+  for (let i = 0; i < 7; i++) {
+    const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() - dow + i);
+    const k = x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+    const v = i <= dow ? (days[k] || 0) : 0;
+    sec += v;
+    out.push({ day: k, sec: v, future: i > dow });
+  }
+  const goalSec = Math.max(0, weeklyMin) * 60;
+  return { sec, goalSec, pct: goalSec ? Math.min(1, sec / goalSec) : 0, done: goalSec > 0 && sec >= goalSec, days: out };
 }
 
 // Profiles: each profile keeps its own lists/history/ratings under a key

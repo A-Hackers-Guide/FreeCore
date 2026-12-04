@@ -5,7 +5,7 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freevideo",
-  version: 3,
+  version: 4,
   shell: [
     "./", "index.html", "style.css", "manifest.webmanifest", "icon.svg",
     "icons/continue.svg", "icons/search.svg", "icons/download.svg", "icons/library.svg",
@@ -13,10 +13,11 @@ freecoreSW({
     "logic.js", "recs.js", "qr.js", "fx.js", "downloads.js",
     "m3u.js", "streams.js", "hlsplay.js", "extras.js", "learn.js", "wellbeing.js", "gif.js", "gifworker.js", "webm.js", "media.js",
     "party.js", "learnpanel.js", "wbguard.js", "commands.js", "keys.js",
+    "channels.js", "channeldata.js", "ownmedia.js", "avatars.js", "companion.js", "a11y.js", "marks.js",
     "sources/net.js", "sources/archive.js", "sources/nasa.js", "sources/jellyfin.js", "sources/commons.js", "sources/peertube.js", "sources/loc.js", "sources/classics.js",
     "pages/home.js", "pages/browse.js", "pages/search.js", "pages/library.js", "pages/server.js",
     "pages/item.js", "pages/watch.js", "pages/lists.js", "pages/collections.js", "pages/me.js",
-    "pages/stream.js", "pages/studio.js",
+    "pages/stream.js", "pages/studio.js", "pages/live.js", "pages/shows.js", "pages/learnhub.js",
   ],
   runtime: [
     /^https:\/\/archive\.org\/services\/img\//,

@@ -42,6 +42,12 @@ export const PLAYER_ACTIONS = [
   { id: "live", desc: "Jump to live", key: "", run: (p) => p.isLive() && p.goLive() },
   { id: "party", desc: "Watch together", key: "", run: (p) => p.o.onParty && p.o.onParty() },
   { id: "clip", desc: "Clip, GIF & poster frame", key: "", run: (p) => (p.canClip() ? p.o.onClip(p.time) : toast("This video can't be clipped.")) },
+  { id: "chUp", desc: "Channel up / next (live TV)", key: "pageup", run: (p) => p.media.hasNext && p.o.onNext() },
+  { id: "chDown", desc: "Channel down / previous (live TV)", key: "pagedown", run: (p) => p.media.hasPrev && p.o.onPrev() },
+  { id: "stats", desc: "Stats for nerds", key: "shift+i", run: (p) => p.toggleStats() },
+  { id: "ambient", desc: "Ambient glow on / off", key: "", run: (p) => p.setAmbient(!p.prefs.get("ambient"), true) },
+  { id: "subSync", desc: "Sync subtitles by ear", key: "", run: (p) => (p.cues.length ? p.openPanel("subsync") : toast("Turn subtitles on first.")) },
+  { id: "companion", desc: "Sign language / audio description track", key: "", run: (p) => p.o.onCompanion && p.o.onCompanion() },
 ];
 export const DEFAULT_KEYS = Object.fromEntries(PLAYER_ACTIONS.map((a) => [a.id, a.key]));
 export const currentKeymap = () => mergeKeymap(DEFAULT_KEYS, prefs.get("keymap") || {});

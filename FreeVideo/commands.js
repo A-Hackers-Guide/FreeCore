@@ -9,11 +9,12 @@ import { COLLECTIONS } from "./sources/archive.js";
 import { EQ_PRESETS } from "./extras.js";
 import { SPEED_PRESETS } from "./learn.js";
 import { PLAYER_ACTIONS, keyLabel } from "./keys.js";
+import { CHANNELS } from "./channels.js";
 
 const go = (path) => () => { location.hash = path; };
 let profileOffs = [];
 
-export function registerAppCommands({ keysDialog, importPicked, importFolder, profilesDialog, exportCollections, importCollections }) {
+export function registerAppCommands({ keysDialog, importPicked, importFolder, profilesDialog, exportCollections, importCollections, importPlaylist }) {
   const C = (id, label, icon, run, extra = {}) => registerCommand({ id: "video." + id, label, icon, run, ...extra });
   // Screens
   C("home", "Home", "home", go("/"), { hint: "FreeVideo", keywords: ["start"] });
@@ -29,6 +30,13 @@ export function registerAppCommands({ keysDialog, importPicked, importFolder, pr
   C("stream", "Open network stream…", "tv", go("/stream"), { hint: "MP4, WebM, HLS link or M3U playlist", keywords: ["url", "m3u", "m3u8", "hls", "iptv", "live", "vlc"] });
   C("studio", "Studio: record screen or webcam", "record", go("/studio"), { keywords: ["recorder", "screen recording", "camera", "webcam"] });
   C("classics", "Classics explorer", "movie", go("/classics"), { keywords: ["old films", "decade", "genre", "archive"] });
+  C("live", "Live TV", "tv", go("/live"), { keywords: ["channels", "pluto", "guide", "epg", "now playing"] });
+  C("live.guide", "Live TV guide", "grid", go("/live?view=guide"), { keywords: ["epg", "schedule", "what's on"] });
+  for (const ch of CHANNELS) C("live." + ch.id, "Live channel: " + ch.name, "tv", go("/watch/channel/" + ch.id), { hint: ch.desc, keywords: ["channel", "live"], when: () => !isKids() || !!ch.kids });
+  C("shows", "TV shows (your files)", "video", go("/shows"), { keywords: ["series", "episodes", "next up", "seasons"] });
+  C("learn", "Learn: documentaries & courses", "book", go("/learn"), { keywords: ["mit", "lectures", "university", "documentary", "kanopy"] });
+  C("goal", "Set a weekly watch goal…", "timer", go("/learn"), { keywords: ["goal", "habit"] });
+  C("importPlaylist", "Import a playlist file (M3U / XSPF)…", "playlist", () => importPlaylist(), { keywords: ["vlc", "xspf", "m3u", "kodi"] });
   C("randomClassic", "Random classic film", "shuffle", go("/classics?random=1"), { keywords: ["surprise", "lucky"] });
   C("smart.inprogress", "Smart collection: In progress", "history", go("/collection/smart:in-progress"), { keywords: ["continue"] });
   C("smart.unwatched", "Smart collection: Unwatched", "watchLater", go("/collection/smart:unwatched"));
@@ -62,6 +70,9 @@ export function registerAppCommands({ keysDialog, importPicked, importFolder, pr
   toggle("autoplay", "autoplayNext", "Toggle autoplay next episode", "next");
   toggle("autopip", "autoPiP", "Toggle automatic picture-in-picture on tab switch", "pip");
   toggle("datasaver", "dataSaver", "Toggle data saver", "speed");
+  toggle("ambient", "ambient", "Toggle ambient glow", "contrast");
+  toggle("smartdl", "smartDownloads", "Toggle smart downloads", "download");
+  toggle("heropreview", "heroPreview", "Toggle home page previews", "movie");
   registerProfileCommands(profilesDialog);
   addEventListener("fv:profile", () => registerProfileCommands(profilesDialog));
 }
@@ -82,7 +93,8 @@ export function registerPlayerCommands(player) {
   const P = (id, label, icon, run, extra = {}) => offs.push(registerCommand({ id: "video.player." + id, label, icon, hint: "Player", run: () => { if (player.destroyed) return; run(player); player.poke && player.poke(); }, ...extra }));
   const icons = { toggle: "play", toggleK: "play", back10: "replay10", fwd10: "forward10", back5: "replay10", fwd5: "forward10", volUp: "volume", volDown: "volume", prevChapter: "prev", nextChapter: "next",
     framePrev: "prev", frameNext: "next", start: "replay10", end: "next", fullscreen: "fullscreen", mute: "volume", subs: "subtitles", subEarlier: "subtitles", subLater: "subtitles", ab: "repeat",
-    intro: "next", screenshot: "camera", menu: "settings", pip: "pip", theater: "theater", next: "next", prev: "prev", slower: "speed", faster: "speed", audioOnly: "audiotrack", note: "edit", live: "tv", party: "devices", clip: "movie" };
+    intro: "next", screenshot: "photo", menu: "settings", pip: "pip", theater: "tv", next: "next", prev: "prev", slower: "speed", faster: "speed", audioOnly: "music", note: "edit", live: "tv", party: "devices", clip: "movie",
+    chUp: "next", chDown: "prev", stats: "info", ambient: "contrast", subSync: "subtitles", companion: "pip" };
   for (const a of PLAYER_ACTIONS) {
     if (a.id === "toggleK") continue;
     P(a.id, a.desc, icons[a.id] || "play", a.run, { key: keyLabel(a.id) || undefined });
@@ -100,6 +112,8 @@ export function registerPlayerCommands(player) {
   P("notes", "Notes & transcript", "edit", (p) => p.o.onNotes && p.o.onNotes(), { keywords: ["transcript", "markdown"] });
   P("transcript", "Show the transcript", "subtitles", () => { const lp = nav.mini && nav.mini.learn; if (lp) lp.open("transcript"); }, { keywords: ["search captions"] });
   P("close", "Close the player", "close", (p) => p.o.onClose && p.o.onClose());
+  P("marks", "Share markers & intro (file)…", "share", (p) => p.o.onMarksFile && p.o.onMarksFile(), { keywords: ["skip intro", "export", "import"] });
+  P("captionPresets", "Subtitle style presets…", "textsize", (p) => p.openPanel("substyle"), { keywords: ["captions", "accessibility", "font", "outline"] });
   const off = () => offs.splice(0).forEach((f) => f());
   const onDestroy = (e) => { if (e.detail === player) { removeEventListener("fv:player-destroy", onDestroy); off(); } };
   addEventListener("fv:player-destroy", onDestroy);

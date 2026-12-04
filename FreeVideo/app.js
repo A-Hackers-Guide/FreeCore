@@ -3,6 +3,7 @@
 import { h, shell, boot, makeRouter, shortcut, shortcutsHelp, extraSettings, iconBtn, menu, confirmDialog, toast, closeTopDialog, device, gamepadMap } from "../core/core.js";
 import { S, prefs, nav, jfInfo, jfDisconnect, profiles, isKids } from "./ctx.js";
 import { emptyBox } from "./ui.js";
+import { avatarSVG } from "./avatars.js";
 import { wbConfig, wbSummary } from "./wellbeing.js";
 import { shareTargetRoute, fileKind, SUB_SIZES, SUB_COLORS, SUB_BGS, SUB_POS } from "./logic.js";
 import * as local from "./local.js";
@@ -20,6 +21,10 @@ import { watchPage } from "./pages/watch.js";
 import { laterPage, historyPage } from "./pages/lists.js";
 import { collectionsPage, collectionPage as playlistPage, exportAllCollections, importCollectionsFile } from "./pages/collections.js";
 import { downloadsPage, statsPage, profilesDialog } from "./pages/me.js";
+import { livePage } from "./pages/live.js";
+import { showsPage, showPage, importPlaylistFile } from "./pages/shows.js";
+import { learnPage } from "./pages/learnhub.js";
+import { SUB_FONTS, SUB_EDGES } from "./a11y.js";
 
 /* --------------------------------------------------------------- profile */
 
@@ -29,7 +34,7 @@ const drawAvatar = () => {
   avatar.style.setProperty("--c", p.color);
   avatar.title = avatar.ariaLabel = `Profile: ${p.name} (switch)`;
   avatar.setAttribute("aria-label", avatar.title);
-  avatar.textContent = p.kids ? "☺" : (p.name[0] || "?").toUpperCase();
+  avatar.innerHTML = avatarSVG(p);
 };
 drawAvatar();
 
@@ -38,9 +43,12 @@ const { main, dock } = shell({
   nav: [
     { href: "#/", label: "Home", icon: "home", tab: true },
     { href: "#/browse", label: "Browse", icon: "movie", tab: true },
+    { href: "#/live", label: "Live TV", icon: "tv", tab: true, short: "Live" },
     { href: "#/search", label: "Search", icon: "search", tab: true },
     { href: "#/library", label: "My videos", icon: "folder", tab: true, short: "Library" },
-    { href: "#/server", label: "My server", icon: "server", tab: true, short: "Server" },
+    { href: "#/shows", label: "TV shows", icon: "video" },
+    { href: "#/learn", label: "Learn", icon: "book" },
+    { href: "#/server", label: "My server", icon: "server" },
     { href: "#/stream", label: "Network stream", icon: "tv" },
     { href: "#/studio", label: "Studio", icon: "record" },
     { href: "#/classics", label: "Classics explorer", icon: "movie" },
@@ -60,6 +68,9 @@ const { main, dock } = shell({
       { label: "History", icon: "history", onclick: () => { location.hash = "/history"; } },
       { label: "Your stats", icon: "timer", onclick: () => { location.hash = "/stats"; } },
       "-",
+      { label: "My server", icon: "server", onclick: () => { location.hash = "/server"; } },
+      { label: "TV shows (your files)", icon: "video", onclick: () => { location.hash = "/shows"; } },
+      { label: "Learn", icon: "book", onclick: () => { location.hash = "/learn"; } },
       { label: "Network stream", icon: "tv", onclick: () => { location.hash = "/stream"; } },
       { label: "Studio (record)", icon: "record", onclick: () => { location.hash = "/studio"; } },
       { label: "Keyboard shortcuts", icon: "keyboard", onclick: () => shortcutsHelp() },
@@ -99,6 +110,10 @@ router
   .add("/collection/:id", playlistPage)
   .add("/downloads", downloadsPage)
   .add("/stats", statsPage)
+  .add("/live", livePage)
+  .add("/shows", showsPage)
+  .add("/show/:key", showPage)
+  .add("/learn", learnPage)
   .add("/item/:source/:id", itemPage)
   .add("/watch/:source/:id", watchPage);
 
@@ -256,7 +271,19 @@ addEventListener("fv:profile", bindPlayerKeys);
 for (let d = 0; d <= 9; d++) shortcut(String(d), d === 0 ? "Jump to 0–90% (keys 0–9)" : "", P((p) => p.seekPercent(d / 10)), { when });
 shortcut("/", "Search", () => { location.hash = "/search"; setTimeout(() => { const i = document.querySelector(".big-search input"); i && i.focus(); }, 60); });
 shortcut("?", "Keyboard shortcuts", () => shortcutsHelp());
-registerAppCommands({ keysDialog: () => nav.keysDialog(), importPicked, importFolder, profilesDialog, exportCollections: exportAllCollections, importCollections: importCollectionsFile });
+registerAppCommands({ keysDialog: () => nav.keysDialog(), importPicked, importFolder, profilesDialog, exportCollections: exportAllCollections, importCollections: importCollectionsFile, importPlaylist: importPlaylistFile });
+
+// TV remotes with channel keys (and media keys on keyboards) surf live channels.
+addEventListener("keydown", (e) => {
+  if (!playerOn() || document.querySelector(".backdrop")) return;
+  if (e.key === "ChannelUp" || e.key === "ChannelDown") {
+    e.preventDefault();
+    const p = nav.player;
+    if (e.key === "ChannelUp" && p.media.hasNext) p.o.onNext(); else if (e.key === "ChannelDown" && p.media.hasPrev) p.o.onPrev();
+  }
+});
+// Folder watch: rescan saved folders in the background a little after start.
+setTimeout(() => { local.autoRescan({ maxAgeMin: 60 }).catch(() => {}); local.watchDirs(() => {}).catch(() => {}); }, 8000);
 
 // Game controllers (standard mapping): X subtitles, Y play/pause, LB/RB −10/+10 s,
 // LT/RT previous/next, Menu the player menu. A/B/D-pad are core navigation.
@@ -295,6 +322,10 @@ extraSettings.video = () => {
     sw("autoPiP", "Picture-in-picture when switching tabs", "A playing video pops out into a floating window when you switch to another tab or app."),
     sw("seekPreview", "Seek bar previews", "Thumbnails while scrubbing (uses a little extra data)."),
     sw("gestures", "Touch gestures", "Double-tap to skip, swipe for volume / brightness, pinch to zoom."),
+    sw("ambient", "Ambient glow", "A soft glow of the picture's colours around the player (off on low-end devices and TVs)."),
+    sw("heroPreview", "Previews on the home page", "A short muted preview in the featured banner (never with data saver or reduced motion)."),
+    sw("smartDownloads", "Smart downloads", "Finishing a downloaded episode downloads the next one."),
+    sw("smartDelete", "…and delete the finished episode", "Frees space automatically (with smart downloads)."),
     sel("speed", "Default playback speed", [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => [s, s === 1 ? "Normal" : s + "×"])),
     sel("quality", "Preferred quality", [["auto", "Automatic (best that plays reliably, up to 1080p)"], ["high", "Highest available"], ["low", "Lowest (save data)"]]),
     sw("dataSaver", "Data saver", "Always start with the smallest version of a video." + (device.lowEnd ? " (On automatically on this device.)" : "")),
@@ -302,7 +333,9 @@ extraSettings.video = () => {
       sel("subSize", "Subtitle size", Object.entries(SUB_SIZES)),
       sel("subBg", "Subtitle background", Object.entries(SUB_BGS)),
       sel("subColor", "Subtitle colour", Object.entries(SUB_COLORS).map(([k, [l]]) => [k, l])),
-      sel("subPos", "Subtitle position", Object.entries(SUB_POS))),
+      sel("subPos", "Subtitle position", Object.entries(SUB_POS)),
+      sel("subFont", "Subtitle font", Object.entries(SUB_FONTS)),
+      sel("subEdge", "Subtitle edge", Object.entries(SUB_EDGES))),
     h("div.row.wrap",
       h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear watch history?", "This profile's list of watched videos on this device will be deleted. Recommendations start fresh.", "Clear", true)) { S.history.clear(); toast("History cleared"); } } }, "Clear history"),
       h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear resume positions?", "Continue watching and “watched” marks will be reset for this profile.", "Clear", true)) { S.resume.clear(); toast("Resume data cleared"); } } }, "Clear resume data"),

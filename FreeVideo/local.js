@@ -7,6 +7,7 @@
 // - Thumbnails come from an offscreen <video> seeked to ~10% and drawn to a canvas.
 import { openDB, uid } from "../core/core.js";
 import { toVtt, subInfoFromName } from "./subs.js";
+import { posterFor, nfoFor, parseNFO, parseEpisode } from "./ownmedia.js";
 
 export const db = openDB("freevideo", ["videos", "dirs"]);
 const COPY_LIMIT = 300 * 1024 * 1024;
@@ -143,6 +144,9 @@ export async function scanDir(dir, onProgress) {
   for await (const f of walk(dir.handle)) files.push(f);
   const subsByDir = new Map();
   for (const f of files) if (SUB_RE.test(f.entry.name)) { if (!subsByDir.has(f.dir)) subsByDir.set(f.dir, []); subsByDir.get(f.dir).push(f.entry); }
+  // Sidecar files (Kodi / Plex / Jellyfin style): posters and .nfo metadata.
+  const sideByDir = new Map();
+  for (const f of files) if (/\.(jpe?g|png|webp|nfo)$/i.test(f.entry.name)) { if (!sideByDir.has(f.dir)) sideByDir.set(f.dir, []); sideByDir.get(f.dir).push(f.entry); }
   const existing = (await list()).filter((r) => r.dirId === dir.id);
   const byPath = new Map(existing.map((r) => [r.path, r]));
   const seen = new Set();
@@ -156,10 +160,13 @@ export async function scanDir(dir, onProgress) {
     let file;
     try { file = await f.entry.getFile(); } catch { continue; }
     if (old && old.size === file.size && old.lastModified === file.lastModified) {
+      let dirty = false;
       if (!old.subs || !old.subs.length) {
         const subs = await subsFor(file.name, subsByDir.get(f.dir) || []);
-        if (subs.length) { old.subs = subs; await db.put("videos", old.id, old); }
+        if (subs.length) { old.subs = subs; dirty = true; }
       }
+      if (old.sideSig !== sideSig(sideByDir.get(f.dir))) { Object.assign(old, await sidecarsFor(file.name, f.dir, sideByDir.get(f.dir) || [])); dirty = true; }
+      if (dirty) await db.put("videos", old.id, old);
       session.set(old.id, file);
       continue;
     }
@@ -168,6 +175,7 @@ export async function scanDir(dir, onProgress) {
       type: file.type || "", lastModified: file.lastModified, added: old ? old.added : Date.now(), folder: dir.name + (f.dir ? "/" + f.dir : ""),
       dirId: dir.id, path: f.path, handle: f.entry, subs: await subsFor(file.name, subsByDir.get(f.dir) || []),
       duration: 0, width: 0, height: 0, thumb: null,
+      ...(await sidecarsFor(file.name, f.dir, sideByDir.get(f.dir) || [])),
     };
     session.set(rec.id, file);
     await db.put("videos", rec.id, rec);
@@ -180,6 +188,52 @@ export async function scanDir(dir, onProgress) {
   changed();
   queueThumbs(added);
   return { added, total: vids.length, dir };
+}
+
+// Poster image and .nfo for a video from the files next to it.
+const sideSig = (entries = []) => entries.map((e) => e.name).sort().join("|");
+async function sidecarsFor(videoName, dirPath, entries) {
+  const names = entries.map((e) => e.name);
+  const out = { sideSig: sideSig(entries), art: null, nfo: null };
+  const ep = parseEpisode(videoName, dirPath);
+  const img = posterFor(videoName, names, { season: ep ? ep.season : null });
+  if (img) {
+    try { const f = await entries.find((e) => e.name === img).getFile(); if (f.size < 4e6) out.art = f.slice(0, f.size, f.type || "image/jpeg"); } catch {}
+  }
+  const nfo = nfoFor(videoName, names);
+  if (nfo) {
+    try { const f = await entries.find((e) => e.name === nfo).getFile(); if (f.size < 2e5) out.nfo = parseNFO(await f.text()); } catch {}
+  }
+  return out;
+}
+
+// Folder watch: rescan saved folders that already have permission (no prompt)
+// when they haven't been scanned for a while, and when the browser can tell us
+// something changed (FileSystemObserver, Chromium).
+export async function autoRescan({ maxAgeMin = 30 } = {}) {
+  let n = 0;
+  for (const d of await dirs()) {
+    if (Date.now() - (d.scanned || 0) < maxAgeMin * 60000) continue;
+    if ((await dirPermission(d).catch(() => "denied")) !== "granted") continue;
+    try { const r = await scanDir(d); n += r.added.length; } catch {}
+  }
+  return n;
+}
+const observers = new Map();
+export async function watchDirs(onRescan) {
+  if (typeof window === "undefined" || !("FileSystemObserver" in window)) return false;
+  for (const d of await dirs()) {
+    if (observers.has(d.id)) continue;
+    if ((await dirPermission(d).catch(() => "denied")) !== "granted") continue;
+    let t = 0;
+    try {
+      // eslint-disable-next-line no-undef
+      const obs = new FileSystemObserver(() => { clearTimeout(t); t = setTimeout(async () => { try { const r = await scanDir(d); if (onRescan) onRescan(d, r); } catch {} }, 4000); });
+      await obs.observe(d.handle, { recursive: true });
+      observers.set(d.id, obs);
+    } catch {}
+  }
+  return true;
 }
 
 export async function removeDir(id) {
@@ -301,17 +355,18 @@ export async function refreshMissingThumbs() {
 
 const thumbURLs = new Map();
 export function thumbURL(rec) {
-  if (!rec.thumb) return "";
-  const k = rec.id + ":" + rec.thumb.size;
-  if (!thumbURLs.has(k)) thumbURLs.set(k, URL.createObjectURL(rec.thumb));
+  const img = rec.art || rec.thumb; // a sidecar poster wins over the generated frame
+  if (!img) return "";
+  const k = rec.id + ":" + (rec.art ? "a" : "t") + img.size;
+  if (!thumbURLs.has(k)) thumbURLs.set(k, URL.createObjectURL(img));
   return thumbURLs.get(k);
 }
 
 export function toCard(rec) {
   return {
-    source: "local", id: rec.id, title: rec.title || rec.name, poster: thumbURL(rec), ratio: "16/9", runtime: rec.duration || 0,
-    sub: [rec.height ? rec.height + "p" : "", rec.folder].filter(Boolean).join(" · "), year: "",
-    type: "video", description: "",
+    source: "local", id: rec.id, title: (rec.nfo && rec.nfo.title) || rec.title || rec.name, poster: thumbURL(rec), ratio: "16/9", runtime: rec.duration || 0,
+    sub: [rec.nfo && rec.nfo.year, rec.nfo && rec.nfo.rating, rec.height ? rec.height + "p" : "", rec.folder].filter(Boolean).join(" · "), year: (rec.nfo && rec.nfo.year) || "",
+    type: "video", description: (rec.nfo && rec.nfo.plot) || "", rating: (rec.nfo && rec.nfo.rating) || "",
   };
 }
 

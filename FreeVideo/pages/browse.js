@@ -1,3 +1,4 @@
+import { learnTitle } from "./learnhub.js";
 import { h, toast } from "../../core/core.js";
 import { isKids, archiveSearch, archiveCurated, nasaSearch, commonsSearch, peertubeSearch, locSearch } from "../ctx.js";
 import { COLLECTIONS, CURATED, SORTS, collectionTitle } from "../sources/archive.js";
@@ -75,7 +76,7 @@ export function collectionPage({ collection }, query) {
   const sort = SORTS.some((s) => s.id === query.sort) ? query.sort : SORTS[0].id;
   const chips = h("div.chips", { role: "tablist", "aria-label": "Sort" }, SORTS.map((s) =>
     h("a.chip" + (s.id === sort ? ".on" : ""), { href: `#/browse/${encodeURIComponent(collection)}?sort=${encodeURIComponent(s.id)}`, role: "tab", "aria-selected": String(s.id === sort) }, s.label)));
-  return h("div.page", backHead(collectionTitle(collection)), chips, h("div.gap"),
+  return h("div.page", backHead(learnTitle(collection) || collectionTitle(collection)), chips, h("div.gap"),
     pagedGrid((page) => archiveSearch({ collection, sort, rows: 36, page })));
 }
 

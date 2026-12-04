@@ -112,3 +112,26 @@ export function cardTerms(c = {}) {
     creator: c.creator || "", category: c.category != null ? String(c.category) : "",
   });
 }
+
+/* --------------------------------------------------------- maturity limit */
+
+// Ratings mapped to a level: 0 all ages, 1 PG, 2 PG-13 / 12, 3 R / 15, 4 adults only.
+const RATING_LEVEL = [
+  [/^(G|U|TV-Y|TV-Y7|TV-Y7-FV|TV-G|E|ALL|APPROVED|PASSED|0|FSK-?0|K-?3|AL|TP|6|FSK-?6)$/i, 0],
+  [/^(PG|TV-PG|7|8|9|10|FSK-?\d?)$/i, 1],
+  [/^(PG-?13|12|12A|13|14|TV-14|M|FSK-?12|K-?12)$/i, 2],
+  [/^(R|15|16|MA|TV-MA|FSK-?16|K-?16|18A)$/i, 3],
+  [/^(NC-?17|18|R18|X|XXX|FSK-?18|K-?18|ADULT|AO)$/i, 4],
+];
+export function ratingLevel(r) {
+  const s = String(r || "").trim().replace(/^(rated|us:|usa:|uk:|de:)\s*/i, "").replace(/\s+/g, "");
+  if (!s || /^(NR|UNRATED|NOTRATED|N\/A)$/i.test(s)) return -1;
+  for (const [re, lv] of RATING_LEVEL) if (re.test(s)) return lv;
+  return -1;
+}
+// Unknown / unrated passes (we can only filter what has a rating).
+export function ratingAllowed(rating, max) {
+  if (!max) return true;
+  const lv = ratingLevel(rating), cap = ratingLevel(max);
+  return lv < 0 || cap < 0 || lv <= cap;
+}

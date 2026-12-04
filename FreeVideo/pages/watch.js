@@ -1,5 +1,5 @@
 // The watch page: player + info + episode list, for every source.
-import { h, fmt, toast, uid, dialog, device, haptic } from "../../core/core.js";
+import { h, fmt, toast, uid, dialog, device, haptic, storageInfo, downloadBlob, pickFiles } from "../../core/core.js";
 import { S, prefs, jf, jfInfo, archiveItem, nasaItem, commonsItem, peertubeItem, locItem, shareItem, watchHref, watchPath, resumeKey, nav, appURL, isKids, profiles } from "../ctx.js";
 import * as streams from "../streams.js";
 import { hasMSE, canNativeHls } from "../hlsplay.js";
@@ -12,7 +12,12 @@ import { clipDialog } from "./studio.js";
 import { registerPlayerCommands } from "../commands.js";
 import { chooseQuality, fallbackQuality, MIN_RESUME } from "../state.js";
 import { getText, htmlToText } from "../sources/net.js";
-import { corsURL } from "../sources/archive.js";
+import { corsURL, thumbURL as archiveThumb } from "../sources/archive.js";
+import { channelById, channelsFor, programAt, upNext, neighborChannel, channelNumber } from "../channels.js";
+import { ratingAllowed } from "../recs.js";
+import { parseEpisode, showKey, epCmp, epLabel } from "../ownmedia.js";
+import { companionDialog } from "../companion.js";
+import { buildMarksFile, parseMarksFile } from "../marks.js";
 import * as local from "../local.js";
 import * as dl from "../downloads.js";
 import { termsOf, kidsAllowed } from "../recs.js";
@@ -34,6 +39,7 @@ async function resolve(source, id, query) {
   if (source === "jellyfin") return resolveJellyfin(id);
   if (source === "loc") return resolveLoc(id);
   if (source === "stream") return resolveStream(id);
+  if (source === "channel") return resolveChannel(id);
   throw notFound("Unknown source.");
 }
 
@@ -51,7 +57,32 @@ async function withOffline(r) {
   r.media.onError = (qi, code, tried) => (onErr ? (() => { const x = onErr(qi - 1, code, new Set([...tried].map((t) => t - 1))); return x >= 0 ? x + 1 : -1; })() : -1);
   if (rec.subs && rec.subs.length && !(r.media.subs || []).length) r.media.subs = rec.subs.map((s) => ({ label: s.label, lang: s.lang, name: s.name, load: async () => s.text }));
   r.info.offline = true;
+  // Smart downloads (Netflix style): finishing a downloaded episode fetches the next one.
+  if (prefs.get("smartDownloads") && r.next) r.offlineNext = () => smartNext(r, rec);
   return r;
+}
+async function smartNext(r, rec) {
+  try {
+    const m = r.next.href.match(/^#\/watch\/([^/]+)\/([^?]+)(?:\?(.*))?$/);
+    if (!m) return;
+    const q = Object.fromEntries(new URLSearchParams(m[3] || ""));
+    const nr = await resolve(m[1], decodeURIComponent(m[2]), q);
+    if (await dl.get(nr.media.key)) return;
+    const qs = nr.media.qualities.filter((x) => x.kind === "file" && !x.transcode && x.url && !/\.m3u8/i.test(x.url));
+    if (!qs.length) return;
+    const want = rec.height || 480;
+    const pick = qs.slice().sort((a, b) => Math.abs((a.height || want) - want) - Math.abs((b.height || want) - want))[0];
+    const st = await storageInfo();
+    if (pick.size && st.quota && st.used + pick.size > st.quota * 0.9) { toast("Smart downloads: not enough storage for the next episode."); return; }
+    const info = nr.info;
+    dl.start({ key: nr.media.key, source: info.source, id: info.id, ep: info.ep || "", title: info.title, sub: info.sub || "", poster: info.poster || "",
+      href: watchHref(info.source, info.id, info.ep), itemHref: info.itemHref, terms: info.terms || [],
+      quality: { url: pick.url, downloadUrl: pick.downloadUrl, label: pick.label, height: pick.height, size: pick.size, mime: pick.mime },
+      subs: (nr.media.subs || []).filter((x) => x.url).slice(0, 6).map((x) => ({ label: x.label, lang: x.lang, url: x.url, name: x.name })),
+      kids: kidsAllowed(info.kidsItem || {}) });
+    toast("Smart downloads: getting the next episode", { action: "Downloads", onAction: () => { location.hash = "/downloads"; } });
+    if (prefs.get("smartDelete")) { await dl.remove(r.media.key); toast("Smart downloads: removed the episode you finished."); }
+  } catch {}
 }
 // No network and no metadata: play straight from the download.
 async function resolveOfflineOnly(source, id, query) {
@@ -178,25 +209,36 @@ async function resolveLocal(id) {
   if (!rec) throw notFound("This video isn't in your library any more.");
   const url = await local.urlFor(rec); // may throw { code: "permission" | "missing" }
   const all = await local.list();
-  const sib = all.filter((r) => (r.folder || "") === (rec.folder || "")).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  // TV episodes (S01E02 / 1x02 / "Season 1" folders): next / previous follow the show, across folders.
+  const epi = parseEpisode(rec.name, rec.folder);
+  const skey = epi ? showKey(epi.show) : "";
+  let sib, show = null;
+  if (epi) {
+    const eps = all.map((r) => ({ r, e: parseEpisode(r.name, r.folder) })).filter((x) => x.e && showKey(x.e.show) === skey)
+      .map((x) => ({ ...x.e, rec: x.r })).sort(epCmp);
+    sib = eps.map((x) => x.rec);
+    show = { name: epi.show, key: skey, eps: new Map(eps.map((x) => [x.rec.id, x])) };
+  } else sib = all.filter((r) => (r.folder || "") === (rec.folder || "")).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   const i = sib.findIndex((r) => r.id === id);
+  const epTitle = (r) => { const x = show && show.eps.get(r.id); return x ? epLabel(x) + (x.title ? " · " + x.title : "") : r.title; };
   const href = (r) => watchHref("local", r.id);
   const media = {
-    key: resumeKey("local", id), title: rec.title, subtitle: rec.folder || "My videos", poster: local.thumbURL(rec), sourceLabel: "My videos", local: true, cors: true,
+    key: resumeKey("local", id), title: show ? epTitle(rec) : (rec.nfo && rec.nfo.title) || rec.title, subtitle: show ? show.name : rec.folder || "My videos", poster: local.thumbURL(rec), sourceLabel: "My videos", local: true, cors: true,
     qualities: [{ label: rec.height ? `${rec.height}p · original file` : "Original file", url, kind: "file", mime: rec.type }], qualityIndex: 0,
     subs: (rec.subs || []).map((s) => ({ label: s.label, lang: s.lang, name: s.name, load: async () => s.vtt })),
     duration: rec.duration || 0, hasNext: i >= 0 && i < sib.length - 1, hasPrev: i > 0,
     errorHint: "MP4 (H.264/AAC) and WebM play in every browser; MKV, HEVC, AVI or WMV files may not.",
-    seriesKey: sib.length > 1 ? "local:" + (rec.folder || "") : "", seriesLabel: rec.folder || "this folder",
+    seriesKey: show ? "show:" + show.key : sib.length > 1 ? "local:" + (rec.folder || "") : "", seriesLabel: show ? show.name : rec.folder || "this folder",
   };
   return {
     media,
-    info: { source: "local", id, ep: "", title: rec.title, sub: rec.folder || "", poster: "", itemHref: `#/item/local/${encodeURIComponent(id)}`, card: { ...local.toCard(rec), poster: "" },
-      meta: [rec.duration ? fmt.time(rec.duration) : "", rec.width ? `${rec.width}×${rec.height}` : "", fmt.bytes(rec.size)].filter(Boolean).join(" · "), description: "", credit: null, noShare: true,
+    info: { source: "local", id, ep: "", title: media.title, sub: show ? show.name : rec.folder || "", poster: "", itemHref: show ? `#/show/${encodeURIComponent(show.key)}` : `#/item/local/${encodeURIComponent(id)}`, card: { ...local.toCard(rec), poster: "" },
+      rating: (rec.nfo && rec.nfo.rating) || "",
+      meta: [rec.nfo && rec.nfo.year, rec.nfo && rec.nfo.rating, rec.duration ? fmt.time(rec.duration) : "", rec.width ? `${rec.width}×${rec.height}` : "", fmt.bytes(rec.size)].filter(Boolean).join(" · "), description: (rec.nfo && rec.nfo.plot) || "", credit: null, noShare: true,
       terms: termsOf({ subjects: rec.folder ? [rec.folder.split("/").pop()] : [] }), kidsItem: { source: "local" } },
-    list: sib.length > 1 ? sib.slice(Math.max(0, i - 20), i + 30).map((r) => ({ title: r.title, href: href(r), current: r.id === id, sub: r.duration ? fmt.time(r.duration) : "", thumb: local.thumbURL(r), progress: S.resume.progress(resumeKey("local", r.id)), watched: S.resume.watched(resumeKey("local", r.id)) })) : null,
-    listTitle: "In this folder",
-    next: media.hasNext ? { href: href(sib[i + 1]), title: sib[i + 1].title, poster: local.thumbURL(sib[i + 1]) } : null,
+    list: sib.length > 1 ? sib.slice(Math.max(0, i - 20), i + 30).map((r) => ({ title: epTitle(r), href: href(r), current: r.id === id, sub: r.duration ? fmt.time(r.duration) : "", thumb: local.thumbURL(r), progress: S.resume.progress(resumeKey("local", r.id)), watched: S.resume.watched(resumeKey("local", r.id)) })) : null,
+    listTitle: show ? show.name : "In this folder",
+    next: media.hasNext ? { href: href(sib[i + 1]), title: epTitle(sib[i + 1]), poster: local.thumbURL(sib[i + 1]) } : null,
     prev: media.hasPrev ? { href: href(sib[i - 1]) } : null,
     onSubFile: (file) => local.addSubtitle(id, file).catch(() => {}),
   };
@@ -278,7 +320,7 @@ async function resolveJellyfin(id) {
   return {
     media, jfReport, serverPos: it.position || 0,
     info: { source: "jellyfin", id, ep: "", title: it.title, sub: media.subtitle, poster: it.poster, itemHref: `#/server/item/${id}`,
-      card: { ...it }, meta: [it.year, it.runtime ? fmt.duration(it.runtime) : "", it.official].filter(Boolean).join(" · "), description: it.description,
+      card: { ...it }, rating: it.official || "", meta: [it.year, it.runtime ? fmt.duration(it.runtime) : "", it.official].filter(Boolean).join(" · "), description: it.description,
       credit: h("span", "Streaming from " + ((jfInfo() || {}).serverName || "your server")), noShare: true,
       terms: termsOf({ subjects: [...(it.genres || []), ...(it.tags || [])], creator: (it.studios || []).join(", ") }), kidsItem: { source: "jellyfin", official: it.official, title: it.title } },
     list, listTitle: "Episodes", next, prev,
@@ -359,6 +401,75 @@ async function resolveStream(id) {
   };
 }
 
+// Live channels: what's on now (from the clock), played from the right moment.
+async function resolveChannel(id) {
+  const list = channelsFor({ kids: isKids() });
+  const ch = channelById(id);
+  if (!ch) throw notFound("That channel doesn't exist (any more).");
+  if (isKids() && !ch.kids) { const e = new Error("This channel isn't part of the Kids profile."); e.code = "kids"; throw e; }
+  let p = programAt(ch, Date.now());
+  // Within the last few seconds of a programme: tune straight into the next one.
+  if (p.stop - Date.now() < 5000) p = programAt(ch, p.stop + 1);
+  const { item, episodes } = await archiveItem(p.item.id);
+  const ep = (p.item.ep && episodes.find((e) => e.key === p.item.ep)) || episodes[0];
+  if (!ep) throw notFound("This programme has no playable video right now. Try another channel.");
+  const num = channelNumber(list, ch.id);
+  const nxt = upNext(ch, Date.now(), 3);
+  const up = neighborChannel(list, ch.id, 1), down = neighborChannel(list, ch.id, -1);
+  const href = (c) => watchHref("channel", c.id);
+  const media = {
+    key: "channel:" + ch.id, title: p.title, subtitle: `${num} · ${ch.name}`, poster: item.poster, sourceLabel: "Live channel",
+    qualities: ep.qualities.map((q) => ({ ...q, kind: "file" })), qualityIndex: chooseQuality(ep.qualities, prefOpts()),
+    subs: ep.subs.map((s) => ({ label: s.label, lang: s.lang, auto: s.auto, name: s.name, url: s.url, load: () => getText(s.url) })),
+    duration: ep.duration || p.item.dur, live: true, channel: { id: ch.id, num, name: ch.name, start: p.start, stop: p.stop },
+    liveEdge: () => (Date.now() - p.start) / 1000,
+    hasNext: list.length > 1, hasPrev: list.length > 1,
+    errorHint: "This programme's file can't be played here; surf to another channel.",
+    onError: (qi, code, tried) => fallbackQuality(ep.qualities, tried, code),
+  };
+  const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return {
+    media,
+    info: { source: "channel", id: ch.id, ep: "", title: p.title, sub: `${num} ${ch.name}`, poster: item.poster, itemHref: "#/live", kidsOk: true,
+      card: { source: "archive", id: item.id, title: item.title, poster: item.poster, year: item.year, sub: [item.year, item.creator].filter(Boolean).join(" · "), ratio: "16/9" },
+      meta: [`Live · ${hhmm(p.start)}–${hhmm(p.stop)}`, nxt[0] ? `Next ${hhmm(nxt[0].start)}: ${nxt[0].title}` : ""].filter(Boolean).join(" · "),
+      description: ch.desc + "\n" + htmlToText(item.description || ""), credit: h("span", h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "Internet Archive"), " · ", h("a", { href: watchHref("archive", item.id, p.item.ep || "") }, "watch from the start")),
+      terms: termsOf({ subjects: item.subjects, collections: item.collections, creator: item.creator }), noHistory: true },
+    list: list.map((c) => { const q = programAt(c); return { title: `${channelNumber(list, c.id)} ${c.name}`, href: href(c), current: c.id === ch.id, sub: q.title, thumb: archiveThumb(q.item.id), progress: (Date.now() - q.start) / (q.stop - q.start) }; }),
+    listTitle: "Channels",
+    next: up && up.id !== ch.id ? { href: href(up), title: up.name } : null,
+    prev: down && down.id !== ch.id ? { href: href(down) } : null,
+    channel: ch,
+  };
+}
+
+/* ---------------------------------------------------------- marks files */
+
+// Export / import skip-intro marks, chapter markers and the subtitle offset.
+async function marksDialog(player, media, info) {
+  const v = await dialog({
+    title: "Markers & intro file",
+    body: h("div.stack", h("p.muted.small", "Save this video's skip-intro marks, your chapter markers and the subtitle offset to a small file, or load one someone shared with you (it's added to this video).")),
+    actions: [{ label: "Cancel", value: null }, { label: "Load a file…", value: "import" }, { label: "Save file", primary: true, value: "export" }],
+  });
+  if (v === "export") {
+    const data = buildMarksFile({ title: info.title, key: media.key, seriesKey: media.seriesKey || "", intro: media.seriesKey ? S.marks.intro(media.seriesKey) : null, markers: S.marks.markers(media.key), subDelay: S.marks.subDelay(media.key) });
+    downloadBlob(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }), (info.title || "video").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) + ".freevideo-marks.json");
+    toast("Saved");
+  } else if (v === "import") {
+    const f = (await pickFiles({ accept: ".json,application/json", multiple: false }))[0];
+    if (!f) return;
+    try {
+      const m = parseMarksFile(await f.text());
+      if (m.intro && media.seriesKey) S.marks.setIntro(media.seriesKey, m.intro);
+      for (const x of m.markers) S.marks.addMarker(media.key, x.start, x.title);
+      if (m.subDelay) player.setSubDelay(m.subDelay);
+      player.drawTicks();
+      toast(`Loaded ${m.markers.length} marker${m.markers.length === 1 ? "" : "s"}` + (m.intro && media.seriesKey ? " and the intro marks" : "") + (m.title && m.title !== info.title ? ` (from “${m.title}”)` : ""));
+    } catch (e) { toast(e.message || "Couldn't read that file."); }
+  }
+}
+
 /* ------------------------------------------------------------ playlists */
 
 // Watching from a collection (?list=<id>&i=<n>): next/previous follow it.
@@ -427,9 +538,12 @@ export function watchPage({ source, id }, query, isCurrent) {
       if (["archive", "nasa", "commons", "peertube", "loc"].includes(source) && !r.info.offline) r = await withOffline(r);
       if (isKids()) {
         const p = profiles.current();
-        const ok = source === "local" ? !!p.allowLocal : source === "jellyfin" ? !!p.allowServer && kidsAllowed(r.info.kidsItem || {}) : kidsAllowed(r.info.kidsItem || {});
+        const ok = r.info.kidsOk || (source === "local" ? !!p.allowLocal : source === "jellyfin" ? !!p.allowServer && kidsAllowed(r.info.kidsItem || {}) : kidsAllowed(r.info.kidsItem || {}));
         if (!ok) { const e = new Error("This video isn't available in a Kids profile. Switch profile to watch it."); e.code = "kids"; throw e; }
       }
+      // Maturity limit (profile setting), where the video carries a rating.
+      const maxR = profiles.current().maxRating;
+      if (maxR && r.info.rating && !ratingAllowed(r.info.rating, maxR)) { const e = new Error(`This video is rated ${r.info.rating}, above this profile's limit (${maxR}).`); e.code = "kids"; throw e; }
       applyPlaylist(r, query);
     } catch (e) { if (isCurrent()) fail(e); return; }
     if (!isCurrent()) return;
@@ -455,10 +569,17 @@ export function watchPage({ source, id }, query, isCurrent) {
         if (!was) S.stats.addFinished();
         if (r.jfReport) r.jfReport.stop(player.duration);
         if (player.v.loop) return;
+        if (r.channel) { retune(); return; }
+        if (r.offlineNext) r.offlineNext();
         if (r.next) player.showUpNext(r.next, prefs.get("autoplayNext") ? 5 : 0, () => { markAutoNext(); location.replace(r.next.href); }, () => { player.seekTo(0); player.play(); });
         else player.showEnded(() => { player.seekTo(0); player.play(); });
       },
-      onWatch: (sec) => S.stats.addWatch(info.source, sec),
+      onWatch: (sec) => { S.stats.addWatch(info.source, sec); if (!r.channel) S.plays.add(media.key, sec, { ...saveInfo, ep: info.ep || "" }); },
+      onHeat: r.channel ? null : (bins) => S.heat.merge(media.key, bins),
+      heat: () => (r.channel ? null : S.heat.get(media.key)),
+      onRetune: r.channel ? () => retune() : null,
+      onCompanion: () => companionDialog(player),
+      onMarksFile: () => marksDialog(player, media, info),
       onClose: () => { location.hash = nav.lastPage && !nav.lastPage.startsWith("/watch") ? nav.lastPage : info.itemHref.slice(1); },
       onNext: () => r.next && location.replace(r.next.href),
       onPrev: () => r.prev && location.replace(r.prev.href),
@@ -480,7 +601,8 @@ export function watchPage({ source, id }, query, isCurrent) {
     player.v.addEventListener("playing", () => {
       if (!started) {
         started = true;
-        S.history.add({ key: media.key, ...saveInfo, terms: info.terms || [] });
+        if (!info.noHistory) S.history.add({ key: media.key, ...saveInfo, terms: info.terms || [] });
+        if (!r.channel) S.plays.started(media.key);
         S.stats.addSession();
         if (r.jfReport) r.jfReport.start(player.time);
       }
@@ -491,7 +613,8 @@ export function watchPage({ source, id }, query, isCurrent) {
     const entry = S.resume.get(media.key);
     let askResume = 0, startAt = 0;
     const qt = parseTimeParam(query.t);
-    if (query.t != null && query.t !== "") startAt = isFinite(qt) ? Math.max(0, qt) : 0;
+    if (r.channel) startAt = Math.max(0, media.liveEdge());
+    else if (query.t != null && query.t !== "") startAt = isFinite(qt) ? Math.max(0, qt) : 0;
     else if (entry && entry.pos > MIN_RESUME) askResume = Math.max(entry.pos, r.serverPos || 0);
     else if (r.serverPos > MIN_RESUME) askResume = r.serverPos;
     // Chapters written in the description ("0:00 Intro") when the source has none.
@@ -510,6 +633,22 @@ export function watchPage({ source, id }, query, isCurrent) {
     drawInfo(r);
     drawSide(r);
     player.el.focus({ preventScroll: true });
+    if (r.channel) {
+      const c = media.channel;
+      player.v.addEventListener("loadedmetadata", () => player.flash("tv", `${c.num} · ${c.name}`, 2600), { once: true });
+      // Stay in step with the schedule: once the programme should be over, tune to what's on now.
+      const tick = setInterval(() => {
+        if (player.destroyed || nav.player !== player) { clearInterval(tick); return; }
+        if (Date.now() > c.stop + 15000 && !player.v.paused) { clearInterval(tick); retune(); }
+      }, 5000);
+    }
+  }
+
+  // Live channels: the programme ended (or the schedule moved on) -> what's on now.
+  function retune() {
+    if (!isCurrent()) return;
+    if (nav.player && nav.closeMini) nav.closeMini();
+    start();
   }
 
   // Back from the mini-player: adopt the running player instead of reloading.
