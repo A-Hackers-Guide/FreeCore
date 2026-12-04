@@ -6,7 +6,7 @@ import { h, toast, haptic, dialog } from "../core/core.js";
 import { state, prefs, saveMeta, saveTask, liveTasks } from "./store.js";
 import { todayYmd, addDays, fmtDate, startOfWeek } from "./dates.js";
 import { focusReport, fmtMins } from "./track.js";
-import { ico, ibtn, btn, go, emptyState, plural } from "./ui.js";
+import { ibtn, btn, go, emptyState, plural } from "./ui.js";
 
 const KEY = "focusTimer";
 const get = () => prefs.get(KEY, null);

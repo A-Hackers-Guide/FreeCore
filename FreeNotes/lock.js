@@ -53,11 +53,17 @@ export async function unlockNote(note, passcode) {
   }
 }
 export const bodyOf = (note) => (note.locked ? (unlocked.get(note.id) || {}).body ?? null : note.body);
+// Saves can overlap (debounced save + flush on leaving): each encryption is
+// numbered and only the newest one is written, so an older ciphertext that
+// finishes last can't replace newer text.
 export async function saveLockedBody(note, body) {
   const u = unlocked.get(note.id);
   if (!u) return;
   u.body = body;
-  note.locked = await encryptWith(u.key, body);
+  const seq = (u.seq = (u.seq || 0) + 1);
+  const box = await encryptWith(u.key, body);
+  if (seq !== u.seq || unlocked.get(note.id) !== u) return;
+  note.locked = box;
   await saveNote(note);
 }
 export async function removeLock(note) {

@@ -10,11 +10,17 @@
 import { addDays } from "./dates.js";
 
 const OPT = /^(sort|limit|view|order):(.+)$/i;
+// Whitespace-separated tokens, but quoted parts stay together:
+//   list:"Home office"  @"Home office"  tag:"x y"  "exact words"
+export const tokens = (text) => String(text || "").match(/[^\s"]*"[^"]*"?[^\s"]*|\S+/g) || [];
+const unq = (s) => s.replace(/"/g, "");
+// "Home office" ≈ home_office ≈ home-office (lists can't be typed with spaces otherwise)
+export const normName = (s) => String(s || "").toLowerCase().replace(/[\s_-]+/g, " ").trim();
 // Split options (sort/limit/view) from the rest of a query.
 export function splitOptions(text) {
   const opts = { sort: "", limit: 0, view: "list", desc: true };
   const rest = [];
-  for (const tok of String(text || "").split(/\s+/).filter(Boolean)) {
+  for (const tok of tokens(text)) {
     const m = OPT.exec(tok);
     if (!m) { rest.push(tok); continue; }
     const k = m[1].toLowerCase(), v = m[2].toLowerCase();
@@ -29,9 +35,9 @@ const PRI = { high: 3, h: 3, "3": 3, medium: 2, med: 2, m: 2, "2": 2, low: 1, l:
 export function parseTaskQuery(text) {
   const { opts, rest } = splitOptions(String(text || "").replace(/\n/g, " "));
   const q = { due: null, before: null, after: null, done: "no", tags: [], lists: [], priority: null, recurring: null, words: [], ...opts };
-  for (const tok of rest.split(/\s+/).filter(Boolean)) {
+  for (const raw of tokens(rest)) {
     let m;
-    const t = tok.toLowerCase();
+    const tok = unq(raw), t = tok.toLowerCase();
     if ((m = /^due:(.+)$/.exec(t))) q.due = m[1];
     else if ((m = /^before:(\d{4}-\d{2}-\d{2})$/.exec(t))) q.before = m[1];
     else if ((m = /^after:(\d{4}-\d{2}-\d{2})$/.exec(t))) q.after = m[1];
@@ -41,7 +47,7 @@ export function parseTaskQuery(text) {
     else if (t === "is:overdue") q.due = "overdue";
     else if (t === "is:recurring" || t === "is:repeating") q.recurring = true;
     else if ((m = /^(?:tag:|#)(.+)$/.exec(tok))) q.tags.push(m[1].toLowerCase());
-    else if ((m = /^(?:list:|@)(.+)$/.exec(tok))) q.lists.push(m[1].toLowerCase());
+    else if ((m = /^(?:list:|@)(.+)$/.exec(tok))) q.lists.push(normName(m[1]));
     else if ((m = /^(?:priority:|p:|!)(\w+)$/.exec(t)) && m[1] in PRI) q.priority = PRI[m[1]];
     else q.words.push(t);
   }
@@ -54,7 +60,7 @@ export function matchTask(t, q, today) {
   if (q.recurring && !t.recur) return false;
   if (q.priority != null && (q.priority === 0 ? (t.priority || 0) !== 0 : (t.priority || 0) < q.priority)) return false;
   for (const tag of q.tags) if (!(t.tags || []).some((x) => x === tag || x.startsWith(tag + "/"))) return false;
-  if (q.lists.length && !q.lists.includes(String(t.list || "Inbox").toLowerCase())) return false;
+  if (q.lists.length && !q.lists.includes(normName(t.list || "Inbox"))) return false;
   for (const w of q.words) if (!String(t.title || "").toLowerCase().includes(w) && !String(t.notes || "").toLowerCase().includes(w)) return false;
   if (q.before && !(t.due && t.due < q.before)) return false;
   if (q.after && !(t.due && t.due > q.after)) return false;

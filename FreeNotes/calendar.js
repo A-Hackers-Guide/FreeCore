@@ -2,7 +2,7 @@
 // categories, repeating events, tasks with due dates, ICS import/export,
 // drag to reschedule (mouse/pen) and move buttons (touch / TV remotes).
 import { h, toast, menu, dialog, device, debounce, haptic, uid } from "../core/core.js";
-import { state, prefs, on, newEvent, saveEvent, deleteEvent, liveTasks, completeTask } from "./store.js";
+import { state, prefs, on, newEvent, saveEvent, deleteEvent, liveTasks } from "./store.js";
 import { occurrences, describeRule, PRESETS, presetRule, rulePreset } from "./recur.js";
 import { todayYmd, addDays, addMonths, startOfWeek, startOfMonth, parseYmd, daysBetween, monthTitle, fmtDate, fmtTime, minutes, hhmm, relDay, pad } from "./dates.js";
 import { ico, ibtn, btn, go, emptyState, EVENT_COLORS, PRIORITY } from "./ui.js";

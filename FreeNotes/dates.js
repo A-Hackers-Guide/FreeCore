@@ -9,10 +9,17 @@ export function parseYmd(s) {
   return new Date(y, (m || 1) - 1, d || 1);
 }
 export const todayYmd = (now = new Date()) => ymd(now);
+// Calendar dates are added in UTC: no local-midnight Date is involved, so a DST
+// change at midnight (Brazil, Chile, Lebanon, Iran…) can't skip or repeat a day.
 export function addDays(d, n) {
-  const x = typeof d === "string" ? parseYmd(d) : new Date(d);
+  if (typeof d === "string") {
+    const [y, m, dd] = d.split("-").map(Number);
+    const x = new Date(Date.UTC(y, (m || 1) - 1, (dd || 1) + n));
+    return `${x.getUTCFullYear()}-${pad(x.getUTCMonth() + 1)}-${pad(x.getUTCDate())}`;
+  }
+  const x = new Date(d);
   x.setDate(x.getDate() + n);
-  return typeof d === "string" ? ymd(x) : x;
+  return x;
 }
 export const daysInMonth = (y, m) => new Date(y, m + 1, 0).getDate(); // m: 0-11
 export function addMonths(d, n, keepDay) {

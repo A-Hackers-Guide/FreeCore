@@ -2,15 +2,16 @@
 // smart folders (saved searches), duplicates finder, bulk tagging and a
 // Kanban board of notes for any tag or folder.
 import { h, toast, dialog, confirmDialog, promptDialog, menu, uid, debounce, device } from "../core/core.js";
-import { state, prefs, on, saveNote, saveMeta, noteTitle, liveNotes, allTags, allFolders, trashNote } from "./store.js";
-import { stripMarkdown, taskStats } from "./md.js";
+import { state, on, saveNote, saveMeta, noteTitle, liveNotes, allTags, allFolders, trashNote } from "./store.js";
+import { stripMarkdown } from "./md.js";
 import { parseQuery, matchQuery, findDuplicates } from "./search.js";
 import { ico, ibtn, btn, go, emptyState, plural, snippet } from "./ui.js";
+import { plainOf, tasksOf } from "./notecache.js";
 
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /* ------------------------------------------------------------ search glue */
-const helpers = { title: noteTitle, text: (n) => stripMarkdown(n.body || ""), tasks: (n) => taskStats(n.body || "") };
+const helpers = { title: noteTitle, text: plainOf, tasks: tasksOf }; // cached per note (notecache.js)
 export const queryMatcher = (q) => { const p = parseQuery(q); return (n) => matchQuery(n, p, helpers); };
 
 /* ----------------------------------------------------------- smart folders */

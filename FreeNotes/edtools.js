@@ -5,8 +5,9 @@ import { h, toast, dialog, downloadBlob, device, confirmDialog } from "../core/c
 import { findMatches, replaceAllText, expandReplacement, readability, htmlDocument } from "./writing.js";
 import { plainMentions, linkFirstMention } from "./outline.js";
 export { moveBlockLines } from "./outline.js";
-import { state, prefs, noteTitle, liveNotes, findNoteByTitle, backlinks, getFile, putFile } from "./store.js";
-import { ico, ibtn, go, plural } from "./ui.js";
+import { prefs, noteTitle, liveNotes, findNoteByTitle, backlinks, getFile, putFile } from "./store.js";
+import { ico, ibtn, plural } from "./ui.js";
+import { lowerBodyOf } from "./notecache.js";
 
 /* --------------------------------------------------------- find & replace */
 export function findBar(ta, { onReplace }) {
@@ -155,11 +156,19 @@ export async function dictate(insert, { onState } = {}) {
 export const stopDictation = () => { if (activeRec) activeRec.stop(); };
 
 /* ---------------------------------------------------------- side panels */
+// Readability is only computed while the section is open (it is closed by
+// default, and scoring a 50k-word note took a noticeable moment on every refresh).
 export function writingPanel(body, goal) {
-  const r = readability(body);
-  if (!r.words) return null;
-  return h("details.side-sec", { open: prefs.get("side.writing", false), ontoggle: (e) => prefs.set("side.writing", e.target.open) },
-    h("summary", "Writing"),
+  if (!body || !body.trim()) return null;
+  const open = prefs.get("side.writing", false);
+  const sec = h("details.side-sec", { open, ontoggle: (e) => { prefs.set("side.writing", e.target.open); if (e.target.open && !filled) fill(); } }, h("summary", "Writing"));
+  let filled = false;
+  const fill = () => { filled = true; const r = readability(body); if (r.words) sec.append(writingStats(r, goal)); };
+  if (open) fill();
+  return sec;
+}
+function writingStats(r, goal) {
+  return h("div",
     h("div.small.stack.writing-stats",
       h("div", h("b", r.ease == null ? "—" : String(r.ease)), " reading ease · ", r.label),
       h("div.muted", `Grade ${r.grade} · ${r.sentences} sentences · ${r.avgSentence} words per sentence`),
@@ -172,8 +181,10 @@ export function mentionsPanel(note, onLink) {
   if (title.length < 3 || title === "Untitled") return null;
   const linked = new Set(backlinks(note).map((n) => n.id));
   const found = [];
+  const lt = title.toLowerCase();
   for (const n of liveNotes()) {
     if (n.id === note.id || n.locked || linked.has(n.id) || !n.body) continue;
+    if (!lowerBodyOf(n).includes(lt)) continue; // cheap cached pre-check before the word-boundary scan
     const m = plainMentions(n.body, title);
     if (m.length) found.push([n, m]);
     if (found.length >= 30) break;
@@ -181,10 +192,16 @@ export function mentionsPanel(note, onLink) {
   // Outgoing: other notes' titles mentioned here without a link.
   const out = [];
   const body = note.locked ? "" : note.body || "";
-  if (body.length < 100000) for (const n of liveNotes()) {
+  // Words of this note once, so each of thousands of titles is checked with a set
+  // lookup before scanning the text (was a full scan of this note per title).
+  const words = body.length < 100000 ? new Set(body.toLowerCase().split(/[^\p{L}\p{N}]+/u)) : null;
+  if (words) for (const n of liveNotes()) {
     if (n.id === note.id || n.daily) continue;
     const t = noteTitle(n);
-    if (t.length < 4 || t === "Untitled" || (note.links || []).some((l) => l.toLowerCase() === t.toLowerCase())) continue;
+    if (t.length < 4 || t === "Untitled") continue;
+    const first = t.toLowerCase().split(/[^\p{L}\p{N}]+/u).find(Boolean);
+    if (!first || !words.has(first)) continue;
+    if ((note.links || []).some((l) => l.toLowerCase() === t.toLowerCase())) continue;
     if (plainMentions(body, t).length) out.push(n);
     if (out.length >= 15) break;
   }

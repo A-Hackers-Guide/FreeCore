@@ -6,7 +6,7 @@
 //
 // The passcode itself is never stored: we keep an AES-GCM box of a fixed
 // text encrypted with a PBKDF2 key from it, and check by decrypting.
-import { h, toast, dialog, confirmDialog } from "../core/core.js";
+import { h, toast, dialog } from "../core/core.js";
 import { prefs } from "./store.js";
 import { encrypt, decrypt, b64, unb64, randomBytes } from "./crypto.js";
 import { lockAll } from "./lock.js";

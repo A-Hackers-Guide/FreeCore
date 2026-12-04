@@ -108,7 +108,8 @@ export function slashMenu(ta, { run, insert, caretY }) {
   ta.addEventListener("click", () => { if (open()) update(); });
   ta.addEventListener("blur", () => setTimeout(close, 150));
   ta.addEventListener("keydown", (e) => {
-    if (!open()) return;
+    if (!open() || e.isComposing || e.keyCode === 229) return; // IME candidate window owns the keys
+
     if (e.key === "ArrowDown") { e.preventDefault(); e.stopImmediatePropagation(); sel = (sel + 1) % items.length; update(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); e.stopImmediatePropagation(); sel = (sel - 1 + items.length) % items.length; update(); }
     else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopImmediatePropagation(); choose(items[sel]); }

@@ -3,14 +3,15 @@
 // embeds (transclusion). Called every time a preview is rendered.
 import { h } from "../core/core.js";
 import { RUNNABLE, addRunButton } from "./runner.js";
-import { state, liveNotes, liveTasks, noteTitle, findNoteByTitle, completeTask, on } from "./store.js";
+import { liveNotes, liveTasks, noteTitle, findNoteByTitle, completeTask } from "./store.js";
 import { parseQuery, matchQuery } from "./search.js";
-import { stripMarkdown, taskStats } from "./md.js";
+import { stripMarkdown } from "./md.js";
 import { splitOptions, runTaskQuery, sectionOf } from "./querycore.js";
 import { todayYmd, relDay, fmtTime } from "./dates.js";
 import { ico, plural } from "./ui.js";
+import { tasksOf } from "./notecache.js";
 
-const helpers = { title: noteTitle, text: (n) => (n.locked ? "" : n.body || ""), tasks: (n) => (n.locked ? { total: 0, done: 0 } : taskStats(n.body || "")) };
+const helpers = { title: noteTitle, text: (n) => (n.locked ? "" : n.body || ""), tasks: tasksOf }; // tasksOf: cached, 0 for locked notes
 export function runNoteQuery(text, selfId) {
   const { opts, rest } = splitOptions(String(text || "").replace(/\n/g, " "));
   const p = parseQuery(rest);

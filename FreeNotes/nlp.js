@@ -10,7 +10,7 @@
 // priorities (!high !med !low, !1 !2 !3, !!!, p1 p2 p3); #tags; @list;
 // repeats ("every day", "daily", "every weekday", "every mon and thu", "every 2 weeks",
 // "every other month", "weekly", "monthly", "yearly"); reminders ("remind 15m", "remind 1h").
-import { ymd, addDays, addMonths, WEEKDAYS, MONTHS, daysInMonth, pad, nowHHMM } from "./dates.js";
+import { ymd, addDays, addMonths, MONTHS, daysInMonth, pad, nowHHMM } from "./dates.js";
 
 const DAY_RE = /^(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(day|nesday|sday|rsday|urday)?$/;
 const dayIndex = (w) => {

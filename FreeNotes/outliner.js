@@ -9,7 +9,7 @@
 // Alt+→ zooms into a block (only it and its children show, with breadcrumbs) ·
 // Alt+← zooms back out one level.
 import { h, toast, menu } from "../core/core.js";
-import { parseOutline, serializeOutline, indentItem, outdentItem, moveItem, subtreeEnd, hasChildren, visibleIndices, withBlockId, blockIdOf, ancestorsOf, zoomedIndices } from "./outline.js";
+import { parseOutline, serializeOutline, indentItem, outdentItem, moveItem, subtreeEnd, hasChildren, withBlockId, blockIdOf, ancestorsOf, zoomedIndices } from "./outline.js";
 import { ico } from "./ui.js";
 
 export function outliner({ getBody, setBody, renderInline, note, hydrateLinks }) {
@@ -136,6 +136,7 @@ export function outliner({ getBody, setBody, renderInline, note, hydrateLinks })
     saveEditing(); editing = -1; draw();
   }, 120));
   ta.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return; // IME candidate window owns the keys
     const i = editing;
     const pos = ta.selectionStart, end = ta.selectionEnd, v = ta.value;
     const mod = e.ctrlKey || e.metaKey;

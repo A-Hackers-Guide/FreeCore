@@ -1105,3 +1105,45 @@ details.callout[open] > summary.callout-title::after { transform: rotate(90deg);
 .project-page .ms-add { flex-wrap: wrap; }
 .project-page .ms-add .input.grow { flex: 1 1 160px; min-width: 140px; }
 .project-page .ms-add input[type="date"] { flex: 0 1 160px; min-width: 130px; }
+
+/* ------------------------------------------------------------ round 5 */
+/* Right-to-left text: each paragraph takes the direction of its first strong
+   character (Arabic / Hebrew lines run right-to-left inside English notes). */
+.note-body, .note-title, .ni-title, .ni-snippet, .ol-text { unicode-bidi: plaintext; }
+.md p, .md li, .md h1, .md h2, .md h3, .md h4, .md h5, .md h6, .md blockquote, .md td, .md th, .md dd, .md dt { unicode-bidi: plaintext; text-align: start; }
+/* Reduced motion (system setting or Settings → This device). */
+@media (prefers-reduced-motion: reduce) {
+  .notes-layout *, .tasks-page *, .cal-page *, .editor *, .fab, .folder-pane, .toasts * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+:root[data-reducemotion] .notes-layout *, :root[data-reducemotion] .tasks-page *, :root[data-reducemotion] .cal-page *, :root[data-reducemotion] .editor *,
+:root[data-reducemotion] .fab, :root[data-reducemotion] .folder-pane { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+/* High contrast theme + Windows high contrast (forced colours). */
+:root[data-theme="contrast"] :focus-visible { outline: 3px solid var(--accent) !important; outline-offset: 2px; }
+:root[data-theme="contrast"] .note-item, :root[data-theme="contrast"] .task, :root[data-theme="contrast"] .toolbar { border: 1px solid var(--text); }
+:root[data-theme="contrast"] .note-item.on { outline: 3px solid var(--accent); outline-offset: -3px; }
+:root[data-theme="contrast"] .ni-snippet, :root[data-theme="contrast"] .ni-date, :root[data-theme="contrast"] .editor-stats { color: var(--text); opacity: 1; }
+@media (forced-colors: active) {
+  .note-item.on { outline: 3px solid Highlight; outline-offset: -3px; }
+  .task-box span, .t-check, .color-dot, .meter, .tb { border: 1px solid CanvasText; }
+  .tb[aria-pressed="true"], .seg [aria-pressed="true"] { outline: 2px solid Highlight; }
+  .graph-canvas { border: 1px solid CanvasText; }
+}
+/* TV / remote: a focus ring you can see from the sofa, on everything focusable. */
+:root[data-form="tv"] :focus-visible, :root.fn-tv a:focus, :root.fn-tv button:focus, :root.fn-tv [tabindex]:focus, :root.fn-tv input:focus, :root.fn-tv select:focus {
+  outline: 4px solid var(--accent) !important; outline-offset: 3px; box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+:root[data-form="tv"] .note-body:focus-visible, :root[data-form="tv"] .note-title:focus-visible { outline: 4px solid var(--accent) !important; }
+/* Toolbar keyboard focus (one tab stop, arrows move). */
+.toolbar .tb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Notes list: rows are added as you scroll. */
+.list-more { height: 1px; }
+.lazy-slot { display: grid; place-items: center; min-height: 160px; }
+.row-props-slot { min-height: 8px; }
+/* Teaching empty states */
+.empty-tips { text-align: left; margin: 14px auto 0; padding-left: 1.2em; max-width: 34em; color: var(--muted); line-height: 1.7; }
+.empty-tips kbd { font: inherit; font-size: .85em; padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; background: var(--panel); color: var(--text); }
+/* Graph: list view (keyboard / screen reader friendly) */
+.graph-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.graph-list > li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.graph-list > li > a { font-weight: 600; }
+.graph-nb { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }

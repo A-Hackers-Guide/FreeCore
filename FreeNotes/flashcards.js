@@ -6,7 +6,7 @@ import { state, prefs, liveNotes, noteTitle, saveMeta, on } from "./store.js";
 import { extractCards, schedule, previews, studyQueue, deckStats, GRADES } from "./cards.js";
 import { renderMarkdown } from "./md.js";
 import { todayYmd } from "./dates.js";
-import { ico, ibtn, btn, go, emptyState, plural } from "./ui.js";
+import { ibtn, btn, go, emptyState, plural } from "./ui.js";
 
 let cache = null;
 on("notes", () => { cache = null; });

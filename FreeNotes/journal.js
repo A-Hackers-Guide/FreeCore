@@ -8,10 +8,10 @@
 // stored on the entry on this device. Map pictures come from
 // tile.openstreetmap.org only when you open the Map tab.
 import { h, toast, dialog, fetchJSON, settings, pickFiles, haptic, debounce } from "../core/core.js";
-import { state, prefs, saveNote, saveMeta, liveNotes, putFile, fileURL, noteTitle } from "./store.js";
+import { state, prefs, saveNote, saveMeta, liveNotes, putFile, fileURL } from "./store.js";
 import { stripMarkdown } from "./md.js";
 import { todayYmd, addDays, addMonths, startOfMonth, startOfWeek, parseYmd, monthTitle, fmtDate, relDay } from "./dates.js";
-import { ibtn, btn, go, emptyState, snippet, plural, ico } from "./ui.js";
+import { ibtn, btn, go, emptyState, snippet, plural } from "./ui.js";
 import { openDaily, ensureDaily } from "./views.js";
 import { MOODS } from "./habits.js";
 import { PROMPTS, promptFor, weatherInfo, weatherText, weatherUrl, parseWeather, streaks, photosIn, yearStats, fitView, tilesFor, lon2x, lat2y } from "./journalcore.js";

@@ -66,3 +66,12 @@ export function titleFromUrl(url) {
     return u.hostname.replace(/^www\./, "") + (last ? " — " + last : "");
   } catch { return url; }
 }
+
+// Should a paste of `html` become Markdown? Only when it carries structure
+// (links, lists, headings, emphasis, tables) — not for code editors' coloured spans.
+export function pasteWantsMarkdown(html, plain = "") {
+  if (!html || html.length > 2_000_000) return false;
+  if (!/<(a\s[^>]*href|li\b|h[1-6]\b|strong\b|b\b|em\b|i\b|table\b|blockquote\b|ul\b|ol\b)/i.test(html)) return false;
+  if (/<meta[^>]+vscode|data-vscode|class="?(?:hljs|highlight|code)/i.test(html)) return false;
+  return !!plain || /<a\s/i.test(html);
+}

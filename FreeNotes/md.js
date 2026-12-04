@@ -35,8 +35,15 @@ function inline(src, ctx) {
   const stash = [];
   const put = (html) => "\u0000" + (stash.push(html) - 1) + "\u0001";
   let s = String(src);
-  s = s.replace(/\\([\\`*_{}[\]()#+\-.!~=|<>])/g, (_, c) => put(escapeHtml(c)));
-  s = s.replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_, b, c) => put(`<code>${escapeHtml(c.length > 2 && c[0] === " " && c[c.length - 1] === " " ? c.slice(1, -1) : c)}</code>`));
+  // One left-to-right pass for code spans and $inline math$ BEFORE backslash
+  // escapes, so "\\" (a matrix row break) and "\{" reach the maths renderer
+  // intact and code spans keep their backslashes (round 5). Escaped characters
+  // are stepped over unchanged. Inline math: no space inside the dollars and
+  // no digit after the closing one, so "$5 and $10" stays text.
+  const codeHtml = (c) => put(`<code>${escapeHtml(c.length > 2 && c[0] === " " && c[c.length - 1] === " " ? c.slice(1, -1) : c)}</code>`);
+  const first = ctx.math !== false ? /\\[\s\S]|(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)|(?<![\\$\w])\$(?=\S)([^$\n]*?\S)\$(?![\d$])/g : /\\[\s\S]|(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g;
+  s = s.replace(first, (m, b, c, tex) => (b ? codeHtml(c) : tex != null ? put(renderMath(tex, false)) : m));
+  s = s.replace(/\\([\\`*_{}[\]()#+\-.!~=|<>$])/g, (_, c) => put(escapeHtml(c)));
   // block id marker at the end of a line: hidden anchor
   s = s.replace(/\s\^([a-z0-9][a-z0-9-]{3,31})\s*$/i, (_, id) => put(`<span class="block-id" id="blk-${escAttr(id)}" data-block="${escAttr(id)}"></span>`));
   // block references ((id))
@@ -45,8 +52,6 @@ function inline(src, ctx) {
     if (!b) return put(`<span class="blockref missing" title="Block not found">((${escapeHtml(id)}))</span>`);
     return put(`<a class="blockref" href="${escAttr(b.href)}" data-block="${escAttr(id)}" title="${escAttr(b.from || "")}">${inline(b.text, { ...ctx, resolveBlock: null, wikiLinks: null })}</a>`);
   });
-  // $inline math$ (not "$5 and $10": no space inside the dollars, no digit after the closing one)
-  if (ctx.math !== false) s = s.replace(/(^|[^\\$\w])\$(?=\S)([^$\n]*?\S)\$(?![\d$])/g, (_, pre, tex) => pre + put(renderMath(tex, false)));
   // images ![alt](src "title")
   s = s.replace(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"([^"]*)")?\s*\)/g, (_, alt, url, title) => put(image(alt, url, title)));
   // wiki links [[Target#heading|alias]]

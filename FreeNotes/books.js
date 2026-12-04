@@ -2,7 +2,7 @@
 // database is only peeked at (never created or changed); if it isn't there or
 // looks different, we simply say there's nothing to import.
 import { h, toast, dialog, peekDB } from "../core/core.js";
-import { state, liveNotes, newNote, saveNote, noteTitle } from "./store.js";
+import { liveNotes, newNote, saveNote, noteTitle } from "./store.js";
 import { todayYmd } from "./dates.js";
 import { go, plural } from "./ui.js";
 import { booksWithHighlights, bookNoteBody, appendHighlights, newHighlights } from "./bookscore.js";

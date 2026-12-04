@@ -17,13 +17,21 @@ import { slashMenu } from "./slash.js";
 import { outliner } from "./outliner.js";
 import { linkFirstMention, moveBlockLines } from "./outline.js";
 import { goalProgress } from "./writing.js";
-import { rowPropsPanel } from "./collections.js";
 import { findBar, canDictate, dictate, prepareRecognizer, stopDictation, writingPanel, mentionsPanel, localGraph, sortableTables, blockHandles, annotateAttachment, exportHtml } from "./edtools.js";
 
 import { hydrateLive } from "./queries.js";
 import { ocrAvailable, ocrImage } from "./ocr.js";
+import { htmlToMarkdown } from "./clip.js";
+import { savedAnnouncer, announce } from "./a11y.js";
+import { pasteWantsMarkdown } from "./clipcore.js";
 
 let current = null; // { note, el, destroy }
+// Database row properties: collections.js is only fetched for notes that are database rows.
+function lazyRowProps(note) {
+  const slot = h("div.row-props-slot");
+  import("./collections.js").then((m) => { if (slot.parentNode) slot.replaceWith(m.rowPropsPanel(note)); }).catch((e) => console.error(e));
+  return slot;
+}
 export const currentEditor = () => current;
 
 // Hydrate a rendered preview: attachments, copy buttons, task toggles, links.
@@ -98,6 +106,9 @@ const renderBlock = (t) => {
 };
 
 /* ------------------------------------------------------------ textarea ops */
+// While an IME (Chinese, Japanese, Korean, …) is composing, Enter / Tab /
+// arrows belong to the IME's candidate window, not to our shortcuts.
+export const composing = (e) => !!(e && (e.isComposing || e.keyCode === 229));
 function insertText(ta, text) {
   ta.focus();
   // execCommand keeps the browser's undo stack; fall back to setRangeText.
@@ -257,8 +268,11 @@ function wikiSuggest(ta, getNotes) {
   };
   const update = () => {
     const v = ta.value, pos = ta.selectionStart;
-    const open = v.lastIndexOf("[[", pos);
-    if (open < 0 || v.slice(open, pos).includes("]]") || v.slice(open, pos).includes("\n")) return close();
+    // only look back on the current line (a 50k-word note used to be scanned on every key)
+    const ls = v.lastIndexOf("\n", pos - 1) + 1;
+    const rel = v.slice(ls, pos).lastIndexOf("[[");
+    const open = rel < 0 ? -1 : ls + rel;
+    if (open < 0 || v.slice(open, pos).includes("]]")) return close();
     start = open + 2;
     const q = v.slice(start, pos).toLowerCase();
     items = getNotes().filter((t) => t.toLowerCase().includes(q)).slice(0, 8);
@@ -275,7 +289,7 @@ function wikiSuggest(ta, getNotes) {
   ta.addEventListener("input", update);
   ta.addEventListener("blur", () => setTimeout(close, 150));
   ta.addEventListener("keydown", (e) => {
-    if (box.hidden) return;
+    if (box.hidden || composing(e)) return;
     if (e.key === "ArrowDown") { e.preventDefault(); sel = (sel + 1) % items.length; update(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); sel = (sel - 1 + items.length) % items.length; update(); }
     else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopImmediatePropagation(); choose(items[sel].trim()); }
@@ -310,8 +324,9 @@ export function noteEditor(note, { onBack } = {}) {
   }
 
   let body = bodyOf(note) ?? "";
-  const title = h("input.note-title", { value: note.title || "", placeholder: "Title", "aria-label": "Title", maxlength: "300", readOnly: !!note.trashed });
-  const ta = h("textarea.note-body", { placeholder: "Start writing… Type / for blocks. Markdown works: **bold**, - [ ] task, [[link]], #tag", "aria-label": "Note text", spellcheck: String(prefs.get("spellcheck", true)) });
+  const title = h("input.note-title", { value: note.title || "", placeholder: "Title", "aria-label": "Title", maxlength: "300", readOnly: !!note.trashed, dir: "auto" });
+  // dir=auto + CSS unicode-bidi: plaintext → each paragraph of Arabic / Hebrew runs right-to-left.
+  const ta = h("textarea.note-body", { placeholder: "Start writing… Type / for blocks. Markdown works: **bold**, - [ ] task, [[link]], #tag", "aria-label": "Note text", dir: "auto", spellcheck: String(prefs.get("spellcheck", true)) });
   ta.value = body;
   const preview = h("div.md.preview", { "aria-label": "Preview" });
   const stats = h("div.editor-stats.small.muted", { "aria-live": "off" });
@@ -339,10 +354,12 @@ export function noteEditor(note, { onBack } = {}) {
     if (note.locked) await saveLockedBody(note, body);
     else { note.body = body; await saveNote(note); }
     saved.textContent = "Saved";
+    sayer.saved();
     snapLater();
   }, 400);
+  const sayer = savedAnnouncer();
   const snapLater = debounce(() => snapshot(note), 30000);
-  const changed = () => { dirty = true; saved.textContent = "Editing…"; save(); };
+  const changed = () => { dirty = true; saved.textContent = "Editing…"; sayer.typing(); save(); };
   const flush = async () => { if (dirty) { save(); dirty = false; note.title = title.value; if (note.locked) await saveLockedBody(note, body); else { note.body = body; await saveNote(note); } } if (!note.locked) snapshot(note); };
 
   /* ---- preview + stats */
@@ -402,6 +419,9 @@ export function noteEditor(note, { onBack } = {}) {
     fbar.refresh();
   };
   const renderPreviewSoon = debounce(renderPreview, 160);
+  // Word counts over a 50k-word note cost several ms: count after a pause instead of on every key.
+  const updateStatsSoon = debounce(updateStats, 400);
+  const statsOnInput = () => (body.length > 20000 ? updateStatsSoon() : updateStats());
   const updateSide = () => {
     const bl = backlinks(note);
     const hs = headings(body);
@@ -425,18 +445,31 @@ export function noteEditor(note, { onBack } = {}) {
   const updateSideSoon = debounce(updateSide, 1500);
 
   /* ---- input handling */
-  const autoGrow = () => { ta.style.height = "auto"; ta.style.height = Math.max(ta.scrollHeight, 240) + "px"; };
+  // Grow the textarea to its content. Collapsing it to "auto" first made the
+  // scroll pane jump (and the caret leave the screen) in long notes, so the
+  // pane's scroll position is kept, and we only shrink when text was removed.
+  let lastLen = -1;
+  const autoGrow = () => {
+    const pane = ta.closest(".editor-scroll");
+    const top = pane ? pane.scrollTop : 0;
+    const shrinking = ta.value.length < lastLen;
+    lastLen = ta.value.length;
+    if (shrinking || !ta.style.height) ta.style.height = "auto";
+    const want = Math.max(ta.scrollHeight, 240);
+    if (ta.style.height !== want + "px") ta.style.height = want + "px";
+    if (pane && pane.scrollTop !== top) pane.scrollTop = top;
+  };
   const scrollTypewriter = () => {
     if (!typewriter || mode === "read") return;
     const pane = root.querySelector(".editor-scroll");
     const y = ta.offsetTop + caretY(ta);
     pane.scrollTo({ top: y - pane.clientHeight / 2 + 12, behavior: "auto" });
   };
-  ta.addEventListener("input", () => { body = ta.value; changed(); updateStats(); autoGrow(); renderPreviewSoon(); scrollTypewriter(); updateSideSoon(); });
+  ta.addEventListener("input", () => { body = ta.value; changed(); statsOnInput(); autoGrow(); renderPreviewSoon(); scrollTypewriter(); updateSideSoon(); });
   ta.addEventListener("click", scrollTypewriter);
   ta.addEventListener("keyup", (e) => { if (/Arrow|Page|Home|End/.test(e.key)) scrollTypewriter(); });
   title.addEventListener("input", () => { changed(); });
-  title.addEventListener("keydown", (e) => { if (e.key === "Enter" || (e.key === "ArrowDown" && title.selectionStart === title.value.length)) { e.preventDefault(); if (mode === "read") setMode("edit"); ta.focus(); ta.setSelectionRange(0, 0); } });
+  title.addEventListener("keydown", (e) => { if (composing(e)) return; if (e.key === "Enter" || (e.key === "ArrowDown" && title.selectionStart === title.value.length)) { e.preventDefault(); if (mode === "read") setMode("edit"); ta.focus(); ta.setSelectionRange(0, 0); } });
 
   const actions = {
     bold: () => wrap(ta, "**"), italic: () => wrap(ta, "*"), strike: () => wrap(ta, "~~"), mark: () => wrap(ta, "=="), code: () => {
@@ -500,9 +533,24 @@ export function noteEditor(note, { onBack } = {}) {
     const name = (file.name || "image").replace(/\.[^.]+$/, "").replace(/[[\]]/g, "");
     insertText(ta, `![${name}](att:${id})`);
   }
+  // Ctrl+Shift+V (or Cmd+Shift+V) always pastes plain text.
+  let plainPaste = false;
+  ta.addEventListener("keydown", (e) => { plainPaste = (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "v"; }, true);
   ta.addEventListener("paste", (e) => {
-    const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
-    if (files.length) { e.preventDefault(); files.forEach(attach); }
+    const cd = e.clipboardData;
+    const files = [...(cd?.files || [])].filter((f) => f.type.startsWith("image/"));
+    if (files.length) { e.preventDefault(); (async () => { for (const f of files) await attach(f); })(); return; }
+    // Rich text from a web page / word processor → Markdown (links, lists, headings…)
+    const html = cd && cd.getData("text/html"), plain = (cd && cd.getData("text/plain")) || "";
+    const inCode = ((ta.value.slice(0, ta.selectionStart).match(/^ {0,3}(```|~~~)/gm) || []).length % 2) === 1;
+    if (plainPaste || inCode || !pasteWantsMarkdown(html, plain)) { plainPaste = false; return; }
+    try {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const md = htmlToMarkdown(doc.body, location.href).trim();
+      if (!md) return;
+      e.preventDefault();
+      insertText(ta, md);
+    } catch { /* let the browser paste plain text */ }
   });
   ta.addEventListener("dragover", (e) => { if ([...e.dataTransfer.items].some((i) => i.kind === "file")) { e.preventDefault(); ta.classList.add("drop"); } });
   ta.addEventListener("dragleave", () => ta.classList.remove("drop"));
@@ -517,6 +565,7 @@ export function noteEditor(note, { onBack } = {}) {
     }
   });
   ta.addEventListener("keydown", (e) => {
+    if (composing(e)) return;
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
     if (mod && !e.shiftKey && !e.altKey && k === "b") { e.preventDefault(); actions.bold(); }
     else if (mod && !e.shiftKey && !e.altKey && k === "i") { e.preventDefault(); actions.italic(); }
@@ -559,6 +608,17 @@ export function noteEditor(note, { onBack } = {}) {
     h("span.tb-sep"),
     tb("findreplace", "Find & replace (Ctrl+F / Ctrl+H)", "replace"),
     h("span.tb-hint.small.muted", "Type / for blocks"));
+  // One Tab stop for the whole toolbar; ←/→/Home/End move between buttons (ARIA toolbar pattern).
+  const tbButtons = () => [...toolbar.querySelectorAll("button.tb")];
+  tbButtons().forEach((b, i) => { b.tabIndex = i ? -1 : 0; });
+  toolbar.addEventListener("keydown", (e) => {
+    const list = tbButtons(), i = list.indexOf(document.activeElement);
+    if (i < 0) return;
+    const j = e.key === "ArrowRight" ? (i + 1) % list.length : e.key === "ArrowLeft" ? (i - 1 + list.length) % list.length : e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : -1;
+    if (j < 0) return;
+    e.preventDefault(); e.stopPropagation();
+    list[i].tabIndex = -1; list[j].tabIndex = 0; list[j].focus();
+  });
 
   /* ---- mode switch */
   const modeBtns = h("div.seg", { role: "group", "aria-label": "View" },
@@ -600,7 +660,12 @@ export function noteEditor(note, { onBack } = {}) {
   const more = ibtn("more", "More", (e) => menu(e, [
     { label: "Move to folder…", icon: "folder", onclick: () => moveToFolder(note) },
     { label: "Tags…", icon: "tag", onclick: () => editTags(note) },
-    { label: "Version history", icon: "history", onclick: () => flush().then(() => historyDialog(note, (b, t) => { body = b; ta.value = b; title.value = t || ""; changed(); updateStats(); renderPreview(); autoGrow(); })) },
+    { label: "Version history", icon: "history", onclick: () => flush().then(() => historyDialog(note, (b, t) => {
+      if (mode === "read" || mode === "outline") setMode("edit");
+      // replace through the undo stack, so Ctrl+Z brings the text back
+      ta.focus(); ta.setSelectionRange(0, ta.value.length); insertText(ta, b); ta.setSelectionRange(0, 0);
+      body = ta.value; title.value = t || ""; changed(); updateStats(); renderPreview(); autoGrow();
+    })) },
     "-",
     { label: focusMode ? "Leave focus mode" : "Focus mode", icon: "focus", onclick: () => setFocus(!focusMode) },
     { label: (typewriter ? "✓ " : "") + "Typewriter scrolling", icon: "edit", onclick: () => { typewriter = !typewriter; prefs.set("typewriter", typewriter); toast(typewriter ? "Typewriter scrolling on" : "Typewriter scrolling off", { ms: 1200 }); scrollTypewriter(); } },
@@ -630,8 +695,34 @@ export function noteEditor(note, { onBack } = {}) {
     { label: "Move to trash", icon: "delete", danger: true, onclick: async () => { await flush(); await trashNote(note); toast("Moved to trash. Restore it within 30 days.", { action: "Undo", onAction: async () => { note.trashed = null; await saveNote(note, { touch: false }); go("#/note/" + note.id); } }); onBack ? onBack(true) : go("#/notes"); } },
   ]));
   const folderChip = h("button.chip.small.folder-chip", { type: "button", onclick: () => moveToFolder(note), title: "Folder" }, h("span", { html: ico("folder"), style: "display:contents" }), note.folder || "No folder");
-  const offN = on("notes", (n) => { if (n === note) { folderChip.lastChild.textContent = note.folder || "No folder"; updateSide(); } else if (!n || n.id !== note.id) updateSide(); });
+  // Our own saves (every pause while typing) only refresh the side panel after
+  // a quiet moment: rebuilding backlinks + mentions over 5k notes each time was the
+  // main typing lag in big collections.
+  const offN = on("notes", (n) => { if (n === note) folderChip.lastChild.textContent = note.folder || "No folder"; updateSideSoon(); });
   offs.push(offN);
+  // The same note changed in another tab (store.js updates `note` in place).
+  offs.push(on("remote", (r) => {
+    if (r.kind === "all") { if (!state.notes.has(note.id)) toast("This note was removed in another tab."); return; }
+    if (r.kind !== "note" || r.id !== note.id) return;
+    if (r.deleted) { toast("This note was deleted in another tab. Keep typing to save your copy here.", { id: "fn-remote" }); dirty = true; return; }
+    const theirs = bodyOf(note);
+    if (theirs == null) return; // locked there and not unlocked here
+    if (theirs === body && (note.title || "") === title.value) return;
+    if (dirty) {
+      // Both changed: keep ours (saved next), keep theirs as a version.
+      snapshot({ ...note, body: theirs }, true);
+      toast("This note was also edited in another tab. Your text is kept; theirs is in Version history.", { id: "fn-remote", ms: 9000 });
+      return;
+    }
+    const s0 = ta.selectionStart, e0 = ta.selectionEnd, had = document.activeElement === ta;
+    body = theirs; ta.value = theirs;
+    if (document.activeElement !== title) title.value = note.title || "";
+    if (had) ta.setSelectionRange(Math.min(s0, theirs.length), Math.min(e0, theirs.length));
+    if (ol && mode === "outline") ol.reload();
+    updateStats(); renderPreview(); autoGrow();
+    saved.textContent = "Updated from another tab";
+    announce("This note was updated from another tab.");
+  }));
 
   const top = h("div.editor-top",
     onBack ? ibtn("back", "Back to list", () => { flush(); onBack(); }, "editor-back") : null,
@@ -649,7 +740,7 @@ export function noteEditor(note, { onBack } = {}) {
         h("div.editor-main",
           title,
           h("div.editor-meta.row.wrap", folderChip, note.daily ? h("span.badge", "Journal · " + note.daily) : null, h("span.small.muted", "Edited " + fmt.ago(note.updated))),
-          note.coll ? rowPropsPanel(note) : null,
+          note.coll ? lazyRowProps(note) : null,
           fbar,
           h("div.editor-panes", h("div.source", ta, wikiBox, slashBox), preview),
           olPane,
@@ -658,7 +749,9 @@ export function noteEditor(note, { onBack } = {}) {
         side)));
   root.dataset.mode = mode;
   updateStats();
-  updateSide();
+  // Side panel (backlinks, mentions, local graph) scans every note: build it after the
+  // note itself has painted so opening stays quick with thousands of notes.
+  let sideTimer = requestAnimationFrame(() => { sideTimer = setTimeout(() => { sideTimer = 0; if (current && current.el === root) updateSide(); }, 0); });
   setMode(mode);
   requestAnimationFrame(autoGrow);
   const onResize = () => autoGrow();
@@ -671,6 +764,8 @@ export function noteEditor(note, { onBack } = {}) {
     focusBody(pos) { if (mode === "read") setMode("edit"); ta.focus(); if (pos != null) ta.setSelectionRange(pos, pos); },
     setMode, getMode: () => mode, toggleFocus: () => setFocus(!focusMode), actions, insert: (t) => { if (mode === "read" || mode === "outline") setMode("edit"); insertText(ta, t); },
     destroy() {
+      if (sideTimer) { cancelAnimationFrame(sideTimer); clearTimeout(sideTimer); }
+      sayer.stop();
       if (ol) ol.flush();
       stopDictation();
       flush();

@@ -12,7 +12,7 @@
 import { h, toast, dialog, downloadBlob, pickFiles, fmt } from "../core/core.js";
 import { prefs, exportAll, mergeAll } from "./store.js";
 import { encrypt, decrypt } from "./crypto.js";
-import { btn, ibtn, go, plural } from "./ui.js";
+import { btn, go, plural } from "./ui.js";
 
 const STUN = [{ urls: "stun:stun.l.google.com:19302" }];
 const MAX_BYTES = 150 * 1024 * 1024; // larger than this: skip and report

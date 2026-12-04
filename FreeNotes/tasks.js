@@ -9,8 +9,14 @@ import { instances, editEvent } from "./calendar.js";
 import { startFocus } from "./pomodoro.js";
 import { todayYmd, addDays, relDay, fmtTime, fmtDate, daysBetween, parseYmd } from "./dates.js";
 import { ico, ibtn, btn, go, emptyState, swipeable, onContext, PRIORITY, plural } from "./ui.js";
-import { matrixView } from "./matrix.js";
-import { planView } from "./planner.js";
+// The matrix and day planner views load the first time they're opened.
+const sub = { matrix: null, planner: null };
+function subView(key, url, make) {
+  if (sub[key]) return make(sub[key]);
+  const slot = h("div.lazy-slot", { "aria-busy": "true" }, h("div.spinner"));
+  import(url).then((m) => { sub[key] = m; if (slot.parentNode) slot.replaceWith(make(m)); }).catch((e) => { console.error(e); slot.replaceChildren(h("p.muted", "Couldn't load this view. Reload to try again.")); });
+  return slot;
+}
 
 export const VIEWS = [
   { id: "today", label: "Today", icon: "today" },
@@ -59,7 +65,7 @@ export function quickAdd({ defaults = {}, autofocus = false, onAdded } = {}) {
     onAdded && onAdded(t);
   };
   input.addEventListener("input", update);
-  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } if (e.key === "Escape") { input.value = ""; update(); input.blur(); } });
+  input.addEventListener("keydown", (e) => { if (e.isComposing || e.keyCode === 229) return; if (e.key === "Enter") { e.preventDefault(); add(); } if (e.key === "Escape") { input.value = ""; update(); input.blur(); } });
   if (autofocus) setTimeout(() => input.focus(), 50);
   return h("div.quick-add", h("div.row", h("span.qa-plus", { html: ico("add") }), input, h("button.btn.primary", { type: "button", onclick: add }, "Add")), hint);
 }
@@ -337,7 +343,19 @@ export function tasksPage(params) {
   const sortBtn = ibtn("sort", "Sort", (e) => menu(e, [["manual", "Manual (drag to reorder)"], ["due", "Due date"], ["priority", "Priority"], ["title", "Title"]].map(([v, l]) =>
     ({ label: (prefs.get("taskSort", "manual") === v ? "✓ " : "   ") + l, onclick: () => { prefs.set("taskSort", v); draw(); } }))));
   const listMenu = view === "list" && params.name !== "Inbox" ? ibtn("more", "List actions", (e) => menu(e, [
-    { label: "Rename list", icon: "edit", onclick: async () => { const to = ((await promptDialog("Rename list", { value: params.name })) || "").trim(); if (!to) return; state.lists = state.lists.map((x) => x === params.name ? to : x); await saveMeta("lists"); for (const t of liveTasks()) if (t.list === params.name) { t.list = to; await saveTask(t, true); } go("#/tasks/list/" + encodeURIComponent(to)); } },
+    { label: "Rename list", icon: "edit", onclick: async () => {
+      const to = ((await promptDialog("Rename list", { value: params.name })) || "").trim();
+      if (!to || to === params.name) return;
+      // tasks (also trashed ones), projects and goal key results follow the new name
+      const { renameListRefs } = await import("./projcore.js");
+      const ch = renameListRefs({ lists: state.lists, tasks: [...state.tasks.values()], projects: state.projects, goals: state.goals }, params.name, to);
+      if (ch.lists) await saveMeta("lists");
+      for (const t of ch.tasks) await saveTask(t, true);
+      if (ch.projects.length) await saveMeta("projects");
+      if (ch.krs) await saveMeta("goals");
+      emitTasks();
+      go("#/tasks/list/" + encodeURIComponent(to));
+    } },
     { label: "Delete list (tasks move to Inbox)", icon: "delete", danger: true, onclick: async () => { if (!(await confirmDialog("Delete list?", `Tasks in @${params.name} move to the Inbox.`, "Delete", true))) return; state.lists = state.lists.filter((x) => x !== params.name); await saveMeta("lists"); for (const t of liveTasks()) if (t.list === params.name) { t.list = "Inbox"; await saveTask(t, true); } go("#/tasks/all"); } },
   ])) : null;
   page.append(
@@ -403,8 +421,8 @@ export function tasksPage(params) {
       }, "ghost sm")));
     } else if (view === "board") content = [board(open.concat(all.filter((t) => t.done && t.completedAt > Date.now() - 7 * 86400000)))];
     else if (view === "stats") content = [statsView()];
-    else if (view === "matrix") content = [matrixView(open)];
-    else if (view === "plan") content = [planView()];
+    else if (view === "matrix") content = [subView("matrix", "./matrix.js", (m) => m.matrixView(open))];
+    else if (view === "plan") content = [subView("planner", "./planner.js", (m) => m.planView())];
     body.replaceChildren(...content.filter(Boolean));
   };
   const off = on("tasks", debounce(draw, 40));

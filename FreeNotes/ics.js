@@ -58,7 +58,60 @@ export function parseDateValue(value, params = {}) {
     const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)));
     return { date: ymd(d), time: pad(d.getHours()) + ":" + pad(d.getMinutes()), allDay: false };
   }
+  if (params.TZID) {
+    const local = zonedToLocal(+m[1], +m[2], +m[3], +m[4], +m[5], params.TZID);
+    if (local) return { ...local, allDay: false, tz: params.TZID };
+  }
   return { date: `${m[1]}-${m[2]}-${m[3]}`, time: `${m[4]}:${m[5]}`, allDay: false };
+}
+
+// TZID → local wall-clock time (round 5). Before, a 09:00 Europe/Paris meeting
+// showed at 09:00 in New York. IANA names go through Intl; common Windows /
+// Outlook names are mapped; anything unknown stays floating (as before).
+const WIN_TZ = {
+  "pacific standard time": "America/Los_Angeles", "mountain standard time": "America/Denver", "central standard time": "America/Chicago",
+  "eastern standard time": "America/New_York", "atlantic standard time": "America/Halifax", "alaskan standard time": "America/Anchorage",
+  "hawaiian standard time": "Pacific/Honolulu", "us mountain standard time": "America/Phoenix", "gmt standard time": "Europe/London",
+  "greenwich standard time": "Atlantic/Reykjavik", "w. europe standard time": "Europe/Berlin", "romance standard time": "Europe/Paris",
+  "central europe standard time": "Europe/Budapest", "central european standard time": "Europe/Warsaw", "e. europe standard time": "Europe/Chisinau",
+  "fle standard time": "Europe/Kiev", "gtb standard time": "Europe/Bucharest", "russian standard time": "Europe/Moscow", "turkey standard time": "Europe/Istanbul",
+  "israel standard time": "Asia/Jerusalem", "arabian standard time": "Asia/Dubai", "india standard time": "Asia/Kolkata", "china standard time": "Asia/Shanghai",
+  "tokyo standard time": "Asia/Tokyo", "korea standard time": "Asia/Seoul", "singapore standard time": "Asia/Singapore", "aus eastern standard time": "Australia/Sydney",
+  "e. australia standard time": "Australia/Brisbane", "cen. australia standard time": "Australia/Adelaide", "w. australia standard time": "Australia/Perth",
+  "new zealand standard time": "Pacific/Auckland", "sa pacific standard time": "America/Bogota", "e. south america standard time": "America/Sao_Paulo",
+  "argentina standard time": "America/Argentina/Buenos_Aires", "south africa standard time": "Africa/Johannesburg", "utc": "UTC", "coordinated universal time": "UTC",
+};
+export function ianaZone(tzid) {
+  const raw = String(tzid || "").replace(/^"|"$/g, "").trim();
+  if (!raw) return null;
+  // "/mozilla.org/20050126_1/Europe/Berlin" style prefixes
+  const cand = [raw, raw.replace(/^\/?(?:[^/]+\/){0,2}(?=[A-Z][a-z]+\/)/, ""), WIN_TZ[raw.toLowerCase()]].filter(Boolean);
+  for (const z of cand) { try { new Intl.DateTimeFormat("en-US", { timeZone: z }); return z; } catch {} }
+  return null;
+}
+const fmtCache = new Map();
+function partsIn(ms, zone) {
+  let f = fmtCache.get(zone);
+  if (!f) { f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }); fmtCache.set(zone, f); }
+  const o = {};
+  for (const p of f.formatToParts(new Date(ms))) o[p.type] = p.value;
+  return Date.UTC(+o.year, +o.month - 1, +o.day, +o.hour % 24, +o.minute, +o.second);
+}
+// The UTC instant at which the wall clock in `zone` reads y-mo-d h:mi.
+export function zonedInstant(y, mo, d, h, mi, zone) {
+  const wall = Date.UTC(y, mo - 1, d, h, mi);
+  let t = wall - (partsIn(wall, zone) - wall);
+  const off2 = partsIn(t, zone) - t;           // re-check across a DST change
+  t = wall - off2;
+  return t;
+}
+export function zonedToLocal(y, mo, d, h, mi, tzid) {
+  const zone = ianaZone(tzid);
+  if (!zone) return null;
+  try {
+    const x = new Date(zonedInstant(y, mo, d, h, mi, zone));
+    return { date: ymd(x), time: pad(x.getHours()) + ":" + pad(x.getMinutes()) };
+  } catch { return null; }
 }
 // ISO 8601 duration → minutes ("P1D", "PT1H30M", "-PT15M")
 export function parseDuration(v) {
@@ -166,6 +219,15 @@ function toEvent(props) {
   }
   const rr = prop(props, "RRULE");
   if (rr) ev.recur = parseRRule(rr.value);
+  // A zone conversion that moved the start to another day moves the weekday rules with it.
+  if (ev.recur && s.tz) {
+    const m0 = /^(\d{4})(\d{2})(\d{2})/.exec(ds.value.trim());
+    const shift = m0 ? Math.round((Date.UTC(...s.date.split("-").map((v, i) => +v - (i === 1 ? 1 : 0))) - Date.UTC(+m0[1], +m0[2] - 1, +m0[3])) / 864e5) : 0;
+    if (shift) {
+      if (ev.recur.byday) ev.recur.byday = ev.recur.byday.map((d) => (((d + shift) % 7) + 7) % 7).sort();
+      if (ev.recur.bymonthday) ev.recur.bymonthday = Math.min(31, Math.max(1, ev.recur.bymonthday + shift));
+    }
+  }
   for (const p of props.filter((x) => x.name === "EXDATE")) {
     for (const v of p.value.split(",")) { const d = parseDateValue(v, p.params); if (d) ev.exdates.push(d.date); }
   }

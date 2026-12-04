@@ -66,7 +66,7 @@ export async function buildVaultZip({ archived = true } = {}) {
     files.push({ name: "Tasks.md", data: lines.join("\n") });
   }
   if (state.events.size || open.length) files.push({ name: "calendar.ics", data: generateICS({ events: [...state.events.values()], todos: liveTasks() }) });
-  files.push({ name: "README.txt", data: `FreeNotes export — ${new Date().toLocaleString()}\r\n\r\nNotes are Markdown files with YAML front matter (title, dates, tags, folder).\r\nOpen this folder in any Markdown app (e.g. Obsidian), or import the zip back into FreeNotes.\r\n${locked ? `\r\n${locked} locked note(s) are included without their text (unlock them first to export it).\r\n` : ""}` });
+  files.push({ name: "README.txt", data: `FreeNotes export — ${new Date().toLocaleString()}\r\n\r\nNotes are Markdown files with YAML front matter (title, dates, tags, folder).\r\nOpen this folder in any Markdown app (e.g. Obsidian), or import the zip back into FreeNotes.\r\n${locked ? `\r\n${locked} locked note(s) are included encrypted (import the zip back into FreeNotes and unlock them with the same passcode).\r\n` : ""}` });
   return { zip: await makeZip(files), notes: notes.length, atts: [...attPaths.values()].filter(Boolean).length };
 }
 

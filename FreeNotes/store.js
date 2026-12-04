@@ -2,15 +2,42 @@
 // "freenotes" (included in the suite's one-file backup); big attachments
 // (images, sketches, voice memos) in "freenotes-files" (left out of backups to
 // keep them small). Small view preferences use localStorage "freenotes.*".
-import { openDB, makeStore, uid } from "../core/core.js";
+import { openDB, makeStore, uid, toast } from "../core/core.js";
 import { extractTags, extractWikiLinks, guessTitle, attachmentIds } from "./md.js";
 import { todayYmd, addDays } from "./dates.js";
 import { nextOccurrence } from "./recur.js";
 import { extractBlocks } from "./outline.js";
 import { mergeRecords, mergeMeta } from "./merge.js";
+import { decryptWith } from "./crypto.js";
+import { nextVersions, writeErrorMessage, assignInPlace } from "./storecore.js";
+export { nextVersions, writeErrorMessage, assignInPlace };
 
-export const db = openDB("freenotes", ["notes", "tasks", "events", "versions", "meta"]);
-export const filesDB = openDB("freenotes-files", ["files"]);
+const rawDB = openDB("freenotes", ["notes", "tasks", "events", "versions", "meta"]);
+const rawFiles = openDB("freenotes-files", ["files"]);
+
+/* ------------------------------------------------- write errors (quota) */
+// A failed write (storage full, private mode, evicted database) used to be an
+// unhandled rejection: the change looked saved but was gone after a reload.
+// Now every write that fails says so, with what to do about it.
+let lastWriteToast = 0;
+export function reportWriteError(e) {
+  console.error(e);
+  emit("write-error", e);
+  if (Date.now() - lastWriteToast < 4000) return;
+  lastWriteToast = Date.now();
+  const quota = /full/.test(writeErrorMessage(e));
+  try {
+    toast(writeErrorMessage(e), { id: "fn-write-error", ms: 12000, ...(quota ? { action: "See storage", onAction: () => { location.href = "../#/storage"; } } : {}) });
+  } catch {}
+}
+const guard = (dbx) => ({
+  ...dbx,
+  put: (...a) => dbx.put(...a).catch((e) => { reportWriteError(e); throw e; }),
+  putMany: (...a) => dbx.putMany(...a).catch((e) => { reportWriteError(e); throw e; }),
+  del: (...a) => dbx.del(...a).catch((e) => { reportWriteError(e); throw e; }),
+});
+export const db = guard(rawDB);
+export const filesDB = guard(rawFiles);
 export const prefs = makeStore("freenotes");
 
 export const state = {
@@ -47,7 +74,69 @@ export async function load() {
   await purgeTrash();
   emit("loaded");
 }
-export const saveMeta = (k) => { emit("meta:" + k, state[k]); return db.put("meta", k, state[k]); };
+export const saveMeta = (k) => { emit("meta:" + k, state[k]); return db.put("meta", k, state[k]).then((r) => { announce("meta", k); return r; }); };
+
+/* ------------------------------------------------------- other tabs */
+// Two tabs (or the installed app + a browser tab) share one database. Each
+// write is announced on a BroadcastChannel; the other tabs re-read just that
+// record from IndexedDB and update their copy IN PLACE (open editors keep a
+// reference to the same object), then emit the usual events plus "remote".
+export const TAB_ID = uid();
+const bc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("freenotes-data") : null;
+let muted = 0; // bulk imports announce once ("all") at the end
+export function announce(kind, id, extra = {}) {
+  if (!bc || (muted && kind !== "all")) return;
+  try { bc.postMessage({ from: TAB_ID, kind, id, ...extra }); } catch {}
+}
+async function refreshLockedCopy(n) {
+  const u = unlocked.get(n.id);
+  if (!u) return;
+  if (!n.locked) { unlocked.delete(n.id); return; }
+  try { u.body = await decryptWith(u.key, n.locked); } catch { unlocked.delete(n.id); }
+}
+export async function applyRemote(msg) {
+  if (!msg || msg.from === TAB_ID || !state.loaded) return;
+  const { kind, id } = msg;
+  if (kind === "note" || kind === "task" || kind === "event") {
+    const store = kind + "s", map = state[store];
+    const rec = await rawDB.get(store, id).catch(() => undefined);
+    const cur = map.get(id);
+    if (!rec) { if (cur) { map.delete(id); if (kind === "note") unlocked.delete(id); } }
+    else if (cur) { assignInPlace(cur, rec); if (kind === "note") await refreshLockedCopy(cur); }
+    else map.set(id, rec);
+    const obj = map.get(id) || null;
+    emit("remote", { kind, id, obj, deleted: !rec });
+    emit(store, kind === "note" ? obj : undefined);
+  } else if (kind === "meta") {
+    if (!META_KEYS.includes(id)) return;
+    const v = await rawDB.get("meta", id).catch(() => undefined);
+    state[id] = v == null ? META_DEFAULTS()[id] : v;
+    if (id === "lists" && !state.lists.includes("Inbox")) state.lists.unshift("Inbox");
+    emit("meta:" + id, state[id]);
+    emit("remote", { kind, id });
+    if (id === "lists") emit("tasks"); else if (id === "categories") emit("events"); else if (id === "folders" || id === "smart" || id === "templates") emit("notes");
+  } else if (kind === "all") {
+    await reloadAll();
+    emit("remote", { kind });
+  }
+}
+// Re-read everything (after an import / merge / erase in another tab).
+export async function reloadAll() {
+  const [notes, tasks, events, meta] = await Promise.all([rawDB.all("notes"), rawDB.all("tasks"), rawDB.all("events"), rawDB.entries("meta")]);
+  const sync = (map, list) => {
+    const seen = new Set();
+    for (const r of list) { seen.add(r.id); const cur = map.get(r.id); if (cur) assignInPlace(cur, r); else map.set(r.id, r); }
+    for (const id of [...map.keys()]) if (!seen.has(id)) map.delete(id);
+  };
+  sync(state.notes, notes); sync(state.tasks, tasks); sync(state.events, events);
+  Object.assign(state, META_DEFAULTS());
+  for (const [k, v] of meta) if (META_KEYS.includes(k) && v != null) state[k] = v;
+  if (!state.lists.includes("Inbox")) state.lists.unshift("Inbox");
+  for (const n of state.notes.values()) if (unlocked.has(n.id)) await refreshLockedCopy(n);
+  emit("notes"); emit("tasks"); emit("events");
+  for (const k of META_KEYS) emit("meta:" + k, state[k]);
+}
+if (bc) bc.onmessage = (e) => { applyRemote(e.data).catch((err) => console.error(err)); };
 
 /* ------------------------------------------------------------------ notes */
 export function newNote(fields = {}) {
@@ -57,6 +146,7 @@ export function newNote(fields = {}) {
 }
 // Derived data kept on the note for fast lists/search.
 function derive(n) {
+  titleIdx = null;
   if (n.locked) return n;
   n.tags = [...new Set([...(n.manualTags || []), ...extractTags(n.body)])];
   n.links = extractWikiLinks(n.body);
@@ -68,6 +158,7 @@ export async function saveNote(n, { touch = true, quiet = false } = {}) {
   derive(n);
   state.notes.set(n.id, n);
   await db.put("notes", n.id, n);
+  announce("note", n.id);
   if (!quiet) emit("notes", n);
   return n;
 }
@@ -77,26 +168,42 @@ export async function trashNote(n) { n.trashed = Date.now(); n.pinned = false; a
 export async function restoreNote(n) { n.trashed = null; await saveNote(n, { touch: false }); }
 export async function deleteNoteForever(n) {
   state.notes.delete(n.id);
+  titleIdx = null;
   unlocked.delete(n.id);
   await db.del("notes", n.id);
   await db.del("versions", n.id);
-  for (const a of n.atts || []) if (!isAttachmentUsed(a)) await filesDB.del("files", a).catch(() => {});
+  announce("note", n.id);
+  for (const a of n.atts || []) if (!isAttachmentUsed(a)) { await filesDB.del("files", a).catch(() => {}); revokeFileURL(a); }
   emit("notes");
 }
 const isAttachmentUsed = (id) => [...state.notes.values()].some((n) => (n.atts || []).includes(id));
 export async function purgeTrash() {
   const cutoff = Date.now() - 30 * 86400000;
   for (const n of [...state.notes.values()]) if (n.trashed && n.trashed < cutoff) await deleteNoteForever(n);
-  for (const t of [...state.tasks.values()]) if (t.trashed && t.trashed < cutoff) { state.tasks.delete(t.id); await db.del("tasks", t.id); }
+  for (const t of [...state.tasks.values()]) if (t.trashed && t.trashed < cutoff) { state.tasks.delete(t.id); await db.del("tasks", t.id); announce("task", t.id); }
+}
+// Title → newest live note, built once and dropped whenever notes change, so a
+// note with 1,000 [[links]] no longer scans every note once per link.
+let titleIdx = null;
+on("notes", () => { titleIdx = null; });
+on("remote", () => { titleIdx = null; });
+function titleIndex() {
+  if (titleIdx && titleIdx.size === state.notes.size) return titleIdx.map;
+  const map = new Map();
+  for (const n of state.notes.values()) {
+    if (n.trashed) continue;
+    const k = noteTitle(n).toLowerCase(), cur = map.get(k);
+    if (!cur || n.updated > cur.updated) map.set(k, n);
+  }
+  titleIdx = { map, size: state.notes.size };
+  return map;
 }
 export function findNoteByTitle(title) {
   const t = String(title).trim().toLowerCase();
-  let best = null;
-  for (const n of state.notes.values()) {
-    if (n.trashed) continue;
-    if (noteTitle(n).toLowerCase() === t) { if (!best || n.updated > best.updated) best = n; }
-  }
-  return best;
+  const n = titleIndex().get(t) || null;
+  // Guard against in-place edits that skipped the usual save path.
+  if (n && (n.trashed || noteTitle(n).toLowerCase() !== t || state.notes.get(n.id) !== n)) { titleIdx = null; return titleIndex().get(t) || null; }
+  return n;
 }
 export function backlinks(n) {
   const t = noteTitle(n).toLowerCase();
@@ -128,15 +235,18 @@ export function allFolders() {
 /* --------------------------------------------------------------- versions */
 // Snapshots per note: kept when the text changed and the last one is 5+ min
 // old (or forced, e.g. Ctrl+S / before restoring). Max 60 per note.
-export async function snapshot(n, force = false) {
-  if (n.locked) return;
-  const list = (await db.get("versions", n.id)) || [];
-  const last = list[list.length - 1];
-  if (last && last.body === n.body && last.title === n.title) return;
-  if (!force && last && Date.now() - last.t < 5 * 60000) { last.body = n.body; last.title = n.title; last.t = Date.now(); }
-  else list.push({ t: Date.now(), title: n.title, body: n.body });
-  while (list.length > 60) list.shift();
-  await db.put("versions", n.id, list);
+const snapQueue = new Map(); // one snapshot write per note at a time
+export function snapshot(n, force = false) {
+  if (n.locked) return Promise.resolve();
+  const run = async () => {
+    const list = (await db.get("versions", n.id)) || [];
+    const next = nextVersions(list, n, force);
+    if (next.length === list.length && next[next.length - 1] === list[list.length - 1]) return;
+    await db.put("versions", n.id, next);
+  };
+  const p = (snapQueue.get(n.id) || Promise.resolve()).then(run, run);
+  snapQueue.set(n.id, p.catch(() => {}));
+  return p;
 }
 export const versions = async (id) => ((await db.get("versions", id)) || []).slice().reverse();
 
@@ -156,6 +266,7 @@ export async function fileURL(id) {
   return v;
 }
 export const getFile = (id) => filesDB.get("files", id);
+export function revokeFileURL(id) { const v = urlCache.get(id); if (v) { try { URL.revokeObjectURL(v.url); } catch {} urlCache.delete(id); } }
 
 /* ------------------------------------------------------------------ tasks */
 export function newTask(fields = {}) {
@@ -167,10 +278,11 @@ export async function saveTask(t, quiet) {
   if (t.list && !state.lists.includes(t.list)) { state.lists.push(t.list); saveMeta("lists"); }
   state.tasks.set(t.id, t);
   await db.put("tasks", t.id, t);
+  announce("task", t.id);
   if (!quiet) emit("tasks", t);
   return t;
 }
-export async function deleteTask(t) { state.tasks.delete(t.id); await db.del("tasks", t.id); emit("tasks"); }
+export async function deleteTask(t) { state.tasks.delete(t.id); await db.del("tasks", t.id); announce("task", t.id); emit("tasks"); }
 export const liveTasks = () => [...state.tasks.values()].filter((t) => !t.trashed);
 async function logDone(t) {
   state.log.push({ t: Date.now(), id: t.id, title: t.title, d: todayYmd() });
@@ -219,10 +331,11 @@ export async function saveEvent(e) {
   if (e.category && !state.categories.includes(e.category)) { state.categories.push(e.category); saveMeta("categories"); }
   state.events.set(e.id, e);
   await db.put("events", e.id, e);
+  announce("event", e.id);
   emit("events", e);
   return e;
 }
-export async function deleteEvent(e) { state.events.delete(e.id); await db.del("events", e.id); emit("events"); }
+export async function deleteEvent(e) { state.events.delete(e.id); await db.del("events", e.id); announce("event", e.id); emit("events"); }
 
 /* ------------------------------------------------------------ everything */
 export async function exportAll() {
@@ -232,6 +345,10 @@ export async function exportAll() {
     ...Object.fromEntries(META_KEYS.filter((k) => !["folders", "templates", "lists", "categories"].includes(k)).map((k) => [k, state[k]])) };
 }
 export async function importAll(data) {
+  muted++;
+  try { return await importAllInner(data); } finally { muted--; announce("all"); }
+}
+async function importAllInner(data) {
   let n = 0;
   for (const x of data.notes || []) { if (!x.id) continue; await saveNote(x, { touch: false, quiet: true }); n++; }
   for (const x of data.tasks || []) { if (!x.id) continue; await saveTask(x, true); n++; }
@@ -246,6 +363,10 @@ export async function importAll(data) {
 }
 // Merge data from another device: newer copy of each item wins, nothing is deleted.
 export async function mergeAll(data) {
+  muted++;
+  try { return await mergeAllInner(data); } finally { muted--; announce("all"); }
+}
+async function mergeAllInner(data) {
   const res = { notes: 0, tasks: 0, events: 0, meta: 0, skipped: 0 };
   const n = mergeRecords(state.notes, data.notes);
   for (const x of n.write) { derive(x); state.notes.set(x.id, x); await db.put("notes", x.id, x); }
@@ -271,5 +392,13 @@ export async function wipeAll() {
   state.notes.clear(); state.tasks.clear(); state.events.clear();
   Object.assign(state, META_DEFAULTS());
   unlocked.clear();
+  for (const id of [...urlCache.keys()]) revokeFileURL(id);
   emit("notes"); emit("tasks"); emit("events");
+  announce("all");
+}
+
+// Run a bulk change (zip / Markdown import) without a broadcast per record.
+export async function batch(fn) {
+  muted++;
+  try { return await fn(); } finally { muted--; announce("all"); }
 }

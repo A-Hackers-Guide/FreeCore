@@ -3,7 +3,6 @@
 // between notes so lists keep their scroll position.
 import { h, toast, menu, confirmDialog, promptDialog, debounce, device, fmt } from "../core/core.js";
 import { state, prefs, on, newNote, saveNote, noteTitle, liveNotes, trashNote, restoreNote, deleteNoteForever, allTags, allFolders, saveMeta, unlocked } from "./store.js";
-import { stripMarkdown, taskStats } from "./md.js";
 import { noteEditor, currentEditor, moveToFolder } from "./editor.js";
 import { ico, ibtn, btn, go, emptyState, swipeable, onContext, highlight, snippet, COLORS, plural } from "./ui.js";
 import { pickTemplate, fillAsync } from "./templates.js";
@@ -11,6 +10,8 @@ import { importDialog, exportDialog, exportNoteMd } from "./io.js";
 import { todayYmd } from "./dates.js";
 import { parseQuery, hasOperators } from "./search.js";
 import { queryMatcher, saveSmartFolder, editSmartFolder, bulkTag, duplicatesDialog, searchHelp } from "./organize.js";
+import { plainOf, tasksOf, searchScore as cachedScore, searchNotes } from "./notecache.js";
+import { sampleNotes, sampleNotebook, removeSampleNotes, emptyTips } from "./onboard.js";
 
 let V = null; // the mounted view
 
@@ -31,29 +32,15 @@ function matches(n, f) {
   if (f.folder && !(n.folder === f.folder || (n.folder || "").startsWith(f.folder + "/"))) return false;
   if (f.tag && !(n.tags || []).some((t) => t === f.tag || t.startsWith(f.tag + "/"))) return false;
   if (f.color && n.color !== f.color) return false;
-  if (f.has === "tasks" && !taskStats(n.body).total) return false;
-  if (f.has === "open" && !(taskStats(n.body).total > taskStats(n.body).done)) return false;
+  if (f.has === "tasks" && !tasksOf(n).total) return false;
+  if (f.has === "open" && !(tasksOf(n).total > tasksOf(n).done)) return false;
   if (f.has === "att" && !(n.atts || []).length) return false;
   if (f.has === "locked" && !n.locked) return false;
   return true;
 }
 // Full-text search over title, tags and (unlocked) text; all words must match.
-export function searchScore(n, q) {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return 1;
-  const title = noteTitle(n).toLowerCase();
-  const text = (n.locked ? "" : n.body || "").toLowerCase();
-  const tags = (n.tags || []).join(" ");
-  let s = 0;
-  for (const w of words) {
-    const wt = w.replace(/^#/, "");
-    if (title.includes(w)) s += 10 + (title.startsWith(w) ? 5 : 0);
-    else if (w.startsWith("#") ? tags.split(" ").includes(wt) : tags.includes(wt)) s += 6;
-    else if (text.includes(w)) s += 2;
-    else return 0;
-  }
-  return s;
-}
+// (Cached per note since round 5, see notecache.js.)
+export const searchScore = cachedScore;
 export function sortNotes(list, sort) {
   const by = { updated: (a, b) => b.updated - a.updated, created: (a, b) => b.created - a.created, title: (a, b) => noteTitle(a).localeCompare(noteTitle(b), undefined, { numeric: true }) }[sort] || ((a, b) => b.updated - a.updated);
   return list.sort((a, b) => (b.pinned - a.pinned) || by(a, b));
@@ -83,7 +70,16 @@ function build(filter, openId) {
   /* ---------------- folders pane */
   const drawFolders = () => {
     const all = liveNotes();
-    const count = (fn) => all.filter(fn).length;
+    // one pass over the notes for every count (was one filter per folder / view)
+    const c = { all: 0, pinned: 0, daily: 0, archived: 0, trashed: 0, folders: new Map() };
+    for (const n of state.notes.values()) {
+      if (n.trashed) { c.trashed++; continue; }
+      if (n.daily) c.daily++;
+      if (n.archived) { c.archived++; continue; }
+      c.all++;
+      if (n.pinned) c.pinned++;
+      if (n.folder) { const parts = n.folder.split("/"); for (let i = 1; i <= parts.length; i++) { const k = parts.slice(0, i).join("/"); c.folders.set(k, (c.folders.get(k) || 0) + 1); } }
+    }
     const link = (href, iconName, label, n, on, opts = {}) => {
       const a = h("a.fp-item", { href, class: on ? "on" : "", title: label }, h("span", { html: ico(iconName), style: "display:contents" }), h("span.grow.ellipsis", label), n != null ? h("span.fp-count", String(n)) : null);
       if (opts.menu) onContext(a, opts.menu);
@@ -93,13 +89,13 @@ function build(filter, openId) {
     const tree = allFolders();
     const tags = allTags();
     folders.replaceChildren(
-      link("#/notes", "note", "All notes", count((n) => !n.archived), isAll),
-      link("#/notes?view=pinned", "pin", "Pinned", count((n) => n.pinned && !n.archived), f.view === "pinned"),
-      link("#/journal", "book", "Journal", count((n) => n.daily), f.view === "journal"),
+      link("#/notes", "note", "All notes", c.all, isAll),
+      link("#/notes?view=pinned", "pin", "Pinned", c.pinned, f.view === "pinned"),
+      link("#/journal", "book", "Journal", c.daily, f.view === "journal"),
       h("div.fp-head", h("span.grow", "Folders"), ibtn("add", "New folder", newFolder, "sm")),
       ...(tree.length ? tree.map((name) => {
         const depth = name.split("/").length - 1;
-        const a = link("#/notes?folder=" + encodeURIComponent(name), "folder", name.split("/").pop(), count((n) => !n.archived && (n.folder === name || (n.folder || "").startsWith(name + "/"))), f.folder === name,
+        const a = link("#/notes?folder=" + encodeURIComponent(name), "folder", name.split("/").pop(), c.folders.get(name) || 0, f.folder === name,
           { menu: (e) => menu(e, [
             { label: "Rename folder", icon: "edit", onclick: () => renameFolder(name) },
             { label: "New subfolder", icon: "add", onclick: () => newFolder(name + "/") },
@@ -140,14 +136,15 @@ function build(filter, openId) {
       link("#/cards", "cards", "Flashcards", null, false),
       link("#/sync", "sync", "Sync & move", null, false),
       h("div.fp-sep"),
-      link("#/notes?view=archive", "archive", "Archive", count((n) => n.archived), f.view === "archive"),
-      link("#/notes?view=trash", "delete", "Trash", [...state.notes.values()].filter((n) => n.trashed).length, f.view === "trash"),
+      link("#/notes?view=archive", "archive", "Archive", c.archived, f.view === "archive"),
+      link("#/notes?view=trash", "delete", "Trash", c.trashed, f.view === "trash"),
     );
   };
 
   /* ---------------- list pane */
   const search = h("input.input", { type: "search", placeholder: "Search notes", "aria-label": "Search notes", value: f.q, id: "notes-search", autocomplete: "off" });
-  const listEl = h("div.note-list", { role: "listbox", "aria-label": "Notes", tabindex: "0" });
+  // A list of links (role=list), the open note marked aria-current; ↑/↓ (or j/k), Home/End move between notes.
+  const listEl = h("div.note-list", { role: "list", "aria-label": "Notes" });
   const titleEl = h("h1.list-title.ellipsis");
   const countEl = h("span.small.muted");
   const sortBtn = ibtn("sort", "Sort & filter", (e) => menu(e, [
@@ -173,6 +170,7 @@ function build(filter, openId) {
     { label: "Import notes (.md, .txt, Keep, .json, .ics)", icon: "upload", onclick: importDialog },
     { label: "Export…", icon: "download", onclick: exportDialog },
     f.view === "trash" ? { label: "Empty trash", icon: "delete", danger: true, onclick: emptyTrash } : null,
+    sampleNotes().length ? { label: "Remove sample notes", icon: "delete", onclick: removeSampleNotes } : { label: "Add sample notes", icon: "note", onclick: () => sampleNotebook({ open: true }) },
   ]));
   listPane.append(
     h("div.list-head", folderToggle, titleEl, countEl, h("span.grow"), sortBtn, moreBtn, tplBtn, newBtn),
@@ -180,6 +178,7 @@ function build(filter, openId) {
     listEl);
   search.addEventListener("input", debounce(() => { f.q = search.value; saveSearchBtn.hidden = !f.q.trim(); drawList(); }, 120));
   search.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown") { e.preventDefault(); const first = listEl.querySelector(".note-item"); first && first.focus(); }
     if (e.key === "Enter") { const first = listEl.querySelector(".note-item"); if (first) go("#/note/" + first.dataset.id); }
     if (e.key === "Escape" && search.value) { e.stopPropagation(); search.value = ""; f.q = ""; drawList(); }
@@ -187,16 +186,18 @@ function build(filter, openId) {
   listEl.addEventListener("keydown", (e) => {
     const items = [...listEl.querySelectorAll(".note-item")];
     const i = items.indexOf(document.activeElement);
-    if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); e.stopPropagation(); (items[i + 1] || items[0])?.focus(); }
+    if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); e.stopPropagation(); if (!items[i + 1] && more()) { drawMore(); listEl.querySelectorAll(".note-item")[i + 1]?.focus(); return; } (items[i + 1] || items[0])?.focus(); }
+    else if (e.key === "Home" && i >= 0) { e.preventDefault(); items[0]?.focus(); }
+    else if (e.key === "End" && i >= 0) { e.preventDefault(); while (more()) drawMore(); const all = listEl.querySelectorAll(".note-item"); all[all.length - 1]?.focus(); }
     else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); e.stopPropagation(); if (i <= 0) search.focus(); else items[i - 1].focus(); }
     else if (e.key === "Delete" && i >= 0) { e.stopPropagation(); const n = state.notes.get(items[i].dataset.id); if (n && !n.trashed) { trash(n); (items[i + 1] || items[i - 1])?.focus(); } }
   });
 
   const noteItem = (n) => {
-    const plain = n.locked ? "" : stripMarkdown(n.body || "");
-    const ts = n.locked ? { total: 0 } : taskStats(n.body || "");
+    const plain = n.locked ? "" : plainOf(n);
+    const ts = n.locked ? { total: 0 } : tasksOf(n);
     const cards = prefs.get("cards", false);
-    const el = h("a.note-item", { href: "#/note/" + n.id, role: "option", "aria-selected": String(n.id === curId), class: n.id === curId ? "on" : "", dataset: { id: n.id, color: n.color || "" }, draggable: "true" },
+    const el = h("a.note-item", { href: "#/note/" + n.id, role: "listitem", "aria-current": n.id === curId ? "page" : null, class: n.id === curId ? "on" : "", dataset: { id: n.id, color: n.color || "" }, draggable: "true" },
       h("div.ni-top", n.pinned ? h("span.ni-pin", { html: ico("pin"), title: "Pinned" }) : null, n.locked ? h("span.ni-lock", { html: ico(unlocked.has(n.id) ? "unlock" : "lock"), title: "Locked" }) : null,
         h("span.ni-title.ellipsis", highlight(noteTitle(n), f.q)), h("span.ni-date.small.muted", fmt.ago(n.updated))),
       h("div.ni-snippet.small", n.locked ? h("em.muted", "Locked") : highlight(snippet(plain.replace(noteTitle(n), "").trim() || plain, f.q, cards ? 260 : 120), f.q)),
@@ -220,24 +221,47 @@ function build(filter, openId) {
       // search language: tag: folder: is: has: before: "phrase" -word …
       const m = queryMatcher(f.q), words = parseQuery(f.q).words.join(" ");
       list = list.filter(m).map((n) => [n, words ? searchScore(n, words) || 1 : 1]).sort((a, b) => b[1] - a[1] || b[0].updated - a[0].updated).map((x) => x[0]);
-    } else if (f.q) list = list.map((n) => [n, searchScore(n, f.q.replace(/\btag:/g, "#"))]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1] || b[0].updated - a[0].updated).map((x) => x[0]);
+    } else if (f.q) list = searchNotes(list, f.q.replace(/\btag:/g, "#"));
     else if (f.view === "trash") list.sort((a, b) => b.trashed - a.trashed);
     else if (f.view === "journal") list.sort((a, b) => (b.daily || "").localeCompare(a.daily || ""));
     else sortNotes(list, prefs.get("sort", "updated"));
     titleEl.textContent = filterLabel(f) + (f.has ? " · filtered" : "");
     countEl.textContent = String(list.length);
     listEl.classList.toggle("cards", prefs.get("cards", false));
-    const nodes = list.slice(0, 600).map(noteItem);
+    // Render a first page and add more as the list scrolls (5,000 notes used to
+    // build 600 rows on every save; now ~60, and every note is reachable).
+    const keep = listEl.childElementCount && lastList ? shown : 0;
+    lastList = list;
+    shown = Math.min(list.length, Math.max(PAGE, keep));
+    const nodes = list.slice(0, shown).map(noteItem);
     if (!list.length) {
       nodes.push(f.q ? emptyState("search", "No matches", `Nothing found for “${f.q}”.`, searchHelp()) :
         f.view === "trash" ? emptyState("delete", "Trash is empty", "Deleted notes stay here for 30 days.") :
         f.view === "archive" ? emptyState("archive", "Nothing archived", "Archive notes you want to keep but not see every day.") :
-        emptyState("note", "No notes here yet", "Write something — it stays on this device.", btn("add", "New note", () => createNote(), "primary")));
+        f.folder || f.tag || f.color || f.smart || f.view ? emptyState("note", "No notes here yet", f.smart ? "Nothing matches this smart folder's search yet." : "Notes you add here show up in this list.", btn("add", "New note", () => createNote(), "primary")) :
+        emptyState("note", "Your notes live here", "Write something — it stays on this device, works offline and is never uploaded.",
+          h("div.stack.center", h("div.row.wrap.center", btn("add", "New note", () => createNote(), "primary"), btn("template", "From a template", () => createFromTemplate(), "ghost"),
+            btn("upload", "Import", importDialog, "ghost"), !sampleNotes().length ? btn("note", "Add sample notes", () => sampleNotebook({ open: true }), "ghost") : null), emptyTips())));
     }
     if (f.view === "trash" && list.length) nodes.unshift(h("div.trash-note.small.muted", "Notes in the trash are deleted for good after 30 days.", h("button.btn.ghost.sm", { type: "button", onclick: emptyTrash }, "Empty trash")));
-    if (list.length > 600) nodes.push(h("p.small.muted.center", `Showing 600 of ${list.length}. Search to narrow it down.`));
-    listEl.replaceChildren(...nodes);
+    const top = listEl.scrollTop;
+    listEl.replaceChildren(...nodes, sentinel);
+    if (top) listEl.scrollTop = top;
+    sentinel.hidden = !more();
   };
+  const PAGE = 60;
+  let shown = 0, lastList = null;
+  const more = () => !!lastList && shown < lastList.length;
+  const drawMore = () => {
+    if (!more()) return;
+    const next = lastList.slice(shown, shown + PAGE);
+    shown += next.length;
+    sentinel.before(...next.map(noteItem));
+    sentinel.hidden = !more();
+  };
+  const sentinel = h("div.list-more", { "aria-hidden": "true" });
+  const io = "IntersectionObserver" in window ? new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) drawMore(); }, { root: null, rootMargin: "800px" }) : null;
+  if (io) io.observe(sentinel); else sentinel.append(h("button.btn.ghost.sm", { type: "button", onclick: drawMore }, "Show more"));
 
   /* ---------------- editor pane */
   const drawEditor = () => {
@@ -344,7 +368,7 @@ function build(filter, openId) {
       if (idChanged || !edPane.firstChild) drawEditor();
       if (!id && currentEditor()) { currentEditor().destroy(); drawEditor(); }
     },
-    destroy() { offs.forEach((x) => x()); mq.removeEventListener("change", onMq); },
+    destroy() { offs.forEach((x) => x()); mq.removeEventListener("change", onMq); io && io.disconnect(); },
   };
   lastQuery = filter;
   drawFolders(); drawList(); drawEditor();

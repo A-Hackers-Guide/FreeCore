@@ -2,13 +2,20 @@
 // JSON (full FreeNotes data), Google Keep Takeout JSON, iCalendar (.ics),
 // print-to-PDF, Web Share and FreeMessenger.
 import { h, toast, dialog, downloadBlob, pickFiles, sendToMessenger, sleep } from "../core/core.js";
-import { state, noteTitle, newNote, saveNote, liveNotes, exportAll, importAll, newEvent, saveEvent, newTask, saveTask, liveTasks, emit } from "./store.js";
-import { stripMarkdown, guessTitle, render } from "./md.js";
+import { state, noteTitle, newNote, saveNote, liveNotes, exportAll, importAll, newEvent, saveEvent, newTask, saveTask, liveTasks, emit, batch } from "./store.js";
+import { stripMarkdown, guessTitle, render, extractTags } from "./md.js";
 import { bodyOf } from "./lock.js";
 import { parseICS, generateICS } from "./ics.js";
 import { todayYmd } from "./dates.js";
-import { isEncryptedExport, importEncrypted, encryptedExport } from "./sync.js";
-import { exportVault, importZip, isZip } from "./vault.js";
+// sync.js (encryption, peer-to-peer) and vault.js + zip.js load only when used.
+const isEncryptedExport = (d) => d && d.app === "FreeNotes" && d.format === "encrypted" && d.box && d.box.ct;
+const isZip = (f) => /\.zip$/i.test(f.name || "") || f.type === "application/zip" || f.type === "application/x-zip-compressed";
+const encryptedExport = (...a) => import("./sync.js").then((m) => m.encryptedExport(...a));
+const importEncrypted = (...a) => import("./sync.js").then((m) => m.importEncrypted(...a));
+export const exportVault = (...a) => import("./vault.js").then((m) => m.exportVault(...a));
+const importZip = (...a) => import("./vault.js").then((m) => m.importZip(...a));
+import { parseFrontMatter } from "./frontmatter.js";
+export { parseFrontMatter };
 
 const safeName = (s) => (String(s || "note").replace(/[\\/:*?"<>|#^[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "note");
 const yaml = (v) => /^[\w ./-]*$/.test(v) && v.trim() === v ? v : JSON.stringify(v);
@@ -22,6 +29,9 @@ export function noteToMarkdown(n, { frontMatter = true } = {}) {
     if (n.folder) lines.push(`folder: ${yaml(n.folder)}`);
     if (n.tags && n.tags.length) lines.push(`tags: [${n.tags.map(yaml).join(", ")}]`);
     if (n.pinned) lines.push("pinned: true");
+    if (n.archived) lines.push("archived: true");
+    // A locked note keeps its encrypted text (round 5: a zip / Markdown round trip used to replace it with a placeholder).
+    if (n.locked && bodyOf(n) == null) lines.push(`locked: ${JSON.stringify(n.locked)}`);
     if (n.color) lines.push(`color: ${n.color}`);
     if (n.daily) lines.push(`journal: ${n.daily}`);
     fm = "---\n" + lines.join("\n") + "\n---\n\n";
@@ -98,20 +108,6 @@ export function exportICS(events = [...state.events.values()], todos = liveTasks
 }
 
 /* ------------------------------------------------------------------ import */
-function parseFrontMatter(text) {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
-  if (!m) return { meta: {}, body: text };
-  const meta = {};
-  for (const line of m[1].split(/\r?\n/)) {
-    const k = /^(\w[\w-]*):\s*(.*)$/.exec(line);
-    if (!k) continue;
-    let v = k[2].trim();
-    if (/^\[.*\]$/.test(v)) v = v.slice(1, -1).split(",").map((x) => x.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
-    else v = v.replace(/^["']|["']$/g, "");
-    meta[k[1].toLowerCase()] = v;
-  }
-  return { meta, body: text.slice(m[0].length) };
-}
 export async function importMarkdown(text, filename = "") {
   const { meta, body: raw } = parseFrontMatter(String(text).replace(/^﻿/, ""));
   let body = raw;
@@ -119,8 +115,15 @@ export async function importMarkdown(text, filename = "") {
   const h1 = /^\s*#\s+(.+)\n?/.exec(body);
   if (h1 && (!title || h1[1].trim() === title)) { title = h1[1].trim(); body = body.slice(h1[0].length).replace(/^\n+/, ""); }
   if (!title) title = filename.replace(/\.(md|markdown|txt)$/i, "") || guessTitle(body);
-  const n = newNote({ title, body, folder: meta.folder || "", manualTags: Array.isArray(meta.tags) ? meta.tags.map((t) => String(t).toLowerCase()) : meta.tags ? [String(meta.tags).toLowerCase()] : [],
-    pinned: meta.pinned === "true", color: meta.color || "", daily: meta.journal || null });
+  const locked = meta.locked && typeof meta.locked === "object" && meta.locked.ct && meta.locked.iv ? meta.locked : null;
+  if (locked) body = "";
+  // Tags that are already #tags in the text stay "from the text" (not manual), so
+  // deleting the #tag later still removes the tag; the export lists both kinds.
+  const fmTags = (Array.isArray(meta.tags) ? meta.tags : meta.tags ? String(meta.tags).split(/[\s,]+/) : []).map((t) => String(t).replace(/^#/, "").toLowerCase()).filter(Boolean);
+  const inBody = new Set(extractTags(body));
+  const n = newNote({ title, body, folder: meta.folder || "", manualTags: fmTags.filter((t) => !inBody.has(t)),
+    pinned: meta.pinned === "true", archived: meta.archived === "true", color: meta.color || "", daily: meta.journal || null, locked });
+  if (locked) n.tags = n.manualTags;
   if (meta.created && !isNaN(Date.parse(meta.created))) n.created = Date.parse(meta.created);
   await saveNote(n, { quiet: true });
   if (meta.updated && !isNaN(Date.parse(meta.updated))) { n.updated = Date.parse(meta.updated); await saveNote(n, { touch: false, quiet: true }); }
@@ -157,7 +160,9 @@ export async function importICS(text) {
 }
 
 // Import any mix of .md / .txt / .json (FreeNotes or Google Keep) / .ics files.
-export async function importFiles(files) {
+// Many notes at once: other tabs get one "reload everything" instead of a message per note.
+export const importFiles = (files) => batch(() => importFilesInner(files));
+async function importFilesInner(files) {
   let notes = 0, other = 0, last = null;
   const msgs = [];
   for (const f of files) {

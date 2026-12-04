@@ -6,42 +6,59 @@
 // Everything is stored on this device only (IndexedDB "freenotes" +
 // "freenotes-files", localStorage "freenotes.*"). Nothing is uploaded.
 import { h, shell, makeRouter, boot, shortcut, extraSettings, registerCommand, toast, confirmDialog, device, gamepadMap, storageInfo, fmt, persistStorage, openPalette } from "../core/core.js";
-import { state, prefs, load, on, newNote, saveNote, wipeAll, liveTasks, newTask } from "./store.js";
+import { state, prefs, load, on, newNote, saveNote, wipeAll, newTask } from "./store.js";
 import { notesPage, notesView, notesMounted } from "./notes.js";
 import { tasksPage, openTask, VIEWS } from "./tasks.js";
 import { calendarPage, editEvent } from "./calendar.js";
-import { graphPage, searchPage, watchPage, openDaily, startReminders, askNotifications } from "./views.js";
-import { journalPage, journalPrompt, addWeather, setPlace, addPhoto } from "./journal.js";
-import { projectsPage, editProject } from "./projects.js";
-import { reviewWizard } from "./reviewwiz.js";
-import { importBookHighlights } from "./books.js";
+import { searchPage, watchPage, openDaily, startReminders, askNotifications } from "./views.js";
 import { comfortDialog, applyComfort } from "./comfort.js";
 import { runCodeAllowed, setRunCode } from "./runner.js";
 import { currentEditor, openWiki } from "./editor.js";
 import { importDialog, exportDialog, importFiles, exportICS } from "./io.js";
 import { lockAll } from "./lock.js";
 import { allTemplates, fillAsync } from "./templates.js";
-import { ico, go, emptyState, btn } from "./ui.js";
+import { ico, go, emptyState } from "./ui.js";
 import { newEvent } from "./store.js";
 import { todayYmd, minutes, hhmm } from "./dates.js";
-import { databasesPage, databasePage, createDatabase, importCSVDatabase } from "./collections.js";
 import { tagsPage, kanbanPage, bulkTag, duplicatesDialog } from "./organize.js";
-import { canvasesPage, canvasPage, newCanvas, importCanvasFile } from "./canvas.js";
-import { trackersPage, editHabit, editGoal, habitCheckins } from "./habits.js";
 import { focusPage, focusPicker, mountFocusDock, stopFocus } from "./pomodoro.js";
-import { reviewPage } from "./review.js";
-import { syncPage, encryptedExport, mergeFromFile } from "./sync.js";
 import { initAppLock, whenUnlocked, appLockOn, appLockSettings, lockNow } from "./applock.js";
 import { loadSubs, manageSubscriptions, addSubscription } from "./subs.js";
 import { availabilityDialog } from "./calendar.js";
 import { parseQuickAdd } from "./nlp.js";
 import { parseOpts } from "./tasks.js";
 import { saveTask, saveEvent } from "./store.js";
-import { cardsPage, dueCount } from "./flashcards.js";
 import { clipDialog, clipUrl } from "./clip.js";
 import { isUrl } from "./clipcore.js";
-import { onThisDay, randomNote } from "./memories.js";
-import { exportVault } from "./vault.js";
+import { onboardNotes, sampleNotebook, firstRun, removeSampleNotes, sampleNotes } from "./onboard.js";
+import { installFocusTrap } from "./a11y.js";
+installFocusTrap();
+
+/* ------------------------------------------------------- lazy modules */
+// Screens and tools that most visits never open are fetched on first use
+// (round 5: first load went from every module to the core set). The service
+// worker still caches them all, so they open instantly offline too.
+const mod = {
+  journal: () => import("./journal.js"), projects: () => import("./projects.js"), reviewwiz: () => import("./reviewwiz.js"),
+  books: () => import("./books.js"), collections: () => import("./collections.js"), canvas: () => import("./canvas.js"),
+  habits: () => import("./habits.js"), review: () => import("./review.js"), sync: () => import("./sync.js"),
+  cards: () => import("./flashcards.js"), memories: () => import("./memories.js"), vault: () => import("./vault.js"), graph: () => import("./graph.js"),
+};
+const lazy = (m, name) => (...a) => mod[m]().then((x) => x[name](...a), (e) => {
+  console.error(e);
+  toast("Couldn't load that part of FreeNotes. Check your connection and reload.", { id: "fn-lazy" });
+  return h("div.page", emptyState("warning", "Couldn't load this screen", "Part of FreeNotes didn't download. Check your connection, then reload the page.", h("button.btn.primary", { type: "button", onclick: () => location.reload() }, "Reload")));
+});
+const journalPage = lazy("journal", "journalPage"), journalPrompt = lazy("journal", "journalPrompt"), addWeather = lazy("journal", "addWeather"), setPlace = lazy("journal", "setPlace"), addPhoto = lazy("journal", "addPhoto");
+const projectsPage = lazy("projects", "projectsPage"), editProject = lazy("projects", "editProject");
+const reviewWizard = lazy("reviewwiz", "reviewWizard"), importBookHighlights = lazy("books", "importBookHighlights");
+const databasesPage = lazy("collections", "databasesPage"), databasePage = lazy("collections", "databasePage"), createDatabase = lazy("collections", "createDatabase"), importCSVDatabase = lazy("collections", "importCSVDatabase");
+const canvasesPage = lazy("canvas", "canvasesPage"), canvasPage = lazy("canvas", "canvasPage"), newCanvas = lazy("canvas", "newCanvas"), importCanvasFile = lazy("canvas", "importCanvasFile");
+const trackersPage = lazy("habits", "trackersPage"), editHabit = lazy("habits", "editHabit"), editGoal = lazy("habits", "editGoal"), habitCheckins = lazy("habits", "habitCheckins");
+const reviewPage = lazy("review", "reviewPage");
+const syncPage = lazy("sync", "syncPage"), encryptedExport = lazy("sync", "encryptedExport"), mergeFromFile = lazy("sync", "mergeFromFile");
+const cardsPage = lazy("cards", "cardsPage"), onThisDay = lazy("memories", "onThisDay"), randomNote = lazy("memories", "randomNote");
+const exportVault = lazy("vault", "exportVault"), graphPage = lazy("graph", "graphPage");
 
 const { main, dock } = shell({
   app: "notes",
@@ -117,9 +134,9 @@ const notFound = () => h("div.page", emptyState("info", "Page not found", "That 
 const router = makeRouter(main, { notFound });
 const watch = () => device.form === "watch";
 // Watch: today's checklist plus one-tap habit check-ins.
-function watchHome() {
+async function watchHome() {
   const page = watchPage();
-  const hs = habitCheckins();
+  const hs = await habitCheckins();
   if (hs.length) page.append(h("h2", "Habits"), h("div.watch-list", hs.map((x) => h("button.watch-item", { type: "button", class: x.done ? "done" : "", "aria-pressed": String(x.done),
     onclick: async (e) => { e.currentTarget.classList.toggle("done"); await x.toggle(); } }, h("span.t-check", { html: ico("check") }), h("span", (x.hb.icon ? x.hb.icon + " " : "") + x.hb.name)))));
   return page;
@@ -185,33 +202,9 @@ load().then(async () => {
   main.replaceChildren(h("div.page", emptyState("warning", "Couldn't open your notes", "This browser blocked on-device storage (private mode?). " + e.message)));
 });
 
+// First run: the sample "Welcome" notebook (see onboard.js) and the tour.
 async function welcome() {
-  prefs.set("welcomed", true);
-  const n = newNote({ title: "Welcome to FreeNotes", pinned: true, body:
-`Everything you write here stays **on this device** — no account, no ads, no tracking. Works offline.
-
-## Try it
-- [ ] Check this box (click it in Read view, or Ctrl+Enter in Edit view)
-- [ ] Press **N** for a new note, **T** for a template, **/** to search
-- [ ] Link notes with [[Ideas]] — click it to create that note
-- [ ] Add a task on the Today tab: \`call mom tomorrow 5pm !high #family\`
-- [ ] Press **Ctrl+K** to find any action
-
-## Markdown cheatsheet
-| Type | To get |
-|---|---|
-| \`**bold**\` | **bold** |
-| \`*italic*\` | *italic* |
-| \`~~strike~~\` | ~~strike~~ |
-| \`==highlight==\` | ==highlight== |
-| \`- [ ] task\` | a checkbox |
-| \`> quote\` | a quote |
-
-> [!tip] Backups
-> Settings → *Backup & move* saves every Free app's data in one file. Attachments (images, voice memos) stay on the device.
-
-#welcome` });
-  await saveNote(n);
+  await firstRun();
   if (route() === "/notes") router.render();
 }
 
@@ -332,6 +325,10 @@ cmd("import-canvas", "Import a .canvas file (Obsidian / JSON Canvas)", "upload",
 cmd("run-code", "Allow running JavaScript code blocks", "play", () => setRunCode(true), { when: () => !runCodeAllowed(), keywords: ["sandbox", "javascript", "execute"] });
 cmd("run-code-off", "Stop allowing code blocks to run", "stop", () => setRunCode(false), { when: runCodeAllowed, keywords: ["sandbox", "javascript"] });
 cmd("export-zip", "Export Markdown + attachments (.zip)", "download", () => exportVault(), { keywords: ["obsidian", "vault", "markdown", "zip", "backup"] });
+// Round 5: onboarding
+cmd("tour", "Take the FreeNotes tour", "info", () => { go("#/notes"); setTimeout(() => onboardNotes(true), 300); }, { keywords: ["help", "onboarding", "getting started", "intro"] });
+cmd("sample-notes", "Add the sample notes (Welcome notebook)", "note", () => sampleNotebook({ open: true }), { keywords: ["welcome", "example", "demo", "getting started"], when: () => !sampleNotes().length });
+cmd("remove-samples", "Remove the sample notes", "delete", removeSampleNotes, { keywords: ["welcome", "example", "demo", "clean up"], when: () => sampleNotes().length > 0 });
 // Commands that take what you type in the palette
 registerCommand({ id: "notes:quick-note", input: true, icon: "add", label: (q) => `Quick note: “${q}”`, run: async (q) => { q = q.trim(); if (!q) return; const [first, ...rest] = q.split(/\s*\/\/\s*/); const n = newNote({ title: first.slice(0, 120), body: rest.join("\n") }); await saveNote(n); toast("Note saved.", { action: "Open", onAction: () => go("#/note/" + n.id) }); } });
 registerCommand({ id: "notes:quick-task", input: true, icon: "check", label: (q) => `Add task: “${q}”`, run: async (q) => {

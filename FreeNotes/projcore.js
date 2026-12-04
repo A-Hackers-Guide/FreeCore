@@ -106,3 +106,22 @@ export function krLabel(kr, ctx = {}) {
   if (kr.kind === "habit") { const p = krProgress(kr, ctx); return `${Math.round(p * (+kr.target || 1))} / ${+kr.target || 1} check-ins`; }
   return `${+kr.current || 0} / ${+kr.target || 0}${kr.unit ? " " + kr.unit : ""}`;
 }
+
+// Renaming a task list must follow everything that points at it by name:
+// tasks (including ones in the trash), projects (p.list) and goal key results
+// (kr.list). Before round 5 projects and KRs kept the old name and lost their
+// tasks. Merging into an existing list name is allowed (no duplicate lists).
+// Mutates and returns { lists, tasks, projects, krs } = what changed.
+export function renameListRefs(data, from, to) {
+  const out = { lists: false, tasks: [], projects: [], krs: 0 };
+  if (!from || !to || from === to) return out;
+  if (Array.isArray(data.lists)) {
+    const next = [];
+    for (const l of data.lists) { const v = l === from ? to : l; if (!next.includes(v)) next.push(v); }
+    if (next.join("\u0000") !== data.lists.join("\u0000")) { data.lists.splice(0, data.lists.length, ...next); out.lists = true; }
+  }
+  for (const t of data.tasks || []) if ((t.list || "Inbox") === from) { t.list = to; out.tasks.push(t); }
+  for (const p of data.projects || []) if (p.list === from) { p.list = to; out.projects.push(p); }
+  for (const g of data.goals || []) for (const kr of g.krs || []) if (kr.list === from) { kr.list = to; out.krs++; }
+  return out;
+}

@@ -33,8 +33,10 @@ test("parse events, todos, all-day end, durations, rules, exdates", () => {
   assert.equal(hol.end, "2026-12-25"); // DTEND exclusive
   assert.equal(hol.notes, "Line one\nLine two");
   assert.equal(hol.category, "Family");
-  assert.equal(stand.startTime, "09:30");
-  assert.equal(stand.endTime, "10:15");
+  // Round 5: TZID times are converted to this device's zone (09:30 New York = 14:30 UTC in December).
+  const hm = (d) => String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  assert.equal(stand.startTime, hm(new Date(Date.UTC(2026, 11, 7, 14, 30))));
+  assert.equal(stand.endTime, hm(new Date(Date.UTC(2026, 11, 7, 15, 15))));
   // UNTIL is a UTC instant: midnight UTC on Jan 31 is Jan 30 or 31 locally depending on the zone.
   const until = new Date(Date.UTC(2027, 0, 31));
   const localUntil = `${until.getFullYear()}-${String(until.getMonth() + 1).padStart(2, "0")}-${String(until.getDate()).padStart(2, "0")}`;
