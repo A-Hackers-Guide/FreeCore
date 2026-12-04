@@ -6,13 +6,19 @@
 // ListenBrainz charts.
 import { h, icon, clear, toast, fmt, sleep } from "../core/core.js";
 import * as P from "./player.js";
-import { store, on, onWhile, emit, plural } from "./store.js";
+import { store, on, onWhile, emit, plural, hashStr } from "./store.js";
+import { acks } from "./deviceacks.js";
 import { btn, pageHead, emptyState, skeletonRows, section, artBox } from "./ui.js";
 
 const API = "https://api.listenbrainz.org/1/";
 const token = () => store.get("lbToken", "");
 export const lbUser = () => store.get("lbUser", "");
-export const lbOn = () => !!token() && store.get("lbEnabled", true);
+// A token that arrived with a restored backup sends nothing (not even your own
+// songs' titles) until it's confirmed in Settings on this device.
+const tokenAcked = () => !!token() && acks.has("lb", hashStr(String(token())));
+export const lbOn = () => tokenAcked() && store.get("lbEnabled", true);
+// A connection made before this check existed counts as confirmed.
+acks.ready.then(() => { if (acks.legacy && token()) acks.add("lb", hashStr(String(token()))); });
 const SCROBBLE_KINDS = new Set(["local", "archive", "url"]);
 
 async function call(path, { method = "GET", body, auth = true, tok = token() } = {}) {
@@ -96,14 +102,18 @@ export function lbSettings() {
   const input = h("input.input", { type: "password", placeholder: "Paste your ListenBrainz user token", "aria-label": "ListenBrainz user token", autocomplete: "off", value: token() ? "••••••••••••" : "" });
   const draw = () => {
     const q = store.get("lbQueue", []).length;
-    status.textContent = token() ? `Connected as ${lbUser() || "?"} · ${plural(store.get("lbCount", 0), "listen")} sent from this device${q ? ` · ${q} waiting to send` : ""}` : "Not connected. Your token stays on this device and is only sent to ListenBrainz.";
+    status.textContent = token() && !tokenAcked() ? `Restored from a backup: ${String(lbUser() || "an account")}. Nothing is sent until you confirm it here.`
+      : token() ? `Connected as ${lbUser() || "?"} · ${plural(store.get("lbCount", 0), "listen")} sent from this device${q ? ` · ${q} waiting to send` : ""}` : "Not connected. Your token stays on this device and is only sent to ListenBrainz.";
+    confirmBtn.hidden = !(token() && !tokenAcked());
   };
+  const confirmBtn = btn("check", "Confirm this account", async () => { await acks.add("lb", hashStr(String(token()))); draw(); emit("lb"); flushQueue(); }, "sm");
   const save = async () => {
     const v = input.value.trim();
     if (!v || /^•+$/.test(v)) return;
     status.textContent = "Checking…";
     try {
       const user = await validateToken(v);
+      await acks.add("lb", hashStr(v));
       store.set("lbToken", v); store.set("lbUser", user); store.set("lbEnabled", true);
       input.value = "••••••••••••";
       toast(`ListenBrainz connected: ${user}.`);
@@ -116,6 +126,7 @@ export function lbSettings() {
     h("div.setting", h("div.grow", h("div", "ListenBrainz scrobbling"), h("div.muted.small", "Free and open listening history at listenbrainz.org. Optional.")), h("span.switch", en, h("i"))),
     h("div.row", h("label.grow", input), btn("check", "Connect", save, "sm")),
     status,
+    confirmBtn,
     h("div.row.wrap",
       h("a.btn.ghost.sm", { href: "https://listenbrainz.org/settings/", target: "_blank", rel: "noopener noreferrer" }, "Get your token"),
       h("a.btn.ghost.sm", { href: "#/listenbrainz" }, "Your stats"),

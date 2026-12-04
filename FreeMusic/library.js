@@ -5,7 +5,10 @@
 import { uid, toast, pickFiles, downloadBlob, h, dialog } from "../core/core.js";
 import { db, dbBatch, emit, hashStr, snapshot, collator, norm, liked, on, isQuotaError, storageFullToast } from "./store.js";
 import { parseTags, guessFromPath, isAudioFile } from "./tags.js";
-import { toXSPF, parseXSPF, parseCUE, cueTracks } from "./formats.js";
+import { toXSPF, parseXSPF, parseCUE, cueTracks, parseM3U, parsePLS, MAX_PLAYLIST_BYTES, MAX_PLAYLIST_ENTRIES } from "./formats.js";
+import { cleanImportedTrack } from "./safety.js";
+// The text parsers live in formats.js (pure, tested in Node); radio.js imports them from here.
+export { parseM3U, parsePLS };
 
 /* ------------------------------------------------------------ the library */
 let lib = null; // Map id -> track
@@ -449,20 +452,6 @@ export function toPLS(tracks) {
   lines.push(`NumberOfEntries=${tracks.length}`, "Version=2");
   return lines.join("\n") + "\n";
 }
-export function parsePLS(text) {
-  const f = {}, ti = {}, le = {};
-  for (const raw of text.split(/\r?\n/)) {
-    const m = /^\s*(File|Title|Length)(\d+)\s*=\s*(.*)$/i.exec(raw);
-    if (!m) continue;
-    ({ file: f, title: ti, length: le })[m[1].toLowerCase()][m[2]] = m[3].trim();
-  }
-  const entries = Object.keys(f).sort((a, b) => a - b).map((k) => {
-    const disp = ti[k] || "";
-    const i = disp.indexOf(" - ");
-    return { loc: f[k], info: { duration: +le[k] || -1, title: i > 0 ? disp.slice(i + 3) : disp, artist: i > 0 ? disp.slice(0, i) : "" } };
-  });
-  return { name: "", entries };
-}
 export function exportPlaylist(name, tracks, format) {
   if (format === "pls") { downloadBlob(new Blob([toPLS(tracks)], { type: "audio/x-scpls" }), safeName(name) + ".pls"); return; }
   if (format === "xspf") {
@@ -478,77 +467,87 @@ export function exportPlaylist(name, tracks, format) {
   }
 }
 
+// Library lookups for a playlist import, built once per file (a 10,000-line
+// playlist against a big library used to scan the whole library per line).
+function libraryIndex(L) {
+  const byPath = new Map(), bySuffix = new Map(), byName = new Map(), byTitle = new Map();
+  for (const t of L.values()) {
+    const tp = norm(t.path);
+    if (tp && !byPath.has(tp)) byPath.set(tp, t);
+    // Every tail of the path ("b/c.mp3", "c.mp3"): the playlist may name less of it.
+    const segs = tp.split("/");
+    for (let i = 1; i < segs.length; i++) { const k = segs.slice(i).join("/"); if (!bySuffix.has(k)) bySuffix.set(k, t); }
+    const nm = norm(t.name);
+    if (nm && !byName.has(nm)) byName.set(nm, t);
+    const tt = norm(t.title);
+    if (tt) { if (!byTitle.has(tt)) byTitle.set(tt, []); byTitle.get(tt).push(t); }
+  }
+  return { byPath, bySuffix, byName, byTitle };
+}
 // Resolve one M3U entry to a track: archive.org downloads, other web streams,
 // or a song from the local library matched by path / file name.
-async function resolveEntry(loc, info) {
-  const L = await loadLibrary();
+async function resolveEntry(loc, info, idx) {
   let title = info.title || "", artist = info.artist || "";
   const ia = /^https?:\/\/(?:www\.)?archive\.org\/download\/([^/]+)\/([^?#]+)$/i.exec(loc);
   if (ia) {
-    const ident = decodeURIComponent(ia[1]), file = ia[2].split("/").map(decodeURIComponent).join("/");
+    let ident, file;
+    try { ident = decodeURIComponent(ia[1]); file = ia[2].split("/").map(decodeURIComponent).join("/"); } catch { return null; } // broken %-escapes
     return { id: "a:" + ident + "/" + file, kind: "archive", ident, file, title: title || file.replace(/\.[^.]+$/, ""), artist, album: ident,
       duration: info.duration > 0 ? info.duration : 0, art: `https://archive.org/services/img/${encodeURIComponent(ident)}`, src: loc };
   }
-  if (/^https?:\/\//i.test(loc)) return { id: "u:" + hashStr(loc), kind: "url", title: title || loc.split("/").pop() || loc, artist: artist || new URL(loc).hostname, src: loc, duration: info.duration > 0 ? info.duration : 0 };
-  const p = norm(loc.replace(/\\/g, "/").replace(/^file:\/\/\/?/i, ""));
-  const base = p.split("/").pop();
-  let best = null;
-  for (const t of L.values()) {
-    const tp = norm(t.path);
-    if (tp === p || p.endsWith("/" + tp) || tp.endsWith("/" + p)) { best = t; break; }
-    if (!best && norm(t.name) === base) best = t;
+  if (/^https?:\/\//i.test(loc)) {
+    let host = "";
+    try { host = new URL(loc).hostname; } catch { return null; } // "http://[" and other broken addresses
+    return { id: "u:" + hashStr(loc), kind: "url", title: title || loc.split("/").pop() || loc, artist: artist || host, src: loc, duration: info.duration > 0 ? info.duration : 0 };
   }
-  if (!best && title) best = [...L.values()].find((t) => norm(t.title) === norm(title) && (!artist || norm(t.artist) === norm(artist)));
+  if (!idx) idx = libraryIndex(await loadLibrary());
+  const p = norm(loc.replace(/\\/g, "/").replace(/^file:\/\/\/?/i, ""));
+  const segs = p.split("/");
+  const base = segs[segs.length - 1];
+  // Same path, the library path ends with the playlist's, or the playlist's ends with the library's.
+  let best = idx.byPath.get(p) || idx.bySuffix.get(p) || null;
+  for (let i = 1; !best && i < segs.length; i++) best = idx.byPath.get(segs.slice(i).join("/")) || null;
+  if (!best) best = idx.byName.get(base) || null;
+  if (!best && title) best = (idx.byTitle.get(norm(title)) || []).find((t) => !artist || norm(t.artist) === norm(artist)) || null;
   return best ? snapshot(best) : null;
 }
-export function parseM3U(text) {
-  const out = [];
-  let info = {}, name = "";
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line) continue;
-    if (line.startsWith("#EXTINF:")) {
-      const m = /^#EXTINF:\s*(-?[\d.]+)[^,]*,(.*)$/.exec(line);
-      if (m) {
-        const disp = m[2].trim();
-        const i = disp.indexOf(" - ");
-        info = { duration: +m[1], title: i > 0 ? disp.slice(i + 3) : disp, artist: i > 0 ? disp.slice(0, i) : "" };
-      }
-    } else if (line.startsWith("#PLAYLIST:")) name = line.slice(10).trim();
-    else if (!line.startsWith("#")) { out.push({ loc: line, info }); info = {}; }
-  }
-  return { name, entries: out };
-}
-
 // Import a playlist file: picked by the user, or handed over by the OS
 // (file handlers / share target) as `file`.
 export async function importPlaylistFile(file) {
   if (!file) [file] = await pickFiles({ accept: ".m3u,.m3u8,.pls,.xspf,.cue,.json,audio/x-mpegurl,audio/x-scpls,application/xspf+xml,application/json", multiple: false });
   if (!file) return null;
   if (/\.cue$/i.test(file.name)) return importCue(file);
+  // Real playlists are kilobytes; the parsers read at most MAX_PLAYLIST_BYTES anyway.
+  if (file.size > MAX_PLAYLIST_BYTES * 4) { toast("That file is too big to be a playlist."); return null; }
   const text = await file.text();
   const base = file.name.replace(/\.[^.]+$/, "");
   let name = base, tracks = [], skipped = 0;
   if (/\.json$/i.test(file.name) || text.trim().startsWith("{")) {
     let j;
     try { j = JSON.parse(text); } catch { toast("That file isn't valid JSON."); return null; }
-    const list = Array.isArray(j) ? j : j.tracks;
+    const list = Array.isArray(j) ? j : j && j.tracks;
     if (!Array.isArray(list)) { toast("That JSON file isn't a FreeMusic playlist."); return null; }
-    name = (j.name && String(j.name)) || base;
+    name = (j && typeof j.name === "string" && j.name.slice(0, 200)) || base;
     const L = await loadLibrary();
-    for (const t of list) {
+    const idx = libraryIndex(L);
+    for (const t of list.slice(0, MAX_PLAYLIST_ENTRIES)) {
       if (!t || typeof t !== "object" || !t.id || !t.kind || !t.title) { skipped++; continue; }
       if (t.kind === "local") {
-        const hit = L.get(t.id) || [...L.values()].find((x) => norm(x.title) === norm(t.title) && norm(x.artist) === norm(t.artist));
+        const hit = (typeof t.id === "string" && L.get(t.id)) || (idx.byTitle.get(norm(String(t.title))) || []).find((x) => norm(x.artist) === norm(String(t.artist || "")));
         if (hit) tracks.push(snapshot(hit)); else skipped++;
-      } else if (["archive", "radio", "url", "book", "podcast"].includes(t.kind) && (/^https?:\/\//.test(String(t.src || "")) || t.station)) tracks.push(snapshot(t));
-      else skipped++;
+      } else {
+        const c = cleanImportedTrack(t);
+        if (c) tracks.push(snapshot(c)); else skipped++;
+      }
     }
   } else {
-    const m = /\.xspf$/i.test(file.name) || /<playlist[\s>][\s\S]*xspf/i.test(text) ? parseXSPF(text) : /\.pls$/i.test(file.name) || /^\s*\[playlist\]/i.test(text) ? parsePLS(text) : parseM3U(text);
+    // Sniff the format from the start of the file only (a regex over all of it can crawl).
+    const head = text.slice(0, 4096);
+    const m = /\.xspf$/i.test(file.name) || /<playlist[\s>][\s\S]*xspf/i.test(head) ? parseXSPF(text) : /\.pls$/i.test(file.name) || /^\s*\[playlist\]/i.test(head) ? parsePLS(text) : parseM3U(text);
     if (m.name) name = m.name;
+    const idx = libraryIndex(await loadLibrary());
     for (const e of m.entries) {
-      const t = await resolveEntry(e.loc, e.info);
+      const t = await resolveEntry(e.loc, e.info, idx);
       if (t) tracks.push(t); else skipped++;
     }
   }

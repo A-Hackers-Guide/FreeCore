@@ -2,6 +2,7 @@
 // helpers used by every FreeMusic module.
 import { makeStore, openDB, toast } from "../core/core.js";
 import { isQuotaError } from "./playlogic.js";
+import { cleanStation } from "./safety.js";
 export { isQuotaError };
 
 export const store = makeStore("freemusic");
@@ -105,14 +106,9 @@ export const hrefFor = (t) => !t ? "#/now" : t.kind === "archive" && t.ident ? "
   : t.kind === "radio" ? "#/radio/station/" + encodeURIComponent(t.uuid) : null;
 export const trackSub = (t) => t.kind === "radio" ? t.artist || "Live radio" : [t.artist, t.album].filter(Boolean).join(" · ");
 
-export function compactStation(s) {
-  return {
-    stationuuid: s.stationuuid, name: (s.name || "").trim() || "Unnamed station", url_resolved: s.url_resolved || s.url, url: s.url,
-    favicon: s.favicon || "", tags: s.tags || "", country: s.country || "", countrycode: s.countrycode || "",
-    language: s.language || "", codec: s.codec || "", bitrate: s.bitrate || 0, homepage: s.homepage || "",
-    hls: s.hls || 0, votes: s.votes || 0, clickcount: s.clickcount || 0, lastcheckok: s.lastcheckok,
-  };
-}
+// Stations come from the radio directory, imported files and backups: text
+// stays text and every address is http(s) (safety.js cleanStation).
+export const compactStation = cleanStation;
 export function stationTrack(s) {
   s = compactStation(s);
   const firstTags = s.tags.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 2).join(", ");

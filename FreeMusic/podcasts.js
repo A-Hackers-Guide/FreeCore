@@ -11,6 +11,8 @@ import { chaptersFromNotes, findTimestamps } from "./chapterparse.js";
 import { nearCountry } from "./sources.js";
 import { tile, emptyState, errorState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, friendly, go, trackMenu } from "./ui.js";
 import { download, isDownloaded, isQueued, downloadProgress, removeDownloads } from "./offline.js";
+import { cleanSubs, httpUrl, autoDlKey, autoDlKeys, planAutoDownloads, subsFromOutlines, readTextCapped, MAX_FEED_BYTES, MAX_FEED_ITEMS, MAX_OPML_BYTES } from "./safety.js";
+import { acks } from "./deviceacks.js";
 
 /* =============================================================== sources */
 const country = () => (store.get("country", "") || nearCountry() || "us").toLowerCase();
@@ -59,7 +61,9 @@ export async function episodes(pod, { force } = {}) {
   epCache.set(pod.id, { at: Date.now(), eps });
   return eps;
 }
-const strip = (s) => String(s || "").replace(/<br\s*\/?>|<\/p>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<")
+// Show notes are HTML from the feed: they're shown as plain text (never as
+// markup), without the contents of <script> / <style> blocks.
+const strip = (s) => String(s || "").replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "").replace(/<br\s*\/?>|<\/p>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<")
   .replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/\n{3,}/g, "\n\n").trim();
 // Show-notes timelines ("00:00 Intro, 12:30 Interview") become chapters.
 const notesChapters = (raw) => { const c = chaptersFromNotes(strip(raw)); return c.length ? c.slice(0, 100) : undefined; };
@@ -79,28 +83,33 @@ const parseDur = (v) => { v = String(v || "").trim(); if (!v) return 0; if (v.in
 async function feedEpisodes(pod) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 15000);
-  let text;
+  let xml;
+  if (!httpUrl(pod.feed)) throw new Error("That feed address isn't a web address.");
   try {
     const r = await fetch(pod.feed, { signal: ctl.signal });
     if (!r.ok) throw Object.assign(new Error("HTTP " + r.status), { status: r.status });
-    text = await r.text();
+    // A feed that never ends (or is far bigger than any real one) is cut off.
+    xml = await readTextCapped(r, MAX_FEED_BYTES);
   } finally { clearTimeout(timer); }
-  const doc = new DOMParser().parseFromString(text, "text/xml");
+  // Document type declarations are where XML entity tricks live; podcast feeds don't use them.
+  if (/<!DOCTYPE[^>]*\[/i.test(xml.slice(0, 4096))) throw new Error("That feed isn't valid RSS.");
+  const doc = new DOMParser().parseFromString(xml, "text/xml");
   if (doc.querySelector("parsererror")) throw new Error("That feed isn't valid RSS.");
-  const tx = (el, name) => { const n = el.getElementsByTagName(name)[0]; return n ? n.textContent.trim() : ""; };
+  const tx = (el, name, max = 40000) => { const n = el.getElementsByTagName(name)[0]; return n ? n.textContent.slice(0, max).trim() : ""; };
   const ch = doc.getElementsByTagName("channel")[0];
   if (ch) {
     // Fill in show details (useful for feeds added by URL).
-    if (!pod.title || pod.title === "Podcast") pod.title = tx(ch, "title") || pod.title;
-    if (!pod.author) pod.author = tx(ch, "itunes:author");
+    if (!pod.title || pod.title === "Podcast") pod.title = tx(ch, "title", 300) || pod.title;
+    if (!pod.author) pod.author = tx(ch, "itunes:author", 300);
     const im = ch.getElementsByTagName("itunes:image")[0];
-    if (!pod.art) pod.art = (im && im.getAttribute("href")) || tx(ch.getElementsByTagName("image")[0] || ch, "url");
-    if (!pod.desc) pod.desc = strip(tx(ch, "itunes:summary") || tx(ch, "description")).slice(0, 1500);
+    if (!pod.art) pod.art = httpUrl((im && im.getAttribute("href")) || tx(ch.getElementsByTagName("image")[0] || ch, "url"));
+    if (!pod.desc) pod.desc = strip(tx(ch, "itunes:summary", 20000) || tx(ch, "description", 20000)).slice(0, 1500);
   }
   const out = [];
   for (const it of doc.getElementsByTagName("item")) {
     const enc = it.getElementsByTagName("enclosure")[0];
-    const src = enc && enc.getAttribute("url");
+    // Only web addresses play or download (no javascript:, data:, blob:, file: ...).
+    const src = enc && httpUrl(enc.getAttribute("url"));
     if (!src || (enc.getAttribute("type") || "audio").startsWith("video")) continue;
     const im = it.getElementsByTagName("itunes:image")[0];
     // Chapter marks: Podlove Simple Chapters inline, or a Podcasting 2.0 chapters JSON link.
@@ -112,12 +121,12 @@ async function feedEpisodes(pod) {
     const tr = trs.sort((a, b) => rank(a) - rank(b))[0];
     out.push({
       transcript: tr || undefined,
-      chapters: psc.length ? psc : !pc ? notesChapters(tx(it, "itunes:summary") || tx(it, "description") || tx(it, "content:encoded")) : undefined, chaptersUrl: pc ? pc.getAttribute("url") || undefined : undefined,
-      guid: tx(it, "guid") || src, title: tx(it, "title") || "Episode", src, pubDate: Date.parse(tx(it, "pubDate")) || 0,
-      duration: parseDur(tx(it, "itunes:duration")), desc: strip(tx(it, "itunes:summary") || tx(it, "description") || tx(it, "content:encoded")).slice(0, 2000),
-      art: im ? im.getAttribute("href") : "",
+      chapters: psc.length ? psc : !pc ? notesChapters(tx(it, "itunes:summary") || tx(it, "description") || tx(it, "content:encoded")) : undefined, chaptersUrl: pc ? httpUrl(pc.getAttribute("url")) || undefined : undefined,
+      guid: tx(it, "guid", 500) || src, title: tx(it, "title", 300) || "Episode", src, pubDate: Date.parse(tx(it, "pubDate", 80)) || 0,
+      duration: parseDur(tx(it, "itunes:duration", 40)), desc: strip(tx(it, "itunes:summary", 40000) || tx(it, "description", 40000) || tx(it, "content:encoded", 40000)).slice(0, 2000),
+      art: im ? httpUrl(im.getAttribute("href")) : "",
     });
-    if (out.length >= 500) break;
+    if (out.length >= MAX_FEED_ITEMS) break;
   }
   if (!out.length) throw new Error("This feed has no audio episodes.");
   return out;
@@ -127,7 +136,7 @@ async function itunesEpisodes(pod) {
   const res = j.results || [];
   const show = res.find((r) => r.kind === "podcast" || r.wrapperType === "track" && !r.episodeUrl);
   if (show && !pod.feed) pod.feed = show.feedUrl || "";
-  return res.filter((r) => r.episodeUrl).map((r) => ({
+  return res.filter((r) => httpUrl(r.episodeUrl)).map((r) => ({
     guid: r.episodeGuid || r.episodeUrl, title: r.trackName || "Episode", src: r.episodeUrl, pubDate: Date.parse(r.releaseDate) || 0,
     duration: (r.trackTimeMillis || 0) / 1000, desc: strip(r.description || r.shortDescription || "").slice(0, 2000), art: r.artworkUrl600 || "",
   }));
@@ -140,12 +149,16 @@ export const episodeTrack = (pod, e) => ({
 });
 
 /* ========================================================= subscriptions */
-// store "podSubs": [{ id, title, author, art, feed, added, lastSeen, latest, checked, newCount, recent: [tracks] }]
+// store "podSubs": [{ id, title, author, art, feed, added, lastSeen, latest, checked, newCount, recent: [tracks], autoDl }]
+// The stored list may come from a restored backup, so it's checked when read
+// (safety.js cleanSubs: http(s) feeds, sane sizes, menu-only auto-download counts).
+let subsCache = null;
+store.on("podSubs", () => { subsCache = null; });
 export const subs = {
-  all: () => store.get("podSubs", []),
+  all: () => (subsCache || (subsCache = cleanSubs(store.get("podSubs", [])))).map((s) => ({ ...s })),
   get: (id) => subs.all().find((s) => s.id === id) || null,
   has: (id) => subs.all().some((s) => s.id === id),
-  save(list) { store.set("podSubs", list); emit("podsubs"); updateBadge(); },
+  save(list) { subsCache = null; store.set("podSubs", cleanSubs(list)); subsCache = null; emit("podsubs"); updateBadge(); },
   patch(id, p) { subs.save(subs.all().map((s) => (s.id === id ? { ...s, ...p } : s))); },
 };
 export async function subscribe(pod) {
@@ -170,11 +183,17 @@ function markSeen(id) {
   const s = subs.get(id);
   if (s && (s.newCount || s.lastSeen < s.latest)) subs.patch(id, { newCount: 0, lastSeen: s.latest });
 }
+// Auto-download needs this device's go-ahead per show (deviceacks.js): given by
+// opening the Podcasts pages or changing the setting here, never by a backup.
+export const ackAutoDownloads = () => acks.set("pod", autoDlKeys(subs.all()));
 // Check subscriptions for new episodes (on open, at most every 3 hours each).
 export async function refreshSubs({ force } = {}) {
   if (navigator.onLine === false) return updateBadge();
+  await acks.ready;
+  if (acks.legacy) await ackAutoDownloads(); // settings from before this check count as agreed
   const list = subs.all();
   let changed = false;
+  const rows = [];
   for (const s of list.slice(0, 40)) {
     if (!force && Date.now() - (s.checked || 0) < 3 * 3600e3) continue;
     try {
@@ -185,12 +204,14 @@ export async function refreshSubs({ force } = {}) {
       s.recent = eps.slice(0, 3).map((e) => episodeTrack(s, e));
       changed = true;
       // Auto-download: keep the newest N unplayed episodes on this device.
-      if (s.autoDl > 0) {
-        const want = eps.slice(0, s.autoDl).map((e) => episodeTrack(s, e)).filter((t) => !isDownloaded(t.id) && !isQueued(t.id) && !(positions.get(t.id) || {}).done);
-        if (want.length) download(want, { quiet: true });
-      }
+      if (s.autoDl > 0) rows.push({ sub: s, tracks: eps.slice(0, s.autoDl).map((e) => episodeTrack(s, e)).filter((t) => !isDownloaded(t.id) && !isQueued(t.id) && !(positions.get(t.id) || {}).done) });
     } catch {}
   }
+  // Only shows this device agreed to, and a few episodes per check in all.
+  const want = planAutoDownloads(rows, acks.list("pod"));
+  if (want.length) download(want, { quiet: true });
+  const held = rows.filter((r) => r.tracks.length && !want.some((t) => t.podId === r.sub.id) && !acks.has("pod", autoDlKey(r.sub))).length;
+  if (held && !location.hash.startsWith("#/podcast")) toast(`Automatic downloads for ${plural(held, "show")} wait until you open Podcasts.`, { id: "pod-autodl-held", ms: 8000, action: "Podcasts", onAction: () => go("#/podcasts") });
   if (changed) { const fresh = subs.all(); subs.save(fresh.map((x) => list.find((y) => y.id === x.id) || x)); }
   return updateBadge();
 }
@@ -205,21 +226,22 @@ function exportOPML() {
 async function importOPML() {
   const [f] = await pickFiles({ accept: ".opml,.xml,text/xml,text/x-opml", multiple: false });
   if (!f) return;
-  const doc = new DOMParser().parseFromString(await f.text(), "text/xml");
+  if (f.size > MAX_OPML_BYTES) { toast("That file is too big to be a subscription list."); return; }
+  const xml = await f.text();
+  if (/<!DOCTYPE[^>]*\[/i.test(xml.slice(0, 4096))) { toast("No podcasts found in that file."); return; }
+  const doc = new DOMParser().parseFromString(xml, "text/xml");
   const outs = [...doc.querySelectorAll("outline[xmlUrl]")];
   if (!outs.length) { toast("No podcasts found in that file."); return; }
-  const have = new Set(subs.all().map((s) => s.feed));
-  const add = outs.filter((o) => !have.has(o.getAttribute("xmlUrl"))).map((o) => {
-    const feed = o.getAttribute("xmlUrl"), it = o.getAttribute("itunesId");
-    return { id: it || "f:" + hashStr(feed), title: o.getAttribute("title") || o.getAttribute("text") || "Podcast", author: "", art: "", feed, added: Date.now(), lastSeen: Date.now(), latest: 0, checked: 0, newCount: 0, recent: [] };
-  });
+  // http(s) feeds only, no duplicates, at most MAX_SUBS (safety.js).
+  const add = subsFromOutlines(outs.map((o) => ({ xmlUrl: o.getAttribute("xmlUrl"), title: o.getAttribute("title"), text: o.getAttribute("text"), itunesId: o.getAttribute("itunesId") })),
+    { have: subs.all().map((s) => s.feed), hash: hashStr }).filter((s) => !subs.has(s.id));
   subs.save([...add, ...subs.all()]);
   toast(add.length ? `Imported ${plural(add.length, "podcast")}.` : "You're already subscribed to all of those.");
   refreshSubs();
 }
 async function addByURL() {
   const url = await promptDialog("Add a podcast by RSS feed", { label: "Feed address", placeholder: "https://example.com/feed.xml", okLabel: "Add", type: "url" });
-  if (!url || !/^https?:\/\//i.test(url.trim())) return;
+  if (!url || !httpUrl(url)) return;
   const pod = { id: "f:" + hashStr(url.trim()), title: "", author: "", art: "", feed: url.trim() };
   try {
     await feedEpisodes(pod);
@@ -288,6 +310,7 @@ export function podcastsPage(query) {
     }, "top podcasts");
   };
   drawCont(); drawMine(); drawTop();
+  ackAutoDownloads(); // you've seen your subscriptions on this device: their auto-downloads may run
   onWhile(page, "podsubs", drawMine);
   onWhile(page, "positions", drawCont);
   return page;
@@ -341,6 +364,7 @@ export function podcastPage({ id }, query) {
   const page = h("div.page.podcast-page");
   loadInto(page, h("div", h("div.hero", h("div.hero-art.skeleton"), h("div.hero-meta", h("div.skeleton.line", { style: { width: "40%", height: "28px" } }))), skeletonRows(8)), async () => {
     const pod = subs.get(id) || await lookupPodcast(id);
+    if (subs.has(id)) ackAutoDownloads();
     if (!pod) throw Object.assign(new Error("Podcast not found"), { status: 404 });
     const eps = await episodes(pod);
     markSeen(id);
@@ -404,7 +428,7 @@ function podSettings(pod) {
   const sel = (key) => h("select.input", { onchange: (e) => podPrefs.set(pod.id, { [key]: +e.target.value }) },
     opts.map((s) => h("option", { value: s, selected: p[key] === s }, s ? `${s} seconds` : "Don't skip")));
   const sub = subs.get(pod.id);
-  const auto = sub ? h("select.input", { onchange: (e) => { subs.patch(pod.id, { autoDl: +e.target.value }); if (+e.target.value) refreshSubs({ force: true }); } },
+  const auto = sub ? h("select.input", { onchange: async (e) => { subs.patch(pod.id, { autoDl: +e.target.value }); await ackAutoDownloads(); if (+e.target.value) refreshSubs({ force: true }); } },
     [[0, "Off"], [1, "Newest episode"], [3, "3 newest"], [5, "5 newest"], [10, "10 newest"]].map(([v, l]) => h("option", { value: v, selected: (sub.autoDl || 0) === v }, l))) : null;
   dialog({ title: pod.title, body: h("div.stack",
     h("label.field", h("span", "Skip intro"), sel("intro")),

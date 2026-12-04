@@ -3,7 +3,7 @@
 import { h, icon, iconBtn, clear, menu, dialog, fmt, rangeFill, toast, debounce, promptDialog, keepAwake, device } from "../core/core.js";
 import * as P from "./player.js";
 import { on, onWhile, store, isStream, isSpoken, snapshot, plural, hrefFor } from "./store.js";
-import { getLyrics, lyricsSearch, setLyricsChoice } from "./sources.js";
+import { getLyrics, lyricsSearch, setLyricsChoice, asksBeforeLookup } from "./sources.js";
 import { albumKey, playlists } from "./library.js";
 import { artBox, likeButton, toggleLike, trackRow, trackMenu, addToPlaylist, emptyState, errorState, sortable, refocus, chunked, btn, go } from "./ui.js";
 import { canPiP, openPiP } from "./pip.js";
@@ -443,6 +443,14 @@ function lyricsPanel() {
 
   const render = (v) => {
     lines = null; els = []; cur = -1;
+    if (!v && asksBeforeLookup(t)) {
+      // Your own songs: nothing is looked up online until you say so.
+      clear(box).append(emptyState("lyrics", "No lyrics on this device", "Look them up online? That sends this song's artist and title to the free lyrics service.",
+        btn("search", "Look up online", () => load(true, true), "sm"),
+        btn("check", "Always for my songs", () => { store.set("lyricsOnline", true); load(true, true); }, "ghost sm"),
+        btn("edit", "Write & sync", () => openLyricsEditor(t, v).then((nv) => { if (nv) render(nv); }), "ghost sm")));
+      return;
+    }
     if (!v || (!v.synced && !v.plain && !v.instrumental)) {
       clear(box).append(emptyState("lyrics", "No lyrics found", `We couldn't find lyrics for “${t.title}”.`, btn("search", "Search lyrics", () => manual(), "ghost sm"),
         btn("edit", "Write & sync", () => openLyricsEditor(t, v).then((nv) => { if (nv) render(nv); }), "ghost sm")));
@@ -481,7 +489,7 @@ function lyricsPanel() {
       box.scrollTo({ top, behavior: document.documentElement.hasAttribute("data-reducemotion") ? "auto" : "smooth" });
     }
   };
-  const load = async (force) => {
+  const load = async (force, online) => {
     const my = ++tok;
     if (!t) return;
     if (isSpoken(t)) {
@@ -494,8 +502,8 @@ function lyricsPanel() {
     if (isStream(t)) { clear(box).append(emptyState("radio", "Lyrics aren't available for live radio", "Play a song from your library or the Internet Archive to see its lyrics.")); return; }
     clear(box).append(h("div.loading", h("div.spinner"), h("p.muted.small", "Looking for lyrics…")));
     try {
-      const v = await getLyrics(t, { force });
-      if (my === tok) render(v);
+      const v = await getLyrics(t, { force, online });
+      if (my === tok) render(v || (online ? { none: true } : v)); // looked online and found nothing
     } catch (e) {
       if (my === tok) clear(box).append(errorState(e, () => load(true), "lyrics"));
     }

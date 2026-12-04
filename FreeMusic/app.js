@@ -342,6 +342,7 @@ extraSettings.music = () => {
     select("fade", 0, "Crossfade between songs", [[0, "Off (gapless)"], [2, "2 seconds"], [4, "4 seconds"], [6, "6 seconds"], [8, "8 seconds"], [12, "12 seconds"]], Number),
     select("quality", "high", "Internet Archive audio quality", [["high", "High (VBR MP3, best available)"], ["standard", "Standard (128 kbps)"], ["saver", "Data saver (64 kbps when available)"]]),
     toggle("autoSkip", true, "Skip broken radio stations", "When a station can't be reached, move on to the next one in the list."),
+    toggle("lyricsOnline", false, "Look up lyrics online for your own songs", "Sends the artist and title of songs from your library to the free lyrics service. Off: you're asked each time."),
     toggle("screensaver", false, "Ambient screensaver", "Show big artwork and lyrics after a few idle minutes while playing (always on for TVs)."),
     location.protocol === "https:" ? toggle("showInsecure", false, "Show HTTP-only stations", "Some stations only stream over insecure HTTP. Browsers usually block them on secure pages.") : null,
     lbSlot,

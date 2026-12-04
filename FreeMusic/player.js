@@ -38,6 +38,7 @@ import { autoNext, manualNext, manualPrev, shouldCrossfade, restoreSession, safe
 import { sleepFadeMul, duplicateIndexes, isSkip } from "./playmath.js";
 import { eqPreamp, levelPlan, xfadeGains, fadeLengthSec, SMOOTH_TAU, MAX_RG } from "./graphmath.js";
 import { buildChain, normalizeSettings, xfadeCurves, scheduleCurve } from "./graphchain.js";
+import { cleanRate, cleanVolume, cleanCap, cleanEq } from "./safety.js";
 
 export const BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const PRESETS = {
@@ -77,10 +78,12 @@ let index = -1;
 let orig = null;  // qids in pre-shuffle order
 let shuffle = store.get("shuffle", false);
 let repeat = store.get("repeat", "off"); // off | all | one
-let volume = store.get("volume", 0.9);
-let muted = store.get("muted", false);
-let rate = store.get("rate", 1);              // music speed
-let spokenRate = store.get("spokenRate", 1);  // podcasts + audiobooks
+// Stored values may come from a restored backup: clamped to what the controls can set
+// (a speed of "abc" or 100 would make every play() throw).
+let volume = cleanVolume(store.get("volume", 0.9));
+let muted = store.get("muted", false) === true;
+let rate = cleanRate(store.get("rate", 1));              // music speed
+let spokenRate = cleanRate(store.get("spokenRate", 1));  // podcasts + audiobooks
 let ab = null;     // { a, b } A-B repeat points (seconds) for the current track
 let listenAcc = 0, listenT = null; // seconds listened to the current track (stats)
 let cur = null;   // element in use
@@ -92,7 +95,7 @@ let errors = 0;
 let played = false;
 let stallTimer = null;
 let sleep = null, sleepTimer = null, sleepMul = 1;
-let volCap = store.get("volumeCap", 1); // hearing-safety volume limit (1 = none)
+let volCap = cleanCap(store.get("volumeCap", 1)); // hearing-safety volume limit (1 = none)
 let queueFade = null; // crossfade seconds for this queue (null = the setting)
 const fadeSec = () => (queueFade != null ? queueFade : prefs.fade);
 const state = { playing: false, buffering: false };
@@ -135,7 +138,7 @@ export const graphParts = () => (ctx ? { ctx, fxIn, fxOut } : null);
 export function onGraph(fn) { graphHooks.push(fn); if (ctx) fn(graphParts()); }
 export function setFxWanted(fn) { fxWanted = fn; }
 const eqDefault = { enabled: false, preset: "flat", gains: PRESETS.flat.g.slice() };
-let eq = { ...eqDefault, ...store.get("eq", {}) };
+let eq = cleanEq({ ...eqDefault, ...(store.get("eq", {}) || {}) }, PRESETS, eqDefault.gains.length);
 const eqActive = () => eq.enabled && eq.gains.some((g) => g !== 0);
 
 export function ensureGraph() {
@@ -197,6 +200,7 @@ export function setEQ(patch, { auto = false } = {}) {
   else if (!eq.auto) eq.manual = { enabled: eq.enabled, preset: eq.preset, gains: eq.gains.slice() };
   eq = { ...eq, ...patch, auto };
   if (patch.preset && PRESETS[patch.preset] && !patch.gains) eq.gains = PRESETS[patch.preset].g.slice();
+  eq = cleanEq(eq, PRESETS, eqDefault.gains.length);
   store.set("eq", eq);
   if (eqActive()) ensureGraph();
   applyEQ();
@@ -1003,7 +1007,7 @@ export function cycleRepeat() {
   return repeat;
 }
 export function setVolume(v) {
-  volume = clamp(v, 0, 1);
+  volume = cleanVolume(v, volume);
   if (volume > 0) muted = false;
   applyLevels();
   storeVol();
@@ -1181,7 +1185,7 @@ export const sleepInfo = () => (sleep ? { ...sleep, left: sleep.mode === "time" 
 
 /* ---------------------------------------------------- volume limit */
 export function setVolumeCap(cap) {
-  volCap = cap > 0 && cap < 1 ? Math.round(cap * 100) / 100 : 1;
+  volCap = cleanCap(cap);
   store.set("volumeCap", volCap);
   applyLevels();
   emit("mode");

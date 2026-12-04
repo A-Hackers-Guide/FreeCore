@@ -6,10 +6,13 @@ import * as P from "./player.js";
 import { store, emit, onWhile, favStations, liked, stationTrack, history as hist } from "./store.js";
 import { playlists } from "./library.js";
 import { btn, go } from "./ui.js";
+import { cleanAlarm } from "./safety.js";
 
 // store "alarm": { on, time: "07:00", days: [0-6] (empty = every day), source: "fav:<uuid>" | "pl:<id>" | "liked" | "resume", fade: seconds, lastFired,
 //   snooze: minutes, snoozeUntil: ms (0 = not snoozed) }
-const get = () => ({ on: false, time: "07:00", days: [], source: "resume", fade: 60, snooze: 9, snoozeUntil: 0, ...store.get("alarm", {}) });
+// The stored alarm may come from a backup: checked (safety.js cleanAlarm) so a
+// bad time or day list can't throw at start-up.
+const get = () => cleanAlarm(store.get("alarm", {}));
 const save = (a) => { store.set("alarm", a); emit("alarm", a); arm(); };
 
 function nextFire(a, from = new Date()) {

@@ -180,6 +180,7 @@ function exportStations(fmtName) {
 export async function importStations(file) {
   if (!(file instanceof Blob)) [file] = await pickFiles({ accept: ".json,.m3u,.m3u8,.pls,application/json,audio/x-mpegurl,audio/x-scpls", multiple: false });
   if (!file) return;
+  if (file.size > 20e6) return toast("That file is too big to be a station list.");
   const text = await file.text();
   let list = [];
   try {
@@ -192,7 +193,8 @@ export async function importStations(file) {
     }
   } catch { return toast("That file couldn't be read."); }
   const have = new Set(favStations.all().map((s) => s.stationuuid));
-  const add = list.map(compactStation).filter((s) => !have.has(s.stationuuid));
+  // Web streams only (compactStation drops other addresses), a sane number of them.
+  const add = list.slice(0, 5000).map(compactStation).filter((s) => s.stationuuid && s.url_resolved && !have.has(s.stationuuid) && have.add(s.stationuuid));
   store.set("favStations", [...favStations.all(), ...add]);
   emit("favs");
   toast(add.length ? `Imported ${plural(add.length, "station")}.` : "No new stations in that file.");

@@ -13,6 +13,7 @@ import { localFile, loadLibrary } from "./library.js";
 import { isDownloaded, offlineURL } from "./offline.js";
 import { btn, pageHead } from "./ui.js";
 import { safeOut } from "./safeout.js";
+import { cleanMetronome } from "./safety.js";
 
 const AC = () => window.AudioContext || window.webkitAudioContext;
 const NOTES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
@@ -168,12 +169,15 @@ function tunerView(page) {
 /* ============================================================== metronome */
 const SIGS = [[2, 4], [3, 4], [4, 4], [5, 4], [6, 8], [7, 8], [9, 8], [12, 8]];
 const SUBS = [[1, "♩"], [2, "♫ 8ths"], [3, "Triplets"], [4, "16ths"]];
-const met = { bpm: store.get("metBpm", 100), sig: store.get("metSig", "4/4"), sub: store.get("metSub", 1), vol: store.get("metVol", 0.8), accent: store.get("metAccent", true), running: false, ctx: null, next: 0, beat: 0, tick: 0, timer: 0, queue: [] };
+// Stored settings are clamped (safety.js): a tempo of 0, -1 or 1e300 would spin
+// the scheduler loop below forever.
+const met = { ...cleanMetronome({ bpm: store.get("metBpm", 100), sig: store.get("metSig", "4/4"), sub: store.get("metSub", 1), vol: store.get("metVol", 0.8), accent: store.get("metAccent", true) }), running: false, ctx: null, next: 0, beat: 0, tick: 0, timer: 0, queue: [] };
 const beatsPerBar = () => +met.sig.split("/")[0];
 function schedule() {
   const ctx = met.ctx;
   const spb = 60 / met.bpm / met.sub;
-  while (met.next < ctx.currentTime + 0.12) {
+  // At most a bar's worth of clicks per call, whatever the numbers say.
+  for (let n = 0; n < 64 && met.next < ctx.currentTime + 0.12; n++) {
     const step = met.tick;
     const isBeat = step % met.sub === 0;
     const beat = Math.floor(step / met.sub) % beatsPerBar();

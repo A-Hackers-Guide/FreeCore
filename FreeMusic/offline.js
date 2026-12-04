@@ -8,7 +8,8 @@ let ids = new Set();
 export const downloadsReady = db.keys("dl").then((k) => { ids = new Set(k); emit("downloads"); }).catch(() => {});
 export const isDownloaded = (id) => ids.has(id);
 // Things we can fetch as files: everything except live radio and your own files.
-export const canDownload = (t) => !!t && (t.kind === "archive" || t.kind === "book" || t.kind === "podcast") && !!t.src;
+// Only web addresses: a src from a feed or a restored backup could be anything.
+export const canDownload = (t) => !!t && (t.kind === "archive" || t.kind === "book" || t.kind === "podcast") && /^https?:\/\//i.test(String(t.src || ""));
 
 // A fresh blob: URL for a downloaded track (the player revokes it when done).
 export async function offlineURL(id) {

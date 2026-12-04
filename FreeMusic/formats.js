@@ -6,8 +6,10 @@
 
 const XML_ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
 export const xmlEscape = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => XML_ESC[c]);
+// Numeric references outside Unicode (or to NUL) become U+FFFD instead of throwing.
+const codePoint = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "�");
 export const xmlUnescape = (s) => String(s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-  .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n))
+  .replace(/&#x([0-9a-f]{1,8});/gi, (_, n) => codePoint(parseInt(n, 16))).replace(/&#(\d{1,10});/g, (_, n) => codePoint(+n))
   .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 
 /* ------------------------------------------------------------------- XSPF */
@@ -18,18 +20,77 @@ export function toXSPF(name, tracks) {
     + (x.duration > 0 ? `      <duration>${Math.round(x.duration * 1000)}</duration>\n` : "") + t("image", x.image) + "    </track>").join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<playlist version="1" xmlns="http://xspf.org/ns/0/">\n  <title>${xmlEscape(name)}</title>\n  <creator>FreeMusic</creator>\n  <trackList>\n${body}\n  </trackList>\n</playlist>\n`;
 }
+/* ----------------------------------------------------------- playlist caps */
+// Playlist files come from anywhere: they're read up to these sizes, so a
+// huge or hostile file can't hang the import.
+export const MAX_PLAYLIST_BYTES = 8e6;
+export const MAX_PLAYLIST_ENTRIES = 10000;
+const capText = (text) => String(text || "").slice(0, MAX_PLAYLIST_BYTES);
+const field = (v, n = 2000) => String(v || "").slice(0, n);
+
+// XSPF: cut at the tags with indexOf instead of lazy regexes over the whole
+// file (those rescan to the end for every unclosed <track>: quadratic).
 export function parseXSPF(text) {
-  const s = String(text || "");
-  const tag = (src, name) => { const m = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "i").exec(src); return m ? xmlUnescape(m[1]).trim() : ""; };
-  const list = /<trackList[^>]*>([\s\S]*?)<\/trackList>/i.exec(s);
-  const head = s.replace(/<trackList[\s\S]*<\/trackList>/i, "");
+  const s = capText(text);
+  const tag = (src, name) => {
+    const m = new RegExp(`<${name}(?:\\s[^>]*)?>`, "i").exec(src);
+    if (!m) return "";
+    const open = m.index + m[0].length;
+    const close = src.toLowerCase().indexOf(`</${name.toLowerCase()}>`, open);
+    return close < 0 ? "" : field(xmlUnescape(src.slice(open, close)).trim());
+  };
+  const lower = s.toLowerCase();
+  const ls = lower.indexOf("<tracklist"), le = lower.lastIndexOf("</tracklist>");
+  const listBody = ls >= 0 && le > ls ? s.slice(s.indexOf(">", ls) + 1, le) : "";
+  const head = ls >= 0 ? s.slice(0, ls) + (le > ls ? s.slice(le) : "") : s;
   const entries = [];
-  for (const m of (list ? list[1] : "").matchAll(/<track(?:\s[^>]*)?>([\s\S]*?)<\/track>/gi)) {
-    const b = m[1];
+  for (const part of listBody.split(/<track(?=[\s>])/i).slice(1)) {
+    if (entries.length >= MAX_PLAYLIST_ENTRIES) break;
+    const end = part.toLowerCase().indexOf("</track>");
+    if (end < 0) continue;
+    const b = part.slice(part.indexOf(">") + 1, end);
     const dur = parseInt(tag(b, "duration"), 10);
     entries.push({ loc: tag(b, "location"), info: { title: tag(b, "title"), artist: tag(b, "creator"), album: tag(b, "album"), duration: dur > 0 ? dur / 1000 : -1 } });
   }
-  return { name: tag(head, "title"), entries };
+  return { name: tag(head, "title").slice(0, 200), entries };
+}
+
+/* ---------------------------------------------------------------- M3U / PLS */
+export function parseM3U(text) {
+  const out = [];
+  let info = {}, name = "";
+  for (const raw of capText(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith("#EXTINF:")) {
+      const m = /^#EXTINF:\s*(-?[\d.]{1,12})[^,]*,(.*)$/.exec(line);
+      if (m) {
+        const disp = field(m[2].trim(), 600);
+        const i = disp.indexOf(" - ");
+        info = { duration: +m[1], title: i > 0 ? disp.slice(i + 3) : disp, artist: i > 0 ? disp.slice(0, i) : "" };
+      }
+    } else if (line.startsWith("#PLAYLIST:")) name = field(line.slice(10).trim(), 200);
+    else if (!line.startsWith("#")) { out.push({ loc: field(line), info }); info = {}; if (out.length >= MAX_PLAYLIST_ENTRIES) break; }
+  }
+  return { name, entries: out };
+}
+// PLS (classic desktop player / internet radio playlists), the other format radio sites hand out.
+export function parsePLS(text) {
+  const f = new Map(), ti = new Map(), le = new Map();
+  const by = { file: f, title: ti, length: le };
+  for (const raw of capText(text).split(/\r?\n/)) {
+    const m = /^\s*(File|Title|Length)(\d{1,6})\s*=\s*(.*)$/i.exec(raw);
+    if (!m) continue;
+    const map = by[m[1].toLowerCase()];
+    if (map === f && !f.has(+m[2]) && f.size >= MAX_PLAYLIST_ENTRIES) continue;
+    map.set(+m[2], field(m[3].trim()));
+  }
+  const entries = [...f.keys()].sort((a, b) => a - b).map((k) => {
+    const disp = ti.get(k) || "";
+    const i = disp.indexOf(" - ");
+    return { loc: f.get(k), info: { duration: +le.get(k) || -1, title: i > 0 ? disp.slice(i + 3) : disp, artist: i > 0 ? disp.slice(0, i) : "" } };
+  });
+  return { name: "", entries };
 }
 
 /* -------------------------------------------------------------------- CUE */
@@ -246,7 +307,25 @@ export function b64urlDecode(str) {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
-async function pipe(bytes, stream) { return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer()); }
+// Runs bytes through a (de)compression stream, stopping once the output passes
+// `max` bytes: a short link can't inflate into gigabytes.
+export const MAX_SHARE_BYTES = 2e6;
+async function pipe(bytes, stream, max = Infinity) {
+  const reader = new Blob([bytes]).stream().pipeThrough(stream).getReader();
+  const parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    got += value.length;
+    if (got > max) { try { await reader.cancel(); } catch {} throw new Error("That link is too big."); }
+    parts.push(value);
+  }
+  const out = new Uint8Array(got);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
 // Object -> "z<deflated base64url>" (or "j<base64url>" without CompressionStream).
 export async function packShare(obj) {
   const raw = new TextEncoder().encode(JSON.stringify(obj));
@@ -255,11 +334,13 @@ export async function packShare(obj) {
 }
 export async function unpackShare(code) {
   const c = String(code || "").trim();
-  let bytes = b64urlDecode(c.slice(1));
+  if (c.length > MAX_SHARE_BYTES * 1.5) throw new Error("That link is too big.");
+  let bytes;
+  try { bytes = b64urlDecode(c.slice(1)); } catch { throw new Error("That link is damaged."); }
   if (c[0] === "z") {
     if (typeof DecompressionStream !== "function") throw new Error("This browser can't open compressed links.");
-    bytes = await pipe(bytes, new DecompressionStream("deflate-raw"));
+    bytes = await pipe(bytes, new DecompressionStream("deflate-raw"), MAX_SHARE_BYTES);
   } else if (c[0] !== "j") throw new Error("That link is damaged.");
-  if (bytes.length > 2e6) throw new Error("That link is too big.");
+  if (bytes.length > MAX_SHARE_BYTES) throw new Error("That link is too big.");
   return JSON.parse(new TextDecoder().decode(bytes));
 }

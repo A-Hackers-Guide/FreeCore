@@ -1,7 +1,7 @@
 // Network sources: Radio Browser (live radio), the Internet Archive (free
 // legal music) and LRCLIB (lyrics). All three are free, keyless and CORS-enabled.
 import { fetchJSON, cached, shuffleArray } from "../core/core.js";
-import { prefs, db, pageIsHttps, norm, collator } from "./store.js";
+import { prefs, db, pageIsHttps, norm, collator, store } from "./store.js";
 
 /* ============================================================ Radio Browser */
 // Used when the server list itself can't be fetched (de1 / de2 answered with CORS in December 2026).
@@ -240,7 +240,12 @@ const lrcFrom = (r) => r && (r.syncedLyrics || r.plainLyrics || r.instrumental) 
   source: `${r.artistName} · ${r.trackName}`, lrclibId: r.id,
 } : null;
 
-export async function getLyrics(t, { force } = {}) {
+// Your own files stay private: their tags (artist, title, album, length) only go
+// to the lyrics service when you ask for it, once ({ online: true }) or always
+// (Settings, or "Always look up" on the lyrics panel).
+export const lyricsOnlineForLocal = () => store.get("lyricsOnline", false) === true;
+export const asksBeforeLookup = (t) => !!t && t.kind === "local" && !lyricsOnlineForLocal();
+export async function getLyrics(t, { force, online } = {}) {
   if (!t || t.kind === "radio" || t.kind === "url") return null;
   const key = norm(t.artist) + "|" + norm(t.title);
   if (!force) {
@@ -250,6 +255,7 @@ export async function getLyrics(t, { force } = {}) {
   let embedded = t.lyrics || "";
   if (!embedded && t.kind === "local") embedded = ((await db.get("tracks", t.id).catch(() => null)) || {}).lyrics || "";
   const emb = embedded ? { synced: null, plain: embedded, instrumental: false, source: "Embedded in the file" } : null;
+  if (asksBeforeLookup(t) && online !== true) return emb; // nothing leaves the device
   const L = "https://lrclib.net/api/";
   const title = cleanTitle(t.title) || t.title;
   let v = null;

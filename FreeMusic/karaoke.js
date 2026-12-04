@@ -4,7 +4,7 @@
 import { h, icon, iconBtn, clear, fmt, keepAwake, device, clamp } from "../core/core.js";
 import * as P from "./player.js";
 import { on, store, isStream } from "./store.js";
-import { getLyrics } from "./sources.js";
+import { getLyrics, asksBeforeLookup } from "./sources.js";
 import { artBox } from "./ui.js";
 
 let open = null; // the overlay currently shown (one at a time)
@@ -49,7 +49,7 @@ async function loadLyrics(t, cb) {
   if (!t || isStream(t)) return cb({ text: t && t.kind === "radio" ? "Live radio" : "" });
   try {
     const v = await getLyrics(t);
-    if (!v) cb({ text: "No lyrics found for this song." });
+    if (!v) cb({ text: asksBeforeLookup(t) ? "No lyrics on this device. Look them up online from Now Playing." : "No lyrics found for this song." });
     else if (v.synced && v.synced.length) cb({ lines: v.synced });
     else if (v.plain) cb({ plain: v.plain });
     else cb({ text: v.instrumental ? "Instrumental" : "No lyrics found for this song." });

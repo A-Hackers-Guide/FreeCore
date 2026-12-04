@@ -6,6 +6,7 @@ import { h, icon, clear, dialog, fmt } from "../core/core.js";
 import * as P from "./player.js";
 import { onWhile } from "./store.js";
 import { parseTranscript } from "./formats.js";
+import { readTextCapped, MAX_TRANSCRIPT_BYTES } from "./safety.js";
 import { emptyState } from "./ui.js";
 
 const cache = new Map();
@@ -16,7 +17,7 @@ async function load(tr) {
   try {
     const r = await fetch(tr.url, { signal: ctl.signal });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    const segs = parseTranscript(await r.text(), tr.type || r.headers.get("content-type") || tr.url);
+    const segs = parseTranscript(await readTextCapped(r, MAX_TRANSCRIPT_BYTES), tr.type || r.headers.get("content-type") || tr.url);
     cache.set(tr.url, segs);
     return segs;
   } finally { clearTimeout(timer); }
