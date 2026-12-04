@@ -2,7 +2,7 @@
 // Entry point: shell, routes, commands, shortcuts, OS integrations (file
 // handlers, share target, drag & drop, paste), device adaptations and settings.
 import "./icons.js";
-import { h, shell, makeRouter, boot, shortcut, extraSettings, toast, iconBtn, menu, device, gamepadMap, registerCommand, storageInfo, fmt, confirmDialog } from "../core/core.js";
+import { h, shell, makeRouter, boot, shortcut, extraSettings, toast, iconBtn, menu, device, gamepadMap, registerCommand, storageInfo, fmt, confirmDialog, notify, onboarding, debounce, shuffleArray, plural } from "../core/core.js";
 import { store, prefs, on } from "./store.js";
 import { lib, loadLibrary, importFiles, filesFromDrop, linkDroppedFolder, allItems, setFav, byTaken, setRating, setFlag, analyzeLibrary } from "./library.js";
 import { yearPicks } from "./create.js";
@@ -21,7 +21,8 @@ import { facesPage, facesAvailable } from "./faces.js";
 import { cullPage } from "./cull.js";
 import { openPhotoFrame } from "./frame.js";
 import { LABELS, nextLabel } from "./cullmath.js";
-import { setLabel } from "./library.js";
+import { setLabel, analysisState } from "./library.js";
+import { eventsPage, jumpToDate } from "./eventsview.js";
 
 const { main } = shell({
   app: "photos",
@@ -35,6 +36,7 @@ const { main } = shell({
     { href: "#/album/smart%3Afavourites", label: "Favourites", icon: "heart" },
     { href: "#/memories", label: "Memories", icon: "sparkle" },
     { href: "#/calendar", label: "Calendar", icon: "calendar" },
+    { href: "#/events", label: "Events", icon: "today" },
     { href: "#/map", label: "Places map", icon: "map" },
     { href: "#/smart", label: "Smart tools", icon: "dupe" },
     { href: "#/cull", label: "Cull & compare", icon: "flag" },
@@ -53,6 +55,8 @@ const { main } = shell({
       { label: "Memories", icon: "sparkle", onclick: () => go("#/memories") },
       { label: "Camera", icon: "camera", onclick: () => openCameraImport() },
       { label: "Calendar", icon: "calendar", onclick: () => go("#/calendar") },
+      { label: "Events & trips", icon: "today", onclick: () => go("#/events") },
+      { label: "Jump to date", icon: "history", onclick: () => jumpToDate() },
       { label: "Places map", icon: "map", onclick: () => go("#/map") },
       { label: "Insights", icon: "insights", onclick: () => go("#/insights") },
       { label: "Smart tools", icon: "dupe", onclick: () => go("#/smart") },
@@ -62,6 +66,7 @@ const { main } = shell({
       { label: "Videos", icon: "movie", onclick: () => go("#/album/smart%3Avideos") },
       { label: "Trash", icon: "delete", onclick: () => go("#/trash") },
       { label: "Folders & storage", icon: "folder", onclick: () => go("#/library") },
+      { label: "Shortcuts & gestures", icon: "keyboard", onclick: () => import("./toolsui.js").then((m) => m.shortcutsSheet()) },
     ]), "top-more"),
   ],
 });
@@ -87,6 +92,7 @@ router
   .add("/hidden", whenLoaded(() => hiddenPage()))
   .add("/map", whenLoaded(() => mapPage()))
   .add("/calendar", whenLoaded((p, q) => calendarPage(q)))
+  .add("/events", whenLoaded(() => eventsPage()))
   .add("/insights", whenLoaded(() => insightsPage()))
   .add("/faces", whenLoaded((p, q) => facesPage(q)))
   .add("/cull", whenLoaded((p, q) => cullPage(q)))
@@ -94,7 +100,17 @@ router
   .add("/create/:id", whenLoaded((p) => createPage(p.id) || notFound()));
 router.onChange((path) => { document.documentElement.dataset.route = path.split("/")[1] || "home"; });
 router.render();
-loadLibrary().then(() => { router.render(); handleShareTarget(); });
+loadLibrary().then(() => { router.render(); handleShareTarget(); setTimeout(firstTour, 1200); });
+// A short first-run tour (shown once; Esc skips it).
+function firstTour() {
+  if (device.form === "tv" || document.querySelector(".backdrop") || modes.viewer || modes.slideshow || modes.editor) return;
+  onboarding("photos", [
+    { target: ".top-add", title: "Add your photos", text: "Pick photos, link a folder, or just drag them onto this window. They stay on this device." },
+    { target: 'a[href="#/search"]', title: "Search everything", text: "Dates, places, cameras, colours, tags and ratings, like \"beach 2023\" or \"4 stars\"." },
+    { target: 'a[href="#/albums"]', title: "Albums that fill themselves", text: "Make normal albums, or smart albums from rules such as \"rated 4+ this year\"." },
+    { title: "Every action at your fingertips", text: "Press Ctrl+K (Cmd+K on a Mac) for the command palette, or ? for the shortcuts of the screen you're on." },
+  ]).catch(() => {});
+}
 
 /* --------------------------------------------------------------- commands */
 const cmd = (id, label, icon, run, extra = {}) => registerCommand({ id: "photos:" + id, label, icon, run, ...extra });
@@ -126,6 +142,16 @@ cmd("colour", "Search by colour", "palette", () => go("#/smart?t=colour"), { key
 cmd("searchfor", (q) => `Search photos for "${q}"`, "search", (v) => go("#/search?q=" + encodeURIComponent(String(v || "").trim())), { input: true, hint: "Dates, places, cameras, colours, ratings, tags" });
 cmd("analyse", "Check photos now (duplicates, blur, colours)", "sparkle", () => analyzeLibrary().then((n) => toast(n ? `Checked ${n} photos.` : "Every photo is already checked.")), { keywords: ["analyze", "scan library"] });
 cmd("calendar", "Calendar", "calendar", () => go("#/calendar"), { keywords: ["month", "day", "date", "heat map", "when"] });
+cmd("events", "Events & trips", "today", () => go("#/events"), { keywords: ["trip", "holiday", "vacation", "party", "day out", "occasion"] });
+cmd("jump", "Jump to date", "history", () => jumpToDate(), { key: "J", keywords: ["go to", "year", "month", "scroll", "timeline"] });
+cmd("smart-album", "New smart album (rules)", "filter", () => import("./ruleui.js").then((m) => m.ruleAlbumDialog()), { keywords: ["rules", "auto album", "dynamic", "saved search", "filter"] });
+cmd("bursts", "Find bursts & photo series", "dupe", () => go("#/smart?t=bursts"), { keywords: ["burst", "series", "similar", "best shot", "clean up"] });
+cmd("tags", "Tags for selected", "tag", () => { const l = selectedItems(); l.length ? import("./toolsui.js").then((m) => m.tagDialog(l)) : modes.viewer ? import("./toolsui.js").then((m) => m.tagDialog([modes.viewer.current()])) : toast("Select photos first."); }, { key: "T", keywords: ["keyword", "label", "bulk tag"] });
+cmd("invert", "Invert selection", "select", () => import("./toolsui.js").then((m) => m.invertSelection()), { keywords: ["select others", "reverse selection"] });
+cmd("catalog", "List photos as a spreadsheet (CSV)", "file", () => import("./toolsui.js").then((m) => m.exportCatalog(selectedItems())), { keywords: ["csv", "export metadata", "catalog", "inventory", "spreadsheet", "list"] });
+cmd("shortcuts-sheet", "Shortcuts & gestures", "keyboard", () => import("./toolsui.js").then((m) => m.shortcutsSheet()), { keywords: ["keyboard", "gamepad", "controller", "remote", "touch", "help", "keys"] });
+cmd("panoramas", "Panoramas", "aspect", () => go("#/album/smart%3Apanoramas"), { keywords: ["wide", "panorama"] });
+cmd("unfiled", "Photos not in any album", "album", () => go("#/album/smart%3Aunfiled"), { keywords: ["unsorted", "organise", "organize", "no album"] });
 cmd("insights", "Insights: cameras, lenses, when you shoot", "insights", () => go("#/insights"), { keywords: ["stats", "statistics", "focal length", "iso", "aperture", "camera"] });
 cmd("faces", "People photos (faces)", "face", () => go("#/faces"), { keywords: ["portrait", "group", "faces"], when: facesAvailable });
 cmd("print", "Print layouts: passport / ID photos, prints, contact sheet", "print", () => go("#/create/print"), { keywords: ["passport", "visa", "id photo", "contact sheet", "4x6", "wallet", "kiosk"] });
@@ -196,6 +222,8 @@ shortcut("a", "Add to album", async () => { const ids = [...sel.ids]; const a = 
 shortcut("/", "Search", () => { go("#/search"); setTimeout(() => { const i = document.getElementById("search-input"); i && i.focus(); }, 60); }, { when: free });
 shortcut("n", "Add photos", () => addPhotos(), { when: free });
 shortcut("ctrl+shift+s", "Share selected", () => shareItems(selectedItems()), { when: () => free() && selecting() });
+shortcut("j", "Jump to date", () => jumpToDate(), { when: () => free() && !selecting() });
+shortcut("t", "Tags for selected", () => import("./toolsui.js").then((m) => m.tagDialog(V() ? [V().current()] : selectedItems())), { when: () => V() || (free() && selecting()) });
 
 /* --------------------------------------------------------- gamepad / TV */
 gamepadMap[2] = () => { if (V()) V().toggleFav(); };                         // X: favourite
@@ -227,7 +255,7 @@ addEventListener("keydown", (e) => {
       if (modes.slideshow || modes.editor || modes.viewer || document.querySelector(".backdrop") || document.hidden) return arm();
       const all = allItems().filter((i) => i.kind === "image" && !i.missing);
       const fav = all.filter((i) => i.fav);
-      const list = (fav.length >= 8 ? fav : all).slice().sort(() => Math.random() - 0.5).slice(0, 200);
+      const list = shuffleArray(fav.length >= 8 ? fav : all).slice(0, 200);
       if (list.length) startSlideshow(list, 0, { screensaver: true, transition: "kenburns", onStop: arm });
     }, store.get("screensaverMin", 4) * 60000);
   };
@@ -312,9 +340,17 @@ addEventListener("paste", (e) => {
 });
 
 // Window title + app badge show today's memories count.
-on("library", () => {
+// (debounced: a rating or favourite change shouldn't re-scan a big library each time)
+on("library", debounce(() => {
   const n = onThisDay(allItems()).reduce((s, m) => s + m.items.length, 0);
   if (navigator.setAppBadge) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+}, 1500));
+// A big library takes a while to check: tell the user when it's done if they switched away.
+let analysisWasBig = false;
+on("analysis", (st) => {
+  if (st.running) { if (st.total >= 300) analysisWasBig = true; return; }
+  if (analysisWasBig && document.hidden) notify("Your photos are checked", { body: `Looked at ${plural(analysisState.total, "photo")} on this device. Duplicates, blurry photos and colours are ready in Smart tools.`, tag: "photos-analysis", url: "#/smart" }).catch(() => {});
+  analysisWasBig = false;
 });
 
 /* --------------------------------------------------------------- settings */

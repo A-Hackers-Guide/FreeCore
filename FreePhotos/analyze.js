@@ -60,8 +60,35 @@ export function groupSimilar(entries, maxDist = 6, same = null) {
   list.forEach((e, i) => { hi[i] = parseInt(e.hash.slice(0, 8), 16) >>> 0; lo[i] = parseInt(e.hash.slice(8), 16) >>> 0; });
   const parent = new Int32Array(n).map((_, i) => i);
   const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
-  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+  const tryPair = (i, j) => {
     if (pop((hi[i] ^ hi[j]) >>> 0) + pop((lo[i] ^ lo[j]) >>> 0) <= maxDist && (!same || same(list[i], list[j]))) { const a = find(i), b = find(j); if (a !== b) parent[b] = a; }
+  };
+  if (n < 1200 || maxDist > 15) {
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) tryPair(i, j);
+  } else {
+    // Big libraries: pigeonhole (multi-index hashing). Split the 64 bits into
+    // maxDist + 1 chunks; two hashes within maxDist bits must agree exactly on
+    // at least one chunk, so only pairs sharing a chunk bucket are compared
+    // (each pair once: in the first chunk they share). Same result as
+    // comparing every pair, with far fewer comparisons.
+    const parts = maxDist + 1;
+    const bounds = Array.from({ length: parts + 1 }, (_, k) => Math.round((k * 64) / parts));
+    const bitAt = (i, bit) => (bit < 32 ? (hi[i] >>> (31 - bit)) & 1 : (lo[i] >>> (63 - bit)) & 1);
+    const keys = bounds.slice(0, parts).map((a, p) => {
+      const out = new Array(n);
+      for (let i = 0; i < n; i++) { let v = ""; for (let bit = a; bit < bounds[p + 1]; bit++) v += bitAt(i, bit); out[i] = v; }
+      return out;
+    });
+    for (let p = 0; p < parts; p++) {
+      const buckets = new Map();
+      for (let i = 0; i < n; i++) { const k = keys[p][i]; let b = buckets.get(k); if (!b) buckets.set(k, (b = [])); b.push(i); }
+      for (const b of buckets.values()) for (let x = 0; x < b.length; x++) for (let y = x + 1; y < b.length; y++) {
+        const i = b[x], j = b[y];
+        let earlier = false;
+        for (let q = 0; q < p && !earlier; q++) earlier = keys[q][i] === keys[q][j];
+        if (!earlier) tryPair(i, j);
+      }
+    }
   }
   const groups = new Map();
   for (let i = 0; i < n; i++) { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(list[i]); }

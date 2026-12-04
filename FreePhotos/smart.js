@@ -3,7 +3,8 @@
 // colour search; the PIN-locked Hidden album; and the Places map
 // (read-only OpenStreetMap tiles - only map tiles are requested, never photos).
 // No face recognition, by design.
-import { h, icon, iconBtn, clear, toast, fmt, confirmDialog, dialog, debounce, device } from "../core/core.js";
+import { h, icon, iconBtn, clear, toast, fmt, confirmDialog, dialog, debounce, device, celebrate, plural } from "../core/core.js";
+import { burstGroups } from "./events.js";
 import { store, onWhile } from "./store.js";
 import { lib, allItems, hiddenItems, trash, restore, setHidden, byColour, analyzeLibrary, needsAnalysis, analysisState, byTaken } from "./library.js";
 import { groupSimilar, bestOf, isBlurry, COLOURS, similarColours } from "./analyze.js";
@@ -35,7 +36,7 @@ function analysisBar(onDone) {
 
 /* ------------------------------------------------------------ smart tools */
 
-const TABS = [["dupes", "Duplicates"], ["blurry", "Blurry"], ["docs", "Documents"], ["shots", "Screenshots"], ["colour", "Colours"]];
+const TABS = [["dupes", "Duplicates"], ["bursts", "Bursts & series"], ["blurry", "Blurry"], ["docs", "Documents"], ["shots", "Screenshots"], ["colour", "Colours"]];
 
 export function smartPage(q = {}) {
   let tab = TABS.some(([k]) => k === q.t) ? q.t : store.get("smartTab", "dupes");
@@ -51,6 +52,7 @@ export function smartPage(q = {}) {
     const items = allItems().filter((i) => i.kind === "image");
     if (!items.length) { body.append(emptyState("photo", "No photos yet", "Add some photos first.")); return; }
     if (tab === "dupes") body.append(dupesView(items));
+    else if (tab === "bursts") body.append(burstsView(items));
     else if (tab === "blurry") body.append(listView(items.filter((i) => isBlurry(i.an)), "blurOn", "No blurry photos found", "Photos that look out of focus or shaken show up here, so you can review and clear them out."));
     else if (tab === "docs") {
       const docs = items.filter((i) => i.an && i.an.k);
@@ -84,8 +86,10 @@ export function smartPage(q = {}) {
           const ids = groups.flatMap((g) => { const keep = bestOf(g); return g.filter((i) => i !== keep && !i.fav).map((i) => i.id); });
           if (!ids.length) { toast("Nothing to trash: the extras are favourites."); return; }
           if (!(await confirmDialog(`Move ${ids.length} to trash?`, "Keeps the best photo of each group (favourites, picks, ratings, sharpness and size decide) and never trashes favourites. You can restore from Trash.", "Move to trash"))) return;
+          const freed = ids.reduce((s, id) => s + ((lib.items.get(id) || {}).size || 0), 0);
           await trash(ids);
           toast(`Moved ${ids.length} to trash`, { action: "Undo", onAction: () => restore(ids), ms: 8000 });
+          celebrate(`Tidy! ${fmt.bytes(freed)} will be freed when the trash is emptied.`);
         }, "danger sm")));
       for (const g of groups.slice(0, 200)) {
         const keep = bestOf(g);
@@ -100,6 +104,40 @@ export function smartPage(q = {}) {
       }
     };
     box.append(h("div.field", h("span.small.muted", "How alike"), chipRow([["2", "Exact"], ["6", "Similar"], ["10", "Loose"]], String(dist), (v) => { dist = +v; store.set("dupeDist", dist); draw(); })), groupsBox);
+    draw();
+    return box;
+  }
+  // Bursts & series: shots taken seconds apart that look alike. Keep the best, trash the rest.
+  function burstsView(items) {
+    const box = h("div.stack");
+    let secs = store.get("burstSecs", 2);
+    const groupsBox = h("div.stack");
+    const draw = () => {
+      clear(groupsBox);
+      const groups = burstGroups(items, { seconds: secs });
+      if (!groups.length) { groupsBox.append(emptyState("dupe", "No bursts found", "Photos taken a few seconds apart that look alike show up here, so you can keep the best of each series.")); return; }
+      const extras = groups.reduce((s, g) => s + g.length - 1, 0);
+      groupsBox.append(h("div.row.wrap", h("span.muted.small", `${plural(groups.length, "series", "series")} · ${plural(extras, "extra shot")}`), h("div.grow"),
+        btn("delete", "Keep the best of each", async () => {
+          const ids = groups.flatMap((g) => { const keep = bestOf(g); return g.filter((i) => i !== keep && !i.fav && i.flag !== "pick").map((i) => i.id); });
+          if (!ids.length) { toast("Nothing to trash: the rest are favourites or picks."); return; }
+          if (!(await confirmDialog(`Move ${ids.length} to trash?`, "Keeps the best shot of each series (favourites, picks, ratings, sharpness and size decide) and never trashes favourites or picks. You can restore from Trash.", "Move to trash"))) return;
+          await trash(ids);
+          toast(`Moved ${ids.length} to trash`, { action: "Undo", onAction: () => restore(ids), ms: 8000 });
+        }, "danger sm")));
+      for (const g of groups.slice(0, 150)) {
+        const keep = bestOf(g);
+        groupsBox.append(h("div.dupe-group",
+          h("div.dupe-row", g.slice(0, 30).map((it) => h("div.dupe-cell" + (it === keep ? ".keep" : ""),
+            h("button.dupe-thumb", { type: "button", "aria-label": "Open " + it.name, onclick: () => openViewer(g, g.indexOf(it)) }, thumbImg(it)),
+            h("span.dupe-meta", it === keep ? "Best" : new Date(it.taken).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })),
+            it === keep ? null : h("button.btn.ghost.sm", { type: "button", onclick: async () => { await trash([it.id]); toast("Moved to trash", { action: "Undo", onAction: () => restore([it.id]) }); } }, "Trash")))),
+          h("div.row", h("span.small.muted.grow", `${g.length} shots · ${new Date(g[0].taken).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`),
+            btn("slideshow", "Compare", () => import("./cull.js").then((m) => m.cullWith(g)), "ghost sm"),
+            btn("check", "Keep best only", async () => { const ids = g.filter((i) => i !== keep && !i.fav && i.flag !== "pick").map((i) => i.id); if (ids.length) { await trash(ids); toast(`Moved ${ids.length} to trash`, { action: "Undo", onAction: () => restore(ids) }); } }, "ghost sm"))));
+      }
+    };
+    box.append(h("div.field", h("span.small.muted", "Shots taken within"), chipRow([["1", "1 second"], ["2", "2 seconds"], ["5", "5 seconds"], ["15", "15 seconds"]], String(secs), (v) => { secs = +v; store.set("burstSecs", secs); draw(); })), groupsBox);
     draw();
     return box;
   }
@@ -253,9 +291,18 @@ export function clusterPoints(points, z, cell = 60) {
 }
 
 export function mapPage() {
-  const pts = allItems().filter((i) => i.gps && isFinite(i.gps.lat) && isFinite(i.gps.lon)).map((i) => ({ lat: i.gps.lat, lon: i.gps.lon, item: i }));
+  const allPts = allItems().filter((i) => i.gps && isFinite(i.gps.lat) && isFinite(i.gps.lon)).map((i) => ({ lat: i.gps.lat, lon: i.gps.lon, item: i, y: new Date(i.taken).getFullYear() }));
+  let pts = allPts;
   const page = h("div.page.map-page");
-  page.append(h("div.page-head", h("h1", "Places"), h("span.muted.small", pts.length ? `${fmt.num(pts.length)} photos with a location` : "")));
+  const years = [...new Set(allPts.map((p) => p.y))].sort((a, b) => b - a);
+  let year = "all";
+  const counter = h("span.muted.small", allPts.length ? `${fmt.num(allPts.length)} photos with a location` : "");
+  const yearRow = years.length > 1 ? chipRow([["all", "All years"], ...years.slice(0, 30).map((y) => [String(y), String(y)])], "all", (v) => {
+    year = v; pts = v === "all" ? allPts : allPts.filter((p) => String(p.y) === v); clusterCache.clear();
+    counter.textContent = `${fmt.num(pts.length)} photo${pts.length === 1 ? "" : "s"} with a location${v === "all" ? "" : " in " + v}`;
+    clear(strip); fit();
+  }, "wrap map-years") : null;
+  page.append(h("div.page-head", h("h1", "Places"), counter), yearRow);
   if (!pts.length) { page.append(emptyState("map", "No photos with a location", "Photos taken with location turned on appear on the map. Location never leaves your device; only map tiles are loaded.")); return page; }
   if (!navigator.onLine) page.append(h("p.small.muted", "You're offline: map tiles you've seen before still show; markers always work."));
   const tiles = h("div.map-tiles"), marks = h("div.map-marks");
@@ -285,6 +332,11 @@ export function mapPage() {
   }
   let raf = 0;
   const draw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(paint); };
+  // Clusters only depend on the zoom level: worked out once per zoom, and marker
+  // buttons are kept between frames so panning doesn't rebuild hundreds of thumbnails.
+  const clusterCache = new Map();
+  const clustersAt = (zz) => { if (!clusterCache.has(zz)) clusterCache.set(zz, clusterPoints(pts, zz, 64)); return clusterCache.get(zz); };
+  let markEls = new Map(), markZ = -1;
   function paint() {
     const [W, H] = size();
     const n = 2 ** z, world = TILE * n;
@@ -300,17 +352,23 @@ export function mapPage() {
     for (const [k, [x, ty, l, t]] of want) {
       tiles.append(h("img", { src: `https://tile.openstreetmap.org/${z}/${x}/${ty}.png`, alt: "", draggable: "false", referrerpolicy: "no-referrer", dataset: { k }, style: { transform: `translate(${l}px,${t}px)` }, onerror: (e) => { e.currentTarget.style.visibility = "hidden"; } }));
     }
-    clear(marks);
-    const clusters = clusterPoints(pts, z, 64);
+    if (markZ !== z || marks.dataset.year !== year) { clear(marks); markEls = new Map(); markZ = z; marks.dataset.year = year; }
+    const clusters = clustersAt(z);
+    const keep = new Set();
     for (const c of clusters) {
       // wrap horizontally to the copy nearest the view
       let x = c.x - left; x -= Math.round((c.x - cx) / world) * world;
       const y = c.y - top;
       if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
-      const it = c.items[0];
-      const m = h("button.map-mark", { type: "button", style: { transform: `translate(${x}px,${y}px)` }, "aria-label": `${c.items.length} photo${c.items.length === 1 ? "" : "s"} here`, onclick: (e) => { e.stopPropagation(); pick(c); } }, thumbImg(it), c.items.length > 1 ? h("span.map-count", c.items.length > 999 ? "999+" : String(c.items.length)) : null);
-      marks.append(m);
+      keep.add(c);
+      let m = markEls.get(c);
+      if (!m) {
+        m = h("button.map-mark", { type: "button", "aria-label": `${c.items.length} photo${c.items.length === 1 ? "" : "s"} here`, onclick: (e) => { e.stopPropagation(); pick(c); } }, thumbImg(c.items[0]), c.items.length > 1 ? h("span.map-count", c.items.length > 999 ? "999+" : String(c.items.length)) : null);
+        markEls.set(c, m); marks.append(m);
+      }
+      m.style.transform = `translate(${x}px,${y}px)`;
     }
+    for (const [c, m] of markEls) if (!keep.has(c)) { m.remove(); markEls.delete(c); }
   }
   function pick(c) {
     const list = byTaken(c.items);
@@ -344,14 +402,15 @@ export function mapPage() {
     const step = 80;
     const k = e.key;
     if (k === "ArrowLeft") cx -= step; else if (k === "ArrowRight") cx += step; else if (k === "ArrowUp") cy -= step; else if (k === "ArrowDown") cy += step;
-    else if (k === "+" || k === "=") return zoomAt(1); else if (k === "-") return zoomAt(-1);
-    else if (k === "Enter") { const [W, H] = size(); const left = cx - W / 2, top = cy - H / 2; const cs = clusterPoints(pts, z, 64).map((c) => [Math.hypot(c.x - left - W / 2, c.y - top - H / 2), c]).sort((a, b) => a[0] - b[0]); if (cs[0]) pick(cs[0][1]); e.preventDefault(); return; }
+    else if (k === "+" || k === "=" || k === "-") { e.preventDefault(); e.stopPropagation(); return zoomAt(k === "-" ? -1 : 1); } // not the grid-size shortcut
+    else if (k === "Enter") { const [W, H] = size(); const left = cx - W / 2, top = cy - H / 2; const cs = clustersAt(z).map((c) => [Math.hypot(c.x - left - W / 2, c.y - top - H / 2), c]).sort((a, b) => a[0] - b[0]); if (cs[0]) pick(cs[0][1]); e.preventDefault(); return; }
     else return;
     e.preventDefault(); e.stopPropagation(); draw();
   });
   void moved;
-  const ro = new ResizeObserver(() => draw());
+  const ro = new ResizeObserver(() => { if (!page.isConnected && page.dataset.shown) { ro.disconnect(); return; } if (page.isConnected) page.dataset.shown = "1"; draw(); });
   ro.observe(view);
+  addEventListener("hashchange", () => { if (!page.isConnected) ro.disconnect(); }, { once: true });
   setTimeout(() => { fit(); if (device.form === "tv") view.focus(); }, 0);
   return page;
 }

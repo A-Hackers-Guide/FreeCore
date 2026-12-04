@@ -1,6 +1,6 @@
 // FreePhotos pages: Photos timeline, Albums (manual + smart), Memories,
 // Search, Trash, Library & storage, and the selection action bar.
-import { h, icon, iconBtn, clear, toast, menu, fmt, confirmDialog, promptDialog, storageInfo, persistStorage, pickFiles, debounce, device } from "../core/core.js";
+import { h, icon, iconBtn, clear, toast, menu, fmt, confirmDialog, promptDialog, storageInfo, persistStorage, pickFiles, debounce, device, plural } from "../core/core.js";
 import { store, onWhile, emit } from "./store.js";
 import {
   lib, allItems, trashedItems, byTaken, importFiles, importFolderFiles, linkFolder, canLinkFolder, rescanFolder, unlinkFolder, reconnectFolders,
@@ -14,6 +14,8 @@ import { openViewer, startSlideshow } from "./viewer.js";
 import { shareItems, downloadItems, shareAlbumHtml, messengerItems } from "./share.js";
 import { createWith } from "./create.js";
 import { pasteEditsTo, applyFilterTo, applyPresetTo } from "./batch.js";
+import { ruleAlbums } from "./library.js";
+import { describeRules } from "./rules.js";
 
 export const ctx = { albumId: null, trash: false };
 const open = (albumId) => (it, list) => openViewer(list, list.indexOf(it), { albumId });
@@ -56,7 +58,7 @@ export function photosPage() {
   const banners = h("div.stack.banners");
   const memBox = h("div");
   const body = h("div");
-  let grid = null;
+  let grid = null, gridKey = "";
   const groupChips = chipRow([["day", "Days"], ["month", "Months"], ["year", "Years"], ["all", "All"]], level(), (v) => { store.set("group", v); render(); });
   const sortBtn = iconBtn("sort", "Sort", (e) => menu(e, SORTS.map(([k, l]) => ({ label: l + (store.get("sort", "taken-desc") === k ? " ✓" : ""), icon: "sort", onclick: () => { store.set("sort", k); render(); } }))));
   const fitBtn = iconBtn("aspect", "Show whole photos / square tiles", () => { store.set("fit", !store.get("fit", false)); fitBtn.classList.toggle("on", store.get("fit", false)); render(); });
@@ -64,6 +66,7 @@ export function photosPage() {
   const head = h("div.page-head",
     h("h1", "Photos"), count,
     h("div.row.wrap.head-tools", groupChips, densityControls(), sortBtn, fitBtn,
+      iconBtn("calendar", "Jump to date (J)", () => import("./eventsview.js").then((m) => m.jumpToDate())),
       iconBtn("slideshow", "Slideshow", () => { const l = grid ? grid.items() : []; if (l.length) startSlideshow(l, 0); }),
       iconBtn("select", "Select", () => { const l = grid ? grid.items() : []; if (l.length) setSelection([l[0].id], l[0].id); toast("Tap photos to select them. Shift-click selects a range.", { ms: 2500 }); }),
       h("button.btn.primary.sm", { type: "button", onclick: addMenu }, h("span", { html: icon("add"), style: "display:contents" }), "Add")));
@@ -83,13 +86,18 @@ export function photosPage() {
     const mem = onThisDay(items, { spread: 1 });
     if (mem.length) {
       memBox.append(h("div.section", h("h2", "Memories"), h("a.small", { href: "#/memories" }, "See all")),
-        h("div.mem-shelf", mem.map((m) => h("button.mem-card", { type: "button", onclick: () => startSlideshow(m.items, 0, { transition: "kenburns", music: store.get("memMusic", true) ? "generated" : undefined }) }, thumbImg(m.items[0]), h("span.mem-label", m.label), h("span.mem-sub", m.items.length + " items")))));
+        h("div.mem-shelf", mem.map((m) => h("button.mem-card", { type: "button", onclick: () => startSlideshow(m.items, 0, { transition: "kenburns", music: store.get("memMusic", true) ? "generated" : undefined }) }, thumbImg(m.items[0]), h("span.mem-label", m.label), h("span.mem-sub", plural(m.items.length, "item"))))));
     }
-    clear(body);
-    if (!items.length) { body.append(firstRun()); grid = null; return; }
+    if (!items.length) { clear(body); body.append(firstRun()); grid = null; gridKey = ""; return; }
     const sort = store.get("sort", "taken-desc");
     const dated = isDateSort(sort);
     groupChips.hidden = !dated;
+    // Same layout as before (a favourite or rating changed, a photo was added): update the
+    // existing grid in place instead of rebuilding thousands of tiles.
+    const key = [sort, level(), store.get("fit", false)].join("|");
+    if (grid && key === gridKey && grid.isConnected) { grid.refresh(sortItems(items, sort)); buildScrubber(dated && level() !== "all"); return; }
+    gridKey = key;
+    clear(body);
     grid = dated ? photoGrid({ items: sortItems(items, sort), group: level(), keepOrder: true, ascending: sort === "taken-asc", onOpen: open(null) })
       : photoGrid({ items: sortItems(items, sort), group: "none", keepOrder: true, onOpen: open(null) });
     body.append(grid);
@@ -180,23 +188,37 @@ function albumCard(a) {
 export function albumsPage() {
   ctx.albumId = null; ctx.trash = false;
   const page = h("div.page");
+  const SORT_ALBUMS = [["recent", "Recent"], ["name", "Name"], ["count", "Size"], ["oldest", "Oldest"]];
   const render = () => {
-    const mine = [...lib.albums.values()].sort((a, b) => (b.updated || 0) - (a.updated || 0)).map((a) => ({ ...a, items: a.items.filter((id) => { const it = lib.items.get(id); return it && !it.trashed; }) }));
+    const how = store.get("albumSort", "recent");
+    const coll = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+    const firstTaken = (a) => a.items.reduce((m, id) => { const it = lib.items.get(id); return it && it.taken < m ? it.taken : m; }, Infinity);
+    const mine = [...lib.albums.values()].filter((a) => !a.rules).map((a) => ({ ...a, items: a.items.filter((id) => { const it = lib.items.get(id); return it && !it.trashed; }) }))
+      .sort(how === "name" ? (a, b) => coll.compare(a.name, b.name) : how === "count" ? (a, b) => b.items.length - a.items.length : how === "oldest" ? (a, b) => firstTaken(a) - firstTaken(b) : (a, b) => (b.updated || 0) - (a.updated || 0));
+    const ruled = ruleAlbums().map((a) => albumById(a.id)).filter(Boolean).sort((a, b) => coll.compare(a.name, b.name));
     const smart = smartAlbums().filter((a) => a.items.length || a.id === "smart:favourites");
     const places = placeAlbums(), cams = cameraAlbums();
+    const newSmart = () => import("./ruleui.js").then((m) => m.ruleAlbumDialog());
     clear(page).append(
-      h("div.page-head", h("h1", "Albums"), h("button.btn.primary.sm", { type: "button", onclick: newAlbum }, h("span", { html: icon("add"), style: "display:contents" }), "New album")),
+      h("div.page-head", h("h1", "Albums"),
+        mine.length > 1 ? h("div.row.wrap.head-tools", chipRow(SORT_ALBUMS, how, (v) => { store.set("albumSort", v); render(); })) : null,
+        h("div.row.wrap",
+          h("button.btn.ghost.sm", { type: "button", onclick: newSmart }, h("span", { html: icon("filter"), style: "display:contents" }), "New smart album"),
+          h("button.btn.primary.sm", { type: "button", onclick: newAlbum }, h("span", { html: icon("add"), style: "display:contents" }), "New album"))),
       mine.length ? h("div.grid.albums", mine.map(albumCard)) : h("p.muted", "No albums yet. Make one, or select photos and choose Add to album."),
+      h("div.section", h("h2", "Your smart albums"), h("button.linkish.small", { type: "button", onclick: newSmart }, "New")),
+      ruled.length ? h("div.grid.albums", ruled.map((a) => { const c = albumCard(a); c.title = describeRules(a.rules); return c; })) : h("p.muted.small", "Smart albums fill themselves from rules, like \"rated 4 stars or more, taken this year\" or \"videos longer than a minute\"."),
       h("div.section", h("h2", "Smart albums")),
       h("div.grid.albums", smart.map(albumCard), albumCard({ id: "memories", name: "Memories", icon: "sparkle", items: onThisDay(allItems(), { spread: 1 }).flatMap((m) => m.items) })),
       ...(places.length ? [h("div.section", h("h2", "Places"), h("a.small", { href: "#/map" }, "Map")), h("div.shelf", places.slice(0, 40).map(albumCard))] : []),
       ...(cams.length ? [h("div.section", h("h2", "Cameras")), h("div.shelf", cams.slice(0, 40).map(albumCard))] : []),
       h("div.section", h("h2", "More")),
       h("div.list",
-        h("a.item", { href: "#/smart" }, h("span.thumb", { html: icon("sparkle") }), h("span.meta", h("span.title", "Smart tools"), h("span.sub", "Duplicates, blurry photos, documents, colours"))),
+        h("a.item", { href: "#/events" }, h("span.thumb", { html: icon("calendar") }), h("span.meta", h("span.title", "Events"), h("span.sub", "Days out, parties and trips, found by date"))),
+        h("a.item", { href: "#/smart" }, h("span.thumb", { html: icon("sparkle") }), h("span.meta", h("span.title", "Smart tools"), h("span.sub", "Duplicates, bursts, blurry photos, documents, colours"))),
         h("a.item", { href: "#/map" }, h("span.thumb", { html: icon("map") }), h("span.meta", h("span.title", "Places map"), h("span.sub", `${allItems().filter((i) => i.gps).length} photos with a location`))),
         h("a.item", { href: "#/hidden" }, h("span.thumb", { html: icon("lock") }), h("span.meta", h("span.title", "Hidden"), h("span.sub", "Locked with a PIN"))),
-        h("a.item", { href: "#/trash" }, h("span.thumb", { html: icon("delete") }), h("span.meta", h("span.title", "Trash"), h("span.sub", `${trashedItems().length} items · emptied after ${store.get("trashDays", 30)} days`))),
+        h("a.item", { href: "#/trash" }, h("span.thumb", { html: icon("delete") }), h("span.meta", h("span.title", "Trash"), h("span.sub", `${plural(trashedItems().length, "item")} · emptied after ${store.get("trashDays", 30)} days`))),
         h("a.item", { href: "#/library" }, h("span.thumb", { html: icon("folder") }), h("span.meta", h("span.title", "Folders & storage"), h("span.sub", "Linked folders, space used, missing files")))));
   };
   render();
@@ -221,7 +243,14 @@ export function albumPage({ id }) {
   const render = () => {
     const a = albumById(id);
     if (!a) { go("#/albums"); return; }
+    const ruleMenu = a.ruled ? iconBtn("more", "Smart album options", (e) => menu(e, [
+      { label: "Edit rules", icon: "filter", onclick: () => import("./ruleui.js").then((m) => m.ruleAlbumDialog(lib.albums.get(id))) },
+      { label: "Copy into a normal album", icon: "album", onclick: async () => { const al = await createAlbum(a.name + " (copy)", a.items.map((i) => i.id)); go("#/album/" + al.id); } },
+      { label: "Delete smart album", icon: "delete", danger: true, onclick: async () => { if (await confirmDialog("Delete this smart album?", "Only the rules are deleted. The photos stay in your library.", "Delete", true)) { await deleteAlbum(id); go("#/albums"); } } },
+    ])) : null;
     const tools = h("div.row.wrap",
+      a.event && a.items.length ? btn("album", "Keep as album", () => import("./eventsview.js").then((m) => m.saveEventAsAlbum(a)), "ghost sm") : null,
+      ruleMenu,
       a.items.length ? iconBtn("slideshow", "Slideshow", () => startSlideshow(grid.items(), 0)) : null,
       a.items.length ? iconBtn("share", "Share all", () => shareItems(a.items)) : null,
       a.manual ? iconBtn("add", "Add photos", async () => { const got = await pickPhotos({ title: "Add to " + a.name, kind: null, max: 500 }); if (got.length) { const n = await addToAlbum(id, got.map((i) => i.id)); toast(`Added ${n}.`); } }) : null,
@@ -230,10 +259,13 @@ export function albumPage({ id }) {
         { label: "Delete album", icon: "delete", danger: true, onclick: async () => { if (await confirmDialog("Delete this album?", "The photos stay in your library.", "Delete album", true)) { await deleteAlbum(id); go("#/albums"); } } },
       ])) : null,
       densityControls());
+    if (a.items.length && grid) grid.refresh(a.items);
+    else grid = a.items.length ? photoGrid({ items: a.items, group: a.manual ? "none" : a.event ? "day" : "month", keepOrder: !!a.keepOrder, onOpen: open(a.manual ? id : null) }) : null;
     clear(page).append(
-      h("a.back-link", { href: "#/albums", html: icon("back") + "<span>Albums</span>" }),
-      h("div.page-head", h("h1", a.name), h("span.muted.small", `${a.items.length} items`), tools),
-      a.items.length ? (grid = photoGrid({ items: a.items, group: a.manual ? "none" : "month", keepOrder: !!a.keepOrder, onOpen: open(a.manual ? id : null) })) : emptyState(a.icon || "album", "Nothing here yet", a.manual ? "Add photos from the Photos tab: select them, then Add to album." : "Photos that match will show up here automatically."));
+      a.event ? h("a.back-link", { href: "#/events", html: icon("back") + "<span>Events</span>" }) : h("a.back-link", { href: "#/albums", html: icon("back") + "<span>Albums</span>" }),
+      h("div.page-head", h("h1", a.name), h("span.muted.small", plural(a.items.length, "item")), tools),
+      a.ruled ? h("p.small.muted.rule-desc", describeRules(a.rules)) : null,
+      grid || emptyState(a.icon || "album", "Nothing here yet", a.manual ? "Add photos from the Photos tab: select them, then Add to album." : a.ruled ? "No photos match these rules right now. Edit the rules from the ⋯ menu." : "Photos that match will show up here automatically."));
   };
   render();
   onWhile(page, "library", debounce(render, 250));
@@ -294,10 +326,10 @@ export function trashPage() {
   const render = () => {
     const items = trashedItems();
     clear(page).append(
-      h("div.page-head", h("h1", "Trash"), h("span.muted.small", `${items.length} items`),
+      h("div.page-head", h("h1", "Trash"), h("span.muted.small", plural(items.length, "item")),
         items.length ? h("div.row.wrap",
           btn("restore", "Restore all", async () => { const n = await restore(items.map((i) => i.id)); toast(`Restored ${n}.`); }, "ghost sm"),
-          btn("delete", "Empty trash", async () => { if (await confirmDialog("Empty the trash?", `${items.length} items will be removed from FreePhotos for good. This can't be undone. Files in linked folders stay on your disk.`, "Delete forever", true)) { const n = await emptyTrash(); toast(`Deleted ${n} for good.`); } }, "danger sm")) : null),
+          btn("delete", "Empty trash", async () => { if (await confirmDialog("Empty the trash?", `${plural(items.length, "item")} will be removed from FreePhotos for good. This can't be undone. Files in linked folders stay on your disk.`, "Delete forever", true)) { const n = await emptyTrash(); toast(`Deleted ${n} for good.`); } }, "danger sm")) : null),
       h("p.muted.small", `Items stay here for ${store.get("trashDays", 30)} days, then are removed for good. Select some to restore or delete them now.`),
       items.length ? photoGrid({ items, group: "none", keepOrder: true, onOpen: open(null) }) : emptyState("delete", "Trash is empty", "Deleted photos wait here for a while before they're gone."));
   };
@@ -393,7 +425,11 @@ export function buildActionBar() {
     document.documentElement.classList.toggle("has-selection", n > 0);
     const m = ctx.trash ? "trash" : "normal";
     if (m !== mode) { mode = m; bar.replaceChildren(...(m === "trash" ? trashMode() : normal())); }
+    let bytes = 0;
+    if (n && n <= 20000) for (const id of sel.ids) { const it = lib.items.get(id); if (it) bytes += it.size || 0; }
     count.textContent = `${n} selected`;
+    count.title = bytes ? fmt.bytes(bytes) : "";
+    count.setAttribute("aria-label", `${n} selected${bytes ? ", " + fmt.bytes(bytes) : ""}`);
   };
   function createMenu(e) {
     const items = selectedItems();
@@ -431,6 +467,9 @@ export function buildActionBar() {
       { label: "Colour label…", icon: "tag", onclick: (ev) => import("./cullmath.js").then(({ LABELS }) => menu(ev, [...LABELS.map((l) => ({ label: l.name + (l.key ? " (" + l.key + ")" : ""), icon: "tag", onclick: async () => { const { setLabel } = await import("./library.js"); await setLabel(items.map((i) => i.id), l.id); toast(l.name + " label."); } })), { label: "No label", icon: "close", onclick: async () => { const { setLabel } = await import("./library.js"); await setLabel(items.map((i) => i.id), null); } }])) },
       items.length > 1 ? { label: "Cull these (loupe, compare)", icon: "flag", onclick: () => import("./cull.js").then((m) => { m.cullWith(items); clearSelection(); }) } : null,
       { label: "Rename…", icon: "rename", onclick: () => bulkRename(items) },
+      { label: "Tags… (T)", icon: "tag", onclick: () => import("./toolsui.js").then((m) => m.tagDialog(items)) },
+      { label: "Invert selection", icon: "select", onclick: () => import("./toolsui.js").then((m) => m.invertSelection()) },
+      { label: "Smart album like these…", icon: "filter", onclick: () => import("./ruleui.js").then((m) => m.ruleAlbumDialog(null, seedRules(items))) },
       { label: "Hide (locked album)", icon: "visibilityOff", onclick: async () => { const ids = items.map((i) => i.id); await setHidden(ids, true); clearSelection(); toast(`Hid ${ids.length}.`, { action: "Undo", onAction: () => setHidden(ids, false), ms: 6000 }); } },
       { label: "Send in FreeMessenger", icon: "chat", onclick: () => messengerItems(items) },
       "-",
@@ -439,6 +478,7 @@ export function buildActionBar() {
       { label: "Download originals", icon: "file", onclick: () => downloadItems(items, { original: true }) },
       { label: "Batch export to ZIP…", icon: "archive", onclick: () => { const imgs = items.filter((i) => i.kind === "image"); if (!imgs.length) { toast("Batch export works on photos."); return; } createWith("batch", imgs); clearSelection(); } },
       { label: "Shift date & time…", icon: "history", onclick: () => import("./insights.js").then((m) => m.shiftDatesDialog(items)) },
+      { label: "List as spreadsheet (CSV)…", icon: "file", onclick: () => import("./toolsui.js").then((m) => m.exportCatalog(items)) },
       { label: "Set or remove location…", icon: "place", onclick: () => import("./insights.js").then((m) => m.locationDialog(items)) },
     ]);
   }
@@ -451,6 +491,16 @@ export function buildActionBar() {
   addEventListener("hashchange", () => { clearSelection(); mode = ""; upd(); });
   upd();
   return bar;
+}
+// Starting rules for "Smart album like these": the date span, and the camera if they share one.
+function seedRules(items) {
+  const ts = items.map((i) => i.taken).filter((t) => t > 0);
+  const day = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const rules = ts.length ? [{ f: "after", op: "is", v: day(ts.reduce((a, b) => Math.min(a, b))) }, { f: "before", op: "is", v: day(ts.reduce((a, b) => Math.max(a, b))) }] : [];
+  const cams = new Set(items.map((i) => i.camera).filter(Boolean));
+  if (cams.size === 1) rules.push({ f: "camera", op: "has", v: [...cams][0] });
+  if (items.every((i) => i.kind === "video")) rules.push({ f: "kind", op: "is", v: "video" });
+  return { match: "all", rules };
 }
 // Bulk rename with tokens; shows a live preview of the first names.
 export async function bulkRename(items) {

@@ -28,13 +28,14 @@ self.addEventListener("fetch", (e) => {
 
 freecoreSW({
   name: "freephotos",
-  version: 4,
+  version: 5,
   shell: ["./", "index.html", "style.css", "app.js", "icons.js", "store.js", "library.js", "exif.js", "dates.js", "recipe.js", "pixels.js",
     "render.js", "gif.js", "ui.js", "views.js", "viewer.js", "editor.js", "create.js", "share.js", "batch.js",
     "capture.css", "video.css", "design.css", "geometry.js", "stickers.js", "glpipe.js", "analyze.js", "organize.js", "smart.js",
     "camera.js", "scan.js", "scanmath.js", "soundtrack.js", "video.js", "movie.js", "design.js", "designmath.js",
     "lut.js", "luts.js", "print.js", "printmath.js", "zip.js", "batchexport.js", "stats.js", "insights.js", "vaultcrypto.js", "vault.js", "faces.js", "features.css",
     "fx.js", "liquify.js", "editorfx.js", "raw.js", "cullmath.js", "cull.js", "mergemath.js", "mergeworker.js", "merge.js", "socialmath.js", "social.js", "frame.js", "pro.css",
+    "rules.js", "events.js", "catalog.js", "slides.js", "ruleui.js", "eventsview.js", "toolsui.js", "more.css",
     "manifest.webmanifest", "icon.svg", "icons/photos.svg", "icons/albums.svg", "icons/search.svg", "icons/create.svg", "icons/memories.svg", "icons/add.svg"],
   runtime: [/^https:\/\/tile\.openstreetmap\.org\//],
   runtimeMax: 300,

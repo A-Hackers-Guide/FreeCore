@@ -80,6 +80,7 @@ export const LINKS = [
   ["notes", "#/habits", "Habits & mood", "tracker"],
   ["notes", "#/focus", "Focus timer", "pomodoro"],
   ["notes", "#/tasks/board", "Task board", "kanban"],
+  ["photos", "#/events", "Events & trips", "trip holiday vacation grouped by time"],
   ["photos", "#/", "All photos", "gallery pictures"],
   ["photos", "#/albums", "Photo albums"],
   ["photos", "#/memories", "Memories", "on this day"],

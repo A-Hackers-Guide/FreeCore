@@ -3,7 +3,7 @@
 // for your place if FreeWeather has already saved a forecast on this device
 // (read-only; nothing is fetched). Moves the clock now and then so screens
 // don't burn in, dims at night, keeps the screen awake. Esc / Back / B closes.
-import { h, icon, iconBtn, toast, keepAwake, peekDB, menu, device } from "../core/core.js";
+import { h, icon, iconBtn, toast, keepAwake, peekDB, menu, device, shuffleArray } from "../core/core.js";
 import { store } from "./store.js";
 import { lib, allItems, albumById, smartAlbums } from "./library.js";
 import { bigMedia } from "./cull.js";
@@ -41,7 +41,7 @@ export function openPhotoFrame(opts = {}) {
     let list;
     if (srcId === "auto") { const all = allItems().filter((i) => i.kind === "image" && !i.missing && i.flag !== "reject"); const fav = all.filter((i) => i.fav || i.flag === "pick" || (i.rating || 0) >= 4); list = fav.length >= 8 ? fav : all; }
     else { const a = albumById(srcId); list = a ? a.items.filter((i) => i.kind === "image" && !i.missing) : []; }
-    return list.slice().sort(() => Math.random() - 0.5);
+    return shuffleArray(list); // fair shuffle (sorting by random() favours the original order)
   };
   let list = pick();
   if (!list.length) { toast("Add some photos first: the frame shows your favourites (or all photos)."); return; }

@@ -10,6 +10,8 @@ import { exifDateToMs, dateFromFilename, isScreenshotName, parseDateQuery, match
 import { normalizeRecipe, isIdentity } from "./recipe.js";
 import { analyzeImage, ANALYSIS_VERSION, isBlurry, colourScore, COLOURS } from "./analyze.js";
 import { renderName, clampRating } from "./organize.js";
+import { normalizeRules, filterByRules, orientationOf } from "./rules.js";
+import { parseEventKey, eventTitle, daysSpanned } from "./events.js";
 
 export const lib = { items: new Map(), albums: new Map(), edits: new Map(), dirs: [], loaded: false, needsPermission: [] };
 
@@ -376,6 +378,19 @@ export async function setTags(id, tags) {
   await saveItem(it);
   emit("library");
 }
+// Add and/or remove tags on many items at once.
+export async function tagMany(ids, add = [], remove = []) {
+  const clean = (l) => l.map((t) => String(t).trim()).filter(Boolean);
+  const plus = clean(add), minus = new Set(clean(remove).map((t) => t.toLowerCase()));
+  const list = ids.map((id) => lib.items.get(id)).filter(Boolean);
+  for (const it of list) {
+    const next = (it.tags || []).filter((t) => !minus.has(t.toLowerCase()));
+    for (const t of plus) if (!next.some((x) => x.toLowerCase() === t.toLowerCase())) next.push(t);
+    it.tags = next.slice(0, 40);
+  }
+  if (list.length) { await saveItems(list); emit("library"); }
+  return list.length;
+}
 export async function setTaken(id, ms) {
   const it = lib.items.get(id);
   if (!it || !ms) return;
@@ -421,10 +436,12 @@ export async function restore(ids) {
 }
 // Removes from FreePhotos for good. Files in linked folders stay on disk.
 export async function deleteForever(ids) {
-  for (const id of ids) {
+  const one = (id) => {
     lib.items.delete(id); lib.edits.delete(id); dropURL(id);
-    await Promise.all([db.del("items", id), db.del("edits", id), files.del("blobs", id), files.del("thumbs", id), files.del("thumbs", "e:" + id), files.del("handles", id), files.del("blobs", "vx:" + id), files.del("thumbs", "vx:" + id), files.del("thumbs", "vx:e:" + id)]);
-  }
+    return Promise.all([db.del("items", id), db.del("edits", id), files.del("blobs", id), files.del("thumbs", id), files.del("thumbs", "e:" + id), files.del("handles", id), files.del("blobs", "vx:" + id), files.del("thumbs", "vx:" + id), files.del("thumbs", "vx:e:" + id)]);
+  };
+  // a few dozen at a time: emptying a trash of thousands no longer waits on each item in turn
+  for (let i = 0; i < ids.length; i += 24) await Promise.all(ids.slice(i, i + 24).map(one));
   const set = new Set(ids);
   for (const a of lib.albums.values()) {
     if (a.items.some((x) => set.has(x))) { a.items = a.items.filter((x) => !set.has(x)); if (set.has(a.cover)) a.cover = a.items[0] || null; await db.put("albums", a.id, a); }
@@ -448,9 +465,28 @@ export async function createAlbum(name, ids = []) {
   emit("library");
   return a;
 }
+// Smart album that fills itself from rules (rules.js). Stored with the albums, so it's in backups.
+export async function createRuleAlbum(name, rules) {
+  const r = normalizeRules(rules);
+  if (!r) return null;
+  const a = { id: albumId(), name: name || "Smart album", items: [], rules: r, cover: null, created: Date.now(), updated: Date.now() };
+  lib.albums.set(a.id, a);
+  await db.put("albums", a.id, a);
+  emit("library");
+  return a;
+}
+export const manualAlbums = () => [...lib.albums.values()].filter((a) => !a.rules);
+export const ruleAlbums = () => [...lib.albums.values()].filter((a) => a.rules);
+// Ids of items that are in at least one manual album.
+export function inAlbumSet() {
+  const s = new Set();
+  for (const a of lib.albums.values()) if (!a.rules) for (const id of a.items) s.add(id);
+  return s;
+}
+export const ruleItems = (a) => filterByRules(allItems(), a.rules, { inAlbum: inAlbumSet() });
 export async function addToAlbum(id, ids) {
   const a = lib.albums.get(id);
-  if (!a) return 0;
+  if (!a || a.rules) return 0;
   const before = a.items.length;
   a.items = [...new Set([...a.items, ...ids])];
   if (!a.cover) a.cover = a.items[0] || null;
@@ -502,6 +538,8 @@ export function smartAlbums() {
     { id: "smart:documents", name: "Documents & receipts", icon: "docScan", items: all.filter((i) => i.an && i.an.k) },
     { id: "smart:blurry", name: "Blurry", icon: "blurOn", items: all.filter((i) => i.kind === "image" && isBlurry(i.an)) },
     { id: "smart:rejected", name: "Rejected", icon: "reject", items: all.filter((i) => i.flag === "reject") },
+    { id: "smart:panoramas", name: "Panoramas", icon: "aspect", items: all.filter((i) => i.kind === "image" && orientationOf(i) === "panorama") },
+    { id: "smart:unfiled", name: "Not in an album", icon: "album", items: (() => { const s = inAlbumSet(); return all.filter((i) => !s.has(i.id)); })() },
   ];
   return out;
 }
@@ -519,9 +557,11 @@ export function albumById(id) {
   if (id.startsWith("smart:camera:")) { const name = id.slice(13); return { id, name, icon: "camera", smart: true, items: allItems().filter((i) => i.camera === name) }; }
   if (id.startsWith("smart:colour:")) { const c = id.slice(13); const col = COLOURS.find((x) => x.id === c); return { id, name: "Mostly " + (col ? col.label.toLowerCase() : c), icon: "palette", smart: true, keepOrder: true, items: byColour(c) }; }
   if (id.startsWith("smart:place:")) { const k = id.slice(12); return { id, name: placeLabel(k), icon: "place", smart: true, items: allItems().filter((i) => placeKey(i.gps) === k) }; }
+  if (id.startsWith("smart:event:")) { const k = parseEventKey(id.slice(12)); if (!k) return null; const items = allItems().filter((i) => i.taken >= k.start && i.taken <= k.end); return { id, name: eventTitle({ ...k, days: daysSpanned(k.start, k.end) }), icon: "calendar", smart: true, event: k, items }; }
   if (id.startsWith("smart:")) { const s = smartAlbums().find((a) => a.id === id); return s ? { ...s, smart: true } : null; }
   const a = lib.albums.get(id);
   if (!a) return null;
+  if (a.rules) return { ...a, icon: "filter", smart: true, ruled: true, items: ruleItems(a) };
   return { ...a, items: a.items.map((x) => lib.items.get(x)).filter((i) => i && !i.trashed), manual: true };
 }
 

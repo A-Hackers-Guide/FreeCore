@@ -1,0 +1,52 @@
+/* FreePhotos: smart album editor, events, jump to date, tags, shortcuts sheet,
+   map year filter, extra slideshow transitions. Uses the core tokens. */
+
+/* ---------- slideshow transitions ---------- */
+.ss-layer.t-dip { transition: opacity .6s ease; }
+.ss-layer.t-dip.show { transition-delay: .55s; }
+.ss-layer.t-slide, .ss-layer.t-push, .ss-layer.t-wipe, .ss-layer.t-iris { background: #000; }
+.ss-layer.t-push { transform: translateY(100%); transition: transform .9s cubic-bezier(.2,.8,.2,1), opacity .01s; opacity: 1; }
+.ss-layer.t-push.show { transform: none; }
+.ss-layer.t-wipe { clip-path: inset(0 100% 0 0); opacity: 1; transition: clip-path 1s cubic-bezier(.4,0,.2,1), opacity .01s; }
+.ss-layer.t-wipe.show { clip-path: inset(0 0 0 0); }
+.ss-layer.t-iris { clip-path: circle(0% at 50% 50%); opacity: 1; transition: clip-path 1.1s ease, opacity .01s; }
+.ss-layer.t-iris.show { clip-path: circle(75% at 50% 50%); }
+.ss-layer.t-blur { filter: blur(24px); transition: opacity 1.1s ease, filter 1.1s ease; }
+.ss-layer.t-blur.show { filter: none; }
+:root[data-reducemotion] .ss-layer.t-push, :root[data-reducemotion] .ss-layer.t-wipe, :root[data-reducemotion] .ss-layer.t-iris { transition: opacity .6s ease; }
+
+/* ---------- smart album editor ---------- */
+.rule-list { gap: 8px; }
+.rule-row { display: grid; grid-template-columns: minmax(130px, 1.2fr) auto minmax(110px, 1fr) auto auto; gap: 6px; align-items: center; }
+.rule-row .input { min-width: 0; }
+.rule-row .rule-op:empty { display: none; }
+.rule-desc { margin-top: -6px; }
+@media (max-width: 560px) {
+  .rule-row { grid-template-columns: 1fr 1fr auto; padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
+  .rule-row > select:first-child { grid-column: 1 / -1; }
+}
+
+/* ---------- events, jump to date ---------- */
+.events-grid .album-tile .sub { white-space: normal; }
+.jump-list { gap: 12px; max-height: min(60vh, 520px); overflow: auto; }
+.jump-year { display: grid; gap: 6px; }
+.jump-y { justify-self: start; }
+
+/* ---------- tags ---------- */
+.chip.strike { text-decoration: line-through; opacity: .6; }
+
+/* ---------- shortcuts sheet ---------- */
+.keys-sheet { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 22px; }
+.keys-sheet h3 { margin: 10px 0 4px; font-size: 1rem; }
+.keys-table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.keys-table th, .keys-table td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; font-weight: 400; }
+.keys-table th { width: 40%; white-space: nowrap; }
+.keys-table kbd { font: 600 .8rem ui-monospace, monospace; padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel-2); }
+
+/* ---------- map year filter ---------- */
+.map-years { margin: -4px 0 10px; }
+:root[data-form="phone"] .map-years { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+
+/* ---------- TV / remote ---------- */
+:root[data-form="tv"] .rule-row .input, :root[data-form="tv"] .jump-list .chip { min-height: 48px; }
+:root[data-form="tv"] .keys-table { font-size: 1.05rem; }

@@ -1,7 +1,7 @@
 // Shared UI for FreePhotos: the photo grid (timeline groups, zoomable density,
 // lazy thumbnails, multi-select with shift / ctrl / long-press), the selection
 // action bar, photo pickers and small helpers.
-import { h, icon, iconBtn, clear, fmt, device, dialog, toast, haptic, $$ } from "../core/core.js";
+import { h, icon, iconBtn, clear, fmt, device, dialog, toast, haptic, $$, plural } from "../core/core.js";
 import { store, prefs, emit, on, onWhile } from "./store.js";
 import { lib, thumbURL, allItems, byTaken } from "./library.js";
 import { groupItems } from "./dates.js";
@@ -86,8 +86,33 @@ export const selectedItems = () => [...sel.ids].map((id) => lib.items.get(id)).f
 
 /* ------------------------------------------------------------------ tiles */
 
+// What a tile shows besides the picture: when this changes the tile is redrawn.
+export const tileSig = (it) => [it.fav ? 1 : 0, it.edited || it.copyOf ? 1 : 0, it.rating || 0, it.flag || "", it.label || "", it.missing ? 1 : 0, it.duration || 0, it.name, it.taken].join("|");
+const tileLabel = (it) => [
+  `${it.kind === "video" ? "Video" : "Photo"} ${it.name}, ${fmtDate(it.taken)}`,
+  it.kind === "video" && it.duration ? fmt.time(it.duration) : "",
+  it.fav ? "favourite" : "", it.rating ? it.rating + " star" + (it.rating === 1 ? "" : "s") : "",
+  it.flag === "pick" ? "pick" : it.flag === "reject" ? "rejected" : "", it.label ? it.label + " label" : "",
+  it.edited || it.copyOf ? "edited" : "", it.missing ? "file not on this device" : "",
+].filter(Boolean).join(", ");
+// Arrow keys move between tiles (keyboard users on desktop; TVs use spatial navigation).
+function gridMove(t, key) {
+  const grid = t.parentElement;
+  const kids = grid.children;
+  const idx = Array.prototype.indexOf.call(kids, t);
+  let cols = 1;
+  while (cols < kids.length && kids[cols].offsetTop === kids[0].offsetTop) cols++;
+  const sib = (g, dir) => { let s = g.closest("section"); s = s && (dir > 0 ? s.nextElementSibling : s.previousElementSibling); return s && s.querySelector(".ph-grid"); };
+  let to = null;
+  if (key === "ArrowRight") to = kids[idx + 1] || (sib(grid, 1) && sib(grid, 1).firstElementChild);
+  else if (key === "ArrowLeft") to = kids[idx - 1] || (sib(grid, -1) && sib(grid, -1).lastElementChild);
+  else if (key === "ArrowDown") { to = kids[idx + cols]; if (!to) { const g = sib(grid, 1); if (g) to = g.children[Math.min(idx % cols, g.children.length - 1)]; else if (Math.floor(idx / cols) < Math.floor((kids.length - 1) / cols)) to = kids[kids.length - 1]; } }
+  else if (key === "ArrowUp") { to = kids[idx - cols]; if (!to) { const g = sib(grid, -1); if (g) { const n = g.children.length; const last = n - 1 - ((n - 1) % cols); to = g.children[Math.min(n - 1, last + (idx % cols))]; } } }
+  if (to && to.classList.contains("ph-tile")) { to.focus(); to.scrollIntoView({ block: "nearest" }); return true; }
+  return false;
+}
 export function tile(it, { onOpen, list }) {
-  const t = h("button.ph-tile", { type: "button", dataset: { id: it.id }, "aria-label": `${it.kind === "video" ? "Video" : "Photo"} ${it.name}, ${fmtDate(it.taken)}` },
+  const t = h("button.ph-tile", { type: "button", dataset: { id: it.id, sig: tileSig(it) }, "aria-label": tileLabel(it), "aria-pressed": "false" },
     thumbImg(it),
     it.kind === "video" ? h("span.ph-badge.dur", h("span", { html: icon("play"), style: "display:contents" }), it.duration ? fmt.time(it.duration) : "") : null,
     it.fav ? h("span.ph-badge.fav", { html: icon("heart") }) : null,
@@ -97,7 +122,7 @@ export function tile(it, { onOpen, list }) {
     it.label ? h("span.ph-badge.lbl", { style: { background: labelColor(it.label) }, title: it.label[0].toUpperCase() + it.label.slice(1) + " label" }) : null,
     it.missing ? h("span.ph-badge.miss", { html: icon("warning"), title: "File not on this device" }) : null,
     h("span.ph-check", { html: icon("check") }));
-  if (sel.ids.has(it.id)) t.classList.add("sel");
+  if (sel.ids.has(it.id)) { t.classList.add("sel"); t.setAttribute("aria-pressed", "true"); }
   let pressT = 0, pressed = false, sx = 0, sy = 0;
   t.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "mouse") return;
@@ -118,6 +143,9 @@ export function tile(it, { onOpen, list }) {
   });
   t.addEventListener("keydown", (e) => {
     if (e.key === "x" || (e.key === " " && selecting())) { e.preventDefault(); toggleSel(it.id); }
+    else if (/^Arrow/.test(e.key) && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (gridMove(t, e.key)) { e.preventDefault(); if (e.shiftKey) { const n = document.activeElement; if (n && n.dataset.id) { if (!sel.anchor) sel.anchor = it.id; selectRange(n.dataset.id); } } }
+    }
   });
   return t;
 }
@@ -127,9 +155,10 @@ export function tile(it, { onOpen, list }) {
 export function photoGrid(opts) {
   const root = h("div.ph-grid-wrap");
   const groupLevel = opts.group || "all";
-  let flat = [];
+  let flat = [], gen = 0;
   const list = () => flat;
   const render = () => {
+    const my = ++gen;
     const items = opts.keepOrder ? opts.items.slice() : byTaken(opts.items.slice());
     const groups = groupLevel === "none" ? [{ key: "x", label: "", items }] : groupItems(items, groupLevel, { ascending: !!opts.ascending });
     flat = groups.flatMap((g) => g.items);
@@ -151,7 +180,8 @@ export function photoGrid(opts) {
       make(0, first);
       if (g.items.length > first) {
         let at = first;
-        const more = () => { const to = Math.min(g.items.length, at + 400); make(at, to); at = to; if (at < g.items.length) requestIdleCallbackish(more); };
+        // stops when the grid was rebuilt or left the page
+        const more = () => { if (my !== gen || (!root.isConnected && root.dataset.seen)) return; if (root.isConnected) root.dataset.seen = "1"; const to = Math.min(g.items.length, at + 400); make(at, to); at = to; if (at < g.items.length) requestIdleCallbackish(more); };
         requestIdleCallbackish(more);
       }
       root.append(h("section.ph-group", { dataset: { key: g.key, t: String(g.items[0] ? g.items[0].taken : 0) } }, head, grid));
@@ -159,12 +189,24 @@ export function photoGrid(opts) {
     markSel();
   };
   const markSel = () => {
-    for (const t of root.querySelectorAll(".ph-tile")) t.classList.toggle("sel", sel.ids.has(t.dataset.id));
+    for (const t of root.querySelectorAll(".ph-tile")) { const on = sel.ids.has(t.dataset.id); if (t.classList.contains("sel") !== on) { t.classList.toggle("sel", on); t.setAttribute("aria-pressed", String(on)); } }
     root.classList.toggle("selecting", selecting());
   };
   onWhile(root, "selection", markSel);
   render();
-  root.refresh = (items) => { if (items) opts.items = items; render(); };
+  // Same photos in the same order (a favourite, rating or label changed): redraw only
+  // the tiles that changed instead of rebuilding a grid of thousands.
+  const patch = (items) => {
+    const next = opts.keepOrder ? items.slice() : byTaken(items.slice());
+    if (next.length !== flat.length || next.some((it, i) => it.id !== flat[i].id || it.taken !== flat[i].taken)) return false;
+    for (const t of root.querySelectorAll(".ph-tile")) {
+      const it = lib.items.get(t.dataset.id);
+      if (it && t.dataset.sig !== tileSig(it)) { const n = tile(it, { onOpen: opts.onOpen, list }); const had = document.activeElement === t; t.replaceWith(n); if (had) n.focus(); }
+    }
+    flat = next;
+    return true;
+  };
+  root.refresh = (items) => { if (items) { if (patch(items)) { opts.items = items; markSel(); return; } opts.items = items; } render(); };
   root.items = () => flat;
   addPinchDensity(root);
   return root;
@@ -207,25 +249,37 @@ export function densityControls() {
 // Pick photos from the library in a dialog. → Promise<Item[]>
 export function pickPhotos({ title = "Choose photos", min = 1, max = 50, kind = "image", preselect = [] } = {}) {
   const items = byTaken(allItems().filter((i) => !kind || i.kind === kind));
-  const chosen = preselect.filter((id) => items.some((i) => i.id === id)).slice(0, max);
-  const count = h("span.muted.small");
+  const known = new Set(items.map((i) => i.id));
+  const chosen = preselect.filter((id) => known.has(id)).slice(0, max);
+  const count = h("span.muted.small", { "aria-live": "polite" });
   const grid = h("div.pick-grid");
+  const tiles = new Map();
+  let marked = new Set();
+  // Only the tiles whose state changed are touched (libraries of thousands stay quick).
   const upd = () => {
     count.textContent = `${chosen.length} chosen${max < 100 ? ` (up to ${max})` : ""}`;
-    for (const t of grid.children) {
-      const i = chosen.indexOf(t.dataset.id);
-      t.classList.toggle("sel", i >= 0);
-      t.dataset.n = i >= 0 ? String(i + 1) : "";
-    }
+    const now = new Set(chosen);
+    for (const id of marked) if (!now.has(id)) { const t = tiles.get(id); if (t) { t.classList.remove("sel"); t.dataset.n = ""; t.setAttribute("aria-pressed", "false"); } }
+    chosen.forEach((id, i) => { const t = tiles.get(id); if (t) { t.classList.add("sel"); t.dataset.n = String(i + 1); t.setAttribute("aria-pressed", "true"); } });
+    marked = now;
   };
-  for (const it of items) {
-    grid.append(h("button.pick-tile", { type: "button", dataset: { id: it.id }, onclick: () => {
+  const make = (it) => {
+    const t = h("button.pick-tile", { type: "button", dataset: { id: it.id }, "aria-pressed": "false", "aria-label": `${it.name}, ${fmtDate(it.taken)}`, onclick: () => {
       const i = chosen.indexOf(it.id);
       if (i >= 0) chosen.splice(i, 1);
       else if (chosen.length < max) chosen.push(it.id);
       else toast(`You can choose up to ${max}.`);
       upd();
-    } }, thumbImg(it)));
+    } }, thumbImg(it));
+    tiles.set(it.id, t);
+    return t;
+  };
+  const first = Math.min(items.length, 300);
+  for (let i = 0; i < first; i++) grid.append(make(items[i]));
+  if (items.length > first) {
+    let at = first;
+    const more = () => { if (!grid.isConnected && at > first) return; const to = Math.min(items.length, at + 400); const frag = document.createDocumentFragment(); for (let i = at; i < to; i++) frag.append(make(items[i])); grid.append(frag); at = to; upd(); if (at < items.length) requestIdleCallbackish(more); };
+    requestIdleCallbackish(more);
   }
   upd();
   const body = items.length ? h("div.stack", count, grid) : emptyState("photo", "No photos yet", "Add some photos to your library first.");
@@ -242,14 +296,14 @@ export function pickPhotos({ title = "Choose photos", min = 1, max = 50, kind = 
 // Pick one of the albums (or make a new one). → Promise<albumId | null>
 export async function pickAlbum({ title = "Add to album" } = {}) {
   const { createAlbum } = await import("./library.js");
-  const albums = [...lib.albums.values()].sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const albums = [...lib.albums.values()].filter((a) => !a.rules).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   const name = h("input.input", { placeholder: "New album name", "aria-label": "New album name" });
   let pick = null;
   const list = h("div.list", albums.map((a) => {
     const cover = a.cover && lib.items.get(a.cover);
     return h("button.item", { type: "button", onclick: (e) => { pick = a.id; e.currentTarget.closest(".dialog").querySelector(".btn.primary").click(); } },
       h("span.thumb", cover ? thumbImg(cover) : h("span", { html: icon("album"), style: "display:contents" })),
-      h("span.meta", h("span.title", a.name), h("span.sub", `${a.items.length} items`)));
+      h("span.meta", h("span.title", a.name), h("span.sub", plural(a.items.length, "item"))));
   }));
   const body = h("div.stack", albums.length ? list : null, h("form.row", { onsubmit: (e) => { e.preventDefault(); e.target.closest(".dialog").querySelector(".btn.primary").click(); } }, name));
   const v = await dialog({ title, body, actions: [{ label: "Cancel", value: null }, { label: "Add", primary: true, value: () => pick || (name.value.trim() ? "new:" + name.value.trim() : null) }] });

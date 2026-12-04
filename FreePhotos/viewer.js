@@ -1,7 +1,8 @@
 // Full-screen viewer: swipe / arrows / remote / gamepad, pinch & double-tap
 // zoom, pan, info panel (EXIF, map, albums, tags), video playback, and the
 // slideshow (transitions, Ken Burns, optional music from a local file).
-import { h, icon, iconBtn, clear, toast, fmt, menu, confirmDialog, promptDialog, keepAwake, device, pickFiles, haptic, clamp } from "../core/core.js";
+import { h, icon, iconBtn, clear, toast, fmt, menu, confirmDialog, promptDialog, keepAwake, device, pickFiles, haptic, clamp, shuffleArray, plural } from "../core/core.js";
+import { TRANSITION_CHOICES, pickTransition, nextTrack } from "./slides.js";
 import { files, store, prefs, emit, on } from "./store.js";
 import { lib, thumbURL, fullURL, getEdit, setFav, trash, restore, setTags, setTaken, rename, albumsOf, addToAlbum, removeFromAlbum, updateAlbum, saveEdit, clearEdit, placeKey, setRating, setFlag, setHidden } from "./library.js";
 import { nextRating } from "./organize.js";
@@ -385,24 +386,24 @@ export function staticMap(lat, lon, zoom = 13) {
 
 /* -------------------------------------------------------------- slideshow */
 
-export const TRANSITIONS = [["kenburns", "Ken Burns"], ["fade", "Fade"], ["slide", "Slide"], ["zoom", "Zoom"], ["none", "None"]];
+export const TRANSITIONS = TRANSITION_CHOICES;
 
 // opts: { screensaver, shuffle, delay, transition }
 export async function startSlideshow(list, index = 0, opts = {}) {
   if (modes.slideshow) modes.slideshow.stop();
   let items = list.filter((i) => i && !i.missing);
   if (!items.length) { toast("Nothing to show."); return; }
-  if (opts.shuffle ?? store.get("slideShuffle", false)) { items = items.slice().sort(() => Math.random() - 0.5); index = 0; }
+  if (opts.shuffle ?? store.get("slideShuffle", false)) { items = shuffleArray(items); index = 0; }
   let delay = (opts.delay || prefs.slideDelay) * 1000;
-  let transition = opts.transition || prefs.slideTransition;
-  if (device.lowEnd && transition === "kenburns") transition = "fade";
+  let transition = opts.transition || prefs.slideTransition; // a choice: may be "random"
+  let lastT = "";
   let i = clamp(index, 0, items.length - 1);
   let playing = true, timer = 0, gen = 0;
   const layerA = h("div.ss-layer"), layerB = h("div.ss-layer");
   let front = layerA;
   const caption = h("div.ss-caption");
   const playBtn = iconBtn("pause", "Pause (Space)", () => toggle());
-  const audio = h("audio", { loop: true });
+  const audio = h("audio", { loop: true, preload: "auto" });
   const musicBtn = iconBtn("music", "Music from a file on this device", () => pickMusic());
   const controls = h("div.ss-controls",
     iconBtn("close", "Exit (Esc)", () => stop()),
@@ -428,9 +429,40 @@ export async function startSlideshow(list, index = 0, opts = {}) {
     } catch (e) { toast(e.message); }
   };
   const stopSynth = () => { if (synth) { const s = synth; synth = null; s.stop({ fade: 0.6 }).then(() => s.close && s.close()).catch(() => {}); } };
+  // Local music: a playlist of files from this device (kept in this browser only).
+  let tracks = [], track = -1, trackUrl = "";
+  const trackKey = (k) => (k ? "music:slideshow:" + k : "music:slideshow");
+  const loadTracks = async () => { const out = []; for (let k = 0; k < Math.max(1, store.get("slideTracks", 1)); k++) { const b = await files.get("blobs", trackKey(k)).catch(() => null); if (b) out.push(b); } return out; };
+  const playTrack = (k) => {
+    if (!tracks.length || k < 0) return;
+    track = k;
+    if (trackUrl) URL.revokeObjectURL(trackUrl);
+    trackUrl = URL.createObjectURL(tracks[k]);
+    audio.src = trackUrl; audio.loop = tracks.length === 1; audio.volume = 0.7;
+    if (playing) audio.play().catch(() => {});
+    musicBtn.classList.add("on");
+  };
+  audio.addEventListener("ended", () => playTrack(nextTrack(track, tracks.length, { shuffle: store.get("musicShuffle", false) })));
+  const saveTracks = async (list) => {
+    const old = store.get("slideTracks", 1);
+    for (let k = 0; k < list.length; k++) await files.put("blobs", trackKey(k), list[k]).catch(() => {});
+    for (let k = list.length; k < old; k++) await files.del("blobs", trackKey(k)).catch(() => {});
+    store.set("slideTracks", list.length);
+    tracks = list;
+  };
+  const chooseMusic = async () => {
+    stopSynth();
+    const fl = await pickFiles({ accept: "audio/*", multiple: true });
+    if (!fl.length) return false;
+    await saveTracks(fl.slice(0, 50));
+    store.set("slideMusic", true); store.set("slideMusicMode", "file");
+    playTrack(nextTrack(-1, tracks.length, { shuffle: store.get("musicShuffle", false) }));
+    if (tracks.length > 1) toast(`Playlist: ${plural(tracks.length, "song")}. They stay on this device.`);
+    return true;
+  };
   const musicMode = opts.music || store.get("slideMusicMode", null) || (store.get("slideMusic", true) ? "file" : "off");
   if (!opts.screensaver && musicMode === "generated") startSynth(opts.mood);
-  else if (!opts.screensaver && musicMode === "file") files.get("blobs", "music:slideshow").then((b) => { if (b) { audio.src = URL.createObjectURL(b); audio.volume = 0.7; audio.play().catch(() => {}); musicBtn.classList.add("on"); } }).catch(() => {});
+  else if (!opts.screensaver && musicMode === "file") loadTracks().then((l) => { if (l.length && modes.slideshow === api) { tracks = l; playTrack(nextTrack(-1, l.length, { shuffle: store.get("musicShuffle", false) })); } }).catch(() => {});
 
   async function content(it) {
     if (it.kind === "video") {
@@ -458,8 +490,11 @@ export async function startSlideshow(list, index = 0, opts = {}) {
     if (my !== gen || !root.isConnected) return;
     const back = front === layerA ? layerB : layerA;
     clear(back).append(el);
-    back.className = "ss-layer t-" + transition;
-    if (transition === "kenburns") {
+    const tr = pickTransition(transition, i, { prev: lastT, reduceMotion: document.documentElement.hasAttribute("data-reducemotion"), lowEnd: device.lowEnd });
+    lastT = tr;
+    back.className = "ss-layer t-" + tr;
+    back.style.transition = "none"; void back.offsetWidth; back.style.transition = ""; // start from the transition's first frame
+    if (tr === "kenburns") {
       const kx = (Math.random() - 0.5) * 6, ky = (Math.random() - 0.5) * 6, zoomIn = Math.random() > 0.4;
       el.style.setProperty("--kb-from", zoomIn ? `scale(1.02) translate(0,0)` : `scale(1.16) translate(${kx}%, ${ky}%)`);
       el.style.setProperty("--kb-to", zoomIn ? `scale(1.16) translate(${kx}%, ${ky}%)` : `scale(1.02) translate(0,0)`);
@@ -483,34 +518,31 @@ export async function startSlideshow(list, index = 0, opts = {}) {
     playBtn.innerHTML = icon(playing ? "pause" : "play");
     playBtn.title = playing ? "Pause (Space)" : "Play (Space)";
     if (playing) go2(i + 1); else clearTimeout(timer);
-    if (audio.src) playing ? audio.play().catch(() => {}) : audio.pause();
+    if (audio.src && musicBtn.classList.contains("on")) playing ? audio.play().catch(() => {}) : audio.pause();
     if (synth) playing ? synth.resume() : synth.pause();
   }
   async function pickMusic() {
     if (synth) { stopSynth(); musicBtn.classList.remove("on"); store.set("slideMusicMode", "off"); return; }
     if (audio.src && !audio.paused) { audio.pause(); musicBtn.classList.remove("on"); store.set("slideMusic", false); store.set("slideMusicMode", "off"); return; }
     if (store.get("slideMusicMode", null) === "generated") { startSynth(); return; }
-    let b = await files.get("blobs", "music:slideshow").catch(() => null);
-    if (!b || store.get("slideMusic", true) === true) {
-      const [f] = await pickFiles({ accept: "audio/*", multiple: false });
-      if (!f) return;
-      b = f;
-      await files.put("blobs", "music:slideshow", f).catch(() => {});
-    }
-    store.set("slideMusic", true); store.set("slideMusicMode", "file");
-    audio.src = URL.createObjectURL(b); audio.play().catch(() => {}); musicBtn.classList.add("on");
+    // reuse the saved playlist; only ask for files when there is none yet
+    if (!tracks.length) tracks = await loadTracks();
+    if (tracks.length) { store.set("slideMusic", true); store.set("slideMusicMode", "file"); playTrack(track >= 0 ? track : 0); return; }
+    await chooseMusic();
   }
   function settingsMenu() {
     menu({ currentTarget: controls.lastChild }, [
       ...[3, 5, 8, 12].map((s) => ({ label: `${s} seconds per photo${delay === s * 1000 ? " ✓" : ""}`, icon: "timer", onclick: () => { delay = s * 1000; store.set("slideDelay", s); } })),
       "-",
-      ...TRANSITIONS.map(([v, l]) => ({ label: `${l}${transition === v ? " ✓" : ""}`, icon: "slideshow", onclick: () => { transition = v; store.set("slideTransition", v); } })),
+      { label: "Transition: " + ((TRANSITIONS.find(([v]) => v === transition) || [, "Fade"])[1]) + "…", icon: "slideshow", onclick: () => menu({ currentTarget: controls.lastChild }, TRANSITIONS.map(([v, l]) => ({ label: `${l}${transition === v ? " ✓" : ""}`, icon: "slideshow", onclick: () => { transition = v; store.set("slideTransition", v); } }))) },
       "-",
       { label: (store.get("slideShuffle", false) ? "✓ " : "") + "Shuffle", icon: "shuffle", onclick: () => store.set("slideShuffle", !store.get("slideShuffle", false)) },
       { label: (store.get("slideCaptions", true) ? "✓ " : "") + "Show dates", icon: "history", onclick: () => store.set("slideCaptions", !store.get("slideCaptions", true)) },
       "-",
       ...[["calm", "Calm"], ["happy", "Happy"], ["dreamy", "Dreamy"], ["upbeat", "Upbeat"], ["cinematic", "Cinematic"]].map(([m, l]) => ({ label: `Generated music: ${l}${synth && store.get("slideMood", "calm") === m ? " ✓" : ""}`, icon: "music", onclick: () => { audio.pause(); store.set("slideMood", m); store.set("slideMusicMode", "generated"); startSynth(m); } })),
-      { label: "Choose different music…", icon: "music", onclick: async () => { stopSynth(); store.set("slideMusicMode", "file"); const [f] = await pickFiles({ accept: "audio/*", multiple: false }); if (f) { await files.put("blobs", "music:slideshow", f).catch(() => {}); store.set("slideMusic", true); audio.src = URL.createObjectURL(f); audio.play().catch(() => {}); musicBtn.classList.add("on"); } } },
+      { label: "Choose music files (one or a playlist)…", icon: "music", onclick: () => { audio.pause(); chooseMusic(); } },
+      tracks.length > 1 && musicBtn.classList.contains("on") && !synth ? { label: "Next song", icon: "next", onclick: () => playTrack(nextTrack(track, tracks.length, { shuffle: store.get("musicShuffle", false) })) } : null,
+      tracks.length > 1 ? { label: (store.get("musicShuffle", false) ? "✓ " : "") + "Shuffle songs", icon: "shuffle", onclick: () => store.set("musicShuffle", !store.get("musicShuffle", false)) } : null,
     ]);
   }
   let hideT = 0;
@@ -543,7 +575,7 @@ export async function startSlideshow(list, index = 0, opts = {}) {
     keepAwake(false, "slideshow");
     audio.pause();
     stopSynth();
-    if (audio.src) URL.revokeObjectURL(audio.src);
+    if (trackUrl) URL.revokeObjectURL(trackUrl);
     if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {});
     root.remove();
     opts.onStop && opts.onStop();
