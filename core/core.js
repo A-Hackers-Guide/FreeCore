@@ -548,6 +548,8 @@ import { initExtras, plural, formatList, notify, notifyPermission, askNotify, co
 export { plural, formatList, notify, notifyPermission, askNotify, confetti, celebrate, onboarding, resetOnboarding, readShareTarget, canShareFiles, storageByApp, peekDB, webUrl };
 import { LINKS, STORAGE_LINKS } from "./links.js";
 export { LINKS, STORAGE_LINKS };
+import { initMessenger } from "./messenger.js";
+export { makeCard, validateCard, cardToText, cardUrl, cardShareUrl, shareCard, messengerStatus, onMessengerStatus, unreadLabel, safeAvatar, pickMode, isPicking, returnCard, cancelPick, pageCard, requestPick, CARD_APPS, CARD_KINDS } from "./messenger.js";
 
 // Recently used Free apps (newest first), shared by the hub and the launcher.
 const RECENT_KEY = "freecore.recentApps";
@@ -813,6 +815,7 @@ export function boot(app) {
   registerCommand({ id: "core:qr", label: "Show a QR code for this page", icon: "share", keywords: ["phone", "scan", "open on another device"], run: () => showQR({ url: location.href, title: document.title }) });
   registerCommand({ id: "core:share", label: "Share this page", icon: "share", run: () => shareOrCopy({ title: document.title, url: location.href }) });
   registerCommand({ id: "core:messenger", label: "Send this page in FreeMessenger", icon: "chat", keywords: ["message", "text"], run: () => sendToMessenger({ text: document.title, url: location.href }) });
+  for (const c of initMessenger()) registerCommand(c); // cards, pick mode (?pick=1&return=messenger), "Message someone"
   registerCommand({ id: "core:fullscreen", label: "Toggle full screen", icon: "fullscreen", run: () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}) });
   appleMeta(meta);
   iosSplash(meta);

@@ -13,6 +13,7 @@
 // UI primitives come in via init(ui) from core.js to avoid an import cycle.
 
 import { appDataPrefixes, appOfKey as ownerOf, nameBelongsTo } from "./pure.js";
+import { validateCard, shareCard } from "./messenger.js";
 export { appDataPrefixes };
 
 let U = null;
@@ -429,6 +430,18 @@ export function messengerLink({ text = "", url = "" } = {}) {
   const msg = [text, url].filter(Boolean).join(" ");
   return "/FreeMessenger/?share=" + encodeURIComponent(msg);
 }
+// sendToMessenger({ text, url })              plain text + link (as before)
+// sendToMessenger(card) / ({ card, text, url, to })  a rich card (core/messenger.js):
+//   new FreeMessenger builds show a card, old ones the card's text and link. An
+//   invalid card falls back to text/url when given, else nothing is opened.
+// Returns the URL opened (a Promise for cards), or null.
 export function sendToMessenger(opts) {
-  window.open(messengerLink(opts), "freemessenger");
+  const card = opts && typeof opts === "object" ? (opts.card !== undefined ? opts.card : opts.v !== undefined && opts.route !== undefined ? opts : null) : null;
+  if (card) {
+    if (validateCard(card)) return shareCard(card, opts.card !== undefined ? { to: opts.to, choose: opts.choose } : {});
+    if (!(opts.text || opts.url) || opts.card === undefined) return null;
+  }
+  const url = messengerLink(opts);
+  window.open(url, "freemessenger");
+  return url;
 }

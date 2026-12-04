@@ -2,6 +2,7 @@ import {
   h, icon, iconBtn, APPS, appIcon, boot, openSettings, install, canInstall, applyTheme, device, installSteps, storageInfo, persistStorage, fmt, toast,
   openPalette, backupDialog, registerCommand, shortcut, shared, LINKS, STORAGE_LINKS, recentApps, storageByApp, peekDB, plural, formatList,
   menu, dialog, showQR, clearAppData, backupApps, appOfKey, dataSaver, devicePrefs, setDevicePref, settings,
+  messengerStatus, onMessengerStatus, unreadLabel, safeAvatar,
 } from "./core/core.js";
 
 boot("hub");
@@ -38,6 +39,42 @@ const paintNet = () => {
 addEventListener("online", paintNet); addEventListener("offline", paintNet);
 if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("controllerchange", paintNet);
 paintNet();
+
+/* --------------------------------------------------------- FreeMessenger */
+// Read only from the messenger's presence bridge (core/messenger.js): signed in
+// or not, an unread count and, if the user allows it there, up to 8 recent
+// chats' names and avatars. Everything is cleaned by core first (counts clamped,
+// names plain text, avatars only data:image / this site's blob: / same-origin)
+// and shown here as text. Nothing is sent from the hub: links open FreeMessenger,
+// which asks the user before anything goes out.
+const MSG = byId.messenger;
+let msgStatus = messengerStatus();
+const msgBadge = h("span.badge.msg-unread", { hidden: true, role: "status" });
+const msgSection = h("section.today-card.messenger-card", { style: { "--c": MSG ? MSG.color : "" }, "aria-label": "Messages" });
+function paintMessenger() {
+  const st = msgStatus, n = st.signedIn ? st.unread : 0;
+  msgBadge.hidden = !n;
+  msgBadge.textContent = n ? unreadLabel(n) : "";
+  msgBadge.setAttribute("aria-label", n ? plural(n, "unread message") : "");
+  msgBadge.title = n ? plural(n, "unread message") : "";
+  if (!MSG || !st.signedIn) { msgSection.replaceChildren(); return; }
+  const chatLink = (c) => h("a.today-row.msg-chat", { href: MSG.path + "?to=" + encodeURIComponent(c.token), title: "Open your chat with " + c.name },
+    c.avatar && safeAvatar(c.avatar) ? h("img.msg-avatar", { src: safeAvatar(c.avatar), alt: "", width: 28, height: 28, loading: "lazy", style: { width: "28px", height: "28px", borderRadius: "50%", objectFit: "cover", flex: "none" } })
+      : h("span.msg-avatar", { "aria-hidden": "true", style: { width: "28px", height: "28px", borderRadius: "50%", display: "inline-grid", placeItems: "center", flex: "none", background: "var(--line)", fontWeight: "700" } }, (Array.from(c.name)[0] || "?").toUpperCase()),
+    h("span.grow", h("span.t", c.name)));
+  msgSection.replaceChildren(
+    h("header", appIcon(MSG, 26), h("h3", "Messages"), h("a.small", { href: MSG.path, "aria-label": "Messages: open FreeMessenger" }, "Open")),
+    h("p.s", n ? plural(n, "unread message") : "No unread messages"),
+    st.chats.length ? h("div.today-list.msg-chats", st.chats.slice(0, 4).map(chatLink)) : null,
+    h("div.row.wrap", h("a.btn.sm.primary", { href: MSG.path + "?action=new" }, ic("chat"), "Message someone"), h("a.btn.sm.ghost", { href: MSG.path }, "Open chats")));
+}
+paintMessenger();
+onMessengerStatus((st) => {
+  const had = msgStatus.signedIn;
+  msgStatus = st;
+  paintMessenger();
+  if (had !== st.signedIn && !home.hidden) renderToday();
+}, { now: false });
 
 /* ---------------------------------------------- pinned & ordered apps */
 
@@ -78,7 +115,7 @@ function renderGrid(focusId, focusWhich) {
     const canL = prev && p.includes(prev.id) === isPinned, canR = next && p.includes(next.id) === isPinned;
     return h("div.app-card", { style: { "--c": a.color }, dataset: { id: a.id }, class: isPinned ? "pinned" : "" },
       appIcon(a, 56),
-      h("h3", h("a.app-link", { href: a.path }, a.name), a.soon ? h("span.badge", "Being built") : null, isPinned ? h("span.pin-mark", { title: "Pinned", html: icon("pin") }) : null),
+      h("h3", h("a.app-link", { href: a.path }, a.name), a.soon ? h("span.badge", "Being built") : null, a.id === "messenger" ? msgBadge : null, isPinned ? h("span.pin-mark", { title: "Pinned", html: icon("pin") }) : null),
       h("p", a.desc),
       h("span.go", "Open ", ic("back")),
       h("div.card-tools",
@@ -244,6 +281,11 @@ function todayCard(app, title, body, { href, cls = "" } = {}) {
 const progress = (frac, label = "Progress") => h("span.bar", { role: "progressbar", "aria-label": label, "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(frac * 100)) }, h("i", { style: { width: Math.max(2, Math.min(100, frac * 100)) + "%" } }));
 
 const readers = {
+  // Signed in to FreeMessenger on this device: unread count, "Message someone".
+  async messenger() {
+    paintMessenger(); // msgStatus is kept current by onMessengerStatus (storage events + the bridge channel)
+    return msgStatus.signedIn && MSG ? msgSection : null;
+  },
   async video() {
     const prof = readLS("freevideo.profile", "main") || "main";
     const all = readLS(prof === "main" ? "freevideo.resume" : `freevideo.p.${prof}.resume`, null);

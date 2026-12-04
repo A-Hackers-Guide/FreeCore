@@ -20,7 +20,7 @@
 function freecoreSW({ name, version = 1, shell = [], core = true, runtime = [], runtimeMax = 600, opaque = 0 }) {
   const CACHE = `${name}-v${version}`;
   const RUNTIME = `${name}-runtime`;
-  const CORE = core ? ["../core/core.js", "../core/core.css", "../core/icons.js", "../core/apps.js", "../core/device.js", "../core/install.js", "../core/spatial.js", "../core/suite.js", "../core/extras.js", "../core/links.js", "../core/pure.js", "../core/qr.js"] : [];
+  const CORE = core ? ["../core/core.js", "../core/core.css", "../core/icons.js", "../core/apps.js", "../core/device.js", "../core/install.js", "../core/spatial.js", "../core/suite.js", "../core/extras.js", "../core/links.js", "../core/pure.js", "../core/qr.js", "../core/messenger.js"] : [];
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const OLD = new RegExp("^" + esc(name) + "-v\\d+$");
   // This app's own folder ("/FreeCore/FreeMusic/"), from where sw.js lives.

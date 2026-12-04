@@ -145,6 +145,152 @@ pages at `#/storage` (per-app usage, protect from clean-up, back up or clear one
 (QR code, changes, install, save offline, back up / clear its data). Hide Today with `freecore.hub.today = false`
 (the Hide button). Every reader is defensive: missing data is skipped silently.
 
+## Messenger integration
+
+FreeMessenger (`/FreeMessenger/`, separate repo, **same origin**) and the Free apps
+work together without any new server. Code: `core/messenger.js` (re-exported by
+`core.js`); tests: `node --test tools/test-messenger-bridge.test.mjs`. The
+messenger side of the protocol is in `FreeMessenger-pages/client/INTEGRATION.md`.
+
+**Same origin is not a wall.** Any script on `a-hackers-guide.github.io` can read
+any other's `localStorage` / IndexedDB, so the separation below is a rule of the
+code, checked by tests: FreeCore **never** reads FreeMessenger's own storage
+(`fm.*` keys, its databases), backups never include it (`LS_PREFIX` / `DBS`), and
+FreeCore **never sends a message**: it can only open FreeMessenger with something
+ready, and the user checks and taps Send there.
+
+### 1. Cards
+
+A card describes one thing in a Free app, as text only:
+
+```js
+{ v: 1, app: "maps", kind: "place", title: "Big Ben", subtitle: "Westminster, London",
+  route: "#/@51.50073,-0.12463,17?q=Big%20Ben", data: { lat: 51.50073, lon: -0.12463 } }
+```
+
+| Field | Rule (`validateCard`) |
+|---|---|
+| `v` | exactly `1` |
+| `app` | an id from `core/apps.js`, not `messenger` (`CARD_APPS`) |
+| `kind` | `/^[a-z][a-z0-9-]{0,23}$/`; suggested: `CARD_KINDS` (place, station, song, playlist, video, watch, challenge, note, event, album, photo, weather, worksheet, practice, tool, result...). Unknown kinds get the app's icon. |
+| `title` | required, ≤ 120 characters; `subtitle` ≤ 160. Newlines, control, invisible and direction-override characters removed. |
+| `route` | the app's own hash route: `#/` then URL-fragment characters only (`[A-Za-z0-9-._~!$&'()*+,;=:@%/?]`), ≤ 512, not `#//`, valid %-escapes, and after decoding no control characters, backslashes, `javascript:` / `data:` / `blob:` / `file:`-style schemes or `://`. |
+| `data` | optional flat object: ≤ 16 keys matching `/^[A-Za-z][A-Za-z0-9_]{0,23}$/` and not on `Object.prototype`; values string (≤ 200), finite number, boolean or null. Anything else is dropped. |
+| size | raw input ≤ 4 KB (refused before parsing), clean card JSON ≤ 2 KB |
+
+`validateCard(x)` never throws and returns a **fresh** object with only these
+fields (or `null`). The page a card opens is always built as
+`<registered app path> + route` (`cardUrl`), never taken from the card, so a crafted
+card can only open a screen of a Free app. Run `validateCard` on every card that
+crosses a boundary (URL, chat message, `BroadcastChannel`, `postMessage`).
+
+`makeCard({...})` is for app code: it %-encodes the route ("#/place/Big Ben" works),
+trims long text and throws with a reason on programming errors.
+
+**On the wire** (no messenger change needed to keep working):
+
+```
+/FreeMessenger/?share=<cardToText(card)>&card=<base64url(UTF-8 JSON)>[&to=<chat token>]
+```
+
+- `cardToText(card)` = `"Title · Subtitle\nOpen in FreeMaps: https://a-hackers-guide.github.io/FreeCore/FreeMaps/#/…"`.
+  Old messenger builds only read `share`, so they put exactly this readable text and
+  link in the composer; old receivers drop the unknown message field.
+- New builds read `card`, validate it, ignore `share` when the card is valid (they
+  regenerate the text from the card, so text and card can't disagree), send the text
+  plus the card, and show an "Open in FreeMaps" button.
+- `shareCard(card, { to, choose })` validates and opens that URL (window
+  `freemessenger`). With recent chats on the bridge it first shows a "Send to…" list
+  (`choose: false` skips it); the chosen chat is only a preselection in the messenger.
+- `sendToMessenger({ text, url })` works as before; `sendToMessenger(card)` or
+  `sendToMessenger({ card, text, url, to })` sends a card, falling back to text/url
+  when the card is invalid.
+
+### 2. Invites (live and interactive things)
+
+No new servers: an invite is a card whose route starts the shared thing.
+
+| Invite | How | Needs messenger work? |
+|---|---|---|
+| FreeGames challenge | `kind: "challenge"`, route `#/play/<id>?seed=<n>&diff=<d>&beat=<score>&from=<name>` (already checked by FreeGames' `linkOpts`); daily: `&daily=1` | No: pure link. Optional (phase 3): show the score in the card. |
+| FreeGames pass-and-play | `kind: "game"`, route `#/party` or `#/play/<id>?mode=<versus mode>` | No |
+| FreeVideo watch together | (a) synced start link: `kind: "watch"`, route `#/watch/<source>/<id>?t=<pos>&at=<epoch ms>` (party.js `partyLink`), pure link. (b) live sync over the chat: see below | (a) no, (b) yes |
+| FreeNotes event | `kind: "event"`, `data: { start, end, allDay, where, tz }` (ISO local date-times, an .ics-like subset), route `#/calendar?add=<base64url of the same fields>`; FreeNotes shows the event and only saves it after "Add to my calendar" | Card button "Add to my calendar" (phase 3); FreeNotes needs the `?add=` confirm screen (phase 2) |
+| FreeMaps place / meet here | `kind: "place"`, route `#/@lat,lon,zoom?q=<name>` (FreeMaps `atView`) | No |
+| FreeMaps live location | messenger-native: its existing location sharing, or ephemeral `kind: "fc-loc"` updates to the active chat while the sharer keeps FreeMaps open | Yes (phase 3), opt-in per chat, ends on close / after a set time |
+| FreeMusic listen along | station or song card (`kind: "listen"`, route `#/radio/station/<id>`), or playlist via FreeMusic's `#/shared?d=` | No for "listen to this"; synced playback would ride the same channel as watch-together (phase 3) |
+| FreeArithmetic practice challenge | `kind: "practice"`, route `#/skill/<id>` or `#/run/<mode>?skill=<id>&n=<count>&beat=<score>` | No (needs the `beat` param in FreeArithmetic, phase 2) |
+
+**Watch together over the chat.** FreeVideo's live session sends small JSON over a
+WebRTC data channel (`hello/open/state/ping/pong`, checked by `peerMessage()` in
+FreeVideo/safe.js). The VR Loft already sends its poses as ephemeral
+`{ kind: "loft" }` messages to the active chat, so the same transport fits:
+`{ kind: "fc-sync", app: "video", m: <a peerMessage-shaped object> }`, ephemeral
+(never stored), only to the chat the user started it in, rate-limited, and each
+message re-validated on arrival. The messenger can't run FreeVideo's player, so it
+relays between the chat and the FreeVideo tab over a same-origin `BroadcastChannel`
+(`fc-sync`), and only while both the chat and the FreeVideo tab say a session is on.
+This is phase 3; until then use the synced-start link or the existing code/QR setup.
+
+### 3. Presence bridge (read-only, minimal)
+
+FreeMessenger may publish **only** this, under `localStorage["fc-messenger-bridge"]`
+and on `BroadcastChannel("fc-messenger-bridge")` as `{ type: "status", status }`:
+
+```js
+{ v: 1, at: <epoch ms>, signedIn: true, unread: 3,
+  chats: [{ t: "<opaque token>", name: "Ann", avatar: "data:image/png;base64,…" }] } // chats: optional, ≤ 8
+```
+
+- **Exposed**: signed in or not, the total unread count, and, only if the user turns
+  it on in the messenger, display names + avatars of up to 8 recent chats with a
+  per-device opaque token (random, not the username, meaningless outside the
+  messenger).
+- **Never exposed**: usernames, keys, message text or previews, who sent what,
+  per-chat unread counts, contacts, groups' members, call state.
+- **Off switch**: a messenger setting turns the bridge off; it then removes the key
+  and posts `{ v: 1, off: true }`. Signing out publishes `signedIn: false`.
+- FreeCore reads it with `messengerStatus()` / `onMessengerStatus(cb)` → `off()`
+  (now + on storage events + channel posts). `cleanStatus` returns
+  `{ available, signedIn, unread, at, chats: [{ token, name, avatar }] }`: raw
+  over 200 KB, wrong version, `off`, older than 30 days or from the future →
+  `available: false`; unread clamped to 0–9999 (shown as "99+" above 99 via
+  `unreadLabel`); names plain text ≤ 40; avatars only `data:image/(png|jpeg|gif|webp|avif);base64`
+  ≤ 24 KB, `blob:` URLs of this origin or same-origin paths (`safeAvatar`), never SVG
+  or another host. Safe when the bridge is absent.
+- The hub shows an unread badge on the FreeMessenger tile and a **Messages** card in
+  Today (count, up to 4 recent chats, "Message someone" → `/FreeMessenger/?action=new`,
+  a chat → `/FreeMessenger/?to=<token>`), only while signed in.
+
+### 4. Messenger → apps (pick mode)
+
+A chat's **Apps** drawer opens an app to choose something to send:
+
+1. The messenger makes a random id (`pid`, 16–64 of `[A-Za-z0-9_-]`) and opens
+   `<app path>?pick=1&return=messenger&pid=<id>#/<start route>`.
+2. `boot()` (through `initMessenger()`) sees it, keeps it in `sessionStorage`
+   (`freecore.pick`) for this tab only, removes it from the address, and shows a small
+   banner: "Choose something to send in FreeMessenger · Send this screen · Cancel".
+   Apps check `isPicking()` to show their own "Send" buttons.
+3. The app calls `returnCard(card)`: validated, then posted as
+   `{ type: "fc-pick", v: 1, id, card }` on `BroadcastChannel("fc-pick")` and to
+   `window.opener` (target origin = this origin); pick mode ends and the window closes
+   (or goes back to the messenger). `cancelPick()` posts `{ type: "fc-pick-cancel", v: 1, id }`.
+4. The messenger accepts only: same origin (`postMessage` origin and source window
+   checked), its own pending id, single use, within the timeout
+   (`PICK_TIMEOUT_MS` = 10 min; pick mode also expires in the app), and a card that
+   passes `validateCard`. Anything else is ignored. It then shows the card in the
+   composer; **the user taps Send**.
+
+`requestPick(appId, { route, timeoutMs })` → `Promise<card | null>` is the reference
+opener (used by the tests; the messenger can copy it). Palette commands from
+`initMessenger()`: "Message someone in FreeMessenger", and while picking "Send this
+screen to FreeMessenger" / "Stop choosing for FreeMessenger".
+
+Note: the hub's `sw.js` precaches `core/messenger.js`; `core/sw-lib.js`'s `CORE`
+list should include `../core/messenger.js` too so apps saved offline from the hub
+(never opened online) have it.
+
 ## Security
 
 Everything an app stores can come back from somewhere else: a restored backup
