@@ -17,7 +17,7 @@ const browsers = [
 const browser = browsers.find((b) => existsSync(b));
 if (!browser) { console.error("No Edge/Chrome found; set CHROME=path"); process.exit(1); }
 
-const dirs = [".", "FreeMusic", "FreeMaps", "FreeVideo"].concat(process.argv.slice(2));
+const dirs = [".", "FreeMusic", "FreeMaps", "FreeVideo", "FreeWeather", "FreeBooks", "FreeNotes", "FreePhotos", "FreeGames", "FreeTools"].concat(process.argv.slice(2));
 const tmp = mkdtempSync(join(tmpdir(), "fcicons-"));
 for (const d of [...new Set(dirs)]) {
   const svgPath = join(root, d, "icon.svg");

@@ -48,6 +48,12 @@
 :root[data-app="maps"]  { --accent: #1f9d6b; }
 :root[data-app="video"] { --accent: #7a4dff; }
 :root[data-app="hub"]   { --accent: #2f6fed; }
+:root[data-app="weather"] { --accent: #0b8fd6; }
+:root[data-app="books"]   { --accent: #a4652a; }
+:root[data-app="notes"]   { --accent: #e08a00; }
+:root[data-app="photos"]  { --accent: #c026d3; }
+:root[data-app="games"]   { --accent: #e5484d; }
+:root[data-app="tools"]   { --accent: #5b6b7f; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

@@ -10,4 +10,10 @@ export const APPS = [
   { id: "music", name: "FreeMusic", path: "/FreeCore/FreeMusic/", color: "#e0405e", icon: "music", desc: "Live radio from 50,000 stations, free legal music, your own library, lyrics and an equalizer." },
   { id: "maps", name: "FreeMaps", path: "/FreeCore/FreeMaps/", color: "#1f9d6b", icon: "navigation", desc: "Maps, search and voice turn-by-turn GPS for driving, cycling and walking. No account, no tracking." },
   { id: "video", name: "FreeVideo", path: "/FreeCore/FreeVideo/", color: "#7a4dff", icon: "movie", desc: "Classic films, NASA, your own videos and your own media server, with subtitles and resume." },
+  { id: "weather", name: "FreeWeather", path: "/FreeCore/FreeWeather/", color: "#0b8fd6", icon: "cloud", desc: "Forecasts, rain radar, air quality, pollen, UV and severe-weather alerts for anywhere. No ads, no tracking." },
+  { id: "books", name: "FreeBooks", path: "/FreeCore/FreeBooks/", color: "#a4652a", icon: "book", desc: "70,000+ free classic ebooks and your own EPUBs, with a beautiful reader, read-aloud and highlights." },
+  { id: "notes", name: "FreeNotes", path: "/FreeCore/FreeNotes/", color: "#e08a00", icon: "note", desc: "Notes, to-dos, checklists and a calendar that stay on your device. Markdown, tags, reminders, offline." },
+  { id: "photos", name: "FreePhotos", path: "/FreeCore/FreePhotos/", color: "#c026d3", icon: "photo", desc: "Your photo gallery and a full editor: crop, filters, adjustments, collages, albums and slideshows." },
+  { id: "games", name: "FreeGames", path: "/FreeCore/FreeGames/", color: "#e5484d", icon: "gamepad", desc: "Original arcade, puzzle and board games for one or two players. Touch, keyboard and controller." },
+  { id: "tools", name: "FreeTools", path: "/FreeCore/FreeTools/", color: "#5b6b7f", icon: "build", desc: "Calculator, unit and currency converter, timers, QR codes, PDF and image tools, and dozens more utilities." },
 ];

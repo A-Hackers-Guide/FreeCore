@@ -86,7 +86,8 @@ export function openPalette() {
 /* ------------------------------------------------------- backup & restore */
 
 const LS_PREFIX = /^(freecore|freemusic|freemaps|freevideo)\b/;
-const DBS = ["freemusic", "freemaps", "freevideo"]; // freevideo-offline = downloaded files, skipped
+// Each app keeps small data in IndexedDB "free<id>" (backed up) and big files in "free<id>-files" / "-offline" (skipped).
+const DBS = ["freemusic", "freemaps", "freevideo", "freeweather", "freebooks", "freenotes", "freephotos", "freegames", "freetools"];
 
 // Turn a value into something JSON can hold; returns undefined for things we
 // can't/shouldn't move (Blobs, file handles, ArrayBuffers).

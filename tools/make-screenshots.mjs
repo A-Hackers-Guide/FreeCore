@@ -20,13 +20,20 @@ const shots = [
   ["FreeMusic", "#/", "Radio, free music and your library"],
   ["FreeMaps", "#/", "Maps, search and turn-by-turn GPS"],
   ["FreeVideo", "#/", "Free films, NASA and your own videos"],
+  ["FreeWeather", "#/", "Forecasts, rain radar and air quality"],
+  ["FreeBooks", "#/", "Free classic ebooks and a great reader"],
+  ["FreeNotes", "#/", "Notes, tasks and calendar, on your device"],
+  ["FreePhotos", "#/", "Your photos and a full editor"],
+  ["FreeGames", "#/", "Original games for everyone"],
+  ["FreeTools", "#/", "Dozens of everyday tools"],
 ];
+// Only folders that exist (new apps may not be built yet).
 const sizes = [["wide", 1280, 800], ["narrow", 412, 915]];
 // A throwaway profile per capture, so a running Edge/Chrome (or the previous
 // capture still shutting down) doesn't swallow the job.
 const profiles = [];
 
-for (const [dir, route, label] of shots) {
+for (const [dir, route, label] of shots.filter(([d]) => existsSync(join(root, d, "manifest.webmanifest")))) {
   const outDir = join(root, dir, "screenshots");
   mkdirSync(outDir, { recursive: true });
   const url = base + (dir === "." ? "" : dir + "/") + route;
