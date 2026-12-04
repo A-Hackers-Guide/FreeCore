@@ -107,6 +107,29 @@ export function krLabel(kr, ctx = {}) {
   return `${+kr.current || 0} / ${+kr.target || 0}${kr.unit ? " " + kr.unit : ""}`;
 }
 
+// Deleting a task list (round 6): its tasks (also trashed ones) and goal key
+// results move to `target`; projects that owned the list follow them to
+// `target`, except to the Inbox — a project can't own the whole Inbox, so it is
+// left without a list (`list: ""`) until you pick one. Before round 6 the tasks
+// went to the Inbox and projects kept pointing at the deleted list.
+// Mutates and returns { tasks, projects, unlinked, krs }.
+export function deleteListRefs(data, name, target = "Inbox") {
+  const out = { tasks: [], projects: [], unlinked: [], krs: 0 };
+  if (!name || name === "Inbox" || name === target) return out;
+  if (Array.isArray(data.lists)) {
+    const next = data.lists.filter((l) => l !== name);
+    if (target !== "Inbox" && !next.includes(target)) next.push(target);
+    data.lists.splice(0, data.lists.length, ...next);
+  }
+  for (const t of data.tasks || []) if ((t.list || "Inbox") === name) { t.list = target; out.tasks.push(t); }
+  for (const p of data.projects || []) if (p.list === name) {
+    if (target === "Inbox") { p.list = ""; out.unlinked.push(p); } else p.list = target;
+    out.projects.push(p);
+  }
+  for (const g of data.goals || []) for (const kr of g.krs || []) if (kr.list === name) { kr.list = target === "Inbox" ? "" : target; out.krs++; }
+  return out;
+}
+
 // Renaming a task list must follow everything that points at it by name:
 // tasks (including ones in the trash), projects (p.list) and goal key results
 // (kr.list). Before round 5 projects and KRs kept the old name and lost their

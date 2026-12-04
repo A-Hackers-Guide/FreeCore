@@ -11,9 +11,54 @@
 // collapsible callouts (> [!note]- / [!note]+), link cards (@[Title](url)),
 // block ids (" ^id", hidden) and block references ((id)).
 
-import { highlight } from "./highlight.js";
-import { renderDiagram } from "./charts.js";
-import { renderMath } from "./math.js";
+// Round 6: maths, charts/diagrams and code highlighting (~49 KB) load on first
+// use. Until they arrive, render() emits a plain placeholder (the source text,
+// tagged data-lazy) and starts loading them; upgradeLazy() swaps placeholders
+// for the real rendering once loaded (automatically for everything in the
+// document, and again by hydrate() for HTML inserted later). In Node (tests,
+// tools) they load up front with a top-level await, so render() stays fully
+// synchronous there.
+let R = null, loadingR = null;
+export const renderersReady = () => !!R;
+export function loadRenderers() {
+  if (R) return Promise.resolve(R);
+  if (!loadingR) {
+    loadingR = Promise.all([import("./highlight.js"), import("./charts.js"), import("./math.js")]).then(([a, b, c]) => {
+      R = { highlight: a.highlight, renderDiagram: b.renderDiagram, renderMath: c.renderMath };
+      if (typeof document !== "undefined") { upgradeLazy(document); try { dispatchEvent(new Event("fn:renderers")); } catch {} }
+      return R;
+    }, (e) => { loadingR = null; throw e; });
+  }
+  return loadingR;
+}
+const want = () => { if (!R && typeof document !== "undefined") loadRenderers().catch((e) => console.error(e)); };
+if (typeof document === "undefined") await loadRenderers();
+const renderMath = (tex, display) => {
+  if (R) return R.renderMath(tex, display);
+  want();
+  return `<span class="math lazy-r" data-lazy="math" data-display="${display ? 1 : 0}" data-src="${escAttr(tex)}">${escapeHtml(tex)}</span>`;
+};
+const renderDiagram = (lang, text) => {
+  if (R) return R.renderDiagram(lang, text);
+  want();
+  return `<pre class="lazy-r" data-lazy="diagram" data-lang="${escAttr(lang)}" data-src="${escAttr(text)}">${escapeHtml(text)}</pre>`;
+};
+const highlight = (code, lang) => (R ? R.highlight(code, lang) : (want(), escapeHtml(code)));
+// Swap placeholders inside root for the real rendering (no-op until loaded).
+export function upgradeLazy(root) {
+  if (!R || !root || !root.querySelectorAll) return 0;
+  let n = 0;
+  for (const el of root.querySelectorAll("[data-lazy]")) {
+    const kind = el.dataset.lazy, src = el.dataset.src ?? el.textContent;
+    try {
+      if (kind === "math") el.outerHTML = R.renderMath(src, el.dataset.display === "1");
+      else if (kind === "diagram") el.outerHTML = R.renderDiagram(el.dataset.lang, src);
+      else if (kind === "code") { el.innerHTML = R.highlight(el.textContent, el.dataset.lang); el.removeAttribute("data-lazy"); }
+      n++;
+    } catch (e) { console.error(e); }
+  }
+  return n;
+}
 
 export const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const escAttr = escapeHtml;
@@ -54,6 +99,15 @@ function inline(src, ctx) {
   });
   // images ![alt](src "title")
   s = s.replace(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"([^"]*)")?\s*\)/g, (_, alt, url, title) => put(image(alt, url, title)));
+  // footnote references [^id] (only when the note defines that footnote; round 6)
+  if (ctx.fn) s = s.replace(/\[\^([^\]\s]{1,40})\]/g, (m, id) => {
+    if (!ctx.fn.defs.has(id)) return m;
+    let k = ctx.fn.order.indexOf(id);
+    const first = k < 0;
+    if (first) k = ctx.fn.order.push(id) - 1;
+    const p = escAttr(ctx.fn.prefix);
+    return put(`<sup class="fn-ref"><a href="#${p}fn-${escAttr(id)}"${first ? ` id="${p}fnref-${escAttr(id)}"` : ""} data-fn="${p}fn-${escAttr(id)}" aria-label="Footnote ${k + 1}">${k + 1}</a></sup>`);
+  });
   // wiki links [[Target#heading|alias]]
   s = s.replace(/\[\[([^\]|#\n]+)(?:#([^\]|\n]+))?(?:\|([^\]\n]+))?\]\]/g, (_, target, head, alias) => {
     target = target.trim();
@@ -110,7 +164,7 @@ const indentOf = (t) => (t.match(/^ */)[0].length);
 
 function startsBlock(line, next) {
   const t = line.t;
-  return RE.fence.test(t) || /^ {0,3}\$\$/.test(t) || /^ {0,3}@\[[^\]]*\]\(https?:/.test(t) || (RE.heading.test(t) && /^ {0,3}#{1,6}(\s|$)/.test(t)) || RE.hr.test(t) || RE.quote.test(t) || RE.list.test(t) ||
+  return RE.fence.test(t) || /^ {0,3}\$\$/.test(t) || TOC_RE.test(t) || /^ {0,3}@\[[^\]]*\]\(https?:/.test(t) || (RE.heading.test(t) && /^ {0,3}#{1,6}(\s|$)/.test(t)) || RE.hr.test(t) || RE.quote.test(t) || RE.list.test(t) ||
     (t.includes("|") && next && RE.tableSep.test(next.t) && next.t.includes("-"));
 }
 
@@ -156,7 +210,8 @@ function blocks(lines, ctx) {
         continue;
       }
       const code = lang ? highlight(body.join("\n"), lang) : escapeHtml(body.join("\n"));
-      out += `<div class="code-block"${lnAttr(ctx, line)}><button type="button" class="code-copy" data-copy>Copy</button>${lang ? `<span class="code-lang">${escapeHtml(lang)}</span>` : ""}<pre><code${lang ? ` class="lang-${escAttr(lang)}"` : ""}>${code}</code></pre></div>`;
+      const lazyCode = lang && !R ? ` data-lazy="code" data-lang="${escAttr(lang)}"` : "";
+      out += `<div class="code-block"${lnAttr(ctx, line)}><button type="button" class="code-copy" data-copy>Copy</button>${lang ? `<span class="code-lang">${escapeHtml(lang)}</span>` : ""}<pre><code${lang ? ` class="lang-${escAttr(lang)}"` : ""}${lazyCode}>${code}</code></pre></div>`;
       continue;
     }
     // $$ display math $$ (one line or several)
@@ -173,6 +228,8 @@ function blocks(lines, ctx) {
         continue;
       }
     }
+    // [TOC]: table of contents from the note's headings (round 6)
+    if (ctx.toc && TOC_RE.test(t)) { out += tocHtml(ctx.toc).replace("<nav", `<nav${lnAttr(ctx, line)}`); i++; continue; }
     // link card: @[Title](https://…)
     if ((m = /^ {0,3}@\[([^\]]*)\]\(\s*(https?:\/\/[^)\s]+)\s*\)\s*$/.exec(t))) {
       const url = m[2];
@@ -302,8 +359,61 @@ function list(lines, start, ctx) {
 // Returns { html, wikiLinks } (wikiLinks: targets in the order they appear).
 export function render(src, opts = {}) {
   const ctx = { ...opts, wikiLinks: [] };
-  const lines = String(src || "").replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n").map((t, ln) => ({ t, ln }));
-  return { html: blocks(lines, ctx), wikiLinks: ctx.wikiLinks };
+  let lines = String(src || "").replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n").map((t, ln) => ({ t, ln }));
+  // Round 6: footnote definitions ("[^id]: text", continued by indented lines)
+  // and the headings a [TOC] block lists, both found outside code fences.
+  const fn = { defs: new Map(), order: [], prefix: String(opts.idPrefix || "") };
+  let fence = null, hasToc = false;
+  const kept = [];
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].t;
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(t);
+    if (f) { fence = nextFence(fence, f[1], t); kept.push(lines[i]); continue; }
+    if (fence) { kept.push(lines[i]); continue; }
+    const d = /^ {0,3}\[\^([^\]\s]{1,40})\]:[ \t]?(.*)$/.exec(t);
+    if (d) {
+      const body = [d[2]];
+      while (i + 1 < lines.length && /^( {4}| {2,}\S)/.test(lines[i + 1].t) && lines[i + 1].t.trim()) body.push(lines[++i].t.trim());
+      if (!fn.defs.has(d[1])) fn.defs.set(d[1], body.join(" ").trim());
+      continue;
+    }
+    if (TOC_RE.test(t)) hasToc = true;
+    kept.push(lines[i]);
+  }
+  if (fn.defs.size) lines = kept;
+  ctx.fn = fn.defs.size ? fn : null;
+  ctx.toc = hasToc ? tocEntries(src) : null;
+  let html = blocks(lines, ctx);
+  if (ctx.fn && fn.order.length) {
+    const p = fn.prefix;
+    html += `<section class="footnotes" aria-label="Footnotes"><hr><ol>${fn.order.map((id) =>
+      `<li id="${escAttr(p)}fn-${escAttr(id)}">${inline(fn.defs.get(id) || "", { ...ctx, fn: null })} <a class="fn-back" href="#${escAttr(p)}fnref-${escAttr(id)}" data-fnback="${escAttr(p)}fnref-${escAttr(id)}" aria-label="Back to the text">↩</a></li>`).join("")}</ol></section>`;
+  }
+  return { html, wikiLinks: ctx.wikiLinks };
+}
+// Code fences: one closes only with the same character, at least as long,
+// and nothing else on the line.
+const nextFence = (open, mark, line) => (!open ? mark : mark[0] === open[0] && mark.length >= open.length && /^ {0,3}(`{3,}|~{3,})\s*$/.test(line) ? null : open);
+// A [TOC] block: "[TOC]", "[[TOC]]" or "[[_TOC_]]" alone on a line.
+const TOC_RE = /^ {0,3}\[{1,2}_?toc_?\]{1,2}\s*$/i;
+function tocHtml(list) {
+  if (!list.length) return `<nav class="toc" aria-label="Contents"><p class="muted">No headings yet — add some with # Heading.</p></nav>`;
+  const min = Math.min(...list.map((x) => x.level));
+  return `<nav class="toc" aria-label="Contents"><div class="toc-title">Contents</div><ul>${list.map((x) =>
+    `<li class="toc-l${x.level - min + 1}"><a class="toc-link" href="#${escAttr(x.id)}" data-toc="${escAttr(x.id)}">${escapeHtml(x.text || "(untitled)")}</a></li>`).join("")}</ul></nav>`;
+}
+// Headings for a table of contents (outside code fences), as render() lists them.
+export function tocEntries(src) {
+  const out = [];
+  let fence = null;
+  for (const t of String(src || "").split("\n")) {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(t);
+    if (f) { fence = nextFence(fence, f[1], t); continue; }
+    if (fence) continue;
+    const hm = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(t);
+    if (hm && hm[2]) out.push({ level: hm[1].length, id: "h-" + slug(hm[2]), text: stripMarkdown(hm[2]) });
+  }
+  return out;
 }
 export const renderMarkdown = (src, opts) => render(src, opts).html;
 

@@ -11,19 +11,27 @@ import { importDialog, exportICS } from "./io.js";
 import { parseQuickAdd } from "./nlp.js";
 import { subEvents, manageSubscriptions, showSubEvent } from "./subs.js";
 import { freeSlots, slotText } from "./track.js";
+import { tzOccurrence } from "./ics.js";
 
 const HOUR = 48; // px per hour in week/day views
 const weekStart = () => prefs.get("weekStart", 1);
 const colorOf = (e) => e.color || (e.category ? catColor(e.category) : "var(--accent)");
 function catColor(c) { let x = 0; for (const ch of c) x = (x * 31 + ch.charCodeAt(0)) | 0; return EVENT_COLORS[Math.abs(x) % EVENT_COLORS.length]; }
 
+const clearTz = (e) => { delete e.tz; delete e.tzTime; delete e.tzShift; delete e.tzDur; };
 // All event instances overlapping [from, to].
 export function instances(from, to) {
   const out = [];
   for (const e of [...state.events.values(), ...subEvents()]) {
     const span = Math.max(0, daysBetween(e.start, e.end || e.start));
     for (const d of occurrences(e.recur, e.start, addDays(from, -span), to, { exdates: e.exdates || [] })) {
-      out.push({ ev: e, date: d, end: addDays(d, span) });
+      // Round 6: a repeating event imported with a time zone gets each occurrence's own
+      // offset; `ev` is then a copy with that occurrence's times (`_src` = the real event).
+      const z = e.tz && e.recur ? tzOccurrence(e, d) : null;
+      if (z && (z.startTime !== e.startTime || z.date !== d)) {
+        if (z.end < from || z.date > to) continue;
+        out.push({ ev: { ...e, startTime: z.startTime, endTime: z.endTime, _src: e }, date: z.date, end: z.end, rdate: d });
+      } else out.push({ ev: e, date: d, end: addDays(d, span) });
     }
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || (!!b.ev.allDay - !!a.ev.allDay) || (a.ev.startTime || "").localeCompare(b.ev.startTime || ""));
@@ -167,6 +175,7 @@ async function moveInstance({ id, date }, toDate, toTime) {
     }
   }
   if (!delta && !toTime) return;
+  if (toTime) clearTz(e);
   apply(e, { start: e.start, end: e.end });
   await saveEvent(e);
   haptic("success");
@@ -255,7 +264,7 @@ function dragBlock(block, x, startMin) {
       grid.querySelectorAll(".drop").forEach((c) => c.classList.remove("drop"));
       if (!moved) return;
       block.dataset.dragged = "1";
-      moveInstance({ id: x.ev.id, date: x.date }, target ? target.dataset.date : x.date, hhmm(newMin));
+      moveInstance({ id: x.ev.id, date: x.rdate || x.date }, target ? target.dataset.date : x.date, hhmm(newMin));
     };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
@@ -394,6 +403,7 @@ function agendaView(from) {
 
 /* ------------------------------------------------------------ event editor */
 export async function editEvent(e, occurrence) {
+  if (e && e._src) e = e._src; // an occurrence copy (see instances)
   if (e.readOnly) return showSubEvent(e);
   const isNew = !state.events.has(e.id);
   const f = (label, el) => h("label.field", h("span", label), el);
@@ -460,6 +470,8 @@ export async function editEvent(e, occurrence) {
   let endD = ed.value || sd.value, endT = allDay.checked ? null : et.value || hhmm(minutes(startT) + 60);
   if (endD < sd.value) endD = sd.value;
   if (!allDay.checked && endD === sd.value && endT <= startT) endT = hhmm(Math.min(minutes(startT) + 60, 1439));
+  // Changed times turn an imported time-zone event into a plain local one (round 6).
+  if (e.tz && (startT !== e.startTime || endT !== e.endTime || sd.value !== e.start || allDay.checked !== !!e.allDay || JSON.stringify(rule) !== JSON.stringify(e.recur))) clearTz(e);
   Object.assign(e, { title: title.value.trim() || "(No title)", allDay: allDay.checked, start: sd.value || todayYmd(), end: endD, startTime: startT, endTime: endT,
     location: loc.value.trim(), notes: notes.value, category: cat.value.trim(), color, recur: rule, remind: remind.value === "" ? null : +remind.value, reminded: null });
   await saveEvent(e);

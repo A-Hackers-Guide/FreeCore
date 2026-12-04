@@ -334,6 +334,40 @@ function tasksNav(view, extra) {
 }
 const countBadge = (n) => n ? h("span.chip-count", String(n)) : null;
 
+// Delete a task list (round 6): choose where its tasks go; projects that owned
+// the list follow them (see deleteListRefs in projcore.js).
+export async function deleteListDialog(name) {
+  const { deleteListRefs } = await import("./projcore.js");
+  const others = [...new Set([...state.lists, ...liveTasks().map((t) => t.list || "Inbox")])].filter((l) => l && l !== name && l !== "Inbox").sort((a, b) => a.localeCompare(b));
+  const count = [...state.tasks.values()].filter((t) => (t.list || "Inbox") === name && !t.trashed).length;
+  const projs = (state.projects || []).filter((p) => p.list === name);
+  const sel = h("select.input", { "aria-label": "Move its tasks to" }, h("option", { value: "Inbox" }, "Inbox"), others.map((l) => h("option", { value: l }, "@" + l)));
+  const note = h("p.small.muted", { "aria-live": "polite" });
+  const say = () => {
+    if (!projs.length) { note.textContent = ""; return; }
+    const names = projs.map((p) => "“" + p.name + "”").join(", ");
+    note.textContent = sel.value === "Inbox"
+      ? `${names} ${projs.length === 1 ? "uses" : "use"} this list. With the Inbox, ${projs.length === 1 ? "it is" : "they are"} left without a task list — pick another list here to keep ${projs.length === 1 ? "its" : "their"} tasks counted, or choose one later on the project page.`
+      : `${names} will follow ${projs.length === 1 ? "its" : "their"} tasks to @${sel.value}.`;
+  };
+  sel.addEventListener("change", say);
+  // A project that owns the list: default to keeping its tasks together elsewhere if there is a list to go to.
+  if (projs.length && others.length) sel.value = others[0];
+  say();
+  const target = await dialog({ title: `Delete @${name}?`,
+    body: h("div.stack", h("p", `${plural(count, "task")} in this list will move to:`), sel, note),
+    actions: [{ label: "Cancel", value: null }, { label: "Delete list", danger: true, primary: true, value: () => sel.value }] });
+  if (!target) return;
+  const ch = deleteListRefs({ lists: state.lists, tasks: [...state.tasks.values()], projects: state.projects || [], goals: state.goals || [] }, name, target);
+  await saveMeta("lists");
+  for (const t of ch.tasks) await saveTask(t, true);
+  if (ch.projects.length) await saveMeta("projects");
+  if (ch.krs) await saveMeta("goals");
+  emitTasks();
+  toast(`Deleted @${name}. ${plural(ch.tasks.length, "task")} moved to ${target === "Inbox" ? "the Inbox" : "@" + target}${ch.unlinked.length ? ` · ${plural(ch.unlinked.length, "project")} need${ch.unlinked.length === 1 ? "s" : ""} a new list` : ""}.`, { ms: 5000 });
+  go(target === "Inbox" ? "#/tasks/all" : "#/tasks/list/" + encodeURIComponent(target));
+}
+
 export function tasksPage(params) {
   const view = params.view || prefs.get("taskView", "today");
   if (VIEWS.some((v) => v.id === view)) prefs.set("taskView", view);
@@ -356,7 +390,7 @@ export function tasksPage(params) {
       emitTasks();
       go("#/tasks/list/" + encodeURIComponent(to));
     } },
-    { label: "Delete list (tasks move to Inbox)", icon: "delete", danger: true, onclick: async () => { if (!(await confirmDialog("Delete list?", `Tasks in @${params.name} move to the Inbox.`, "Delete", true))) return; state.lists = state.lists.filter((x) => x !== params.name); await saveMeta("lists"); for (const t of liveTasks()) if (t.list === params.name) { t.list = "Inbox"; await saveTask(t, true); } go("#/tasks/all"); } },
+    { label: "Delete list…", icon: "delete", danger: true, onclick: () => deleteListDialog(params.name) },
   ])) : null;
   page.append(
     h("div.page-head", h("h1", titleOf[view] || "Tasks"), view === "today" ? h("span.muted", fmtDate(todayYmd(), { weekday: "long", month: "long", day: "numeric" })) : null, h("span.grow"),

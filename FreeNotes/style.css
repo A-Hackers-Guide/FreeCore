@@ -1147,3 +1147,47 @@ details.callout[open] > summary.callout-title::after { transform: rotate(90deg);
 .graph-list > li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 .graph-list > li > a { font-weight: 600; }
 .graph-nb { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+
+/* ------------------------------------------------------------ round 6 */
+/* placeholders while maths / diagrams / highlighting load */
+.md .lazy-r { font-family: var(--mono, ui-monospace, monospace); font-size: .92em; color: var(--muted); }
+.md pre.lazy-r { white-space: pre-wrap; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 8px; background: var(--panel-2); }
+/* backlinks with the line that links here */
+.bl-list .bl-item { align-items: flex-start; }
+.bl-text { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.bl-title { font-weight: 600; }
+.bl-ctx { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; font-size: 12.5px; }
+.wiki-suggest button.create { color: var(--muted); font-style: italic; }
+/* [TOC] */
+.md .toc { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin: 8px 0 14px; background: var(--panel); max-width: 520px; }
+.md .toc-title { font-weight: 700; font-size: .85em; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 4px; }
+.md .toc ul { list-style: none; margin: 0; padding: 0; }
+.md .toc li { margin: 2px 0; }
+.md .toc .toc-l2 { padding-left: 14px; } .md .toc .toc-l3 { padding-left: 28px; } .md .toc .toc-l4, .md .toc .toc-l5, .md .toc .toc-l6 { padding-left: 42px; }
+.md .toc a { text-decoration: none; }
+.md .toc a:hover, .md .toc a:focus-visible { text-decoration: underline; }
+/* footnotes */
+.md .fn-ref { font-size: .75em; line-height: 0; }
+.md .fn-ref a { text-decoration: none; padding: 0 2px; }
+.md .footnotes { font-size: .9em; color: var(--muted); margin-top: 24px; }
+.md .footnotes hr { margin: 0 0 8px; }
+.md .footnotes ol { padding-left: 22px; }
+.md .fn-back { text-decoration: none; }
+/* table editor */
+.tbl-scroll { overflow: auto; max-height: min(55vh, 520px); border: 1px solid var(--line); border-radius: 10px; }
+.tbl-grid { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(110px, 1fr)); min-width: max-content; }
+.tbl-cell.input { border-radius: 0; border: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); min-height: 38px; background: var(--bg); }
+.tbl-cell.head { font-weight: 700; background: var(--panel-2); }
+.tbl-cell.al-center { text-align: center; } .tbl-cell.al-right { text-align: right; }
+.tbl-cell:focus { outline: 2px solid var(--accent); outline-offset: -2px; position: relative; z-index: 1; }
+.tbl-tools .btn { gap: 4px; }
+.tbl-preview { max-height: 180px; overflow: auto; background: var(--panel-2); padding: 8px; border-radius: 8px; white-space: pre; }
+:root[data-form="tv"] .tbl-cell.input { min-height: 48px; }
+/* printing several notes */
+@media print {
+  html.printing #print-root.print-many .print-note { break-before: page; page-break-before: always; }
+  html.printing .print-cover .print-toc { margin-top: 18px; line-height: 1.8; }
+  html.printing .print-cover .print-toc a { color: #000; text-decoration: none; }
+  html.printing .md .toc { border-color: #999; background: none; }
+  html.printing .md .fn-back { display: none; }
+}

@@ -2,7 +2,7 @@
 // JSON (full FreeNotes data), Google Keep Takeout JSON, iCalendar (.ics),
 // print-to-PDF, Web Share and FreeMessenger.
 import { h, toast, dialog, downloadBlob, pickFiles, sendToMessenger, sleep } from "../core/core.js";
-import { state, noteTitle, newNote, saveNote, liveNotes, exportAll, importAll, newEvent, saveEvent, newTask, saveTask, liveTasks, emit, batch } from "./store.js";
+import { state, prefs, noteTitle, newNote, saveNote, liveNotes, exportAll, importAll, newEvent, saveEvent, newTask, saveTask, liveTasks, emit, batch, putFile } from "./store.js";
 import { stripMarkdown, guessTitle, render, extractTags } from "./md.js";
 import { bodyOf } from "./lock.js";
 import { parseICS, generateICS } from "./ics.js";
@@ -58,6 +58,7 @@ export async function printNote(n) {
   const { hydrate } = await import("./editor.js");
   const body = bodyOf(n);
   if (body == null) { toast("Unlock the note first."); return; }
+  await (await import("./md.js")).loadRenderers().catch(() => {}); // maths / diagrams print rendered
   document.getElementById("print-root")?.remove();
   const md = h("div.md", { html: render(body, { readOnly: true }).html });
   const root = h("div#print-root", h("h1.print-title", noteTitle(n)), h("p.print-meta", new Date(n.updated).toLocaleString() + (n.folder ? " · " + n.folder : "")), md);
@@ -74,11 +75,14 @@ export async function printNote(n) {
 /* -------------------------------------------------------------- export all */
 export async function exportDialog() {
   const notes = liveNotes().filter((n) => !n.archived || true);
+  // Round 6: version history can go into the .json exports (it can be big)
+  const withHist = h("input", { type: "checkbox", checked: !!prefs.get("exportVersions", false), onchange: (e) => prefs.set("exportVersions", e.target.checked) });
   const v = await dialog({
     title: "Export",
     body: h("div.stack",
       h("p.muted", `${notes.length} notes, ${liveTasks().length} tasks, ${state.events.size} events on this device.`),
-      h("p.small.muted", "The Markdown zip includes attachments (images, sketches, voice memos), your open tasks and an .ics calendar — open it in Obsidian or any Markdown app. The other files leave attachments out. Locked notes are exported only while unlocked.")),
+      h("p.small.muted", "The Markdown zip includes attachments (images, sketches, voice memos), your open tasks and an .ics calendar — open it in Obsidian or any Markdown app. The other files leave attachments out. Locked notes are exported only while unlocked."),
+      h("label.row.small", h("span.switch", withHist, h("i")), "Include version history in the .json exports (bigger file; locked notes have none)")),
     actions: [
       { label: "Cancel", value: null },
       { label: "Encrypted (.json)", value: "enc" },
@@ -91,7 +95,8 @@ export async function exportDialog() {
   });
   if (!v) return;
   const date = todayYmd();
-  if (v === "json") downloadBlob(new Blob([JSON.stringify(await exportAll(), null, 1)], { type: "application/json" }), `freenotes-${date}.json`);
+  const versions = withHist.checked;
+  if (v === "json") downloadBlob(new Blob([JSON.stringify(await exportAll({ versions }), null, 1)], { type: "application/json" }), `freenotes-${date}${versions ? "-with-history" : ""}.json`);
   else if (v === "md") {
     const text = notes.sort((a, b) => b.updated - a.updated).map((n) => noteToMarkdown(n, { frontMatter: false }) + "\n").join("\n---\n\n");
     downloadBlob(new Blob([text], { type: "text/markdown;charset=utf-8" }), `freenotes-${date}.md`);
@@ -99,7 +104,7 @@ export async function exportDialog() {
     toast(`Downloading ${notes.length} files… your browser may ask to allow multiple downloads.`);
     for (const n of notes) { exportNoteMd(n); await sleep(250); }
   } else if (v === "ics") exportICS();
-  else if (v === "enc") encryptedExport();
+  else if (v === "enc") encryptedExport({ versions });
   else if (v === "zip") exportVault();
 }
 export function exportICS(events = [...state.events.values()], todos = liveTasks()) {
@@ -194,6 +199,106 @@ async function importFilesInner(files) {
   toast(summary ? "Imported: " + summary : "Nothing to import.", { ms: 5000 });
   return { notes, other, last };
 }
+/* --------------------------------------------- import a folder (round 6) */
+// A whole folder of .md / .txt files: sub-folders become note folders, and
+// images the notes link to (![](img/a.png), ![[a.png]]) are stored on this
+// device as attachments. Nothing leaves the device.
+export async function importFolder() {
+  const files = await pickFiles({ directory: true, multiple: true });
+  if (!files.length) return;
+  const { isNoteFile, isImageFile, folderFor, skipPath, localImageRefs, rewriteImages, resolvePath } = await import("./foldercore.js");
+  const rel = (f) => f.webkitRelativePath || f.name;
+  const usable = files.filter((f) => !skipPath(rel(f)));
+  const notes = usable.filter((f) => isNoteFile(f.name));
+  if (!notes.length) { toast("No .md or .txt files in that folder."); return; }
+  const byPath = new Map(usable.filter((f) => isImageFile(f.name)).map((f) => [rel(f), f]));
+  const byName = new Map();
+  for (const [p, f] of byPath) if (!byName.has(f.name.toLowerCase())) byName.set(f.name.toLowerCase(), p);
+  const stored = new Map(); // path → attachment id
+  toast(`Importing ${notes.length} file${notes.length === 1 ? "" : "s"}…`, { id: "fn-folder-import" });
+  let count = 0, images = 0, last = null;
+  const folders = new Set();
+  await batch(async () => {
+    for (const f of notes) {
+      try {
+        const path = rel(f);
+        let text = await f.text();
+        // store the images this note uses (once per file)
+        for (const r of localImageRefs(text)) {
+          const p = r.kind === "md" ? resolvePath(path, r.ref) : (byPath.has(resolvePath(path, r.ref)) ? resolvePath(path, r.ref) : byName.get(r.ref.split("/").pop().toLowerCase()));
+          const img = p && byPath.get(p);
+          if (!img || stored.has(p) || img.size > 25 * 1024 * 1024) continue;
+          stored.set(p, await putFile(img, img.name));
+          images++;
+        }
+        text = rewriteImages(text, path, (p, name) => stored.get(p) || stored.get(byName.get(String(name || "").toLowerCase())) || null);
+        const n = await importMarkdown(text, f.name);
+        const folder = folderFor(path);
+        if (folder && !n.folder) { n.folder = folder; await saveNote(n, { touch: false, quiet: true }); }
+        if (n.folder) folders.add(n.folder);
+        last = n; count++;
+      } catch (e) { console.error(e); }
+    }
+    const add = [...folders].filter((x) => !state.folders.includes(x));
+    if (add.length) { state.folders.push(...add); const { saveMeta } = await import("./store.js"); await saveMeta("folders"); }
+  });
+  emit("notes");
+  toast(`Imported ${count} note${count === 1 ? "" : "s"}${images ? ` and ${images} image${images === 1 ? "" : "s"}` : ""}${folders.size ? ` into ${folders.size} folder${folders.size === 1 ? "" : "s"}` : ""}.`, { id: "fn-folder-import", ms: 6000 });
+  return { notes: count, images, last };
+}
+
+/* ------------------------------------- print several notes (round 6) */
+// One printable document (save it as a PDF from the print dialog): a cover
+// with the contents, then each note starting on a new page.
+export async function printNotes(list, { title = "FreeNotes", toc = true } = {}) {
+  const { hydrate } = await import("./editor.js");
+  const { loadRenderers } = await import("./md.js");
+  await loadRenderers().catch(() => {});
+  const notes = list.filter((n) => bodyOf(n) != null);
+  const locked = list.length - notes.length;
+  if (!notes.length) { toast(locked ? "Those notes are locked. Unlock them first." : "No notes to print."); return; }
+  document.getElementById("print-root")?.remove();
+  const root = h("div#print-root.print-many");
+  root.append(h("section.print-cover", h("h1.print-title", title), h("p.print-meta", `${notes.length} note${notes.length === 1 ? "" : "s"} · ${new Date().toLocaleDateString()}`),
+    toc ? h("ol.print-toc", notes.map((n, i) => h("li", h("a", { href: "#pn-" + i }, noteTitle(n))))) : null));
+  notes.forEach((n, i) => {
+    const md = h("div.md", { html: render(bodyOf(n), { readOnly: true, idPrefix: "pn" + i + "-" }).html });
+    root.append(h("section.print-note", { id: "pn-" + i }, h("h1.print-title", noteTitle(n)), h("p.print-meta", new Date(n.updated).toLocaleString() + (n.folder ? " · " + n.folder : "") + (n.tags && n.tags.length ? " · " + n.tags.map((t) => "#" + t).join(" ") : "")), md));
+    hydrate(md, n, { readOnly: true });
+  });
+  document.body.append(root);
+  await sleep(500); // let attachments load
+  document.documentElement.classList.add("printing");
+  const done = () => { document.documentElement.classList.remove("printing"); root.remove(); removeEventListener("afterprint", done); };
+  addEventListener("afterprint", done);
+  if (locked) toast(`${locked} locked note${locked === 1 ? " was" : "s were"} left out.`);
+  window.print();
+  setTimeout(() => { if (document.documentElement.classList.contains("printing") && !matchMedia("print").matches) done(); }, 60000);
+}
+// Pick which notes to print: a folder, a tag, pinned notes or everything.
+export async function printNotesDialog() {
+  const live = liveNotes().filter((n) => !n.archived);
+  const folders = [...new Set(live.map((n) => n.folder).filter(Boolean))].sort();
+  const tags = [...new Set(live.flatMap((n) => n.tags || []))].sort();
+  const sel = h("select.input", { "aria-label": "Notes to print" },
+    h("option", { value: "all" }, `All notes (${live.length})`),
+    h("option", { value: "pinned" }, `Pinned notes (${live.filter((n) => n.pinned).length})`),
+    folders.length ? h("optgroup", { label: "Folder" }, folders.map((f) => h("option", { value: "f:" + f }, f))) : null,
+    tags.length ? h("optgroup", { label: "Tag" }, tags.map((t) => h("option", { value: "t:" + t }, "#" + t))) : null);
+  const order = h("select.input", { "aria-label": "Order" }, h("option", { value: "title" }, "By title"), h("option", { value: "updated" }, "Recently edited first"), h("option", { value: "created" }, "Oldest first"));
+  const toc = h("input", { type: "checkbox", checked: true });
+  const v = await dialog({ title: "Print or save as PDF",
+    body: h("div.stack", h("label.field", h("span", "Notes"), sel), h("label.field", h("span", "Order"), order),
+      h("label.row.small", h("span.switch", toc, h("i")), "Start with a contents page"),
+      h("p.small.muted", "Each note starts on a new page. In the print dialog choose “Save as PDF” to keep a file.")),
+    actions: [{ label: "Cancel", value: null }, { label: "Print…", primary: true, value: () => sel.value }] });
+  if (!v) return;
+  let list = v === "all" ? live : v === "pinned" ? live.filter((n) => n.pinned) : v.startsWith("f:") ? live.filter((n) => n.folder === v.slice(2) || (n.folder || "").startsWith(v.slice(2) + "/")) : live.filter((n) => (n.tags || []).includes(v.slice(2)));
+  list = list.slice().sort(order.value === "updated" ? (a, b) => b.updated - a.updated : order.value === "created" ? (a, b) => a.created - b.created : (a, b) => noteTitle(a).localeCompare(noteTitle(b)));
+  const title = v === "all" ? "All notes" : v === "pinned" ? "Pinned notes" : v.startsWith("f:") ? v.slice(2) : "#" + v.slice(2);
+  return printNotes(list, { title, toc: toc.checked });
+}
+
 export async function importDialog() {
   const files = await pickFiles({ accept: ".md,.markdown,.txt,.json,.ics,.zip,application/zip,text/markdown,text/plain,application/json,text/calendar", multiple: true });
   if (files.length) return importFiles(files);

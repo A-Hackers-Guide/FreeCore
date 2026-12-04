@@ -18,6 +18,22 @@ export function nextVersions(list, n, force = false, now = Date.now()) {
   return list;
 }
 
+// Version history from an export (round 6) merged with this device's: every
+// snapshot kept once (same time + same text), oldest first, newest 60 kept,
+// a `keep` mark survives from either side.
+export function mergeVersionLists(local, incoming, max = 60) {
+  const all = new Map();
+  for (const v of [...(Array.isArray(local) ? local : []), ...(Array.isArray(incoming) ? incoming : [])]) {
+    if (!v || typeof v.t !== "number" || typeof v.body !== "string") continue;
+    const k = v.t + "\u0000" + v.body.length + "\u0000" + v.body.slice(0, 64);
+    const had = all.get(k);
+    all.set(k, had ? { ...had, keep: had.keep || v.keep || undefined } : { t: v.t, title: v.title || "", body: v.body, ...(v.keep ? { keep: true } : {}) });
+  }
+  const list = [...all.values()].sort((a, b) => a.t - b.t);
+  for (const v of list) if (!v.keep) delete v.keep;
+  return list.slice(-max);
+}
+
 // What to tell the user when an IndexedDB write fails.
 export function writeErrorMessage(e) {
   const name = (e && (e.name || (e.inner && e.inner.name))) || "";

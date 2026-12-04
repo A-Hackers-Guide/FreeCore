@@ -168,6 +168,8 @@ function build(filter, openId) {
     f.smart ? { label: "Edit smart folder", icon: "smart", onclick: () => editSmartFolder(state.smart.find((s) => s.id === f.smart)) } : null,
     "-",
     { label: "Import notes (.md, .txt, Keep, .json, .ics)", icon: "upload", onclick: importDialog },
+    { label: "Import a folder of Markdown files…", icon: "folder", onclick: () => import("./io.js").then((m) => m.importFolder()) },
+    { label: "Print / save these notes as PDF…", icon: "print", onclick: () => import("./io.js").then((m) => m.printNotes(lastList || [], { title: titleEl.textContent || "Notes" })) },
     { label: "Export…", icon: "download", onclick: exportDialog },
     f.view === "trash" ? { label: "Empty trash", icon: "delete", danger: true, onclick: emptyTrash } : null,
     sampleNotes().length ? { label: "Remove sample notes", icon: "delete", onclick: removeSampleNotes } : { label: "Add sample notes", icon: "note", onclick: () => sampleNotebook({ open: true }) },

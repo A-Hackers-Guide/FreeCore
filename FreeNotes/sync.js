@@ -29,11 +29,11 @@ async function askPass(title, confirm) {
   if (confirm && v.length < 6) { toast("Use at least 6 characters."); return null; }
   return v;
 }
-export async function encryptedExport() {
+export async function encryptedExport({ versions = false } = {}) {
   const pass = await askPass("Encrypted export", true);
   if (!pass) return;
   toast("Encrypting…");
-  const data = await exportAll();
+  const data = await exportAll({ versions });
   const box = await encrypt(pass, JSON.stringify(data));
   const blob = new Blob([JSON.stringify({ app: "FreeNotes", format: "encrypted", exported: new Date().toISOString(), box })], { type: "application/json" });
   downloadBlob(blob, `freenotes-encrypted-${new Date().toISOString().slice(0, 10)}.json`);

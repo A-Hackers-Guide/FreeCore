@@ -8,13 +8,13 @@
 import { h, shell, makeRouter, boot, shortcut, extraSettings, registerCommand, toast, confirmDialog, device, gamepadMap, storageInfo, fmt, persistStorage, openPalette } from "../core/core.js";
 import { state, prefs, load, on, newNote, saveNote, wipeAll, newTask } from "./store.js";
 import { notesPage, notesView, notesMounted } from "./notes.js";
-import { tasksPage, openTask, VIEWS } from "./tasks.js";
+import { tasksPage, openTask, VIEWS, deleteListDialog } from "./tasks.js";
 import { calendarPage, editEvent } from "./calendar.js";
-import { searchPage, watchPage, openDaily, startReminders, askNotifications } from "./views.js";
+import { searchPage, watchPage, openDaily, startReminders, askNotifications, carryOverNow, rolloverSettings } from "./views.js";
 import { comfortDialog, applyComfort } from "./comfort.js";
 import { runCodeAllowed, setRunCode } from "./runner.js";
 import { currentEditor, openWiki } from "./editor.js";
-import { importDialog, exportDialog, importFiles, exportICS } from "./io.js";
+import { importDialog, exportDialog, importFiles, exportICS, importFolder, printNotesDialog } from "./io.js";
 import { lockAll } from "./lock.js";
 import { allTemplates, fillAsync } from "./templates.js";
 import { ico, go, emptyState } from "./ui.js";
@@ -329,6 +329,18 @@ cmd("export-zip", "Export Markdown + attachments (.zip)", "download", () => expo
 cmd("tour", "Take the FreeNotes tour", "info", () => { go("#/notes"); setTimeout(() => onboardNotes(true), 300); }, { keywords: ["help", "onboarding", "getting started", "intro"] });
 cmd("sample-notes", "Add the sample notes (Welcome notebook)", "note", () => sampleNotebook({ open: true }), { keywords: ["welcome", "example", "demo", "getting started"], when: () => !sampleNotes().length });
 cmd("remove-samples", "Remove the sample notes", "delete", removeSampleNotes, { keywords: ["welcome", "example", "demo", "clean up"], when: () => sampleNotes().length > 0 });
+// Round 6
+const hasEditor = () => !!currentEditor()?.actions;
+cmd("import-folder", "Import a folder of Markdown files", "upload", () => importFolder().then((r) => { if (r && r.last) go("#/note/" + r.last.id); }), { keywords: ["folder", "directory", "markdown", "vault", "md", "migrate"] });
+cmd("print-many", "Print or save several notes as PDF", "file", printNotesDialog, { keywords: ["pdf", "print", "folder", "tag", "book", "booklet"] });
+cmd("export-history", "Export everything with version history (.json)", "download", async () => { const { exportAll } = await import("./store.js"); const { downloadBlob } = await import("../core/core.js"); downloadBlob(new Blob([JSON.stringify(await exportAll({ versions: true }), null, 1)], { type: "application/json" }), `freenotes-${todayYmd()}-with-history.json`); }, { keywords: ["versions", "history", "backup", "json"] });
+cmd("table", "Table editor (current note)", "grid", () => currentEditor()?.actions?.table?.(), { keywords: ["table", "grid", "spreadsheet", "columns", "rows"], when: hasEditor });
+cmd("toc", "Insert table of contents (current note)", "playlist", () => currentEditor()?.actions?.toc?.(), { keywords: ["toc", "contents", "headings", "index"], when: hasEditor });
+cmd("footnote", "Insert footnote (current note)", "edit", () => currentEditor()?.actions?.footnote?.(), { keywords: ["footnote", "citation", "reference"], when: hasEditor });
+cmd("carry-over", "Carry unfinished to-dos to today's journal", "book", carryOverNow, { keywords: ["rollover", "daily note", "journal", "unfinished", "tasks", "migrate"] });
+cmd("rollover-off", "Stop carrying unfinished to-dos to new journal entries", "book", rolloverSettings, { keywords: ["rollover", "daily note"], when: () => prefs.get("rollover", true) });
+cmd("rollover-on", "Carry unfinished to-dos to each new journal entry", "book", rolloverSettings, { keywords: ["rollover", "daily note"], when: () => !prefs.get("rollover", true) });
+cmd("delete-list", "Delete this task list…", "delete", () => { const m = /^\/tasks\/list\/(.+)$/.exec(route()); if (m) deleteListDialog(decodeURIComponent(m[1])); }, { keywords: ["remove list", "tasks"], when: () => /^\/tasks\/list\/(?!Inbox$)/.test(route()) });
 // Commands that take what you type in the palette
 registerCommand({ id: "notes:quick-note", input: true, icon: "add", label: (q) => `Quick note: “${q}”`, run: async (q) => { q = q.trim(); if (!q) return; const [first, ...rest] = q.split(/\s*\/\/\s*/); const n = newNote({ title: first.slice(0, 120), body: rest.join("\n") }); await saveNote(n); toast("Note saved.", { action: "Open", onAction: () => go("#/note/" + n.id) }); } });
 registerCommand({ id: "notes:quick-task", input: true, icon: "check", label: (q) => `Add task: “${q}”`, run: async (q) => {
@@ -417,6 +429,7 @@ extraSettings.notes = () => {
       sel("Spellcheck while writing", "spellcheck", true, [[true, "On"], [false, "Off"]], (v) => v === "true"),
       sel("Voice dictation", "cloudDictation", prefs.get("cloudDictation", "") === true ? "yes" : "", [["", "Ask first"], ["no", "On-device only (never online)"], ["yes", "Allow online recognition"]]),
       sel("Schedule on Today", "todayAgenda", true, [[true, "Show"], [false, "Hide"]], (v) => v === "true"),
+      sel("Journal to-dos", "rollover", true, [[true, "Carry unfinished ones to the next entry"], [false, "Leave them where they are"]], (v) => v === "true"),
       sel("Run JavaScript code blocks", "runCode", false, [[false, "Off"], [true, "On (sandboxed, no network)"]], (v) => v === "true"),
       sel("Transcribe voice memos", "voiceTranscribe", true, [[true, "When speech recognition is available"], [false, "Never"]], (v) => v === "true")),
     h("div.row.wrap",
@@ -429,6 +442,8 @@ extraSettings.notes = () => {
       h("button.btn.ghost.sm", { type: "button", onclick: importBookHighlights }, "FreeBooks highlights"),
       h("button.btn.ghost.sm", { type: "button", onclick: askNotifications }, "Reminder notifications"),
       h("button.btn.ghost.sm", { type: "button", onclick: importDialog }, "Import"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => importFolder() }, "Import a folder"),
+      h("button.btn.ghost.sm", { type: "button", onclick: printNotesDialog }, "Print / PDF"),
       h("button.btn.ghost.sm", { type: "button", onclick: exportDialog }, "Export"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => exportVault() }, "Markdown .zip"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => toast(lockAll() ? "All notes locked." : "No notes were unlocked.") }, "Lock all notes"),
@@ -438,6 +453,22 @@ extraSettings.notes = () => {
     usage,
     h("p.small.muted", "Your notes never leave this device unless you export, share or back them up yourself. Reminders work while FreeNotes is open; missed ones show the next time you open it."));
 };
+
+/* ------------------------- in-note links: contents, footnotes (round 6) */
+// [TOC] entries and footnote links point at ids inside the rendered note; the
+// hash router would treat "#h-…" as a route, so scroll to the target instead.
+addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest("a[data-toc], a[data-fn], a[data-fnback]");
+  if (!a) return;
+  e.preventDefault();
+  const id = a.dataset.toc || a.dataset.fn || a.dataset.fnback;
+  const scope = a.closest(".md") || document;
+  const el = scope.querySelector("#" + CSS.escape(id)) || document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  el.classList.add("blk-flash"); setTimeout(() => el.classList.remove("blk-flash"), 1600);
+  if (a.dataset.fn) el.querySelector("a.fn-back")?.focus({ preventScroll: true });
+}, true);
 
 /* ------------------------------------------- paste a link → web clip */
 addEventListener("paste", (e) => {

@@ -9,7 +9,7 @@ import { nextOccurrence } from "./recur.js";
 import { extractBlocks } from "./outline.js";
 import { mergeRecords, mergeMeta } from "./merge.js";
 import { decryptWith } from "./crypto.js";
-import { nextVersions, writeErrorMessage, assignInPlace } from "./storecore.js";
+import { nextVersions, writeErrorMessage, assignInPlace, mergeVersionLists } from "./storecore.js";
 export { nextVersions, writeErrorMessage, assignInPlace };
 
 const rawDB = openDB("freenotes", ["notes", "tasks", "events", "versions", "meta"]);
@@ -338,8 +338,18 @@ export async function saveEvent(e) {
 export async function deleteEvent(e) { state.events.delete(e.id); await db.del("events", e.id); announce("event", e.id); emit("events"); }
 
 /* ------------------------------------------------------------ everything */
-export async function exportAll() {
-  return { app: "FreeNotes", format: 1, exported: new Date().toISOString(),
+// { versions: true } adds each note's version history (round 6; off by default
+// because it can make the file many times bigger).
+export async function exportAll({ versions: withVersions = false } = {}) {
+  let hist;
+  if (withVersions) {
+    hist = {};
+    for (const [id, list] of await db.entries("versions")) {
+      const n = state.notes.get(id);
+      if (n && !n.locked && Array.isArray(list) && list.length) hist[id] = list;
+    }
+  }
+  return { app: "FreeNotes", format: 1, exported: new Date().toISOString(), ...(hist ? { versions: hist } : {}),
     notes: [...state.notes.values()], tasks: [...state.tasks.values()], events: [...state.events.values()],
     folders: state.folders, templates: state.templates, lists: state.lists, categories: state.categories,
     ...Object.fromEntries(META_KEYS.filter((k) => !["folders", "templates", "lists", "categories"].includes(k)).map((k) => [k, state[k]])) };
@@ -358,6 +368,7 @@ async function importAllInner(data) {
     state[k] = merged; await saveMeta(k);
   }
   for (const k of META_KEYS) if (!["folders", "templates", "lists", "categories"].includes(k) && data[k] != null) { state[k] = mergeMeta(k, state[k], data[k]); await saveMeta(k); }
+  await importVersions(data.versions);
   emit("notes"); emit("tasks"); emit("events");
   return n;
 }
@@ -383,8 +394,20 @@ async function mergeAllInner(data) {
     if (JSON.stringify(state[k]) !== before) { res.meta++; await saveMeta(k); }
   }
   if (!state.lists.includes("Inbox")) state.lists.unshift("Inbox");
+  res.versions = await importVersions(data.versions);
   emit("notes"); emit("tasks"); emit("events");
   return res;
+}
+// Version history from an export, merged into this device's (round 6).
+async function importVersions(hist) {
+  if (!hist || typeof hist !== "object") return 0;
+  let k = 0;
+  for (const [id, list] of Object.entries(hist)) {
+    if (!state.notes.has(id) || !Array.isArray(list)) continue;
+    const merged = mergeVersionLists(await db.get("versions", id), list);
+    if (merged.length) { await db.put("versions", id, merged); k++; }
+  }
+  return k;
 }
 export async function wipeAll() {
   await Promise.all(["notes", "tasks", "events", "versions", "meta"].map((s) => db.clear(s)));

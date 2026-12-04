@@ -5,9 +5,9 @@
 //   todo:  { uid, title, due, time, priority, done, notes, tags, recur }
 // generateICS({ events, todos }) → text (CRLF, folded at 75 octets)
 //
-// Times: UTC values ("…Z") are converted to local time; TZID values are kept as
-// the wall-clock time they state (floating), which is right whenever the
-// calendar's zone is your own.
+// Times: UTC values ("…Z") are converted to local time; TZID values are
+// converted from their zone (round 5), and repeating TZID events keep the zone
+// so every occurrence uses its own offset (round 6, see tzOccurrence).
 import { pad, ymd, addDays, minutes, hhmm } from "./dates.js";
 
 const DAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
@@ -113,6 +113,21 @@ export function zonedToLocal(y, mo, d, h, mi, tzid) {
     return { date: ymd(x), time: pad(x.getHours()) + ":" + pad(x.getMinutes()) };
   } catch { return null; }
 }
+// One occurrence of a repeating event imported with a TZID (round 6): the local
+// date/time for the occurrence the rule puts on local day `d`, using that day's
+// offset in the event's zone. → { date, startTime, end, endTime } or null.
+export function tzOccurrence(ev, d) {
+  if (!ev || !ev.tz || !ev.tzTime || ev.allDay) return null;
+  const src = addDays(d, -(ev.tzShift || 0));
+  const [y, mo, dd] = src.split("-").map(Number);
+  const [hh, mi] = ev.tzTime.split(":").map(Number);
+  const loc = zonedToLocal(y, mo, dd, hh, mi, ev.tz);
+  if (!loc) return null;
+  const total = minutes(loc.time) + (ev.tzDur ?? 60);
+  return { date: loc.date, startTime: loc.time, end: addDays(loc.date, Math.floor(total / 1440)), endTime: hhmm(total) };
+}
+const utcDay = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+const daysBetweenYmd = (a, b) => Math.round((utcDay(b) - utcDay(a)) / 864e5);
 // ISO 8601 duration → minutes ("P1D", "PT1H30M", "-PT15M")
 export function parseDuration(v) {
   const m = /^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(String(v || "").trim());
@@ -221,8 +236,16 @@ function toEvent(props) {
   if (rr) ev.recur = parseRRule(rr.value);
   // A zone conversion that moved the start to another day moves the weekday rules with it.
   if (ev.recur && s.tz) {
-    const m0 = /^(\d{4})(\d{2})(\d{2})/.exec(ds.value.trim());
+    const m0 = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?/.exec(ds.value.trim());
     const shift = m0 ? Math.round((Date.UTC(...s.date.split("-").map((v, i) => +v - (i === 1 ? 1 : 0))) - Date.UTC(+m0[1], +m0[2] - 1, +m0[3])) / 864e5) : 0;
+    // Round 6: remember the zone and its wall-clock time, so each occurrence gets
+    // its own offset (a 09:00 New York meeting moves in your calendar when only
+    // one of the two places changes its clocks), not the first occurrence's offset.
+    const zone = ianaZone(ds.params.TZID);
+    if (zone && m0 && m0[4] && !s.allDay) {
+      ev.tz = zone; ev.tzTime = m0[4] + ":" + m0[5]; ev.tzShift = shift;
+      ev.tzDur = ev.endTime ? Math.max(0, daysBetweenYmd(ev.start, ev.end) * 1440 + minutes(ev.endTime) - minutes(ev.startTime)) : 60;
+    }
     if (shift) {
       if (ev.recur.byday) ev.recur.byday = ev.recur.byday.map((d) => (((d + shift) % 7) + 7) % 7).sort();
       if (ev.recur.bymonthday) ev.recur.bymonthday = Math.min(31, Math.max(1, ev.recur.bymonthday + shift));

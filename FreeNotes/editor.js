@@ -5,7 +5,7 @@
 // menu, outline mode, find & replace, dictation, word goals, writing stats,
 // unlinked mentions, local graph, block references, image annotation.
 import { h, toast, menu, dialog, promptDialog, debounce, pickFiles, sendToMessenger, device, keepAwake, fmt, uid } from "../core/core.js";
-import { render, toggleTask, countWords, readingMinutes, headings, stripMarkdown, taskStats } from "./md.js";
+import { render, toggleTask, countWords, readingMinutes, headings, stripMarkdown, taskStats, upgradeLazy, loadRenderers, renderersReady } from "./md.js";
 import { state, prefs, saveNote, noteTitle, trashNote, findNoteByTitle, backlinks, snapshot, versions, putFile, fileURL, allFolders, unlocked, on, newNote, blockIndex, getFile } from "./store.js";
 import { ico, ibtn, btn, go, colorDots, plural, popover } from "./ui.js";
 import { setLock, unlockNote, bodyOf, saveLockedBody, removeLock } from "./lock.js";
@@ -24,6 +24,8 @@ import { ocrAvailable, ocrImage } from "./ocr.js";
 import { htmlToMarkdown } from "./clip.js";
 import { savedAnnouncer, announce } from "./a11y.js";
 import { pasteWantsMarkdown } from "./clipcore.js";
+import { wikiQuery, rankTitles, headingTargets, backlinkContexts } from "./linkcore.js";
+import { findTableAt, tsvToTable } from "./tablecore.js";
 
 let current = null; // { note, el, destroy }
 // Database row properties: collections.js is only fetched for notes that are database rows.
@@ -37,6 +39,8 @@ export const currentEditor = () => current;
 // Hydrate a rendered preview: attachments, copy buttons, task toggles, links.
 export function hydrateAtts(root) {
   hydrateLive(root);
+  // maths / diagrams / highlighting rendered before those modules loaded (round 6)
+  if (root.querySelector("[data-lazy]")) { if (renderersReady()) upgradeLazy(root); else loadRenderers().then(() => upgradeLazy(root), () => {}); }
   root.querySelectorAll("img.att[data-att]:not([src])").forEach(async (img) => {
     const f = await fileURL(img.dataset.att);
     if (!f) { img.replaceWith(h("span.att-missing", "⚠ attachment not on this device")); return; }
@@ -258,30 +262,45 @@ function caretY(ta) {
 /* ------------------------------------------------------- wiki autocomplete */
 function wikiSuggest(ta, getNotes) {
   const box = h("div.wiki-suggest", { role: "listbox", hidden: true });
-  let items = [], sel = 0, start = -1;
-  const close = () => { box.hidden = true; start = -1; };
-  const choose = (title) => {
+  let items = [], sel = 0, start = -1, lastQ = null;
+  const close = () => { box.hidden = true; start = -1; lastQ = null; };
+  // items: { label, insert, create? }
+  const choose = (it) => {
     const pos = ta.selectionStart;
     ta.setSelectionRange(start, pos);
-    insertText(ta, title + "]]");
+    insertText(ta, it.insert + "]]");
     close();
   };
   const update = () => {
     const v = ta.value, pos = ta.selectionStart;
     // only look back on the current line (a 50k-word note used to be scanned on every key)
     const ls = v.lastIndexOf("\n", pos - 1) + 1;
-    const rel = v.slice(ls, pos).lastIndexOf("[[");
-    const open = rel < 0 ? -1 : ls + rel;
-    if (open < 0 || v.slice(open, pos).includes("]]")) return close();
-    start = open + 2;
-    const q = v.slice(start, pos).toLowerCase();
-    items = getNotes().filter((t) => t.toLowerCase().includes(q)).slice(0, 8);
-    const exact = items.some((t) => t.toLowerCase() === q);
-    if (q && !exact) items.push(v.slice(start, pos) + " ");
+    const wq = wikiQuery(v.slice(ls, pos));
+    if (!wq) return close();
+    start = ls + v.slice(ls, pos).lastIndexOf("[[") + 2;
+    const key = wq.kind + "\u0000" + (wq.note || "") + "\u0000" + wq.q;
+    if (key !== lastQ) sel = 0;
+    lastQ = key;
+    if (wq.kind === "heading") {
+      // Round 6: "[[Note#" lists that note's headings ("[[#" = this note's)
+      const n = wq.note ? findNoteByTitle(wq.note) : null;
+      const src = wq.note ? (n && !n.locked ? n.body : "") : v;
+      const hs = rankTitles(wq.q, headingTargets(src), { limit: 10 });
+      items = hs.map((x) => ({ label: "# " + x, insert: (wq.note ? wq.note : "") + "#" + x }));
+    } else {
+      // Round 6: fuzzy ranking (prefix, word start, letters in order) with recently edited notes first on ties
+      const notes = getNotes();
+      const upd = new Map(notes.map((n) => [noteTitle(n), n.updated || 0]));
+      const now = Date.now();
+      const recent = (t) => { const age = (now - (upd.get(t) || 0)) / 864e5; return age < 1 ? 30 : age < 7 ? 15 : age < 30 ? 5 : 0; };
+      const q = wq.q;
+      items = rankTitles(q, [...upd.keys()], { recent }).map((t) => ({ label: t, insert: t }));
+      const exact = items.some((t) => t.label.toLowerCase() === q.trim().toLowerCase());
+      if (q.trim() && !exact) items.push({ label: `Create “${q.trim()}”`, insert: q.trim(), create: true });
+    }
     if (!items.length) return close();
     sel = Math.min(sel, items.length - 1);
-    box.replaceChildren(...items.map((t, i) => h("button", { type: "button", role: "option", class: i === sel ? "on" : "", onmousedown: (e) => { e.preventDefault(); choose(t.trim()); } },
-      t.endsWith(" ") ? `Create “${t.trim()}”` : t)));
+    box.replaceChildren(...items.map((it, i) => h("button", { type: "button", role: "option", "aria-selected": String(i === sel), class: (i === sel ? "on" : "") + (it.create ? " create" : ""), onmousedown: (e) => { e.preventDefault(); choose(it); } }, it.label)));
     box.hidden = false;
     const y = caretY(ta);
     box.style.top = Math.min(ta.offsetTop + y + 28, ta.offsetTop + ta.offsetHeight) + "px";
@@ -292,7 +311,7 @@ function wikiSuggest(ta, getNotes) {
     if (box.hidden || composing(e)) return;
     if (e.key === "ArrowDown") { e.preventDefault(); sel = (sel + 1) % items.length; update(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); sel = (sel - 1 + items.length) % items.length; update(); }
-    else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopImmediatePropagation(); choose(items[sel].trim()); }
+    else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopImmediatePropagation(); choose(items[sel]); }
     else if (e.key === "Escape") { e.stopPropagation(); close(); }
   }, true);
   return box;
@@ -303,6 +322,8 @@ export function noteEditor(note, { onBack } = {}) {
   if (current) current.destroy();
   const tv = device.form === "tv";
   let mode = note.outline ? "outline" : prefs.get("mode", "edit"); // edit | split | read | outline
+  // Sample notes open as a finished page until you change them (round 6).
+  if (note.sample && !note.outline && (note.updated || 0) <= (note.created || 0)) mode = "read";
   if (tv || device.form === "watch") mode = "read";
   if (note.trashed) mode = "read";
   let focusMode = false, typewriter = prefs.get("typewriter", false);
@@ -332,7 +353,7 @@ export function noteEditor(note, { onBack } = {}) {
   const stats = h("div.editor-stats.small.muted", { "aria-live": "off" });
   const saved = h("span.saved.small.muted", "");
   const side = h("aside.editor-side");
-  const wikiBox = wikiSuggest(ta, () => [...state.notes.values()].filter((n) => !n.trashed && n.id !== note.id).map(noteTitle));
+  const wikiBox = wikiSuggest(ta, () => [...state.notes.values()].filter((n) => !n.trashed && n.id !== note.id));
   const goalBox = h("div.goal-bar", { hidden: true });
   const fbar = findBar(ta, { onReplace: (text, caret) => { ta.focus(); ta.setSelectionRange(0, ta.value.length); insertText(ta, text); ta.setSelectionRange(caret, caret); } });
   let ol = null; // outline view (made on first use)
@@ -428,7 +449,11 @@ export function noteEditor(note, { onBack } = {}) {
     side.replaceChildren(
       h("details.side-sec", { open: prefs.get("side.bl", true), ontoggle: (e) => prefs.set("side.bl", e.target.open) },
         h("summary", `Backlinks (${bl.length})`),
-        bl.length ? h("div.side-list", bl.map((n) => h("a", { href: "#/note/" + n.id }, h("span", { html: ico("link") }), h("span.ellipsis", noteTitle(n))))) : h("p.small.muted", "No notes link here yet. Link to this note from another with [[" + noteTitle(note) + "]].")),
+        bl.length ? h("div.side-list.bl-list", bl.map((n) => {
+          // Round 6: the line that links here, under each backlink
+          const ctx = n.locked ? [] : backlinkContexts(n.body, noteTitle(note), { max: 2, width: 140 });
+          return h("a.bl-item", { href: "#/note/" + n.id }, h("span", { html: ico("link") }), h("span.bl-text", h("span.ellipsis.bl-title", noteTitle(n)), ...ctx.map((c) => h("span.bl-ctx.small.muted", c.text))));
+        })) : h("p.small.muted", "No notes link here yet. Link to this note from another with [[" + noteTitle(note) + "]].")),
       hs.length ? h("details.side-sec", { open: prefs.get("side.outline", true), ontoggle: (e) => prefs.set("side.outline", e.target.open) },
         h("summary", "Outline"),
         h("div.side-list.outline", hs.map((x) => h("button", { type: "button", style: { paddingLeft: 6 + (x.level - 1) * 12 + "px" }, onclick: () => {
@@ -515,6 +540,45 @@ export function noteEditor(note, { onBack } = {}) {
     dictate: () => dictate((t) => { if (mode === "read" || mode === "outline") setMode("edit"); insertText(ta, t); }, { onState: (on) => { root.classList.toggle("dictating", on); } }),
     find: () => { if (mode === "read" || mode === "outline") setMode("edit"); fbar.open(false); },
     replace: () => { if (mode === "read" || mode === "outline") setMode("edit"); fbar.open(true); },
+    // Round 6: grid editor for the table under the caret (or a new one)
+    table: async () => {
+      if (mode === "read" || mode === "outline") setMode("edit");
+      const pos = ta.selectionStart;
+      const found = findTableAt(ta.value, pos);
+      const { tableEditor } = await import("./tableedit.js");
+      const md = await tableEditor(found ? found.table : null, found ? { row: found.row, col: found.col } : { isNew: true });
+      if (md == null) return;
+      ta.focus();
+      if (found) { ta.setSelectionRange(found.start, found.end); insertText(ta, md); return; }
+      const before = ta.value.slice(0, pos);
+      const pre = !before ? "" : before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+      ta.setSelectionRange(pos, pos);
+      insertText(ta, pre + md + "\n");
+    },
+    // Round 6: footnote — "[^n]" at the caret, its definition at the end of the note
+    footnote: () => {
+      if (mode === "read" || mode === "outline") setMode("edit");
+      const nums = [...ta.value.matchAll(/\[\^(\d+)\]/g)].map((m) => +m[1]);
+      const n = (nums.length ? Math.max(...nums) : 0) + 1;
+      const pos = ta.selectionEnd;
+      ta.focus(); ta.setSelectionRange(pos, pos);
+      insertText(ta, `[^${n}]`);
+      const end = ta.value.length;
+      const tail = ta.value.endsWith("\n\n") ? "" : ta.value.endsWith("\n") ? "\n" : "\n\n";
+      ta.setSelectionRange(end, end);
+      insertText(ta, `${tail}[^${n}]: `);
+      toast(`Footnote ${n} added — type its text at the end of the note.`, { ms: 2500 });
+    },
+    toc: () => {
+      if (mode === "read" || mode === "outline") setMode("edit");
+      if (/^ {0,3}\[{1,2}_?toc_?\]{1,2}\s*$/im.test(ta.value)) { toast("This note already has a table of contents."); return; }
+      // after a leading title heading, else at the top
+      const m = /^ {0,3}# .*\n/.exec(ta.value);
+      const at = m ? m[0].length : 0;
+      ta.focus(); ta.setSelectionRange(at, at);
+      insertText(ta, (at ? "\n" : "") + "[TOC]\n\n");
+      toast("Added a table of contents. It lists the headings in Read view.", { ms: 2500 });
+    },
     template: async () => {
       const { pickTemplate, fillAsync } = await import("./templates.js");
       const s = ta.selectionStart, e = ta.selectionEnd;
@@ -543,6 +607,8 @@ export function noteEditor(note, { onBack } = {}) {
     // Rich text from a web page / word processor → Markdown (links, lists, headings…)
     const html = cd && cd.getData("text/html"), plain = (cd && cd.getData("text/plain")) || "";
     const inCode = ((ta.value.slice(0, ta.selectionStart).match(/^ {0,3}(```|~~~)/gm) || []).length % 2) === 1;
+    // Round 6: cells copied from a spreadsheet become a Markdown table
+    if (!plainPaste && !inCode) { const tbl = tsvToTable(plain); if (tbl) { e.preventDefault(); const b = ta.value.slice(0, ta.selectionStart); insertText(ta, (b && !b.endsWith("\n") ? "\n\n" : "") + tbl + "\n"); toast("Pasted as a table. Ctrl+Shift+V pastes plain text.", { ms: 2500 }); return; } }
     if (plainPaste || inCode || !pasteWantsMarkdown(html, plain)) { plainPaste = false; return; }
     try {
       const doc = new DOMParser().parseFromString(html, "text/html");
@@ -671,6 +737,8 @@ export function noteEditor(note, { onBack } = {}) {
     { label: (typewriter ? "✓ " : "") + "Typewriter scrolling", icon: "edit", onclick: () => { typewriter = !typewriter; prefs.set("typewriter", typewriter); toast(typewriter ? "Typewriter scrolling on" : "Typewriter scrolling off", { ms: 1200 }); scrollTypewriter(); } },
     { label: (prefs.get("spellcheck", true) ? "✓ " : "") + "Spellcheck", icon: "check", onclick: () => { const v = !prefs.get("spellcheck", true); prefs.set("spellcheck", v); ta.spellcheck = v; ta.blur(); ta.focus(); toast(v ? "Spellcheck on" : "Spellcheck off", { ms: 1200 }); } },
     { label: "Find & replace", icon: "findreplace", onclick: () => actions.replace() },
+    { label: "Table editor", icon: "table", onclick: () => actions.table() },
+    { label: "Insert table of contents", icon: "outline", onclick: () => actions.toc() },
     { label: note.goal ? `Word goal (${note.goal})…` : "Set a word goal…", icon: "target", onclick: async () => {
       const v = await promptDialog("Word goal for this note", { label: "Words (0 to remove)", value: String(note.goal || 500), type: "number", okLabel: "Set goal" });
       if (v == null) return;

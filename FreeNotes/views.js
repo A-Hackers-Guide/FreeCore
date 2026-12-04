@@ -9,6 +9,7 @@ import { searchNotes, plainOf } from "./notecache.js";
 import { allTemplates, fillAsync } from "./templates.js";
 import { instances, editEvent } from "./calendar.js";
 import { openTask, taskRow } from "./tasks.js";
+import { unfinishedItems, addCarried, previousDaily } from "./rollover.js";
 
 /* ---------------------------------------------------------------- journal */
 // The journal entry for a day, made from the journal template if there isn't one yet.
@@ -18,9 +19,39 @@ export async function ensureDaily(d = todayYmd()) {
     const tpl = allTemplates().find((t) => t.id === prefs.get("journalTpl", "b:journal")) || allTemplates().find((t) => t.id === "b:journal");
     const x = (await fillAsync(tpl, { date: parseYmd(d) })) || { title: "", body: "" };
     n = newNote({ title: x.title, body: x.body, daily: d, folder: "Journal" });
+    // Round 6: carry unfinished to-dos from the latest earlier entry into today's
+    let carried = 0, prev = null;
+    if (prefs.get("rollover", true) && d === todayYmd()) {
+      prev = previousDaily(liveNotes(), d);
+      if (prev && !prev.locked) {
+        const r = addCarried(n.body, unfinishedItems(prev.body), { from: noteTitle(prev) });
+        if (r.added) { n.body = r.body; n.rolledFrom = prev.daily; carried = r.added; }
+      }
+    }
     await saveNote(n);
+    if (carried) toast(`Carried ${plural(carried, "unfinished item")} over from ${fmtDate(prev.daily)}.`, { action: "Settings", onAction: () => rolloverSettings() });
   }
   return n;
+}
+// Carry unfinished items into today's entry by hand (also for an entry that already exists).
+export async function carryOverNow() {
+  const today = todayYmd();
+  const prev = previousDaily(liveNotes(), today);
+  if (!prev) { toast("There's no earlier journal entry to carry items from."); return; }
+  if (prev.locked) { toast("The previous journal entry is locked."); return; }
+  const items = unfinishedItems(prev.body);
+  if (!items.length) { toast(`No unfinished items in ${fmtDate(prev.daily)}.`); return; }
+  let n = liveNotes().find((x) => x.daily === today);
+  if (!n) { n = await ensureDaily(today); if (n.rolledFrom) { go("#/note/" + n.id); return; } }
+  if (n.locked) { toast("Today's journal entry is locked."); return; }
+  const r = addCarried(n.body, items, { from: noteTitle(prev) });
+  if (r.added) { n.body = r.body; n.rolledFrom = prev.daily; await saveNote(n); }
+  toast(r.added ? `Carried ${plural(r.added, "unfinished item")} into today's entry.` : "Those items are already in today's entry.", { action: "Open", onAction: () => go("#/note/" + n.id) });
+}
+export async function rolloverSettings() {
+  const on = !prefs.get("rollover", true);
+  prefs.set("rollover", on);
+  toast(on ? "Unfinished to-dos will carry over to each new journal entry." : "Unfinished to-dos stay where they are.");
 }
 export async function openDaily(d = todayYmd()) {
   const n = await ensureDaily(d);

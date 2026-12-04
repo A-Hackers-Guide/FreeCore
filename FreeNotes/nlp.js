@@ -10,6 +10,9 @@
 // priorities (!high !med !low, !1 !2 !3, !!!, p1 p2 p3); #tags; @list;
 // repeats ("every day", "daily", "every weekday", "every mon and thu", "every 2 weeks",
 // "every other month", "weekly", "monthly", "yearly"); reminders ("remind 15m", "remind 1h").
+// Round 6: "remind me to …" / "remind me tomorrow to …", "remind me 30 minutes / an hour /
+// the day before", "half past 5", "quarter to 6", "in half an hour", "at 7 in the evening",
+// "end of the week / month / day", eow / eom, "every first monday", "every last friday".
 import { ymd, addDays, addMonths, MONTHS, daysInMonth, pad, nowHHMM } from "./dates.js";
 
 const DAY_RE = /^(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(day|nesday|sday|rsday|urday)?$/;
@@ -59,6 +62,18 @@ function parseTime(w, next, allowBare) {
   const named = NAMED[w];
   if (named && (allowBare || w === "noon" || w === "midnight" || w === "midday" || w === "eod")) return { time: named, used: 1 };
   return null;
+}
+
+// The nth (1-4, or -1 = last) weekday `wd` of month `mo` (0-11) → YYYY-MM-DD or null.
+export function nthDow(y, mo, wd, nth) {
+  const len = daysInMonth(y, mo);
+  if (nth > 0) {
+    const first = new Date(y, mo, 1).getDay();
+    const day = 1 + ((wd - first + 7) % 7) + (nth - 1) * 7;
+    return day <= len ? ymd(new Date(y, mo, day)) : null;
+  }
+  const ld = new Date(y, mo, len).getDay();
+  return ymd(new Date(y, mo, len - ((ld - wd + 7) % 7)));
 }
 
 export function parseQuickAdd(input, now = new Date(), { dmy = false, weekStart = 1 } = {}) {
@@ -117,6 +132,65 @@ export function parseQuickAdd(input, now = new Date(), { dmy = false, weekStart 
         continue;
       }
       if (words[j] === "at" || words[j] === "on") { out.remind = 0; i = j - 1; continue; }
+      // Round 6: "remind me 30 minutes before", "remind me an hour before", "remind me the day before"
+      const k = num(words[j] || ""), u = unitOf(words[j + 1] || "");
+      if (k && (u === "minute" || u === "hour" || u === "day")) {
+        out.remind = k * (u === "hour" ? 60 : u === "day" ? 1440 : 1);
+        j += 2;
+        if (words[j] === "before" || words[j] === "early" || words[j] === "earlier") j++;
+        i = j - 1;
+        continue;
+      }
+      if (words[j] === "the" && words[j + 1] === "day" && words[j + 2] === "before") { out.remind = 1440; i = j + 2; continue; }
+      if (words[j] === "the" && words[j + 1] === "night" && words[j + 2] === "before") { out.remind = 720; i = j + 2; continue; }
+      // "remind me to call mom at 5", "remind me tomorrow to …": a reminder at the time itself
+      if (words[i + 1] === "me") {
+        out.remind = out.remind ?? 0;
+        i = words[j] === "to" ? j : j - 1;
+        continue;
+      }
+    }
+    // Round 6: "half past 5", "quarter past 3", "quarter to 6"
+    if ((w === "half" || w === "quarter") && (n1 === "past" || n1 === "to") && n2 && /^\d{1,2}$/.test(n2) && +n2 >= 1 && +n2 <= 12) {
+      let hr = +n2, mi = w === "half" ? 30 : 15;
+      if (n1 === "to") { if (w === "half") { keep.push(raw[i]); continue; } hr = hr - 1 || 12; mi = 45; }
+      let ampm = null;
+      if (/^(am|pm|a\.m\.|p\.m\.)$/.test(n3 || "")) ampm = n3[0];
+      if (ampm === "p" && hr < 12) hr += 12; else if (ampm === "a" && hr === 12) hr = 0; else if (!ampm && hr < 7) hr += 12;
+      out.time = pad(hr) + ":" + pad(mi);
+      i += ampm ? 3 : 2;
+      continue;
+    }
+    // Round 6: "end of the week" (Friday), "end of the month", "eow", "eom"
+    if (w === "end" && n1 === "of") {
+      const j = n2 === "the" || n2 === "this" ? i + 3 : i + 2;
+      const what = words[j];
+      if (what === "week") { setDate(nextDow(5, false)); i = j; continue; }
+      if (what === "month") { setDate(ymd(new Date(now.getFullYear(), now.getMonth() + 1, 0))); i = j; continue; }
+      if (what === "day") { setDate(today); if (!out.time) out.time = "17:00"; i = j; continue; }
+      if (what === "year") { setDate(`${now.getFullYear()}-12-31`); i = j; continue; }
+    }
+    if (w === "eow") { setDate(nextDow(5, false)); continue; }
+    if (w === "eom") { setDate(ymd(new Date(now.getFullYear(), now.getMonth() + 1, 0))); continue; }
+    // Round 6: "in half an hour"
+    if (w === "in" && n1 === "half" && (n2 === "an" || n2 === "a") && unitOf(n3 || "") === "hour") {
+      const t = new Date(now.getTime() + 30 * 60000);
+      setDate(ymd(t)); out.time = pad(t.getHours()) + ":" + pad(t.getMinutes());
+      i += 3; continue;
+    }
+    // Round 6: "at 7 in the evening", "8 in the morning": pick am / pm for the time just read
+    if (out.time && w === "in" && n1 === "the" && (n2 === "morning" || n2 === "afternoon" || n2 === "evening" || n2 === "night")) {
+      let [hh, mm] = out.time.split(":").map(Number);
+      if (n2 === "morning" && hh >= 12 && hh < 19) hh -= 12;
+      if (n2 !== "morning" && hh < 12) hh += 12;
+      out.time = pad(hh) + ":" + pad(mm);
+      i += 2; continue;
+    }
+    if (out.time && w === "at" && n1 === "night") {
+      let [hh, mm] = out.time.split(":").map(Number);
+      if (hh < 12 && hh >= 6) hh += 12;
+      out.time = pad(hh) + ":" + pad(mm);
+      i += 1; continue;
     }
     // ---- repeats
     if (w === "daily") { out.recur = { freq: "daily", interval: 1 }; continue; }
@@ -137,6 +211,16 @@ export function parseQuickAdd(input, now = new Date(), { dmy = false, weekStart 
       }
       if (u === "weekday" || u === "weekdays") { out.recur = { freq: "weekly", interval: 1, byday: [1, 2, 3, 4, 5] }; i = j; continue; }
       if (u === "weekend" || u === "weekends") { out.recur = { freq: "weekly", interval: 1, byday: [0, 6] }; i = j; continue; }
+      // Round 6: "every first monday", "every last friday", "every 2nd tuesday" (of the month)
+      const NTH = { first: 1, "1st": 1, second: 2, "2nd": 2, third: 3, "3rd": 3, fourth: 4, "4th": 4, last: -1 };
+      if (NTH[u] && dayIndex(words[j + 1] || "") >= 0) {
+        out.recur = { freq: "monthly", interval: 1, nth: NTH[u], byday: [dayIndex(words[j + 1])] };
+        j += 2;
+        if (words[j] === "of" && words[j + 1] === "the" && words[j + 2] === "month") j += 3;
+        else if (words[j] === "of" && words[j + 1] === "every" && words[j + 2] === "month") j += 3;
+        i = j - 1;
+        continue;
+      }
       if (u === "morning" || u === "evening" || u === "night" || u === "afternoon") {
         out.recur = { freq: "daily", interval: 1 };
         out.time = out.time || NAMED[u];
@@ -258,7 +342,14 @@ export function parseQuickAdd(input, now = new Date(), { dmy = false, weekStart 
   const passed = out.time && out.time <= nowHHMM(now);
   // A repeat without a date: start at the first matching day (today only if the time is still ahead).
   if (out.recur && !out.due) {
-    if (out.recur.byday) {
+    if (out.recur.nth && out.recur.byday) {
+      // first "nth weekday of the month" from today on
+      for (let k = 0; k < 13 && !out.due; k++) {
+        const y = now.getFullYear() + Math.floor((now.getMonth() + k) / 12), mo = (now.getMonth() + k) % 12;
+        const d = nthDow(y, mo, out.recur.byday[0], out.recur.nth);
+        if (d && (d > today || (d === today && !passed))) out.due = d;
+      }
+    } else if (out.recur.byday) {
       const cur = now.getDay();
       const diffs = out.recur.byday.map((d) => { const x = (d - cur + 7) % 7; return x === 0 && passed ? 7 : x; });
       out.due = addDays(today, Math.min(...diffs));
