@@ -127,6 +127,15 @@
         ],
         "text/tab-separated-values": [
           ".tsv"
+        ],
+        "application/zip": [
+          ".zip"
+        ],
+        "application/x-subrip": [
+          ".srt"
+        ],
+        "text/vtt": [
+          ".vtt"
         ]
       },
       "icons": [

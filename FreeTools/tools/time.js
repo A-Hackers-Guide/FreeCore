@@ -1,6 +1,6 @@
 // Time tools: world clock & meeting planner, date calculator, age, countdowns,
 // stopwatch, timers, Pomodoro and alarms.
-import { h, toast, haptic, device, keepAwake, confirmDialog } from "../../core/core.js";
+import { h, toast, haptic, device, keepAwake, confirmDialog, icon } from "../../core/core.js";
 import * as D from "../lib/datemath.js";
 import * as S from "../services.js";
 import { btn, field, input, num, select, seg, toggle, kv, kvList, fmtN, copyText, shareRow, card, emptyNote, errorBox, playSound, SOUNDS, audio, ic, textarea } from "../ui.js";
@@ -202,7 +202,9 @@ export async function countdown(ctx) {
     list.replaceChildren(...items.map((it) => {
       const ms = new Date(it.at).getTime() - now;
       return h("div.cd.card" + (ms < 0 ? ".past" : ""),
-        h("div.row", h("div.cd-name.grow", it.name), h("button.icon-btn.sm", { type: "button", "aria-label": "Delete " + it.name, html: '<svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>', onclick: async () => { if (await confirmDialog(`Delete "${it.name}"?`, "", "Delete", true)) { items = items.filter((x) => x !== it); save(); render(); } } })),
+        h("div.row", h("div.cd-name.grow", it.name),
+          h("button.icon-btn.sm" + (it.pin ? ".on" : ""), { type: "button", "aria-label": (it.pin ? "Unpin " : "Pin to FreeTools home: ") + it.name, title: it.pin ? "Pinned to the FreeTools home page" : "Pin to the FreeTools home page", "aria-pressed": String(!!it.pin), html: icon(it.pin ? "star" : "starOutline"), onclick: () => { it.pin = !it.pin; save(); render(); toast(it.pin ? "Pinned to the FreeTools home page" : "Unpinned", { ms: 1500 }); } }),
+          h("button.icon-btn.sm", { type: "button", "aria-label": "Delete " + it.name, html: '<svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>', onclick: async () => { if (await confirmDialog(`Delete "${it.name}"?`, "", "Delete", true)) { items = items.filter((x) => x !== it); save(); render(); } } })),
         cdDigits(ms), h("div.small.muted", new Date(it.at).toLocaleString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })));
     }));
   };

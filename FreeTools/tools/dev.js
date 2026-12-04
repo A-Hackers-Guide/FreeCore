@@ -334,7 +334,35 @@ export function cron(ctx) {
   const presets = [["Every minute", "* * * * *"], ["Every 5 minutes", "*/5 * * * *"], ["Hourly", "0 * * * *"], ["Daily at midnight", "0 0 * * *"], ["Weekdays 9:00", "0 9 * * 1-5"], ["Sundays 3:30", "30 3 * * 0"], ["1st of month", "0 0 1 * *"], ["Last day of month", "0 18 L * *"], ["Every quarter", "0 0 1 */3 *"]];
   return h("div.stack", inp, err, out, fields,
     h("div.chips.wrap-chips", presets.map(([l, e]) => h("button.chip", { type: "button", onclick: () => { inp.value = e; run(); } }, l))),
-    h("h3", "Next runs (your time)"), runs);
+    h("h3", "Next runs (your time)"), runs, cronBuilder(inp, run));
+}
+// Visual builder: each field is every / every N / specific values / a range.
+function cronBuilder(inp, run) {
+  const MN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], DN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const F = [["Minute", 0, 59], ["Hour", 0, 23], ["Day of month", 1, 31], ["Month", 1, 12, MN], ["Weekday", 0, 6, DN]];
+  const st = F.map(([, lo]) => ({ mode: "every", step: 5, vals: new Set([lo]), from: lo, to: lo }));
+  const label = (f, v) => (f[3] ? f[3][v - f[1]] : String(v));
+  const expr = () => st.map((x, i) => {
+    const [, lo, hi] = F[i];
+    if (x.mode === "step") return `*/${Math.max(1, Math.min(hi, x.step | 0))}`;
+    if (x.mode === "list") return x.vals.size ? [...x.vals].sort((a, b) => a - b).join(",") : String(lo);
+    if (x.mode === "range") return `${Math.min(x.from, x.to)}-${Math.max(x.from, x.to)}`;
+    return "*";
+  }).join(" ");
+  const apply = () => { inp.value = expr(); run(); };
+  const rows = F.map((f, i) => {
+    const x = st[i], ctl = h("div.cronb-ctl");
+    const opts = Array.from({ length: f[2] - f[1] + 1 }, (_, k) => [f[1] + k, label(f, f[1] + k)]);
+    const draw = () => {
+      if (x.mode === "step") ctl.replaceChildren(h("span.small", "every"), num({ value: String(x.step), "aria-label": `${f[0]} step`, style: "max-width:80px", oninput: (e) => { x.step = parseInt(e.target.value) || 1; apply(); } }), h("span.small", f[0].toLowerCase() + "s"));
+      else if (x.mode === "list") ctl.replaceChildren(h("div.chips.wrap-chips.cronb-chips", opts.map(([v, l]) => h("button.chip" + (x.vals.has(v) ? ".on" : ""), { type: "button", "aria-pressed": String(x.vals.has(v)), onclick: (e) => { x.vals.has(v) ? x.vals.delete(v) : x.vals.add(v); e.currentTarget.classList.toggle("on", x.vals.has(v)); e.currentTarget.setAttribute("aria-pressed", String(x.vals.has(v))); apply(); } }, l))));
+      else if (x.mode === "range") ctl.replaceChildren(select(opts, x.from, (v) => { x.from = +v; apply(); }, { "aria-label": `${f[0]} from`, style: "max-width:110px" }), h("span.small", "to"), select(opts, x.to, (v) => { x.to = +v; apply(); }, { "aria-label": `${f[0]} to`, style: "max-width:110px" }));
+      else ctl.replaceChildren(h("span.small.muted", "any " + f[0].toLowerCase()));
+    };
+    draw();
+    return h("div.cronb-row", h("b.cronb-l", f[0]), select([["every", "Every"], ["step", "Every N"], ["list", "Specific"], ["range", "Range"]], x.mode, (v) => { x.mode = v; draw(); apply(); }, { "aria-label": `${f[0]} mode`, style: "max-width:130px" }), ctl);
+  });
+  return h("details.card.cronb", h("summary", "Builder"), h("p.small.muted", "Pick each field; the expression above updates as you go."), ...rows);
 }
 function relTime(d) {
   const s = (d - Date.now()) / 1000, rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });

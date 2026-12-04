@@ -109,3 +109,44 @@ export function palette(c, steps = 9) {
   const ok = rgbToOklch(c);
   return Array.from({ length: steps }, (_, i) => toHex(oklchToRgb(0.97 - (i * 0.85) / (steps - 1), ok.c * (1 - Math.abs(i - (steps - 1) / 2) / steps), ok.h)));
 }
+
+/* ---- CMYK, CIE Lab / LCh (D65) and colour harmonies (palette generator) ---- */
+export function rgbToCmyk({ r, g, b }) {
+  const R = r / 255, G = g / 255, B = b / 255, k = 1 - Math.max(R, G, B);
+  if (k >= 1) return { c: 0, m: 0, y: 0, k: 100 };
+  return { c: ((1 - R - k) / (1 - k)) * 100, m: ((1 - G - k) / (1 - k)) * 100, y: ((1 - B - k) / (1 - k)) * 100, k: k * 100 };
+}
+export function cmykToRgb(c, m, y, k) {
+  const K = 1 - k / 100;
+  return { r: Math.round(255 * (1 - c / 100) * K), g: Math.round(255 * (1 - m / 100) * K), b: Math.round(255 * (1 - y / 100) * K) };
+}
+const XN = 0.95047, YN = 1, ZN = 1.08883;
+const labF = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
+const labFi = (t) => (t ** 3 > 216 / 24389 ? t ** 3 : (116 * t - 16) / (24389 / 27));
+export function rgbToLab({ r, g, b }) {
+  const R = lin(r), G = lin(g), B = lin(b);
+  const X = 0.4124564 * R + 0.3575761 * G + 0.1804375 * B, Y = 0.2126729 * R + 0.7151522 * G + 0.072175 * B, Z = 0.0193339 * R + 0.119192 * G + 0.9503041 * B;
+  const fx = labF(X / XN), fy = labF(Y / YN), fz = labF(Z / ZN);
+  return { l: 116 * fy - 16, a: 500 * (fx - fy), b: 200 * (fy - fz) };
+}
+export function labToRgb(L, a, bb) {
+  const fy = (L + 16) / 116, fx = fy + a / 500, fz = fy - bb / 200;
+  const X = labFi(fx) * XN, Y = labFi(fy) * YN, Z = labFi(fz) * ZN;
+  const R = 3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z, G = -0.969266 * X + 1.8760108 * Y + 0.041556 * Z, B = 0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z;
+  const c = (v) => Math.round(clamp01(unlin(v) / 255) * 255);
+  return { r: c(R), g: c(G), b: c(B) };
+}
+export function rgbToLch(c) {
+  const { l, a, b } = rgbToLab(c), C = Math.hypot(a, b);
+  let H = (Math.atan2(b, a) * 180) / Math.PI; if (H < 0) H += 360;
+  return { l, c: C, h: C < 1e-3 ? 0 : H };
+}
+// Harmonies around the base hue (OKLCH, keeping lightness/chroma). Returns hex strings, base first.
+export const HARMONIES = { complementary: [0, 180], analogous: [-30, 0, 30, 60], triadic: [0, 120, 240], split: [0, 150, 210], tetradic: [0, 90, 180, 270], square: [0, 90, 180, 270] };
+export function harmony(c, kind = "complementary") {
+  const ok = rgbToOklch(c);
+  if (kind === "monochromatic") return [0.3, 0.45, 0.6, 0.75, 0.9].map((L) => toHex(oklchToRgb(L, Math.min(ok.c, 0.2), ok.h)));
+  if (kind === "shades") return palette(c, 9);
+  const offs = HARMONIES[kind] || HARMONIES.complementary;
+  return offs.map((d) => (d === 0 ? toHex({ ...c, a: 1 }) : toHex(oklchToRgb(ok.l, ok.c, (ok.h + d + 360) % 360))));
+}

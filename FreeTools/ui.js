@@ -12,7 +12,13 @@ export function field(label, control, hint) {
 }
 export function input(attrs = {}) { return h("input.input", { type: "text", autocomplete: "off", spellcheck: "false", ...attrs }); }
 export function num(attrs = {}) { return h("input.input.num", { type: "text", inputmode: "decimal", autocomplete: "off", ...attrs }); }
-export function textarea(attrs = {}) { return h("textarea.input.ta", { spellcheck: "false", rows: 6, ...attrs }); }
+// (A textarea ignores a value *attribute*, so the value is set as a property.)
+export function textarea(attrs = {}) {
+  const { value, ...rest } = attrs;
+  const t = h("textarea.input.ta", { spellcheck: "false", rows: 6, ...rest });
+  if (value != null) t.value = String(value);
+  return t;
+}
 export function select(options, value, onchange, attrs = {}) {
   const s = h("select.input", { ...attrs, onchange: () => onchange && onchange(s.value) },
     options.map((o) => (Array.isArray(o) ? h("option", { value: String(o[0]), selected: String(o[0]) === String(value) }, o[1]) :
@@ -173,3 +179,21 @@ export function emptyNote(text) { return h("p.muted.small.empty-note", text); }
 export function errorBox() { const e = h("div.err", { role: "alert", hidden: true }); e.show = (msg) => { e.textContent = msg || ""; e.hidden = !msg; }; return e; }
 export function card(...kids) { return h("section.card.tcard", ...kids); }
 export function tabs(options, value, onchange) { return seg(options, value, onchange, "Mode"); }
+
+/* ----------------------------------------------------------- images, etc. */
+// Decode an image File/Blob (EXIF orientation applied where supported).
+export async function loadImage(file) {
+  try { return await createImageBitmap(file, { imageOrientation: "from-image" }); }
+  catch {
+    return new Promise((res, rej) => { const img = new Image(); img.onload = () => res(img); img.onerror = () => rej(new Error("Can't read this image")); img.src = URL.createObjectURL(file); });
+  }
+}
+export const canvasToBlob = (canvas, type = "image/png", q) => new Promise((res) => canvas.toBlob(res, type, q));
+export function makeCanvas(w, hh) { const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(hh)); return c; }
+// A small table: rows of cells (strings/nodes); first row is the header.
+export function table(rows, { cls = "" } = {}) {
+  const [head, ...body] = rows;
+  return h("div.table-wrap", h("table.tbl" + (cls ? "." + cls : ""), head ? h("thead", h("tr", head.map((c) => h("th", c)))) : null, h("tbody", body.map((r) => h("tr", r.map((c) => h("td", c)))))));
+}
+// Disclaimer line for health/finance estimates.
+export const disclaimer = (text) => h("p.small.muted.disclaimer", ic("info"), " ", text);

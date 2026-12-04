@@ -35,6 +35,7 @@ export function h(tag, attrs, ...kids) {
   const el = document.createElement(name || "div");
   if (id) el.id = id;
   if (classes.length) el.className = classes.join(" ");
+  let selValue;
   for (const [k, v] of Object.entries(attrs)) {
     if (v == null || v === false) continue;
     if (k === "html") el.innerHTML = v;
@@ -47,10 +48,13 @@ export function h(tag, attrs, ...kids) {
     }
     else if (k === "dataset") Object.assign(el.dataset, v);
     else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    // A textarea/select ignores a value *attribute*; set the property (select after its options exist).
+    else if (k === "value" && (el.tagName === "TEXTAREA" || el.tagName === "SELECT")) selValue = v;
     else if (k in el && typeof v !== "string") el[k] = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
   append(el, kids);
+  if (selValue !== undefined) el.value = selValue;
   return el;
 }
 function append(el, kids) {

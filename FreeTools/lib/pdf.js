@@ -235,7 +235,8 @@ export class PDFDoc {
       const parms = this.resolve(st.dict.get("DecodeParms"));
       const out = await inflate(st.data);
       const pred = parms instanceof Dict ? this.resolve(parms.get("Predictor")) : 1;
-      if (pred >= 10) return unpredictPNG(out, this.resolve(parms.get("Columns")) || 1);
+      if (pred >= 10) return unpredictPNG(out, this.resolve(parms.get("Columns")) || 1, this.resolve(parms.get("Colors")) || 1, this.resolve(parms.get("BitsPerComponent")) || 8);
+      if (pred === 2) throw new Error("Unsupported predictor (TIFF)");
       return out;
     }
     throw new Error("Unsupported stream filter");
@@ -273,14 +274,16 @@ export class PDFDoc {
     return out;
   }
 }
-function unpredictPNG(data, columns) {
+export function unpredictPNG(data, columns, colors = 1, bpc = 8) {
+  const bytesRow = Math.ceil((columns * colors * bpc) / 8), bpp = Math.max(1, Math.floor((colors * bpc) / 8));
+  columns = bytesRow;
   const rowLen = columns + 1, rows = Math.floor(data.length / rowLen);
   const out = new Uint8Array(rows * columns);
   let prev = new Uint8Array(columns);
   for (let r = 0; r < rows; r++) {
     const f = data[r * rowLen], row = data.subarray(r * rowLen + 1, r * rowLen + 1 + columns), cur = new Uint8Array(columns);
     for (let i = 0; i < columns; i++) {
-      const a = i ? cur[i - 1] : 0, b = prev[i], c = i ? prev[i - 1] : 0;
+      const a = i >= bpp ? cur[i - bpp] : 0, b = prev[i], c = i >= bpp ? prev[i - bpp] : 0;
       let x = row[i];
       if (f === 1) x += a; else if (f === 2) x += b; else if (f === 3) x += (a + b) >> 1;
       else if (f === 4) { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); x += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
@@ -352,13 +355,44 @@ export const pdfString = (s) => {
   return new Str(new Uint8Array(b));
 };
 
-// Build a new PDF from pages of loaded documents: [{ doc, index, rotate }].
-export function buildPDF(items, { title, producer = "FreeTools" } = {}) {
+// Overlays are drawn in "visual" coordinates: origin at the bottom-left of the
+// page as it is displayed (after /Rotate), x right, y up, in points.
+// Returns the cm matrix [a b c d e f] that maps visual → user space.
+export function overlayMatrix(rot, box) {
+  const [x0, y0, x1, y1] = box, W = x1 - x0, H = y1 - y0;
+  rot = ((rot % 360) + 360) % 360;
+  if (rot === 90) return [0, 1, -1, 0, x0 + W, y0];
+  if (rot === 180) return [-1, 0, 0, -1, x0 + W, y0 + H];
+  if (rot === 270) return [0, -1, 1, 0, x0, y0 + H];
+  return [1, 0, 0, 1, x0, y0];
+}
+export const visualSize = (rot, box) => { const W = box[2] - box[0], H = box[3] - box[1]; return rot % 180 ? [H, W] : [W, H]; };
+const normBox = (nums) => [Math.min(nums[0], nums[2]), Math.min(nums[1], nums[3]), Math.max(nums[0], nums[2]), Math.max(nums[1], nums[3])];
+
+// Build a new PDF from pages of loaded documents: [{ doc, index, rotate, overlay? }].
+// overlay: { ops, resources: { Font: { name: Dict }, XObject: { name: Stream }, ExtGState: { name: Dict } } }
+//   or a function ({ index, width, height, rotate }) => that object (width/height = visual page size).
+// acroForm: { doc, value } copies a form dictionary into the new catalog (fields keep working).
+export function buildPDF(items, { title, author, subject, keywords, producer = "FreeTools", acroForm } = {}) {
   const w = new PDFWriter();
   const catalog = w.alloc(), pagesRef = w.alloc();
   const map = new Map(); // "docId:num" → new Ref
   const pageRefs = new Map(); // "docId:num" of page objects in the output → new Ref
   const outPages = items.map((it) => { const r = w.alloc(); const src = it.doc.pages[it.index]; if (src.ref instanceof Ref) pageRefs.set(it.doc.id + ":" + src.ref.n, r); return r; });
+  let qRef = null;
+  // Objects made for overlays (fonts, images, opacity) are added once and shared.
+  const extCache = new Map();
+  const ext = (v) => {
+    if (v instanceof Stream) {
+      if (extCache.has(v)) return extCache.get(v);
+      const r = w.alloc(); extCache.set(v, r);
+      w.set(r, new Stream(ext(v.dict), v.data));
+      return r;
+    }
+    if (v instanceof Dict) { const d = new Dict(); for (const [k, x] of v.m) d.set(k, ext(x)); return d; }
+    if (Array.isArray(v)) return v.map(ext);
+    return v;
+  };
   const copy = (doc, v) => {
     if (v instanceof Ref) {
       const key = doc.id + ":" + v.n;
@@ -389,11 +423,39 @@ export function buildPDF(items, { title, producer = "FreeTools" } = {}) {
     copied.set("Parent", pagesRef);
     const rot = (((Number(it.doc.resolve(src.inherited.Rotate)) || 0) + (it.rotate || 0)) % 360 + 360) % 360;
     if (rot) copied.set("Rotate", rot);
+    if (it.overlay) addOverlay(it, copied, rot, i);
     w.set(outPages[i], copied);
   });
+  function addOverlay(it, page, rot, i) {
+    const raw = it.doc.resolve(page.get("CropBox")) || it.doc.resolve(page.get("MediaBox"));
+    const box = normBox((Array.isArray(raw) ? raw : [0, 0, 612, 792]).map((x) => Number(it.doc.resolve(x)) || 0));
+    const [vw, vh] = visualSize(rot, box);
+    const ov = typeof it.overlay === "function" ? it.overlay({ index: i, width: vw, height: vh, rotate: rot }) : it.overlay;
+    if (!ov || !ov.ops) return;
+    const getW = (v) => (v instanceof Ref ? w.objs[v.n - 1] : v);
+    const res0 = getW(page.get("Resources"));
+    const res = new Dict(res0 instanceof Dict ? res0.m : []);
+    for (const [cat, entries] of Object.entries(ov.resources || {})) {
+      const sub0 = getW(res.get(cat));
+      const sub = new Dict(sub0 instanceof Dict ? sub0.m : []);
+      for (const [name, val] of Object.entries(entries)) sub.set(name, ext(val));
+      res.set(cat, sub);
+    }
+    page.set("Resources", res);
+    const orig = page.get("Contents");
+    const o = getW(orig);
+    const list = Array.isArray(o) ? o : orig ? [orig] : [];
+    if (!qRef) qRef = w.add(new Stream(new Dict(), enc.encode("q\n")));
+    const m = overlayMatrix(rot, box).map((x) => +x.toFixed(4)).join(" ");
+    page.set("Contents", [qRef, ...list, w.add(new Stream(new Dict(), enc.encode(`\nQ\nq ${m} cm\n${ov.ops}\nQ\n`)))]);
+  }
   w.set(pagesRef, new Dict([["Type", N("Pages")], ["Kids", outPages], ["Count", outPages.length]]));
-  w.set(catalog, new Dict([["Type", N("Catalog")], ["Pages", pagesRef]]));
-  const info = w.add(new Dict([["Producer", pdfString(producer)], ...(title ? [["Title", pdfString(title)]] : [])]));
+  const cat = new Dict([["Type", N("Catalog")], ["Pages", pagesRef]]);
+  if (acroForm && acroForm.value) cat.set("AcroForm", copy(acroForm.doc, acroForm.value));
+  w.set(catalog, cat);
+  const meta = [["Producer", pdfString(producer)]];
+  for (const [k, v] of [["Title", title], ["Author", author], ["Subject", subject], ["Keywords", keywords]]) if (v) meta.push([k, pdfString(v)]);
+  const info = w.add(new Dict(meta));
   return w.build(catalog, info);
 }
 

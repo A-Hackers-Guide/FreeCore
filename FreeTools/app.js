@@ -2,12 +2,14 @@
 // Entry point: shell, hub (search, favourites, recent, categories), the tool
 // page frame and its lifecycle, command palette entries, OS integrations
 // (share target, file handlers, shortcuts) and device adaptations.
-import { h, shell, makeRouter, boot, shortcut, registerCommand, extraSettings, toast, iconBtn, device, gamepadMap, $, haptic, shareOrCopy, confirmDialog, icon } from "../core/core.js";
+import { h, shell, makeRouter, boot, shortcut, registerCommand, extraSettings, toast, iconBtn, device, gamepadMap, $, haptic, shareOrCopy, confirmDialog, icon, dialog } from "../core/core.js";
 import { CATS, TOOLS, byId, catOf, searchTools } from "./registry.js";
 import { initData, favs, isFav, toggleFav, moveFav, recent, touchRecent, clearRecent, onData, prefs, history, saved } from "./data.js";
 import { initServices, state as svc, addTimer } from "./services.js";
-import { ic, toggle } from "./ui.js";
-import { parseDuration } from "./lib/datemath.js";
+import { ic, toggle, copyText } from "./ui.js";
+import { parseDuration, splitDuration } from "./lib/datemath.js";
+import { evaluate, formatNumber } from "./lib/expr.js";
+import { findUnit, convert as convertUnit, CATEGORIES } from "./lib/units.js";
 
 const go = (hash) => { location.hash = hash; };
 
@@ -18,7 +20,7 @@ const { main } = shell({
     { href: "#/favourites", label: "Favourites", short: "Favourites", icon: "star" },
     "-",
     { label: "Categories" },
-    ...CATS.map((c) => ({ href: "#/cat/" + c.id, label: c.name, icon: c.icon })),
+    ...CATS.map((c) => ({ href: "#/cat/" + c.id, label: `${c.name} (${TOOLS.filter((t) => t.cat === c.id).length})`, short: c.name, icon: c.icon })),
     "-",
     { label: "Quick" },
     { href: "#/calculator", label: "Calculator", short: "Calc", icon: "grid", tab: true },
@@ -50,6 +52,9 @@ function focusSearch() {
   setTimeout(() => searchBox && searchBox.focus(), 60);
 }
 function hubPage(query = {}, onlyCat = null) {
+  pinTicks = [];
+  saved.get("countdowns", []).then((v) => { const had = pinnedCache.some((x) => x.pin), has = (v || []).some((x) => x.pin); pinnedCache = v || []; if (had !== has || has) { pinTicks = []; render(); } });
+  startPinTicker();
   const page = h("div.page.hub");
   const results = h("div.hub-body");
   searchBox = h("input.input", { type: "search", placeholder: `Search ${TOOLS.length} tools…`, "aria-label": "Search tools", value: query.q || "", autocomplete: "off",
@@ -75,20 +80,43 @@ function hubPage(query = {}, onlyCat = null) {
     if (device.form === "tv") {
       results.append(h("div.section", h("h2", "Made for the remote")), tileGrid(TOOLS.filter((t) => t.tv)));
     }
+    results.append(h("div.chips.wrap-chips.cat-jump", CATS.map((c) => h("a.chip", { href: "#/cat/" + c.id }, h("span.cat-dot", { style: { background: c.color } }), c.name, h("span.cat-n", String(TOOLS.filter((t) => t.cat === c.id).length))))));
+    const pins = pinnedBox();
+    if (pins) results.append(pins);
     const f = favs().map((id) => byId[id]).filter(Boolean);
     if (f.length) results.append(h("div.section", h("h2", "Favourites"), h("a.small", { href: "#/favourites" }, "Edit")), tileGrid(f));
     const r = recent().map((x) => byId[x.id]).filter((t) => t && !favs().includes(t.id)).slice(0, 8);
     if (r.length) results.append(h("div.section", h("h2", "Recent"), h("button.small.linkish", { type: "button", onclick: async () => { await clearRecent(); render(); } }, "Clear")),
       h("div.chips.recent", r.map((t) => h("a.chip", { href: "#/" + t.id }, h("span.chip-g", t.glyph), t.name))));
     for (const c of CATS) {
-      results.append(h("div.section", h("h2", h("span.cat-dot", { style: { background: c.color } }), c.name), h("a.small", { href: "#/cat/" + c.id }, "Only these")),
+      results.append(h("div.section", { id: "sec-" + c.id }, h("h2", h("span.cat-dot", { style: { background: c.color } }), c.name, h("span.cat-n", String(TOOLS.filter((t) => t.cat === c.id).length))), h("a.small", { href: "#/cat/" + c.id }, "Only these")),
         tileGrid(TOOLS.filter((t) => t.cat === c.id)));
     }
-    results.append(h("p.muted.small.hub-foot", "Everything runs on this device: files you open are never uploaded. Only the currency converter goes online (for exchange rates)."));
+    results.append(h("p.muted.small.hub-foot", "Everything runs on this device: files you open and things you type are never uploaded. Only the currency converter goes online (for exchange rates)."));
   }
   render();
   if (!device.touch && device.form !== "tv") setTimeout(() => searchBox && searchBox.focus({ preventScroll: true }), 50);
   return page;
+}
+
+// Countdowns pinned from the Countdowns tool, live on the home page.
+let pinnedCache = [];
+function pinnedBox() {
+  pinTicks = [];
+  const list = pinnedCache.filter((x) => x.pin);
+  if (!list.length) return null;
+  const cell = (it) => {
+    const v = h("div.pin-v");
+    const upd = () => { const d = splitDuration(new Date(it.at).getTime() - Date.now()); v.textContent = (d.neg ? "−" : "") + (d.days ? `${d.days}d ` : "") + `${String(d.hours).padStart(2, "0")}:${String(d.minutes).padStart(2, "0")}:${String(d.seconds).padStart(2, "0")}`; };
+    upd(); pinTicks.push(upd);
+    return h("a.pin-cd", { href: "#/countdown" }, h("div.pin-n.ellipsis", it.name), v);
+  };
+  return h("div.section", h("h2", "Pinned countdowns"), h("div.pin-row", list.map(cell)));
+}
+let pinTicks = [], pinTimer = null;
+function startPinTicker() {
+  clearInterval(pinTimer);
+  pinTimer = setInterval(() => { if (!document.querySelector(".pin-cd")) { pinTicks = []; return; } pinTicks.forEach((f) => f()); }, 1000);
 }
 
 function favouritesPage() {
@@ -126,6 +154,8 @@ function makeCtx(t) {
     pref: (k, d) => prefs.get(t.id + "." + k, d),
     setPref: (k, v) => prefs.set(t.id + "." + k, v),
     history: { list: () => history.list(t.id), add: (e, max) => history.add(t.id, e, max), clear: () => history.clear(t.id) },
+    // Save a result to this tool's on-device history (History button in the header).
+    remember: (text, label = "") => { if (text != null && String(text).trim()) history.add(t.id, { text: String(text).slice(0, 4000), label: String(label).slice(0, 200) }, 50); },
     saved,
     open: openTool,
   };
@@ -162,6 +192,7 @@ async function toolPage(id) {
         glyph(t, ".lg"),
         h("div.grow", h("h1", t.name), h("div.muted.small.ellipsis", t.desc)),
         star,
+        t.hist ? iconBtn("history", "Saved results", () => historyDialog(t)) : null,
         iconBtn("share", "Share this tool", () => shareOrCopy({ title: t.name + " - FreeTools", text: t.desc, url: location.origin + location.pathname + "#/" + id }))),
       how, body));
   try {
@@ -175,6 +206,19 @@ async function toolPage(id) {
     body.replaceChildren(h("div.empty", h("h3", "This tool couldn't start"), h("p", String(e.message || e)), h("button.btn", { type: "button", onclick: () => location.reload() }, "Reload")));
   }
   return page;
+}
+
+async function historyDialog(t) {
+  const list = h("div.list.hist-list");
+  const render = async () => {
+    const items = await history.list(t.id);
+    list.replaceChildren(...(items.length ? items.map((e) => h("button.item", { type: "button", onclick: () => copyText(e.text) },
+      h("span.meta", h("span.title", { style: "white-space:pre-wrap" }, e.text.length > 300 ? e.text.slice(0, 300) + "…" : e.text), h("span.sub", [e.label, new Date(e.at).toLocaleString()].filter(Boolean).join(" · ")))))
+      : [h("div.empty", h("p", "Nothing saved yet. Results you save in this tool appear here, on this device only."))]));
+  };
+  await render();
+  const v = await dialog({ title: t.name + ": saved results", body: h("div.stack", h("p.small.muted", "Tap a result to copy it."), list), actions: [{ label: "Clear all", value: "clear" }, { label: "Close", value: null, primary: true }] });
+  if (v === "clear" && (await confirmDialog("Clear saved results?", `Everything saved in ${t.name} is deleted from this device.`, "Clear", true))) { await history.clear(t.id); toast("Cleared."); }
 }
 
 /* ------------------------------------------------------------------ routes */
@@ -206,6 +250,41 @@ registerCommand({ id: "tools:timer", label: "Start a timer…", hint: "Type a le
     go("#/timers");
   } });
 for (const m of [1, 3, 5, 10, 15, 25, 30, 60]) registerCommand({ id: "tools:timer" + m, label: `${m}-minute timer`, icon: "timer", keywords: ["timer", "countdown", String(m)], run: () => { addTimer({ name: `${m} min`, dur: m * 60000 }); go("#/timers"); } });
+
+// Quick answers from the command palette: "5 km to miles", "15% of 80", "2^10/3", "timer 10 min".
+export function quickAnswer(q) {
+  const s = String(q || "").trim().replace(/^=\s*/, "");
+  if (!s) return null;
+  let m = /^(?:timer|countdown)\s+(.+)$/i.exec(s);
+  if (m) { const ms = parseDuration(m[1].replace(/\b(minutes?|mins?)\b/gi, "m").replace(/\b(hours?|hrs?)\b/gi, "h").replace(/\b(seconds?|secs?)\b/gi, "s").replace(/\s+(?=[hms]\b)/g, "")); if (ms > 0) return { kind: "timer", ms, label: `Start a ${m[1].trim()} timer` }; }
+  m = /^(?:convert\s+)?(-?[\d.,]+)\s*([^\d\s].*?)\s+(?:to|in|into|as|->|→)\s+(.+)$/i.exec(s);
+  if (m) {
+    const a = findUnit(m[2]), b = findUnit(m[3]);
+    const v = Number(m[1].replace(/,/g, ""));
+    if (a && b && a.cat === b.cat && Number.isFinite(v)) {
+      const r = convertUnit(v, a.cat, a.id, b.id), cat = CATEGORIES[a.cat];
+      const text = `${formatNumber(r, 8)} ${cat.units[b.id].sym}`;
+      return { kind: "value", text, label: `${m[1]} ${cat.units[a.id].sym} = ${text}` };
+    }
+  }
+  m = /^(-?[\d.]+)\s*%\s*(?:of)\s*(-?[\d.]+)$/i.exec(s);
+  if (m) { const text = formatNumber((+m[1] / 100) * +m[2], 10); return { kind: "value", text, label: `${m[1]}% of ${m[2]} = ${text}` }; }
+  m = /^(-?[\d.]+)\s*(?:is\s+)?what\s*(?:%|percent)\s*of\s*(-?[\d.]+)\??$/i.exec(s);
+  if (m) { const text = formatNumber((+m[1] / +m[2]) * 100, 8) + "%"; return { kind: "value", text, label: `${m[1]} is ${text} of ${m[2]}` }; }
+  if (/\d/.test(s) && /[-+*/^×÷()!%]|\b(sqrt|sin|cos|tan|log|ln|pi)\b/i.test(s) && s.length < 200) {
+    try { const r = evaluate(s.replace(/×/g, "*").replace(/÷/g, "/")); if (typeof r === "number" && Number.isFinite(r)) { const text = formatNumber(r, 12); return { kind: "value", text, label: `${s} = ${text}` }; } } catch {}
+  }
+  return null;
+}
+registerCommand({ id: "tools:quick", input: true, icon: "calc",
+  label: (q) => { const a = quickAnswer(q); return a ? a.label : `Search FreeTools for "${String(q).trim()}"`; },
+  hint: "Quick answer: maths, 15% of 80, 5 km to miles, timer 10 min",
+  run: (q) => {
+    const a = quickAnswer(q);
+    if (!a) return go("#/?q=" + encodeURIComponent(String(q || "").trim()));
+    if (a.kind === "timer") { addTimer({ name: "Timer", dur: a.ms }); toast(a.label.replace(/^Start/, "Started")); go("#/timers"); return; }
+    copyText(a.text, `${a.label} (copied)`);
+  } });
 
 /* ------------------------------------------------------------- shortcuts */
 shortcut("/", "Search tools", () => focusSearch());
@@ -258,6 +337,8 @@ if ("launchQueue" in window) {
     if (files.every((f) => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name))) openTool("pdf", { files });
     else if (files.every((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(f.name))) openTool("image", { files });
     else if (files.every((f) => /\.(csv|tsv|txt)$/i.test(f.name))) openTool("csv", { files });
+    else if (files.every((f) => /\.zip$/i.test(f.name))) openTool("zip", { files });
+    else if (files.length === 1 && /\.(srt|vtt)$/i.test(files[0].name)) openTool("subtitles", { text: await files[0].text() });
     else openTool("filehash", { files });
   });
 }
