@@ -745,3 +745,7 @@ pre.code { background: #0f172a; color: #e2e8f0; padding: 12px 14px; border-radiu
   .report-sheet:last-child { break-after: auto; }
   .rs-extras section, .report-sheet section { break-inside: avoid; }
 }
+
+/* FreeMessenger "Beat my score" challenge (ui/cards.js) */
+.beat-banner { margin: 8px 0; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--ac, var(--line)); background: var(--panel); font-weight: 600; }
+.report-beat { font-weight: 700; }

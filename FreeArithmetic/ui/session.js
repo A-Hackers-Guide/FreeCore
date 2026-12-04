@@ -2,7 +2,9 @@
 // quizzes, tests, placement, timed drills, survival, endless, zen, daily, mistakes,
 // custom mixes and assigned sets. Layout: question card + stats rail,
 // big Submit button, "Sorry, incorrect" explanation screen, results report.
-import { h, icon, toast, keepAwake, shareOrCopy, gamepadMap, shortcut, device } from "../../core/core.js";
+import { h, icon, toast, keepAwake, shareOrCopy, gamepadMap, shortcut, device, registerCommand } from "../../core/core.js";
+import { isPicking } from "../../core/messenger.js";
+import { practiceCard, sendCard, sendLabel } from "./cards.js";
 import { md, inline, plain } from "../engine/render.js";
 import { check, formatAnswer } from "../engine/check.js";
 import { makeProblem, skill as getSkill } from "../engine/curriculum.js";
@@ -266,21 +268,28 @@ export function reportScreen(root, cfg, r) {
   const stars = pct >= 90 ? 3 : pct >= 70 ? 2 : pct >= 40 ? 1 : 0;
   if (stars >= 2) { confetti(root, stars === 3 ? 100 : 50); sfx("win"); }
   const wrong = r.results.filter((x) => !x.ok);
+  // Practice on one skill: a "Beat my score in <skill>" card for FreeMessenger.
+  const card = cfg.practiceSkill && total ? practiceCard(cfg.practiceSkill, r.correct, total) : null;
   const page = h("div.page.report",
     h("div.report-hero",
       h("div.report-stars", { "aria-label": `${stars} of 3 stars` }, [0, 1, 2].map((i) => h("span" + (i < stars ? ".on" : ""), "★"))),
       h("h1", cfg.reportTitle || (pct >= 90 ? "Outstanding!" : pct >= 70 ? "Great work!" : pct >= 40 ? "Good effort!" : "Keep practising!")),
       h("p.report-score", h("b", `${r.correct} / ${total}`), ` correct · ${pct}% · ${fmtMs(r.elapsed)}`),
       r.bestStreak > 2 ? h("p.muted", `Best streak: ${r.bestStreak} in a row`) : null,
+      // Opened from a friend's "Beat my score" card (?beat=, ui/cards.js parseBeat).
+      cfg.beat != null ? h("p.report-beat", r.correct > cfg.beat ? `🎉 You beat your friend's score of ${cfg.beat}!` : r.correct === cfg.beat ? `You tied with your friend's score of ${cfg.beat}.` : `Your friend scored ${cfg.beat}. Try again to beat it!`) : null,
       cfg.reportExtra ? cfg.reportExtra(r) : null),
     h("div.row.wrap.center",
       cfg.again ? h("button.btn.primary", { type: "button", onclick: cfg.again }, "Try again") : null,
+      card ? h("button.btn" + (isPicking() ? ".primary" : ".ghost"), { type: "button", dataset: { card: "practice" }, onclick: () => sendCard(card) }, h("span", { html: icon("chat"), style: "display:contents" }), sendLabel()) : null,
       wrong.length ? h("button.btn.ghost", { type: "button", onclick: () => reviewMistakes(root, wrong, cfg) }, `Practise ${wrong.length} mistake${wrong.length === 1 ? "" : "s"}`) : null,
       h("button.btn.ghost", { type: "button", onclick: () => shareOrCopy({ title: "FreeArithmetic", text: `I scored ${r.correct}/${total} (${pct}%) on ${cfg.title || "a quiz"} in FreeArithmetic!`, url: cfg.shareUrl || location.href }) }, h("span", { html: icon("share"), style: "display:contents" }), "Share"),
       h("a.btn.ghost", { href: cfg.backHref || "#/" }, "Done")),
     h("h2.section-h", "Review"),
     h("div.review-list", r.results.map((x, i) => reviewItem(x, i))));
   root.replaceChildren(page);
+  if (card) registerCommand({ id: "math:card", icon: "chat", keywords: ["challenge", "friend", "message", "chat", "beat", "score", "share"],
+    label: () => (isPicking() ? "Send this score to chat" : "Challenge a friend in FreeMessenger"), when: () => page.isConnected, run: () => sendCard(card) });
 }
 
 function reviewItem(x, i) {

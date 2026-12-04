@@ -10,21 +10,32 @@ import { renderVisual } from "../engine/visual.js";
 import { formatAnswer } from "../engine/check.js";
 import { scopePicker } from "./scope.js";
 import { gradeLabel } from "./common.js";
+import { categoriesFor, skillsFor } from "../engine/curriculum.js";
+import { readWorksheetQuery, worksheetCard, worksheetTooBig, sendCard, sendLabel } from "./cards.js";
 
 export async function worksheetPage(root, params, q) {
   let scope;
-  const title = h("input.input", { placeholder: "Worksheet title (optional)", "aria-label": "Title" });
-  const count = h("select.input", { "aria-label": "Questions" }, [6, 10, 12, 16, 20, 24, 30, 40].map((n) => h("option", { value: n, selected: n === 12 }, `${n} questions`)));
-  const level = h("select.input", { "aria-label": "Difficulty" }, [["0", "Mixed"], ["1", "Easy"], ["2", "Medium"], ["3", "Harder"], ["4", "Hard"], ["5", "Challenge"]].map(([v, l]) => h("option", { value: v, selected: v === "2" }, l)));
-  const cols = h("select.input", { "aria-label": "Columns" }, [["1", "1 column"], ["2", "2 columns"], ["3", "3 columns"]].map(([v, l]) => h("option", { value: v, selected: v === "2" }, l)));
-  const seedIn = h("input.input", { value: q.seed || seedToStr(randomSeed()), "aria-label": "Seed", spellcheck: "false", maxlength: 12 });
-  const key = h("input", { type: "checkbox", checked: true });
-  const nameLine = h("input", { type: "checkbox", checked: true });
-  const work = h("input", { type: "checkbox", checked: true });
+  // Settings from a link or a FreeMessenger card (ui/cards.js), validated; defaults otherwise.
+  const ws = readWorksheetQuery(q);
+  const title = h("input.input", { placeholder: "Worksheet title (optional)", "aria-label": "Title", value: ws.title });
+  const count = h("select.input", { "aria-label": "Questions" }, [6, 10, 12, 16, 20, 24, 30, 40].map((n) => h("option", { value: n, selected: n === ws.n }, `${n} questions`)));
+  const level = h("select.input", { "aria-label": "Difficulty" }, [["0", "Mixed"], ["1", "Easy"], ["2", "Medium"], ["3", "Harder"], ["4", "Hard"], ["5", "Challenge"]].map(([v, l]) => h("option", { value: v, selected: v === String(ws.lv) }, l)));
+  const cols = h("select.input", { "aria-label": "Columns" }, [["1", "1 column"], ["2", "2 columns"], ["3", "3 columns"]].map(([v, l]) => h("option", { value: v, selected: v === String(ws.cols) }, l)));
+  const seedIn = h("input.input", { value: ws.seed || seedToStr(randomSeed()), "aria-label": "Seed", spellcheck: "false", maxlength: 12 });
+  const key = h("input", { type: "checkbox", checked: ws.key });
+  const nameLine = h("input", { type: "checkbox", checked: ws.nl });
+  const work = h("input", { type: "checkbox", checked: ws.wk });
   let ready = false, bt = 0;
-  const picker = await scopePicker({ area: q.area, grade: q.grade, skills: "pick", onChange: (s) => { scope = s; if (ready) { clearTimeout(bt); bt = setTimeout(build, 60); } } });
+  const picker = await scopePicker({ area: ws.area || undefined, grade: ws.grade || undefined, cat: ws.cat, picked: ws.skills, skills: "pick", onChange: (s) => { scope = s; if (ready) { clearTimeout(bt); bt = setTimeout(build, 60); } } });
   scope = picker.get();
   const preview = h("div.ws-preview");
+  // Every setting, for a FreeMessenger card. Picked skills only when they're a subset of the unit.
+  const settings = () => {
+    const all = scope.cat ? (categoriesFor(scope.area, scope.grade).find((c) => c.id === scope.cat) || {}).skills || [] : skillsFor(scope.area, scope.grade);
+    return { area: scope.area, grade: scope.grade, cat: scope.cat, catName: scope.catName, skills: scope.skills.length < all.length ? scope.skills.map((s) => s.id) : [],
+      seed: seedIn.value.trim(), title: title.value.trim(), n: Number(count.value), lv: Number(level.value), cols: Number(cols.value), key: key.checked, nl: nameLine.checked, wk: work.checked };
+  };
+  const sendSheet = () => { const s = settings(), c = worksheetCard(s); if (c) sendCard(c); else toast(worksheetTooBig(s), { ms: 5000 }); };
   const build = () => {
     const skills = scope.skills;
     if (!skills.length) { preview.replaceChildren(h("p.muted", "Choose some skills first.")); return; }
@@ -61,6 +72,7 @@ export async function worksheetPage(root, params, q) {
   root.replaceChildren(h("div.page.ws-page",
     h("div.page-head.no-print", h("h1", "🖨️ Worksheets"), h("span.grow"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => shareOrCopy({ title: "FreeArithmetic worksheet", url: location.href.split("#")[0] + `#/worksheet?area=${scope.area}&grade=${scope.grade}&seed=${encodeURIComponent(seedIn.value.trim())}` }) }, h("span", { html: icon("share"), style: "display:contents" }), "Share link"),
+      h("button.btn.ghost.sm", { type: "button", dataset: { card: "worksheet" }, onclick: sendSheet }, h("span", { html: icon("chat"), style: "display:contents" }), sendLabel()),
       h("button.btn.primary", { type: "button", onclick: () => { build(); setTimeout(() => print(), 100); } }, "Print / Save PDF")),
     h("section.card.no-print", picker.el,
       h("div.scope-row", h("label.field.grow", h("span", "Title"), title), h("label.field", h("span", "Questions"), count), h("label.field", h("span", "Difficulty"), level), h("label.field", h("span", "Layout"), cols),
