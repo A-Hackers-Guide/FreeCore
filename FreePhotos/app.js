@@ -14,6 +14,10 @@ import { openEditor } from "./editor.js";
 import { emptyState, applyDensity, setDensity, densityIndex, sel, setSelection, clearSelection, selecting, selectedItems, go, pickAlbum } from "./ui.js";
 import { shareItems } from "./share.js";
 import { onThisDay } from "./dates.js";
+import "./vault.js"; // registers the encrypted-Hidden hooks before anything reads files
+import { loadLuts } from "./luts.js";
+import { calendarPage, insightsPage, shiftDatesDialog, locationDialog } from "./insights.js";
+import { facesPage, facesAvailable } from "./faces.js";
 
 const { main } = shell({
   app: "photos",
@@ -26,9 +30,12 @@ const { main } = shell({
     { label: "Your library" },
     { href: "#/album/smart%3Afavourites", label: "Favourites", icon: "heart" },
     { href: "#/memories", label: "Memories", icon: "sparkle" },
+    { href: "#/calendar", label: "Calendar", icon: "calendar" },
     { href: "#/map", label: "Places map", icon: "map" },
     { href: "#/smart", label: "Smart tools", icon: "dupe" },
+    ...(facesAvailable() ? [{ href: "#/faces", label: "People photos", icon: "face" }] : []),
     { href: "#/album/smart%3Avideos", label: "Videos", icon: "movie" },
+    { href: "#/insights", label: "Insights", icon: "insights" },
     { href: "#/album/smart%3Arecent", label: "Recently added", icon: "history" },
     { href: "#/hidden", label: "Hidden", icon: "lock" },
     { href: "#/trash", label: "Trash", icon: "delete" },
@@ -40,7 +47,9 @@ const { main } = shell({
       { label: "Favourites", icon: "heart", onclick: () => go("#/album/smart%3Afavourites") },
       { label: "Memories", icon: "sparkle", onclick: () => go("#/memories") },
       { label: "Camera", icon: "camera", onclick: () => openCameraImport() },
+      { label: "Calendar", icon: "calendar", onclick: () => go("#/calendar") },
       { label: "Places map", icon: "map", onclick: () => go("#/map") },
+      { label: "Insights", icon: "insights", onclick: () => go("#/insights") },
       { label: "Smart tools", icon: "dupe", onclick: () => go("#/smart") },
       { label: "Hidden", icon: "lock", onclick: () => go("#/hidden") },
       { label: "Videos", icon: "movie", onclick: () => go("#/album/smart%3Avideos") },
@@ -50,6 +59,7 @@ const { main } = shell({
   ],
 });
 boot("photos");
+loadLuts();
 applyDensity();
 setEditorOpener((it) => openEditor(it));
 document.body.append(buildActionBar());
@@ -69,6 +79,9 @@ router
   .add("/smart", whenLoaded((p, q) => smartPage(q)))
   .add("/hidden", whenLoaded(() => hiddenPage()))
   .add("/map", whenLoaded(() => mapPage()))
+  .add("/calendar", whenLoaded((p, q) => calendarPage(q)))
+  .add("/insights", whenLoaded(() => insightsPage()))
+  .add("/faces", whenLoaded((p, q) => facesPage(q)))
   .add("/create", () => createHub())
   .add("/create/:id", whenLoaded((p) => createPage(p.id) || notFound()));
 router.onChange((path) => { document.documentElement.dataset.route = path.split("/")[1] || "home"; });
@@ -104,6 +117,14 @@ cmd("documents", "Documents and receipts", "docScan", () => go("#/smart?t=docs")
 cmd("colour", "Search by colour", "palette", () => go("#/smart?t=colour"), { keywords: ["color", "colour", "red", "blue", "green", "yellow"] });
 cmd("searchfor", (q) => `Search photos for "${q}"`, "search", (v) => go("#/search?q=" + encodeURIComponent(String(v || "").trim())), { input: true, hint: "Dates, places, cameras, colours, ratings, tags" });
 cmd("analyse", "Check photos now (duplicates, blur, colours)", "sparkle", () => analyzeLibrary().then((n) => toast(n ? `Checked ${n} photos.` : "Every photo is already checked.")), { keywords: ["analyze", "scan library"] });
+cmd("calendar", "Calendar", "calendar", () => go("#/calendar"), { keywords: ["month", "day", "date", "heat map", "when"] });
+cmd("insights", "Insights: cameras, lenses, when you shoot", "insights", () => go("#/insights"), { keywords: ["stats", "statistics", "focal length", "iso", "aperture", "camera"] });
+cmd("faces", "People photos (faces)", "face", () => go("#/faces"), { keywords: ["portrait", "group", "faces"], when: facesAvailable });
+cmd("print", "Print layouts: passport / ID photos, prints, contact sheet", "print", () => go("#/create/print"), { keywords: ["passport", "visa", "id photo", "contact sheet", "4x6", "wallet", "kiosk"] });
+cmd("batch-export", "Batch export: convert, resize, watermark (ZIP)", "archive", () => { const l = selectedItems().filter((i) => i.kind === "image"); if (l.length) import("./create.js").then((m) => m.createWith("batch", l)); else go("#/create/batch"); }, { keywords: ["convert", "webp", "avif", "jpeg", "png", "resize", "zip", "watermark", "strip exif", "gps"] });
+cmd("shift-dates", "Shift date & time of selected", "history", () => { const l = selectedItems(); l.length ? shiftDatesDialog(l) : modes.viewer ? shiftDatesDialog([modes.viewer.current()]) : toast("Select photos first."); }, { keywords: ["time zone", "camera clock", "wrong date"] });
+cmd("set-location", "Set location of selected", "place", () => { const l = selectedItems(); l.length ? locationDialog(l) : modes.viewer ? locationDialog([modes.viewer.current()]) : toast("Select photos first."); }, { keywords: ["geotag", "gps", "place", "remove location"] });
+cmd("vault", "Encrypt hidden photos", "key", () => go("#/hidden"), { keywords: ["passphrase", "encryption", "vault", "secure", "private"] });
 cmd("hidden", "Hidden photos", "lock", () => go("#/hidden"), { keywords: ["private", "locked", "secret"] });
 cmd("lock", "Lock hidden photos", "lock", () => { lockNow(); if (location.hash.startsWith("#/hidden")) router.render(); toast("Hidden is locked."); });
 cmd("picks", "Picks", "flag", () => go("#/album/smart%3Apicks"), { keywords: ["flagged"] });
@@ -168,6 +189,8 @@ gamepadMap[6] = () => { if (V()) V().zoomBy(1 / 1.5); };                     // 
 gamepadMap[7] = () => { if (V()) V().zoomBy(1.5); };                         // RT: zoom in
 gamepadMap[9] = () => { if (V()) V().toggleInfo(); };                        // Menu: info
 gamepadMap[8] = () => { if (V()) V().flag("pick"); };                         // View/Select: pick
+gamepadMap[10] = () => { if (!V() && !modes.slideshow) go("#/calendar"); };   // L3: calendar
+gamepadMap[11] = () => { if (V() || modes.slideshow) return; const m = onThisDay(allItems(), { spread: 1 }).flatMap((x) => x.items); const l = m.length ? m : byTaken(allItems().filter((i) => i.fav)); if (l.length) startSlideshow(l, 0, { transition: "kenburns" }); }; // R3: memories / favourites slideshow
 // D-pad / remote arrows inside the viewer (spatial nav steps aside because the viewer captures arrows)
 addEventListener("keydown", (e) => {
   if (e.key === "MediaPlayPause" && V()) { e.preventDefault(); V().playPause(); }

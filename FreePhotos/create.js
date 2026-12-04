@@ -19,6 +19,8 @@ export const CREATE_TOOLS = [
   { id: "design", name: "Design", icon: "layers", desc: "Posters, cards and social posts: templates at standard sizes, text, stickers, shapes and layers.", min: 0, max: 20 },
   { id: "movie", name: "Movie", icon: "movie", desc: "Photos to a video with pan & zoom, fades and music.", min: 1, max: 100 },
   { id: "year", name: "Year in review", icon: "star", desc: "A collage of a year's best photos (favourites, picks and top rated first).", min: 1, max: 16 },
+  { id: "print", name: "Print layouts", icon: "print", desc: "Passport & ID photos at official sizes, sheets of wallet / 4×6 / 5×7 prints, and contact sheets, at 300 dpi.", min: 0, max: 300 },
+  { id: "batch", name: "Batch export", icon: "archive", desc: "Convert, resize, rename, watermark and strip location from many photos at once, into one ZIP.", min: 0, max: 2000 },
   { id: "scan", name: "Document scanner", icon: "docScan", desc: "Scan paper with the camera or a photo: finds the edges, flattens and cleans it up, saves an image or PDF.", min: 0, max: 0 },
 ];
 
@@ -132,6 +134,8 @@ export function createPage(id) {
   if (id === "pdf") return pdfPage(items);
   if (id === "movie") return lazyPage(() => import("./movie.js").then((m) => m.moviePage(items)));
   if (id === "design") return lazyPage(() => import("./design.js").then((m) => m.designPage(items)));
+  if (id === "print") return lazyPage(() => import("./print.js").then((m) => m.printPage(items)));
+  if (id === "batch") return lazyPage(() => import("./batchexport.js").then((m) => m.batchExportPage(items)));
   if (id === "scan") return lazyPage(() => import("./scan.js").then((m) => m.scanPage()));
   if (id === "year" && !items.length) { const y = libraryYears(); items.push(...(y.length ? yearPicks(new Date().getMonth() < 2 && y.length > 1 && y[0] === new Date().getFullYear() ? y[1] : y[0]) : [])); }
   const def = DEFS[id];

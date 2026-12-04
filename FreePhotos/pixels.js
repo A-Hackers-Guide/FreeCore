@@ -2,7 +2,8 @@
 // extras, clarity / sharpen / soften, vignette and grain, plus red-eye and
 // histograms. Works on ImageData-like objects { data: Uint8ClampedArray, width, height }
 // so it's pure and testable in node. render.js handles the canvas side.
-import { effectiveAdjust, effectiveHsl, filterExtras, curveLUT, isIdentityCurve, HSL_BANDS, clampN } from "./recipe.js";
+import { effectiveAdjust, effectiveHsl, filterExtras, channelLUTs, HSL_BANDS, clampN } from "./recipe.js";
+import { getLut, applyLUT } from "./lut.js";
 
 const smooth = (a, b, x) => { const t = clampN((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
@@ -128,13 +129,8 @@ export function colorPass(img, recipe, opts = {}) {
   const bands = hsl ? HSL_BANDS.map((b) => hsl[b.key] || { h: 0, s: 0, l: 0 }) : null;
   const useHsl = !!(bands && bands.some((b) => b.h || b.s || b.l));
   const w = new Float32Array(HSL_BANDS.length);
-  const cv = recipe.curves && !(isIdentityCurve(recipe.curves.rgb) && isIdentityCurve(recipe.curves.r) && isIdentityCurve(recipe.curves.g) && isIdentityCurve(recipe.curves.b)) ? recipe.curves : null;
-  let cr = null, cg = null, cb = null;
-  if (cv) {
-    const m = curveLUT(cv.rgb), lr = curveLUT(cv.r), lg = curveLUT(cv.g), lb = curveLUT(cv.b);
-    cr = new Uint8Array(256); cg = new Uint8Array(256); cb = new Uint8Array(256);
-    for (let i = 0; i < 256; i++) { cr[i] = lr[m[i]]; cg[i] = lg[m[i]]; cb[i] = lb[m[i]]; }
-  }
+  const ch = channelLUTs(recipe); // levels + curves
+  const cr = ch ? ch.r : null, cg = ch ? ch.g : null, cb = ch ? ch.b : null;
   const mono = extras ? extras.mono : 0, sepia = extras ? extras.sepia : 0, split = extras && extras.split;
   for (let i = 0; i < d.length; i += 4) {
     let r = d[i], g = d[i + 1], b = d[i + 2];
@@ -301,9 +297,17 @@ export function finishPass(img, recipe, scale = 1, seed = 7) {
 export function processPixels(img, recipe, { scale = 1, seed = 7, A, crop, skipColor = false } = {}) {
   const a = A || (effectiveAdjust(recipe).dehaze || (recipe.local || []).some((L) => L.adj && L.adj.dehaze) ? airlight(img) : 0.9);
   if (!skipColor) colorPass(img, recipe, { A: a });
+  lutPass(img, recipe);
   detailPass(img, recipe, scale);
   localPass(img, recipe, { crop, A: a });
   finishPass(img, recipe, scale, seed);
+  return img;
+}
+
+// A 3D LUT (.cube) imported by the user, applied after the colour pass. Skipped if it isn't on this device.
+export function lutPass(img, recipe) {
+  const l = recipe.lut && getLut(recipe.lut.id);
+  if (l) applyLUT(img, l, (recipe.lut.amount == null ? 100 : recipe.lut.amount) / 100);
   return img;
 }
 
@@ -364,14 +368,17 @@ export function localMask(L, w, h, crop = { x: 0, y: 0, w: 1, h: 1 }) {
   if (L.invert) for (let i = 0; i < m.length; i++) m[i] = 1 - m[i];
   return m;
 }
+export const bokehRadius = (amount, w, h) => Math.max(1, Math.round((amount / 100) * Math.max(w, h) * 0.012));
 export function localPass(img, recipe, { crop, A = 0.9 } = {}) {
   const list = (recipe.local || []).filter((L) => L.adj && Object.keys(L.adj).length);
   if (!list.length) return img;
   const { width: w, height: h, data: d } = img;
   for (const L of list) {
     const m = localMask(L, w, h, crop);
-    const copy = { data: new Uint8ClampedArray(d), width: w, height: h };
-    colorPass(copy, { adj: L.adj }, { A });
+    const { bokeh = 0, ...rest } = L.adj;
+    // Lens blur: three box passes ≈ Gaussian, radius relative to the image so previews match exports.
+    const copy = { data: bokeh ? boxBlur(d, w, h, bokehRadius(bokeh, w, h), 3) : new Uint8ClampedArray(d), width: w, height: h };
+    if (Object.keys(rest).length) colorPass(copy, { adj: rest }, { A });
     const c = copy.data;
     for (let i = 0, j = 0; j < m.length; i += 4, j++) {
       const k = m[j];

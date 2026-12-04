@@ -94,7 +94,7 @@ function hazeOf(canvas) {
   return airlight(x.getImageData(0, 0, s.width, s.height));
 }
 const needsHaze = (r) => !!(effectiveAdjust(r).dehaze || (r.local || []).some((L) => L.adj && L.adj.dehaze));
-const needsCpuAfterColor = (r) => { const a = effectiveAdjust(r); return !!(a.clarity || a.sharpen || a.blur || a.vignette || a.grain || (r.local || []).some((L) => L.adj && Object.keys(L.adj).length)); };
+const needsCpuAfterColor = (r) => { const a = effectiveAdjust(r); return !!(a.clarity || a.sharpen || a.blur || a.vignette || a.grain || r.lut || (r.local || []).some((L) => L.adj && Object.keys(L.adj).length)); };
 
 // Perspective-lite: rows (vertical) or columns (horizontal) are scaled
 // progressively, then the result is zoomed just enough to hide the edges.

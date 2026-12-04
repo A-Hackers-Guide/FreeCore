@@ -70,10 +70,13 @@ export function defaultRecipe() {
     local: [],               // selective adjustments [{ kind: radial|linear|brush, ..., adj }] in frame coords
     warp: null,              // 4-point perspective: quad TL,TR,BR,BL normalized to the rotated frame
     lens: 0,                 // radial distortion correction -100..100
+    levels: null,            // { rgb, r, g, b } each [inBlack, gamma, inWhite, outBlack, outWhite] (0..255, gamma 0.1..9.99)
+    lut: null,               // 3D colour lookup table (.cube) { id, amount: 0..100 }, data kept by luts.js
   };
 }
 // Adjustments a selective mask can carry (all per-pixel tone/colour).
-export const LOCAL_ADJ = ["exposure", "contrast", "highlights", "shadows", "saturation", "temperature", "tint", "dehaze"];
+// "bokeh" is a lens blur (0..100) for background blur / tilt-shift, the rest are -100..100.
+export const LOCAL_ADJ = ["exposure", "contrast", "highlights", "shadows", "saturation", "temperature", "tint", "dehaze", "bokeh"];
 
 export function normalizeRecipe(r) {
   const d = defaultRecipe();
@@ -95,7 +98,67 @@ export function normalizeRecipe(r) {
   out.local = Array.isArray(r.local) ? r.local.map(normalizeLocal).filter(Boolean) : [];
   out.warp = normalizeQuad(r.warp);
   out.lens = clampN(Math.round(+r.lens || 0), -100, 100);
+  out.levels = normalizeLevels(r.levels);
+  out.lut = r.lut && typeof r.lut.id === "string" && r.lut.id ? { id: r.lut.id.slice(0, 40), amount: clampN(r.lut.amount == null ? 100 : Math.round(+r.lut.amount) || 0, 0, 100), name: r.lut.name ? String(r.lut.name).slice(0, 60) : "" } : null;
+  if (out.lut && !out.lut.amount) out.lut = null;
   return out;
+}
+/* ---------------------------------------------------------------- levels */
+export const IDENTITY_LEVELS = () => [0, 1, 255, 0, 255];
+export const isIdentityLevels = (l) => !l || (l[0] === 0 && Math.abs(l[1] - 1) < 1e-3 && l[2] === 255 && l[3] === 0 && l[4] === 255);
+function normalizeLevel(l) {
+  if (!Array.isArray(l) || l.length < 5) return IDENTITY_LEVELS();
+  let inB = clampN(Math.round(+l[0] || 0), 0, 253), inW = clampN(Math.round(l[2] == null ? 255 : +l[2]), 2, 255);
+  if (inW <= inB + 1) inW = Math.min(255, inB + 2);
+  const gamma = clampN(Math.round((+l[1] || 1) * 100) / 100, 0.1, 9.99);
+  const outB = clampN(Math.round(+l[3] || 0), 0, 255), outW = clampN(Math.round(l[4] == null ? 255 : +l[4]), 0, 255);
+  return [inB, gamma, inW, outB, outW];
+}
+function normalizeLevels(lv) {
+  if (!lv || typeof lv !== "object") return null;
+  const out = {};
+  let any = false;
+  for (const k of ["rgb", "r", "g", "b"]) { out[k] = normalizeLevel(lv[k]); if (!isIdentityLevels(out[k])) any = true; }
+  return any ? out : null;
+}
+// Photoshop-style levels → 256-entry lookup table.
+export function levelsLUT(l) {
+  const [inB, gamma, inW, outB, outW] = l || IDENTITY_LEVELS();
+  const lut = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    const t = clampN((i - inB) / (inW - inB), 0, 1);
+    lut[i] = Math.round(clampN(outB + Math.pow(t, 1 / gamma) * (outW - outB), 0, 255));
+  }
+  return lut;
+}
+// Auto levels from a histogram ({ r, g, b, l } arrays of 256): clip 0.1 % at each end of each channel.
+export function autoLevels(hist, clip = 0.001) {
+  const ends = (arr) => {
+    const total = arr.reduce((a, b) => a + b, 0) || 1;
+    let lo = 0, hi = 255, acc = 0;
+    for (let i = 0; i < 256; i++) { acc += arr[i]; if (acc > total * clip) { lo = i; break; } }
+    acc = 0;
+    for (let i = 255; i >= 0; i--) { acc += arr[i]; if (acc > total * clip) { hi = i; break; } }
+    return hi - lo < 10 ? [0, 255] : [lo, hi];
+  };
+  const out = { rgb: IDENTITY_LEVELS() };
+  for (const k of ["r", "g", "b"]) { const [lo, hi] = ends(hist[k]); out[k] = [lo, 1, hi, 0, 255]; }
+  return normalizeLevels(out);
+}
+// Levels then curves, per channel, composed into one table each (null when both are untouched).
+export function channelLUTs(recipe) {
+  const cv = recipe.curves && !(isIdentityCurve(recipe.curves.rgb) && isIdentityCurve(recipe.curves.r) && isIdentityCurve(recipe.curves.g) && isIdentityCurve(recipe.curves.b)) ? recipe.curves : null;
+  const lv = recipe.levels && !["rgb", "r", "g", "b"].every((k) => isIdentityLevels(recipe.levels[k])) ? recipe.levels : null;
+  if (!cv && !lv) return null;
+  const id = Uint8Array.from({ length: 256 }, (_, i) => i);
+  const m = cv ? curveLUT(cv.rgb) : id, lm = lv ? levelsLUT(lv.rgb) : id;
+  const one = (k) => {
+    const c = cv ? curveLUT(cv[k]) : id, l = lv ? levelsLUT(lv[k]) : id;
+    const out = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) out[i] = c[m[l[lm[i]]]];
+    return out;
+  };
+  return { r: one("r"), g: one("g"), b: one("b") };
 }
 function normalizeSplit(sp) {
   if (!sp) return null;
@@ -106,7 +169,8 @@ const num = (v, d) => (v == null || v === "" || isNaN(+v) ? d : +v);
 function normalizeLocal(L) {
   if (!L || !["radial", "linear", "brush"].includes(L.kind)) return null;
   const adj = {};
-  for (const k of LOCAL_ADJ) { const v = Math.round(+((L.adj || {})[k]) || 0); if (v) adj[k] = clampN(v, -100, 100); }
+  for (const k of LOCAL_ADJ) { const v = Math.round(+((L.adj || {})[k]) || 0); if (v) adj[k] = clampN(v, k === "bokeh" ? 0 : -100, 100); }
+  if (!adj.bokeh) delete adj.bokeh;
   const out = { id: String(L.id || Math.random().toString(36).slice(2, 8)), kind: L.kind, adj, invert: !!L.invert, feather: clampN(num(L.feather, 50), 0, 100), name: L.name ? String(L.name).slice(0, 40) : "" };
   if (L.kind === "radial") Object.assign(out, { cx: num(L.cx, 0.5), cy: num(L.cy, 0.5), rx: clampN(num(L.rx, 0.25), 0.005, 2), ry: clampN(num(L.ry, 0.25), 0.005, 2), rot: num(L.rot, 0) });
   else if (L.kind === "linear") Object.assign(out, { x1: num(L.x1, 0.5), y1: num(L.y1, 0.2), x2: num(L.x2, 0.5), y2: num(L.y2, 0.6) });
@@ -147,20 +211,20 @@ function normalizeHsl(hsl) {
 export function isIdentity(r) {
   const n = normalizeRecipe(r);
   return !n.rotate && !n.flipH && !n.flipV && !n.straighten && !n.perspective.h && !n.perspective.v && !n.crop &&
-    !Object.keys(n.adj).length && !n.filter && !n.curves && !n.hsl && !n.overlays.length && !n.split && !n.local.length && !n.warp && !n.lens;
+    !Object.keys(n.adj).length && !n.filter && !n.curves && !n.hsl && !n.overlays.length && !n.split && !n.local.length && !n.warp && !n.lens && !n.levels && !n.lut;
 }
 export const hasGeometry = (r) => !!(r && (r.rotate || r.flipH || r.flipV || r.straighten || r.crop || r.warp || r.lens || (r.perspective && (r.perspective.h || r.perspective.v))));
-export const hasPixelOps = (r) => !!(r && (Object.keys(r.adj || {}).length || r.filter || r.curves || r.hsl || r.split || (r.local && r.local.some((L) => Object.keys(L.adj || {}).length))));
+export const hasPixelOps = (r) => !!(r && (Object.keys(r.adj || {}).length || r.filter || r.curves || r.hsl || r.split || r.levels || r.lut || (r.local && r.local.some((L) => Object.keys(L.adj || {}).length))));
 
 // What "Copy edits" carries to other photos: the look, not the framing or the markup.
 export function pickCopyable(r) {
   const n = normalizeRecipe(r);
-  return { adj: { ...n.adj }, filter: n.filter ? { ...n.filter } : null, curves: n.curves ? JSON.parse(JSON.stringify(n.curves)) : null, hsl: n.hsl ? JSON.parse(JSON.stringify(n.hsl)) : null, split: n.split ? { ...n.split } : null, lens: n.lens || 0 };
+  return { adj: { ...n.adj }, filter: n.filter ? { ...n.filter } : null, curves: n.curves ? JSON.parse(JSON.stringify(n.curves)) : null, hsl: n.hsl ? JSON.parse(JSON.stringify(n.hsl)) : null, split: n.split ? { ...n.split } : null, lens: n.lens || 0, levels: n.levels ? JSON.parse(JSON.stringify(n.levels)) : null, lut: n.lut ? { ...n.lut } : null };
 }
 export function pasteInto(target, copied) {
   const n = normalizeRecipe(target);
   const c = copied || {};
-  return normalizeRecipe({ ...n, adj: { ...(c.adj || {}) }, filter: c.filter || null, curves: c.curves || null, hsl: c.hsl || null, split: c.split || null, lens: c.lens != null ? c.lens : n.lens });
+  return normalizeRecipe({ ...n, adj: { ...(c.adj || {}) }, filter: c.filter || null, curves: c.curves || null, hsl: c.hsl || null, split: c.split || null, lens: c.lens != null ? c.lens : n.lens, levels: c.levels || null, lut: c.lut || null });
 }
 
 /* --------------------------------------------------------------- presets */
@@ -181,6 +245,25 @@ export function parsePreset(text) {
   }
   return out.length ? out : null;
 }
+// Presets as a short code to paste in a chat: "FP1." + base64url(JSON of [name, look]).
+const b64url = (str) => { const bytes = new TextEncoder().encode(str); let bin = ""; for (const b of bytes) bin += String.fromCharCode(b); return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+const unb64url = (s) => { const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)); return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))); };
+export function presetToCode(p) {
+  const look = pickCopyable(p.look || p);
+  // drop empty parts to keep the code short
+  delete look.lut; // LUT files live on each device, they don't fit in a code
+  for (const k of Object.keys(look)) { const v = look[k]; if (v == null || v === 0 || (typeof v === "object" && !Object.keys(v).length)) delete look[k]; }
+  return "FP1." + b64url(JSON.stringify([String(p.name || "Preset").slice(0, 60), look]));
+}
+export function presetFromCode(code) {
+  const m = /FP1\.([A-Za-z0-9_-]+)/.exec(String(code || ""));
+  if (!m) return null;
+  try {
+    const [name, look] = JSON.parse(unb64url(m[1]));
+    if (!look || typeof look !== "object") return null;
+    return { type: "freephotos-preset", v: 1, id: "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: String(name || "Preset").slice(0, 60), look: pickCopyable(look) };
+  } catch { return null; }
+}
 
 export function recipeSummary(r) {
   const n = normalizeRecipe(r);
@@ -192,6 +275,8 @@ export function recipeSummary(r) {
   const k = Object.keys(n.adj).length;
   if (k) out.push(k === 1 ? ADJUST.find((a) => a.key === Object.keys(n.adj)[0]).label : k + " adjustments");
   if (n.curves) out.push("Curves");
+  if (n.levels) out.push("Levels");
+  if (n.lut) out.push((n.lut.name || "LUT") + " LUT");
   if (n.hsl) out.push("Colour mix");
   if (n.split) out.push("Split toning");
   if (n.local.length) out.push(n.local.length === 1 ? "1 mask" : n.local.length + " masks");

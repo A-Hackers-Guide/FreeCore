@@ -3,7 +3,7 @@
 // matches the CPU export closely. Falls back to the CPU when WebGL isn't
 // there, the image is too big, or the context is lost. Exports always use the
 // CPU so files are identical on every device.
-import { effectiveAdjust, effectiveHsl, filterExtras, curveLUT, isIdentityCurve, HSL_BANDS } from "./recipe.js";
+import { effectiveAdjust, effectiveHsl, filterExtras, channelLUTs, HSL_BANDS } from "./recipe.js";
 import { toneLUT, lumaLUT, userSplit } from "./pixels.js";
 
 let canvas = null, gl = null, prog = null, texImg = null, texLut = null, ok = null, U = {};
@@ -144,9 +144,9 @@ export function glColorPass(src, recipe, A = 0.9) {
   const adj = effectiveAdjust(recipe), hsl = effectiveHsl(recipe), ex0 = filterExtras(recipe), us = userSplit(recipe.split);
   const tone = toneLUT(adj), lum = lumaLUT(adj);
   const lut = new Uint8Array(256 * 2 * 4);
-  const cv = recipe.curves && !(isIdentityCurve(recipe.curves.rgb) && isIdentityCurve(recipe.curves.r) && isIdentityCurve(recipe.curves.g) && isIdentityCurve(recipe.curves.b)) ? recipe.curves : null;
-  let cr, cg, cb;
-  if (cv) { const m = curveLUT(cv.rgb), lr = curveLUT(cv.r), lg = curveLUT(cv.g), lb = curveLUT(cv.b); cr = (i) => lr[m[i]]; cg = (i) => lg[m[i]]; cb = (i) => lb[m[i]]; }
+  const chl = channelLUTs(recipe); // levels + curves
+  const cv = !!chl;
+  const cr = (i) => chl.r[i], cg = (i) => chl.g[i], cb = (i) => chl.b[i];
   for (let i = 0; i < 256; i++) {
     lut[i * 4] = tone[i]; lut[i * 4 + 1] = Math.round(lum[i] * 255); lut[i * 4 + 3] = 255;
     const j = (256 + i) * 4;

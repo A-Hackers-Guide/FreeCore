@@ -7,7 +7,8 @@ import { h, icon, iconBtn, clear, toast, menu, confirmDialog, promptDialog, devi
 import { store, db } from "./store.js";
 import { getEdit, saveEdit, clearEdit, thumbFrom, lib } from "./library.js";
 import { loadBitmap, render, drawOverlays, hitOverlay, makeCanvas, FONTS, dropBitmaps } from "./render.js";
-import { defaultRecipe, normalizeRecipe, ADJUST, FILTERS, HSL_BANDS, ASPECTS, fitAspect, clampCrop, rotatedSize, pickCopyable, pasteInto, autoEnhance, monotoneCurve, isIdentity, recipeSummary, LOCAL_ADJ, makePreset, parsePreset } from "./recipe.js";
+import { defaultRecipe, normalizeRecipe, ADJUST, FILTERS, HSL_BANDS, ASPECTS, fitAspect, clampCrop, rotatedSize, pickCopyable, pasteInto, autoEnhance, monotoneCurve, isIdentity, recipeSummary, LOCAL_ADJ, makePreset, parsePreset, presetToCode, presetFromCode, levelsLUT, autoLevels, IDENTITY_LEVELS } from "./recipe.js";
+import { loadLuts, lutList, importCubeFile, deleteLutFile, downloadLook } from "./luts.js";
 import { histogram, localMask, autoHealSource } from "./pixels.js";
 import { estimateHorizon } from "./analyze.js";
 import { STICKERS, stickerSVG } from "./stickers.js";
@@ -35,7 +36,7 @@ const TOOLS = [
   { id: "history", label: "History", icon: "history" },
 ];
 const BLENDS = [["normal", "Normal"], ["multiply", "Multiply"], ["screen", "Screen"], ["overlay", "Overlay"], ["soft-light", "Soft light"], ["hard-light", "Hard light"], ["darken", "Darken"], ["lighten", "Lighten"], ["color-dodge", "Colour dodge"], ["difference", "Difference"], ["luminosity", "Luminosity"]];
-const LOCAL_LABEL = { exposure: "Exposure", contrast: "Contrast", highlights: "Highlights", shadows: "Shadows", saturation: "Saturation", temperature: "Warmth", tint: "Tint", dehaze: "Dehaze" };
+const LOCAL_LABEL = { exposure: "Exposure", contrast: "Contrast", highlights: "Highlights", shadows: "Shadows", saturation: "Saturation", temperature: "Warmth", tint: "Tint", dehaze: "Dehaze", bokeh: "Lens blur" };
 export const editorOpen = () => !!modes.editor;
 
 export async function openEditor(item, opts = {}) {
@@ -45,6 +46,7 @@ export async function openEditor(item, opts = {}) {
   document.body.append(loading);
   let proxy, draftSrc;
   try {
+    await loadLuts();
     proxy = await loadBitmap(item, { maxSide: device.lowEnd ? 1400 : 2400 });
     const k = Math.min(1, 900 / Math.max(proxy.width, proxy.height));
     draftSrc = makeCanvas(proxy.width * k, proxy.height * k);
@@ -295,7 +297,34 @@ export async function openEditor(item, opts = {}) {
     strip.append(mk("none", "Original"), ...FILTERS.map((f) => mk(f.id, f.name)));
     const mark = () => { for (const b of strip.children) b.classList.toggle("on", (r.filter ? r.filter.id : "none") === b.dataset.id); };
     mark();
-    return h("div.stack", strip, amount, presetsBox(), h("p.small.muted", "Filters stack on your adjustments. Batch-apply one from the Photos grid: select photos → Apply filter or preset."));
+    return h("div.stack", strip, amount, lutBox(), presetsBox(), h("p.small.muted", "Filters stack on your adjustments. Batch-apply one from the Photos grid: select photos → Apply filter or preset."));
+  }
+
+  /* LUTs (.cube) */
+  function lutBox() {
+    const box = h("div.ed-group.luts");
+    const draw = () => {
+      const luts = lutList();
+      const amt = slider({ label: "LUT strength", min: 0, max: 100, value: r.lut ? r.lut.amount : 100, format: (v) => v + "%", reset: 100,
+        onInput: (v) => { if (r.lut) { r.lut.amount = Math.max(1, v); schedule(true); } }, onChange: () => { commit(); schedule(); } });
+      amt.hidden = !r.lut;
+      clear(box).append(h("h4", "LUTs (.cube)"),
+        luts.length ? h("div.chips.wrap", luts.map((l) => h("span.preset-chip",
+          h("button.chip" + (r.lut && r.lut.id === l.id ? ".on" : ""), { type: "button", title: `${l.name} (${l.kind === "1d" ? "1D" : l.size + "³"})`, onclick: () => { set(() => { r.lut = r.lut && r.lut.id === l.id ? null : { id: l.id, amount: 100, name: l.name }; }); draw(); } }, l.name),
+          h("button.preset-x", { type: "button", "aria-label": "Delete LUT " + l.name, onclick: async () => { if (await confirmDialog(`Delete the LUT "${l.name}"?`, "Photos that use it will show without it.", "Delete")) { await deleteLutFile(l.id); if (r.lut && r.lut.id === l.id) set(() => { r.lut = null; }); else schedule(); draw(); } } }, "×")))) : h("p.small.muted", "Import colour grading LUTs (.cube) from film emulations, Resolve or your camera maker. They stay on this device."),
+        amt,
+        h("div.row.wrap",
+          h("button.btn.ghost.sm", { type: "button", onclick: async () => {
+            const fl = await pickFiles({ accept: ".cube,text/plain", multiple: true });
+            let last = null;
+            for (const f of fl) { try { last = await importCubeFile(f); } catch (e) { toast(`${f.name}: ${e.message}`, { ms: 4000 }); } }
+            if (last) { set(() => { r.lut = { id: last.id, amount: 100, name: last.name }; }); toast(`Added ${last.name}.`); }
+            draw();
+          } }, "Import .cube…"),
+          h("button.btn.ghost.sm", { type: "button", title: "Your colour edits as a LUT for Lightroom, Photoshop, Resolve…", onclick: () => downloadLook(r, (item.name || "look").replace(/\.[^.]+$/, "") + "-look") }, "Export look as .cube")));
+    };
+    draw();
+    return box;
   }
 
   /* curves */
@@ -355,13 +384,32 @@ export async function openEditor(item, opts = {}) {
       const i = p.findIndex(([px, py]) => Math.hypot((px - x) * 256, (py - y) * 256) < 14);
       if (i > 0 && i < p.length - 1) { p.splice(i, 1); r = normalizeRecipe(r); commit(); schedule(); paintCurve(); }
     });
-    const chans = chipRow([["rgb", "RGB"], ["r", "Red"], ["g", "Green"], ["b", "Blue"]], ch, (v) => { ch = v; paintCurve(); });
+    const chans = chipRow([["rgb", "RGB"], ["r", "Red"], ["g", "Green"], ["b", "Blue"]], ch, (v) => { ch = v; paintCurve(); drawLevels(); });
+    // Levels (per channel, shares the channel chips): input black / gamma / input white, output black / white.
+    const lv = () => (r.levels && r.levels[ch]) || IDENTITY_LEVELS();
+    const putLv = (i, v) => { if (!r.levels) r.levels = { rgb: IDENTITY_LEVELS(), r: IDENTITY_LEVELS(), g: IDENTITY_LEVELS(), b: IDENTITY_LEVELS() }; const l = lv().slice(); l[i] = v; r.levels[ch] = l; };
+    const lvBox = h("div.ed-group.levels");
+    const lvDone = () => { r = normalizeRecipe(r); commit(); schedule(); };
+    const drawLevels = () => {
+      const l = lv();
+      const bar = h("canvas.ed-levels", { width: 256, height: 14, "aria-hidden": "true" });
+      const lut = levelsLUT(l), bx = bar.getContext("2d");
+      for (let i = 0; i < 256; i++) { const v = lut[i]; bx.fillStyle = ch === "rgb" ? `rgb(${v},${v},${v})` : ch === "r" ? `rgb(${v},0,0)` : ch === "g" ? `rgb(0,${v},0)` : `rgb(0,0,${v})`; bx.fillRect(i, 0, 1, 14); }
+      const mk = (i, label, min, max, step, reset, fmt2 = String) => slider({ label, min, max, step, value: l[i], reset, format: fmt2, onInput: (v) => { putLv(i, v); schedule(true); }, onChange: lvDone });
+      clear(lvBox).append(h("h4", "Levels" + (ch === "rgb" ? "" : " · " + { r: "Red", g: "Green", b: "Blue" }[ch])), bar,
+        mk(0, "Input black", 0, 250, 1, 0), mk(1, "Midtones (gamma)", 0.1, 4, 0.01, 1, (v) => (+v).toFixed(2)), mk(2, "Input white", 5, 255, 1, 255),
+        mk(3, "Output black", 0, 255, 1, 0), mk(4, "Output white", 0, 255, 1, 255),
+        h("div.row.wrap",
+          h("button.btn.ghost.sm", { type: "button", onclick: () => { if (!hist) return; const al = autoLevels(hist); if (!al) { toast("This photo already uses the full range.", { ms: 1800 }); return; } set(() => { r.levels = al; }); drawLevels(); toast("Auto levels: each colour channel stretched to its full range.", { ms: 1800 }); } }, "Auto levels"),
+          h("button.btn.ghost.sm", { type: "button", onclick: () => { set(() => { r.levels = null; r = normalizeRecipe(r); }); drawLevels(); } }, "Reset levels")));
+    };
+    drawLevels();
     const presets = h("div.row.wrap",
       h("button.btn.ghost.sm", { type: "button", onclick: () => set(() => { r.curves = { rgb: [[0, 0], [0.25, 0.2], [0.75, 0.82], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] }; paintCurve(); }) }, "S-curve"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => set(() => { r.curves = { rgb: [[0, 0.1], [0.5, 0.52], [1, 0.95]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] }; paintCurve(); }) }, "Matte"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => set(() => { r.curves = null; paintCurve(); }) }, "Reset"));
     setTimeout(paintCurve);
-    return h("div.stack", chans, cv, presets, h("p.small.muted", "Click to add a point, drag to shape, double-click or drag a point off the graph to remove it."));
+    return h("div.stack", chans, cv, presets, h("p.small.muted", "Click to add a point, drag to shape, double-click or drag a point off the graph to remove it."), lvBox);
   }
 
   /* colour mixer */
@@ -537,6 +585,8 @@ export async function openEditor(item, opts = {}) {
         h("div.row.wrap",
           h("button.btn.ghost.sm", { type: "button", onclick: async () => { const n = await promptDialog("Name this preset", { value: "My look", okLabel: "Save" }); if (n) { store.set("presets", [...presets(), makePreset(n, r)]); draw(); toast("Preset saved."); } } }, "Save current look"),
           h("button.btn.ghost.sm", { type: "button", onclick: async () => { const [f] = await pickFiles({ accept: ".json,.fpreset,application/json", multiple: false }); if (!f) return; const got = parsePreset(await f.text()); if (!got) { toast("That isn't a FreePhotos preset file."); return; } const have = new Set(presets().map((p) => p.id)); store.set("presets", [...presets(), ...got.filter((p) => !have.has(p.id))]); draw(); toast(`Added ${got.length} preset${got.length === 1 ? "" : "s"}.`); } }, "Import…"),
+          h("button.btn.ghost.sm", { type: "button", title: "Add a preset someone sent you as a FP1 code", onclick: async () => { const c = await promptDialog("Paste a preset code", { placeholder: "FP1.…", okLabel: "Add" }); if (!c) return; const p = presetFromCode(c); if (!p) { toast("That isn't a FreePhotos preset code."); return; } store.set("presets", [...presets(), p]); set(() => { r = pasteInto(r, p.look); }); draw(); buildPanel(); toast(`Added and applied "${p.name}".`); } }, "Paste code…"),
+          list.length ? h("button.btn.ghost.sm", { type: "button", title: "Copy a preset as a short text code to send in a chat", onclick: (e) => menu(e, list.map((p) => ({ label: p.name, icon: "copy", onclick: async () => { const code = presetToCode(p); try { await navigator.clipboard.writeText(code); toast(`Copied the code for "${p.name}". Paste it in FreeMessenger or anywhere.`, { ms: 3000 }); } catch { promptDialog("Preset code", { value: code, okLabel: "Done" }); } } }))) }, "Copy as code") : null,
           list.length ? h("button.btn.ghost.sm", { type: "button", onclick: () => { downloadBlob(new Blob([JSON.stringify({ type: "freephotos-presets", presets: list }, null, 1)], { type: "application/json" }), "freephotos-presets.fpreset.json"); } }, "Share / export") : null));
     };
     draw();
@@ -552,11 +602,15 @@ export async function openEditor(item, opts = {}) {
     const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
     const L = kind === "radial" ? { id: newId(), kind, cx, cy, rx: c.w * 0.25, ry: (c.w * 0.25 * FW) / FH, feather: 60, adj: { exposure: 25 }, invert: false }
       : kind === "linear" ? { id: newId(), kind, x1: cx, y1: c.y + c.h * 0.05, x2: cx, y2: c.y + c.h * 0.5, feather: 50, adj: { exposure: -30, dehaze: 15 }, invert: false }
+      : kind === "bgblur" ? { id: newId(), kind: "brush", strokes: [], feather: 70, adj: { bokeh: 60 }, invert: true }
+      : kind === "tiltshift" ? { id: newId(), kind: "radial", cx, cy, rx: c.w * 1.2, ry: (c.w * 0.13 * FW) / FH, feather: 85, adj: { bokeh: 55, saturation: 15 }, invert: true }
       : { id: newId(), kind: "brush", strokes: [], feather: brush.feather, adj: { exposure: 30 }, invert: false };
-    L.name = { radial: "Radial", linear: "Gradient", brush: "Brush" }[kind] + " " + (r.local.length + 1);
+    L.name = { radial: "Radial", linear: "Gradient", brush: "Brush", bgblur: "Background blur", tiltshift: "Tilt-shift" }[kind] + " " + (r.local.length + 1);
     set(() => { r.local.push(L); maskSel = L.id; });
     buildPanel();
     if (kind === "brush") toast("Paint over the area to adjust. A stylus paints lighter with less pressure.", { ms: 2600 });
+    if (kind === "bgblur") { maskShow = true; brush.erase = false; toast("Paint over your subject to keep it sharp. Everything else is blurred. Use Erase to fix edges.", { ms: 3600 }); }
+    if (kind === "tiltshift") toast("Drag to move the sharp band, drag its edge to widen it, change the angle below.", { ms: 3000 });
   }
   function masksPanel() {
     const L = curMask();
@@ -564,7 +618,9 @@ export async function openEditor(item, opts = {}) {
     const add = h("div.row.wrap",
       h("button.btn.ghost.sm", { type: "button", onclick: () => addMask("radial") }, h("span", { html: icon("circle"), style: "display:contents" }), "Radial"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => addMask("linear") }, h("span", { html: icon("line"), style: "display:contents" }), "Gradient"),
-      h("button.btn.ghost.sm", { type: "button", onclick: () => addMask("brush") }, h("span", { html: icon("brush"), style: "display:contents" }), "Brush"));
+      h("button.btn.ghost.sm", { type: "button", onclick: () => addMask("brush") }, h("span", { html: icon("brush"), style: "display:contents" }), "Brush"),
+      h("button.btn.ghost.sm", { type: "button", title: "Paint over your subject; everything else gets a soft lens blur", onclick: () => addMask("bgblur") }, h("span", { html: icon("blurOn"), style: "display:contents" }), "Blur background"),
+      h("button.btn.ghost.sm", { type: "button", title: "Miniature look: a sharp band, blurred above and below", onclick: () => addMask("tiltshift") }, h("span", { html: icon("blurOn"), style: "display:contents" }), "Tilt-shift"));
     if (!L) return h("div.stack", add, r.local.length ? list : null, h("p.small.muted", "Masks change only part of the photo: brighten a face with a radial, darken a sky with a gradient, or paint exactly where you want it."));
     const upd = (fn, d = false) => { fn(); if (!d) { r = normalizeRecipe(r); commit(); } schedule(d); };
     return h("div.stack", add, list,
@@ -579,7 +635,7 @@ export async function openEditor(item, opts = {}) {
         slider({ label: "Flow", min: 5, max: 100, value: Math.round(brush.flow * 100), format: (v) => v + "%", reset: 100, onInput: (v) => { brush.flow = v / 100; } })) : null,
       slider({ label: "Feather", min: 0, max: 100, value: L.feather, format: String, reset: 50, onInput: (v) => upd(() => { curMask().feather = v; }, true), onChange: () => upd(() => {}) }),
       L.kind === "radial" ? slider({ label: "Angle", min: -90, max: 90, value: Math.round(L.rot || 0), format: (v) => v + "°", onInput: (v) => upd(() => { curMask().rot = v; }, true), onChange: () => upd(() => {}) }) : null,
-      h("div.ed-group", h("h4", "Adjust inside the mask"), LOCAL_ADJ.map((k) => slider({ label: LOCAL_LABEL[k], value: L.adj[k] || 0,
+      h("div.ed-group", h("h4", "Adjust inside the mask"), LOCAL_ADJ.map((k) => slider({ label: LOCAL_LABEL[k], value: L.adj[k] || 0, ...(k === "bokeh" ? { min: 0, max: 100, format: String } : {}),
         onInput: (v) => { const m = curMask(); if (v) m.adj[k] = v; else delete m.adj[k]; schedule(true); }, onChange: () => upd(() => {}) }))),
       h("p.small.muted", L.kind === "radial" ? "Drag inside to move, drag the edge to resize." : L.kind === "linear" ? "Drag the ends: full effect at the first line, none past the second." : "Paint on the photo. [ and ] change the brush size."));
   }

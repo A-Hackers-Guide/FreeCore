@@ -9,6 +9,7 @@ import { lib, allItems, hiddenItems, trash, restore, setHidden, byColour, analyz
 import { groupSimilar, bestOf, isBlurry, COLOURS, similarColours } from "./analyze.js";
 import { photoGrid, emptyState, btn, chipRow, thumbImg, setSelection, go } from "./ui.js";
 import { openViewer, startSlideshow } from "./viewer.js";
+import { vaultOn, vaultUnlocked, unlockVault, enableVaultDialog, changePassphraseDialog, turnOffVault, resetVault, lockVault, encryptedItems, encryptPending } from "./vault.js";
 
 const open = (it, list) => openViewer(list, list.indexOf(it));
 
@@ -140,8 +141,8 @@ async function pinHash(pin, salt, iter = 150000) {
   return b64(new Uint8Array(bits));
 }
 export const hasPin = () => !!store.get("lock", null);
-export const isUnlocked = () => !hasPin() || Date.now() < unlockedUntil;
-export const lockNow = () => { unlockedUntil = 0; };
+export const isUnlocked = () => (vaultOn() ? vaultUnlocked() : !hasPin() || Date.now() < unlockedUntil);
+export const lockNow = () => { unlockedUntil = 0; lockVault(); };
 async function setPin(pin) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   store.set("lock", { salt: b64(salt), iter: 150000, hash: await pinHash(pin, salt) });
@@ -171,6 +172,21 @@ export function hiddenPage() {
   const render = () => {
     clear(page);
     const head = h("div.page-head", h("h1", "Hidden"), h("span", { html: icon("lock"), style: "display:contents" }));
+    if (!isUnlocked() && vaultOn()) {
+      const pass = h("input.input", { type: "password", autocomplete: "off", placeholder: "Passphrase", "aria-label": "Passphrase" });
+      let tries = 0;
+      const unlock = async () => {
+        if (await unlockVault(pass.value)) render();
+        else { tries++; pass.value = ""; toast("Wrong passphrase."); if (tries >= 3) forgot.hidden = false; }
+      };
+      pass.addEventListener("keydown", (e) => { if (e.key === "Enter") unlock(); });
+      const forgot = h("div.row.wrap", { hidden: true }, h("span.small.muted.grow", "Forgot it? The encrypted photos can't be recovered, but you can reset."),
+        h("button.btn.danger.sm", { type: "button", onclick: async () => { if (await resetVault()) render(); } }, "Reset encryption"));
+      page.append(head, h("div.card.stack.lock-card", h("span.lock-ic", { html: icon("key") }), h("p", "Hidden photos are encrypted. Enter your passphrase."), pass,
+        h("button.btn.primary", { type: "button", onclick: unlock }, "Unlock"), forgot));
+      setTimeout(() => pass.focus(), 60);
+      return;
+    }
     if (!isUnlocked()) {
       const pin = pinField("PIN");
       let tries = 0;
@@ -187,12 +203,26 @@ export function hiddenPage() {
       return;
     }
     const items = hiddenItems();
+    const encN = encryptedItems().filter((i) => i.hidden && !i.trashed).length, linkedN = items.filter((i) => i.src === "fs").length;
+    if (vaultOn()) {
+      page.append(head,
+        h("div.row.wrap",
+          btn("lock", "Lock now", () => { lockNow(); render(); }, "ghost sm"),
+          btn("key", "Change passphrase", () => changePassphraseDialog(), "ghost sm"),
+          btn("lock", "Turn off encryption", async () => { if (await turnOffVault()) render(); }, "ghost sm"),
+          items.length ? btn("eye", "Unhide all", async () => { const ids = items.map((i) => i.id); const n = await setHidden(ids, false); if (n) toast(`${n} back in your library.`, { action: "Undo", onAction: () => setHidden(ids, true) }); }, "ghost sm") : null),
+        h("p.small.vault-note", h("span", { html: icon("key"), style: "display:contents" }), ` Encrypted on this device: ${encN} of ${items.length}.` + (linkedN ? ` ${linkedN} from linked folders can't be encrypted.` : "") + (items.length - encN - linkedN > 0 ? " Encrypting the rest…" : "")),
+        items.length ? photoGrid({ items, group: "month", onOpen: (it, list) => openViewer(list, list.indexOf(it)) }) : emptyState("visibilityOff", "Nothing hidden", "Open a photo, then More → Hide. Or select photos and choose More → Hide."));
+      if (items.length - encN - linkedN > 0) encryptPending().then((n) => { if (n && page.isConnected) render(); });
+      return;
+    }
     page.append(head,
       h("div.row.wrap",
+        btn("key", "Encrypt hidden photos…", async () => { if (await enableVaultDialog()) render(); }, "ghost sm"),
         hasPin() ? btn("lock", "Lock now", () => { lockNow(); render(); }, "ghost sm") : btn("lock", "Set a PIN", async () => { if (await askNewPin()) render(); }, "primary sm"),
         hasPin() ? btn("edit", "Change PIN", async () => { await askNewPin(); }, "ghost sm") : null,
         items.length ? btn("eye", "Unhide all", async () => { const ids = items.map((i) => i.id); await setHidden(ids, false); toast(`${ids.length} back in your library.`, { action: "Undo", onAction: () => setHidden(ids, true) }); }, "ghost sm") : null),
-      h("p.small.muted", "Hidden photos stay out of Photos, albums, search, memories and slideshows. This is a privacy screen on this device, not encryption."),
+      h("p.small.muted", "Hidden photos stay out of Photos, albums, search, memories and slideshows. This is a privacy screen on this device, not encryption: choose Encrypt hidden photos to lock them with a passphrase."),
       items.length ? photoGrid({ items, group: "month", onOpen: (it, list) => openViewer(list, list.indexOf(it)) }) : emptyState("visibilityOff", "Nothing hidden", "Open a photo, then More → Hide. Or select photos and choose More → Hide."));
     if (!hasPin()) page.append(h("p.small.muted", "Tip: set a PIN so only you can open Hidden."));
   };

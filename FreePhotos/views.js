@@ -409,6 +409,8 @@ export function buildActionBar() {
       imgs.length ? { label: "Movie (pan & zoom, music)", icon: "movie", onclick: () => { createWith("movie", imgs.sort((a, b) => a.taken - b.taken).slice(0, 100)); clearSelection(); } } : null,
       imgs.length ? { label: "Design (poster, card, post)", icon: "layers", onclick: () => { createWith("design", imgs.slice(0, 20)); clearSelection(); } } : null,
       imgs.length ? { label: "Year-in-review collage", icon: "star", onclick: () => { createWith("year", imgs.sort((a, b) => a.taken - b.taken).slice(0, 16)); clearSelection(); } } : null,
+      imgs.length ? { label: "Print layouts (ID photos, prints, contact sheet)", icon: "print", onclick: () => { createWith("print", imgs.slice(0, 300)); clearSelection(); } } : null,
+      imgs.length ? { label: "Batch export to ZIP (convert, resize, watermark)", icon: "archive", onclick: () => { createWith("batch", imgs); clearSelection(); } } : null,
       imgs.length ? { label: "Album as one HTML file", icon: "code", onclick: async () => { const t = await promptDialog("Album title", { value: "Photos", okLabel: "Make file" }); if (t) shareAlbumHtml(imgs, t); } } : null,
       { label: "New album with these", icon: "album", onclick: async () => { const a = await newAlbum(items.map((i) => i.id)); if (a) clearSelection(); } },
     ]);
@@ -431,6 +433,9 @@ export function buildActionBar() {
       { label: "Remove favourite", icon: "heartOutline", onclick: () => setFav(items.map((i) => i.id), false) },
       ctx.albumId ? { label: "Remove from this album", icon: "remove", onclick: async () => { await removeFromAlbum(ctx.albumId, items.map((i) => i.id)); clearSelection(); } } : null,
       { label: "Download originals", icon: "file", onclick: () => downloadItems(items, { original: true }) },
+      { label: "Batch export to ZIP…", icon: "archive", onclick: () => { const imgs = items.filter((i) => i.kind === "image"); if (!imgs.length) { toast("Batch export works on photos."); return; } createWith("batch", imgs); clearSelection(); } },
+      { label: "Shift date & time…", icon: "history", onclick: () => import("./insights.js").then((m) => m.shiftDatesDialog(items)) },
+      { label: "Set or remove location…", icon: "place", onclick: () => import("./insights.js").then((m) => m.locationDialog(items)) },
     ]);
   }
   function rateMenu(e, items) {

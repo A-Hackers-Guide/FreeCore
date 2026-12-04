@@ -250,7 +250,13 @@ function dropURL(id) {
 }
 export { dropURL };
 
+// Encrypted Hidden items (vault.js) are read through these hooks; null while the vault is locked.
+const hooks = {};
+export const setVaultHooks = (o) => Object.assign(hooks, o);
+export const updateItems = (list) => saveItems(list);
+
 export async function thumbURL(it) {
+  if (it && it.enc) return hooks.thumb ? hooks.thumb(it) : null;
   const key = it.edited ? "e:" + it.id : it.id;
   if (urls.has(key)) return urls.get(key);
   let b = await files.get("thumbs", key).catch(() => null);
@@ -264,6 +270,7 @@ export async function thumbURL(it) {
 // The original file (Blob). Null when it can't be reached (folder not connected, restored backup...).
 export async function getFile(it, { ask = false } = {}) {
   if (!it) return null;
+  if (it.enc) return hooks.file ? hooks.file(it) : null;
   if (it.src === "fs") {
     const h = await files.get("handles", it.id).catch(() => null);
     if (!h) return null;
@@ -309,9 +316,11 @@ export async function setFlag(ids, flag) {
 }
 export async function setHidden(ids, on) {
   const list = ids.map((id) => lib.items.get(id)).filter(Boolean);
+  if (!on && hooks.beforeUnhide && !(await hooks.beforeUnhide(list))) return 0;
   for (const it of list) it.hidden = !!on;
   await saveItems(list);
   emit("library");
+  if (hooks.hidden) hooks.hidden(list, !!on);
   return list.length;
 }
 // Bulk rename with a pattern ({name}, {n:3}, {date}...). Names only change inside FreePhotos.
@@ -334,6 +343,20 @@ export async function setTaken(id, ms) {
   it.taken = ms; it.takenSrc = "manual";
   await saveItem(it);
   emit("library");
+}
+// Many dates at once (date shift): plan = [{ id, to }].
+export async function setTakenMany(plan) {
+  const list = [];
+  for (const p of plan) { const it = lib.items.get(p.id); if (it && p.to > 0) { it.taken = p.to; it.takenSrc = "manual"; list.push(it); } }
+  if (list.length) { await saveItems(list); emit("library"); }
+  return list.length;
+}
+// Location set by hand (null removes it from FreePhotos' record; the original file is untouched).
+export async function setLocation(ids, gps) {
+  const list = ids.map((id) => lib.items.get(id)).filter(Boolean);
+  for (const it of list) { if (gps) { it.gps = { lat: +gps.lat, lon: +gps.lon, manual: true }; } else { it.gps = null; } }
+  if (list.length) { await saveItems(list); emit("library"); }
+  return list.length;
 }
 export async function rename(id, name) {
   const it = lib.items.get(id);
@@ -361,7 +384,7 @@ export async function restore(ids) {
 export async function deleteForever(ids) {
   for (const id of ids) {
     lib.items.delete(id); lib.edits.delete(id); dropURL(id);
-    await Promise.all([db.del("items", id), db.del("edits", id), files.del("blobs", id), files.del("thumbs", id), files.del("thumbs", "e:" + id), files.del("handles", id)]);
+    await Promise.all([db.del("items", id), db.del("edits", id), files.del("blobs", id), files.del("thumbs", id), files.del("thumbs", "e:" + id), files.del("handles", id), files.del("blobs", "vx:" + id), files.del("thumbs", "vx:" + id), files.del("thumbs", "vx:e:" + id)]);
   }
   const set = new Set(ids);
   for (const a of lib.albums.values()) {
@@ -521,8 +544,9 @@ export async function saveEdit(id, recipe, thumbBlob) {
   const r = normalizeRecipe(recipe);
   lib.edits.set(id, r);
   await db.put("edits", id, r);
-  if (thumbBlob) await files.put("thumbs", "e:" + id, thumbBlob);
+  if (thumbBlob) { if (it.enc && hooks.putThumb) await hooks.putThumb(it, "e:" + id, thumbBlob); else await files.put("thumbs", "e:" + id, thumbBlob); }
   dropURL(id);
+  if (hooks.dropThumb) hooks.dropThumb(id);
   it.edited = Date.now();
   await saveItem(it);
   emit("library"); emit("item", id);
@@ -531,8 +555,9 @@ export async function clearEdit(id) {
   const it = lib.items.get(id);
   lib.edits.delete(id);
   await db.del("edits", id);
-  await files.del("thumbs", "e:" + id);
+  await files.del("thumbs", "e:" + id); await files.del("thumbs", "vx:e:" + id);
   dropURL(id);
+  if (hooks.dropThumb) hooks.dropThumb(id);
   if (it) { it.edited = 0; await saveItem(it); }
   emit("library"); emit("item", id);
 }
@@ -680,7 +705,7 @@ export async function markMissing() {
   const handleKeys = new Set(await files.keys("handles"));
   const changed = [];
   for (const it of lib.items.values()) {
-    const has = it.src === "fs" ? handleKeys.has(it.id) : blobKeys.has(it.id);
+    const has = it.src === "fs" ? handleKeys.has(it.id) : blobKeys.has(it.enc ? "vx:" + it.id : it.id);
     if (!has && !it.missing) { it.missing = true; changed.push(it); }
     else if (has && it.missing) { it.missing = false; changed.push(it); }
   }
@@ -694,7 +719,7 @@ export async function markMissing() {
 // thumbnail (fast, on this device). Stored on the item as `an`.
 let analysing = null;
 export const analysisState = { running: false, done: 0, total: 0 };
-export function needsAnalysis() { return [...lib.items.values()].filter((i) => !i.trashed && i.thumb && (!i.an || i.an.v !== ANALYSIS_VERSION)); }
+export function needsAnalysis() { return [...lib.items.values()].filter((i) => !i.trashed && !i.enc && i.thumb && (!i.an || i.an.v !== ANALYSIS_VERSION)); }
 export function analyzeLibrary({ onProgress } = {}) {
   if (analysing) return analysing;
   analysing = (async () => {

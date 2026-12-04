@@ -28,11 +28,12 @@ self.addEventListener("fetch", (e) => {
 
 freecoreSW({
   name: "freephotos",
-  version: 2,
+  version: 3,
   shell: ["./", "index.html", "style.css", "app.js", "icons.js", "store.js", "library.js", "exif.js", "dates.js", "recipe.js", "pixels.js",
     "render.js", "gif.js", "ui.js", "views.js", "viewer.js", "editor.js", "create.js", "share.js", "batch.js",
     "capture.css", "video.css", "design.css", "geometry.js", "stickers.js", "glpipe.js", "analyze.js", "organize.js", "smart.js",
     "camera.js", "scan.js", "scanmath.js", "soundtrack.js", "video.js", "movie.js", "design.js", "designmath.js",
+    "lut.js", "luts.js", "print.js", "printmath.js", "zip.js", "batchexport.js", "stats.js", "insights.js", "vaultcrypto.js", "vault.js", "faces.js", "features.css",
     "manifest.webmanifest", "icon.svg", "icons/photos.svg", "icons/albums.svg", "icons/search.svg", "icons/create.svg", "icons/memories.svg", "icons/add.svg"],
   runtime: [/^https:\/\/tile\.openstreetmap\.org\//],
   runtimeMax: 300,

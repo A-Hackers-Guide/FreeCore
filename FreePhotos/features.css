@@ -1,0 +1,110 @@
+/* FreePhotos: calendar, insights, print layouts, batch export, levels, location picker, vault, faces. */
+
+/* ---------- editor additions ---------- */
+.ed-levels { width: 100%; max-width: 300px; height: 14px; border-radius: 4px; justify-self: center; display: block; }
+.luts .chips { gap: 6px; }
+
+/* ---------- calendar ---------- */
+.cal-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.cal-title { margin: 0; font-size: 1.3rem; min-width: 10ch; text-align: center; }
+.cal-year { width: auto; }
+.cal-next svg { transform: none; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.cal-dow { font-size: .8rem; color: var(--muted); text-align: center; padding: 4px 0; text-transform: capitalize; }
+.cal-day { position: relative; aspect-ratio: 1; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); overflow: hidden; padding: 0; color: inherit; font: inherit; display: block; min-width: 0; }
+.cal-day.out { opacity: .4; }
+.cal-day.has { cursor: pointer; }
+.cal-day.has:hover, .cal-day.has:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.cal-day img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cal-num { position: absolute; left: 6px; top: 4px; font-weight: 700; font-size: .85rem; }
+.cal-day.has .cal-num { color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+.cal-day.today { box-shadow: inset 0 0 0 2px var(--accent); }
+.cal-count { position: absolute; right: 5px; bottom: 5px; background: rgba(0,0,0,.6); color: #fff; font-size: .72rem; font-weight: 700; padding: 1px 6px; border-radius: 99px; }
+.cal-heat-wrap { overflow-x: auto; padding-bottom: 4px; }
+.cal-heat-months { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
+.cal-hm { border: 1px solid var(--line); background: var(--panel); color: inherit; border-radius: 99px; padding: 2px 10px; font: inherit; font-size: .8rem; cursor: pointer; text-transform: capitalize; }
+.cal-hm.on { background: var(--accent); color: #fff; border-color: transparent; }
+.cal-heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 12px); grid-auto-columns: 12px; gap: 3px; width: max-content; }
+.cal-hd { display: block; width: 12px; height: 12px; border-radius: 3px; background: var(--panel-2, var(--line)); cursor: pointer; }
+.cal-hd.pad { visibility: hidden; cursor: default; }
+.cal-hd.l1 { background: color-mix(in srgb, var(--accent) 30%, var(--panel)); }
+.cal-hd.l2 { background: color-mix(in srgb, var(--accent) 52%, var(--panel)); }
+.cal-hd.l3 { background: color-mix(in srgb, var(--accent) 75%, var(--panel)); }
+.cal-hd.l4 { background: var(--accent); }
+.cal-hd.cur { box-shadow: 0 0 0 1px var(--text, #888); }
+@media (max-width: 600px) { .cal-grid { gap: 3px; } .cal-day { border-radius: 6px; } .cal-num { font-size: .72rem; left: 4px; top: 2px; } .cal-count { font-size: .62rem; padding: 0 4px; } }
+
+
+/* ---------- insights ---------- */
+.ins-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.ins-tile { display: grid; gap: 2px; padding: 14px; border-radius: var(--radius-lg, 14px); background: var(--panel); border: 1px solid var(--line); color: inherit; text-decoration: none; }
+a.ins-tile:hover, a.ins-tile:focus-visible { border-color: var(--accent); }
+.ins-tile strong { font-size: 1.5rem; line-height: 1.1; }
+.ins-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px; }
+.ins-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg, 14px); padding: 14px 16px; min-width: 0; }
+.ins-card h3 { margin: 0 0 10px; font-size: 1rem; }
+.ins-card p { margin: 0 0 8px; }
+.ins-bars { display: grid; gap: 6px; }
+.ins-bar { display: grid; grid-template-columns: minmax(0, 9rem) 1fr auto; gap: 8px; align-items: center; background: none; border: 0; padding: 2px 0; color: inherit; font: inherit; text-align: left; }
+button.ins-bar { cursor: pointer; border-radius: 6px; }
+button.ins-bar:hover .ins-k, button.ins-bar:focus-visible .ins-k { color: var(--accent); }
+.ins-k { font-size: .88rem; }
+.ins-track { height: 10px; border-radius: 99px; background: var(--panel-2, var(--line)); overflow: hidden; }
+.ins-track i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.ins-n { font-size: .82rem; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 3ch; text-align: right; }
+.ins-cols { display: flex; align-items: flex-end; gap: 3px; height: 130px; padding-top: 6px; }
+.ins-col { flex: 1 1 0; min-width: 0; height: 100%; display: grid; grid-template-rows: 1fr auto; align-items: end; background: none; border: 0; padding: 0; color: inherit; font: inherit; }
+button.ins-col { cursor: pointer; }
+.ins-col i { display: block; width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; align-self: end; min-height: 0; }
+button.ins-col:hover i, button.ins-col:focus-visible i { filter: brightness(1.15); }
+.ins-col span { font-size: .66rem; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-transform: capitalize; padding-top: 3px; height: 1.3em; }
+.ins-num { min-width: 80px; flex: 1; }
+.ins-num .input { width: 100%; }
+
+/* ---------- print layouts ---------- */
+.pl-stage { overflow: auto; place-items: center; }
+.pl-pages { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; align-items: flex-start; }
+.pl-page { background: #fff; box-shadow: var(--shadow, 0 4px 18px rgba(0,0,0,.25)); max-width: 100%; height: auto; }
+.pl-id { display: flex; gap: 16px; align-items: center; justify-content: center; flex-wrap: wrap; width: 100%; }
+.pl-crop { width: auto; height: min(46vh, 320px); max-width: 100%; border-radius: 6px; box-shadow: var(--shadow, 0 4px 18px rgba(0,0,0,.25)); touch-action: none; cursor: grab; background: #fff; }
+.pl-crop:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+@media print {
+  .pl-print-page { margin: 0; padding: 0; overflow: hidden; page-break-after: always; break-after: page; }
+  .pl-print-page:last-child { page-break-after: auto; break-after: auto; }
+  .pl-print-page img { width: 100%; height: 100%; display: block; }
+}
+
+/* ---------- batch export ---------- */
+.bx-stage { place-items: start stretch; overflow-y: auto; background: var(--panel); }
+.bx-list { display: grid; gap: 6px; width: 100%; }
+.bx-row { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 10px; align-items: center; }
+.bx-row img, .bx-row .ph-ph { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; }
+.bx-row .meta { min-width: 0; }
+.bx-pos { display: grid; grid-template-columns: repeat(3, 44px) auto; gap: 4px; align-items: center; }
+.bx-pos .chip { justify-content: center; }
+.bx-pos .chip:last-child { grid-column: 4; grid-row: 1 / span 3; align-self: center; }
+.bx-progress { display: grid; gap: 6px; }
+.bx-bar { height: 8px; border-radius: 99px; background: var(--panel-2, var(--line)); overflow: hidden; }
+.bx-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+
+/* ---------- location picker ---------- */
+.loc-view { height: min(50vh, 380px); min-height: 220px; }
+.loc-pin { position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; transform: translate(-50%, -100%); color: #e5484d; pointer-events: none; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); }
+.loc-pin svg { width: 36px; height: 36px; fill: currentColor; }
+
+/* ---------- vault ---------- */
+.vault-note { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.vault-note svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
+
+/* shared fixes for the new pages */
+.faces-page .chips.wrap, .luts .chips.wrap { flex-wrap: wrap; overflow: visible; }
+.empty .btn svg { width: 20px; height: 20px; opacity: 1; }
+.cal-head .cal-year { width: auto; flex: none; }
+.cal-grid, .cal-page .section { max-width: 1000px; }
+.tokens-row { flex-wrap: wrap; }
+.batch-export .chips, .print-layouts .chips { flex-wrap: wrap; overflow: visible; }
+.hidden-page .page-head > svg { width: 26px; height: 26px; fill: currentColor; opacity: .6; flex: none; }
+.cal-page .section { display: block; }
+.cal-page .section h3 { margin: 0 0 8px; }
+.cal-grid { max-width: min(1000px, max(300px, calc((100vh - 230px) * 7 / 6))); }
+:root[data-form="tv"] .cal-grid { max-width: min(1100px, calc((100vh - 230px) * 7 / 6)); }
