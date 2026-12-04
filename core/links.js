@@ -109,6 +109,9 @@ export const LINKS = [
   ["math", "#/path", "Learning adventure path", "skill map"],
   ["math", "#/quests", "Learning quests", "daily goals badges"],
   ["math", "#/glossary", "Glossary", "vocabulary words definitions"],
+  ["math", "#/placement", "Placement test", "grade level diagnostic"],
+  ["math", "#/certificates", "Certificates", "awards print"],
+  ["math", "#/plan", "Skill plan", "parent weekly practice"],
   ["messenger", "", "Chats", "messages text call"],
 ];
 
