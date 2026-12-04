@@ -27,8 +27,12 @@ export const listCommands = () => [...commands.values()];
 
 const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 // Simple fuzzy score: all query words must appear; earlier/whole-word matches rank higher.
+// Commands with `input: true` take the typed text: they always match a non-empty query
+// (ranked last) and `label` may be a function of the query, e.g. q => `Search radio for "${q}"`.
+const labelOf = (cmd, q) => (typeof cmd.label === "function" ? cmd.label(q || "") : cmd.label);
 export function scoreCommand(cmd, q) {
-  const hay = norm([cmd.label, cmd.hint, ...(cmd.keywords || [])].join(" "));
+  if (cmd.input) { const s = String(q || "").trim(); return s ? 0.5 : 0; }
+  const hay = norm([labelOf(cmd), cmd.hint, ...(cmd.keywords || [])].join(" "));
   const words = norm(q).split(/\s+/).filter(Boolean);
   if (!words.length) return 1;
   let s = 0;
@@ -52,7 +56,7 @@ export function openPalette() {
   const list = h("div.list.palette-list", { role: "listbox" });
   let items = [], sel = 0, close;
   const run = (c) => {
-    recent = [c.id, ...recent.filter((x) => x !== c.id)].slice(0, 8);
+    if (!c.input) recent = [c.id, ...recent.filter((x) => x !== c.id)].slice(0, 8);
     try { localStorage.setItem(recentKey, JSON.stringify(recent)); } catch {}
     close && close();
     setTimeout(() => c.run(input.value), 30);
@@ -62,13 +66,13 @@ export function openPalette() {
     const all = listCommands();
     items = q
       ? all.map((c) => [c, scoreCommand(c, q)]).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1]).map(([c]) => c)
-      : [...recent.map((id) => commands.get(id)).filter(Boolean), ...all.filter((c) => !recent.includes(c.id))];
+      : [...recent.map((id) => commands.get(id)).filter((c) => c && !c.input), ...all.filter((c) => !c.input && !recent.includes(c.id))];
     items = items.slice(0, 40);
     sel = Math.min(sel, Math.max(0, items.length - 1));
     list.replaceChildren(...(items.length ? items.map((c, i) => h("button.item" + (i === sel ? ".on" : ""), {
       type: "button", role: "option", "aria-selected": String(i === sel), onclick: () => run(c), onmousemove: () => { if (sel !== i) { sel = i; mark(); } } },
       h("span.thumb", { html: icon(c.icon || "chevron") }),
-      h("span.meta", h("span.title", c.label), c.hint ? h("span.sub", c.hint) : null),
+      h("span.meta", h("span.title", labelOf(c, q)), c.hint ? h("span.sub", c.hint) : null),
       c.key ? h("kbd.badge", c.key) : null)) : [h("div.empty", h("p", q ? `Nothing matches "${q}".` : "No commands yet."))]));
   };
   const mark = () => [...list.children].forEach((el, i) => { el.classList.toggle("on", i === sel); el.setAttribute("aria-selected", String(i === sel)); if (i === sel) el.scrollIntoView({ block: "nearest" }); });
@@ -85,7 +89,7 @@ export function openPalette() {
 
 /* ------------------------------------------------------- backup & restore */
 
-const LS_PREFIX = /^(freecore|freemusic|freemaps|freevideo)\b/;
+const LS_PREFIX = /^(freecore|freemusic|freemaps|freevideo|freeweather|freebooks|freenotes|freephotos|freegames|freetools)\b/;
 // Each app keeps small data in IndexedDB "free<id>" (backed up) and big files in "free<id>-files" / "-offline" (skipped).
 const DBS = ["freemusic", "freemaps", "freevideo", "freeweather", "freebooks", "freenotes", "freephotos", "freegames", "freetools"];
 

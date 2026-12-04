@@ -46,6 +46,13 @@ storageInfo().then((s) => {
 
 // What's new (newest first) — shown on the hub so people discover features.
 const NEWS = [
+  ["FreeWeather", "New app: forecasts, rain radar, air quality, pollen, UV and severe-weather alerts."],
+  ["FreeBooks", "New app: 70,000+ free classic ebooks and your own EPUBs, with read-aloud and highlights."],
+  ["FreeNotes", "New app: notes, to-dos, checklists and a calendar that stay on your device."],
+  ["FreePhotos", "New app: your on-device gallery plus a full photo editor, collages, albums and slideshows."],
+  ["FreeGames", "New app: original arcade, puzzle and board games for one or two players."],
+  ["FreeTools", "New app: calculator, converters, timers, QR codes, PDF and image tools and more."],
+  ["FreeMessenger", "Adapts to every device, Ctrl+K search, chat folders, and share to FreeMessenger from other apps."],
   ["Every app", "Search any action with Ctrl+K, one-file backup to move to a new device, high-contrast theme, colour and font choices."],
   ["Every app", "Adapts to phone, tablet, computer, TV, VR headset and watch; drive it with a TV remote or game controller; install it on any device."],
   ["FreeMusic", "Podcasts, free audiobooks, car mode, TV screensaver, smart playlists, listening stats, offline downloads, alarm clock and karaoke lyrics."],
@@ -63,7 +70,7 @@ document.body.append(h("div.hub",
     iconBtn("settings", "Settings", () => openSettings("hub"))),
   h("section.hero",
     h("h1", { html: "Everyday apps, <em>completely free.</em>" }),
-    h("p", "FreeCore is a family of open-source apps for talking, listening, getting around and watching. No ads, no accounts, no tracking, and free for everyone, including the people who host it."),
+    h("p", "FreeCore is a family of open-source apps for talking, listening, getting around, watching, reading, writing, photos, games and everyday tools. No ads, no accounts, no tracking, and free for everyone, including the people who host it."),
     h("div.pills", ["No ads", "No sign-up", "Open source", "Works offline", "Every device"].map((t) => h("span.pill", { html: icon("check") + t })))),
   h("button.hub-search", { type: "button", onclick: openPalette, "aria-label": "Search Free apps and actions" },
     h("span", { html: icon("search"), style: "display:contents" }), h("span.grow", "Open an app or search any action…"), h("kbd.badge", device.apple ? "⌘K" : "Ctrl K")),

@@ -1,0 +1,157 @@
+{
+  "id": "./",
+  "name": "FreeBooks",
+  "short_name": "FreeBooks",
+  "description": "70,000+ free classic ebooks and your own EPUB, text, HTML and Markdown files, with a beautiful reader, highlights, notes and read-aloud. Free, no ads, no account.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": [
+    "window-controls-overlay",
+    "standalone"
+  ],
+  "orientation": "any",
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
+  "background_color": "#0f1115",
+  "theme_color": "#a4652a",
+  "categories": [
+    "books",
+    "education"
+  ],
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Continue reading",
+      "short_name": "Continue",
+      "description": "Pick up where you left off",
+      "url": "./#/library",
+      "icons": [
+        {
+          "src": "icons/book.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Search books",
+      "short_name": "Search",
+      "description": "Search free books",
+      "url": "./#/search",
+      "icons": [
+        {
+          "src": "icons/search.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Library",
+      "short_name": "Library",
+      "description": "Your books and shelves",
+      "url": "./#/library",
+      "icons": [
+        {
+          "src": "icons/library.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Highlights & notes",
+      "short_name": "Notes",
+      "description": "Everything you highlighted",
+      "url": "./#/notes",
+      "icons": [
+        {
+          "src": "icons/note.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Import books",
+      "short_name": "Import",
+      "description": "Add your own EPUB or text files",
+      "url": "./#/library?import=1",
+      "icons": [
+        {
+          "src": "icons/upload.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/epub+zip": [
+          ".epub"
+        ],
+        "text/plain": [
+          ".txt"
+        ],
+        "text/markdown": [
+          ".md",
+          ".markdown"
+        ],
+        "text/html": [
+          ".html",
+          ".htm"
+        ]
+      },
+      "launch_type": "single-client"
+    }
+  ],
+  "share_target": {
+    "action": "./share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "books",
+          "accept": [
+            "application/epub+zip",
+            ".epub",
+            "text/plain",
+            ".txt",
+            "text/markdown",
+            ".md",
+            "text/html",
+            ".html"
+          ]
+        }
+      ]
+    }
+  }
+}

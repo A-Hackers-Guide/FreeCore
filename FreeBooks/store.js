@@ -1,0 +1,145 @@
+// FreeBooks storage. Everything stays on this device.
+//   localStorage  "freebooks.*"      reader settings, goals, reading speed, recent searches
+//   IndexedDB     "freebooks"        books (metadata), progress, highlights, bookmarks, shelves, stats
+//   IndexedDB     "freebooks-files"  downloaded books, imported files + extracted covers (big; on this device only; not in suite backup)
+import { makeStore, openDB, uid } from "../core/core.js";
+
+export const store = makeStore("freebooks");
+export const db = openDB("freebooks", ["books", "progress", "highlights", "bookmarks", "shelves", "stats"]);
+export const files = openDB("freebooks-files", ["files"]);
+
+/* ------------------------------------------------------------ events */
+const subs = new Map();
+export function on(evt, fn) { if (!subs.has(evt)) subs.set(evt, new Set()); subs.get(evt).add(fn); return () => subs.get(evt).delete(fn); }
+export function emit(evt, data) { (subs.get(evt) || []).forEach((f) => { try { f(data); } catch (e) { console.error(e); } }); }
+
+/* ------------------------------------------------------------- books */
+// Book record:
+// { id, title, author, lang, cover (url) | hasCover (blob in files), source: { kind, id, url, page },
+//   format: epub|txt|html|md, size, downloaded, added, updated, lastOpened, status: want|reading|finished|null,
+//   shelves: [shelfId], subjects: [], readSec, finishedAt, note }
+export async function allBooks() { return (await db.all("books")) || []; }
+export const getBook = (id) => db.get("books", id);
+export async function saveBook(book) {
+  book.updated = Date.now();
+  await db.put("books", book.id, book);
+  emit("books", book);
+  return book;
+}
+export async function patchBook(id, patch) {
+  const b = await getBook(id);
+  if (!b) return null;
+  Object.assign(b, typeof patch === "function" ? patch(b) || {} : patch);
+  return saveBook(b);
+}
+export async function removeBook(id, { keepRecord = false } = {}) {
+  await files.del("files", id).catch(() => {});
+  await files.del("files", "cover:" + id).catch(() => {});
+  if (keepRecord) { await patchBook(id, { downloaded: false, size: 0 }); return; }
+  await db.del("books", id);
+  await db.del("progress", id);
+  for (const [k, h] of await db.entries("highlights")) if (h.bookId === id) await db.del("highlights", k);
+  for (const [k, b] of await db.entries("bookmarks")) if (b.bookId === id) await db.del("bookmarks", k);
+  emit("books", { id, removed: true });
+}
+
+export async function putFile(id, blob) { await files.put("files", id, blob); }
+export const getFile = (id) => files.get("files", id);
+
+// Object URLs for covers stored as blobs (imported files, extracted EPUB covers).
+const coverUrls = new Map();
+export async function coverUrl(book) {
+  if (!book) return null;
+  if (book.hasCover) {
+    if (coverUrls.has(book.id)) return coverUrls.get(book.id);
+    const b = await files.get("files", "cover:" + book.id).catch(() => null);
+    if (b) { const u = URL.createObjectURL(b); coverUrls.set(book.id, u); return u; }
+  }
+  return book.cover || null;
+}
+
+/* ---------------------------------------------------------- progress */
+// { ch, off, pct, chPct, updated, chapters }
+export const getProgress = (id) => db.get("progress", id);
+export async function saveProgress(id, p) { p.updated = Date.now(); await db.put("progress", id, p); emit("progress", { id, ...p }); }
+export async function allProgress() { return Object.fromEntries(await db.entries("progress")); }
+
+/* ------------------------------------------------- highlights / notes */
+// { id, bookId, ch, start, end, text, color, note, created, chTitle }
+export async function highlightsFor(bookId) { return (await db.all("highlights")).filter((h) => h.bookId === bookId).sort((a, b) => a.ch - b.ch || a.start - b.start); }
+export async function allHighlights() { return (await db.all("highlights")).sort((a, b) => b.created - a.created); }
+export async function saveHighlight(h) { if (!h.id) h.id = uid(); if (!h.created) h.created = Date.now(); await db.put("highlights", h.id, h); emit("highlights", h); return h; }
+export async function deleteHighlight(id) { await db.del("highlights", id); emit("highlights", { id, removed: true }); }
+
+/* ---------------------------------------------------------- bookmarks */
+export async function bookmarksFor(bookId) { return (await db.all("bookmarks")).filter((b) => b.bookId === bookId).sort((a, b) => a.ch - b.ch || a.off - b.off); }
+export async function saveBookmark(b) { if (!b.id) b.id = uid(); if (!b.created) b.created = Date.now(); await db.put("bookmarks", b.id, b); emit("bookmarks", b); return b; }
+export async function deleteBookmark(id) { await db.del("bookmarks", id); emit("bookmarks", { id, removed: true }); }
+
+/* ------------------------------------------------------------ shelves */
+export async function allShelves() { return (await db.all("shelves")).sort((a, b) => a.created - b.created); }
+export async function saveShelf(s) { if (!s.id) s.id = uid(); if (!s.created) s.created = Date.now(); await db.put("shelves", s.id, s); emit("shelves", s); return s; }
+export async function deleteShelf(id) {
+  await db.del("shelves", id);
+  for (const b of await allBooks()) if ((b.shelves || []).includes(id)) await patchBook(b.id, { shelves: b.shelves.filter((x) => x !== id) });
+  emit("shelves", { id, removed: true });
+}
+
+/* -------------------------------------------------------------- stats */
+export const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+let pendingStats = {};
+let statsTimer = 0;
+// Adds reading time/pages to today's tally (batched writes).
+export function addStats({ sec = 0, pages = 0, words = 0, bookId = null }) {
+  const k = today();
+  const p = pendingStats[k] || (pendingStats[k] = { sec: 0, pages: 0, words: 0, books: {} });
+  p.sec += sec; p.pages += pages; p.words += words;
+  if (bookId) p.books[bookId] = (p.books[bookId] || 0) + sec;
+  clearTimeout(statsTimer);
+  statsTimer = setTimeout(flushStats, 4000);
+}
+export async function flushStats() {
+  const batch = pendingStats;
+  pendingStats = {};
+  for (const [k, p] of Object.entries(batch)) {
+    const cur = (await db.get("stats", k)) || { sec: 0, pages: 0, words: 0, books: {} };
+    cur.sec += p.sec; cur.pages += p.pages; cur.words += p.words;
+    for (const [b, s] of Object.entries(p.books)) cur.books[b] = (cur.books[b] || 0) + s;
+    await db.put("stats", k, cur);
+    for (const [b, s] of Object.entries(p.books)) await patchBook(b, (bk) => ({ readSec: (bk.readSec || 0) + s }));
+  }
+  if (Object.keys(batch).length) emit("stats");
+}
+addEventListener("pagehide", () => { flushStats(); });
+export async function allStats() { return Object.fromEntries(await db.entries("stats")); }
+
+// Streak: consecutive days (ending today or yesterday) with at least `min` seconds read.
+export function streakOf(stats, min = 60) {
+  let n = 0;
+  const d = new Date();
+  if (!(stats[today(d)] && stats[today(d)].sec >= min)) d.setDate(d.getDate() - 1);
+  while (stats[today(d)] && stats[today(d)].sec >= min) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+
+/* ------------------------------------------------------ reading speed */
+export const wpm = () => store.get("wpm", 230);
+export function learnSpeed(words, sec) {
+  if (sec < 4 || sec > 300 || words < 20) return;
+  const sample = Math.max(60, Math.min(900, words / (sec / 60)));
+  const n = store.get("wpmSamples", 0);
+  const w = n < 10 ? 0.25 : 0.08;
+  store.set("wpm", Math.round(wpm() * (1 - w) + sample * w));
+  store.set("wpmSamples", n + 1);
+}
+
+/* --------------------------------------------------- reader settings */
+export const READER_DEFAULTS = {
+  theme: "auto", font: "serif", size: 100, line: 1.6, margin: 2, justify: true, hyphens: true,
+  mode: "paged", spread: "auto", anim: "slide", eink: false, brightness: 1, tapZones: true, awake: true,
+  align: "auto", publisherFonts: false, rotation: "auto", paraSpace: false, bold: false,
+};
+export function readerPrefs() { return { ...READER_DEFAULTS, ...store.get("reader", {}) }; }
+export function setReaderPref(k, v) { store.update("reader", {}, (o) => ({ ...o, [k]: v })); emit("readerPrefs", readerPrefs()); }
+
+export const goal = () => ({ books: 12, minutes: 20, ...store.get("goal", {}) });

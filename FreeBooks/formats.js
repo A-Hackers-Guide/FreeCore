@@ -1,0 +1,510 @@
+// FreeBooks: turns a book file (EPUB, plain text, HTML or Markdown) into one
+// common "book" object the reader understands:
+//
+//   { format, meta: { title, author, lang, description, subjects, publisher, date },
+//     spine: [{ href, size, title }],          // reading order, size = weight for progress
+//     toc:   [{ label, href, depth }],         // table of contents ("path#frag")
+//     chapter(i)  -> Promise<HTMLElement>      // sanitised, ids prefixed, images as blob: URLs
+//     resolve(i, href) -> { index, frag } | { external } | null
+//     coverBlob() -> Promise<Blob|null>, close() }
+//
+// Everything runs on the device. Book markup is sanitised (no scripts, no
+// styles, no remote loads) before it is shown.
+import { openZip } from "./zip.js";
+
+const XHTML = "http://www.w3.org/1999/xhtml";
+export const ID_PREFIX = "fbx-";
+
+/* -------------------------------------------------------------- helpers */
+
+export function dirname(p) { const i = p.lastIndexOf("/"); return i < 0 ? "" : p.slice(0, i + 1); }
+export function resolvePath(base, rel) {
+  if (!rel) return base;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(rel)) return rel;
+  rel = rel.split("#")[0].split("?")[0];
+  try { rel = decodeURIComponent(rel); } catch {}
+  const parts = (rel.startsWith("/") ? "" : dirname(base)).split("/").concat(rel.split("/"));
+  const out = [];
+  for (const s of parts) {
+    if (!s || s === ".") continue;
+    if (s === "..") out.pop(); else out.push(s);
+  }
+  return out.join("/");
+}
+const byTag = (root, name) => Array.from(root.getElementsByTagNameNS("*", name));
+const first = (root, name) => byTag(root, name)[0] || null;
+const txt = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+
+function parseXML(text) {
+  const d = new DOMParser().parseFromString(text, "application/xml");
+  if (d.getElementsByTagName("parsererror").length) return new DOMParser().parseFromString(text, "text/html");
+  return d;
+}
+function parseXHTML(text) {
+  // Strip the XML prolog's DOCTYPE entities that some old EPUBs carry.
+  let d = new DOMParser().parseFromString(text, "application/xhtml+xml");
+  if (d.getElementsByTagName("parsererror").length || d.getElementsByTagNameNS("*", "parsererror").length) {
+    d = new DOMParser().parseFromString(text, "text/html");
+  }
+  return d;
+}
+
+/* ------------------------------------------------------------ sanitiser */
+
+const DROP = new Set(["script", "style", "link", "meta", "title", "base", "iframe", "frame", "frameset", "object", "embed", "applet",
+  "noscript", "template", "canvas", "audio", "video", "source", "track", "input", "textarea", "select", "option", "head", "portal"]);
+const UNWRAP = new Set(["form", "button", "font", "center", "html", "body"]);
+const KEEP_STYLE = /^(text-align|font-style|font-weight|font-variant|text-decoration|text-indent|margin-left|padding-left|vertical-align|text-transform|white-space)$/;
+
+// Clean `root` in place. opts.url(path) -> blob URL or null for images,
+// opts.link(href) -> value for data-href (internal) or { external }.
+export function sanitize(root, opts = {}) {
+  const pending = [];
+  const walk = (el) => {
+    for (const child of Array.from(el.children)) {
+      const tag = child.localName.toLowerCase();
+      if (DROP.has(tag)) { child.remove(); continue; }
+      if (tag === "center") { child.setAttribute("style", "text-align:center"); }
+      walk(child);
+      cleanAttrs(child, tag, opts, pending);
+      if (UNWRAP.has(tag)) {
+        const isCenter = tag === "center";
+        if (isCenter) { const d = document.createElement("div"); d.style.textAlign = "center"; d.append(...child.childNodes); child.replaceWith(d); }
+        else child.replaceWith(...child.childNodes);
+      }
+    }
+  };
+  walk(root);
+  // Remove comments / processing instructions.
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_PROCESSING_INSTRUCTION);
+  const dead = [];
+  while (tw.nextNode()) dead.push(tw.currentNode);
+  dead.forEach((n) => n.remove());
+  return Promise.all(pending);
+}
+
+function cleanAttrs(el, tag, opts, pending) {
+  for (const a of Array.from(el.attributes)) {
+    const n = a.name.toLowerCase();
+    const local = (a.localName || n).toLowerCase();
+    if (n.startsWith("on") || n === "srcset" || n === "formaction" || n === "contenteditable" || n === "tabindex" || n === "autofocus") { el.removeAttribute(a.name); continue; }
+    if (n === "style") {
+      const keep = a.value.split(";").map((d) => d.trim()).filter((d) => KEEP_STYLE.test(d.split(":")[0].trim().toLowerCase()) && !/url\(|expression/i.test(d));
+      if (keep.length) el.setAttribute("style", keep.join(";")); else el.removeAttribute("style");
+      continue;
+    }
+    if (n === "id") { el.setAttribute("id", ID_PREFIX + a.value); continue; }
+    if (n === "name" && tag === "a") { if (!el.id) el.setAttribute("id", ID_PREFIX + a.value); el.removeAttribute("name"); continue; }
+    if (local === "href" && (tag === "image" || tag === "use")) {
+      el.removeAttributeNode(a);
+      if (opts.url) pending.push(Promise.resolve(opts.url(a.value)).then((u) => { if (u) el.setAttribute("href", u); }));
+      continue;
+    }
+    if (n === "src") {
+      el.removeAttribute("src");
+      if (tag === "img" && opts.url) pending.push(Promise.resolve(opts.url(a.value)).then((u) => { if (u) el.setAttribute("src", u); else el.replaceWith(document.createTextNode(el.getAttribute("alt") || "")); }));
+      else if (tag === "img") el.replaceWith(document.createTextNode(el.getAttribute("alt") || ""));
+      continue;
+    }
+    if (n === "href" && tag === "a") {
+      const v = a.value.trim();
+      if (/^\s*(javascript|data|vbscript):/i.test(v)) { el.removeAttribute("href"); continue; }
+      if (/^(https?|mailto):/i.test(v)) { el.setAttribute("target", "_blank"); el.setAttribute("rel", "noopener noreferrer"); continue; }
+      const link = opts.link ? opts.link(v) : null;
+      el.setAttribute("href", "#");
+      if (link) el.dataset.href = link; else el.removeAttribute("href");
+      continue;
+    }
+    if (n === "xlink:href" || local === "href") { if (/^\s*javascript:/i.test(a.value)) el.removeAttributeNode(a); }
+  }
+  if (tag === "img") { el.setAttribute("loading", "eager"); el.setAttribute("decoding", "async"); el.setAttribute("draggable", "false"); }
+  if (tag === "table") el.classList.add("bk-table");
+}
+
+/* ---------------------------------------------------------------- EPUB */
+
+export async function openEpub(blob) {
+  const zip = await openZip(blob);
+  if (!zip.has("META-INF/container.xml")) throw new Error("This EPUB is missing its container file.");
+  const container = parseXML(await zip.text("META-INF/container.xml"));
+  const rootfile = first(container, "rootfile");
+  const opfPath = rootfile && rootfile.getAttribute("full-path");
+  if (!opfPath || !zip.has(opfPath)) throw new Error("This EPUB is missing its package file.");
+  const opf = parseXML(await zip.text(opfPath));
+  const md = first(opf, "metadata") || opf;
+  const creators = byTag(md, "creator");
+  const author = creators.filter((c) => !c.getAttribute("opf:role") || /aut/.test(c.getAttribute("opf:role") || "")).map(txt).filter(Boolean)[0] || creators.map(txt)[0] || "";
+  const meta = {
+    title: txt(first(md, "title")) || "Untitled",
+    author,
+    lang: txt(first(md, "language")),
+    description: htmlToText(txt(first(md, "description"))),
+    subjects: byTag(md, "subject").map(txt).filter(Boolean).slice(0, 12),
+    publisher: txt(first(md, "publisher")),
+    date: txt(first(md, "date")),
+    identifier: txt(first(md, "identifier")),
+  };
+  const manifest = new Map();
+  for (const it of byTag(opf, "item")) {
+    manifest.set(it.getAttribute("id"), { id: it.getAttribute("id"), href: resolvePath(opfPath, it.getAttribute("href") || ""), type: it.getAttribute("media-type") || "", props: it.getAttribute("properties") || "" });
+  }
+  const spineEl = first(opf, "spine");
+  const spine = [];
+  for (const ref of byTag(opf, "itemref")) {
+    const item = manifest.get(ref.getAttribute("idref"));
+    if (!item || !/x?html|xml/i.test(item.type + item.href)) continue;
+    if (!zip.has(item.href)) continue;
+    spine.push({ href: item.href, size: Math.max(400, zip.size(item.href)), linear: ref.getAttribute("linear") !== "no", title: "" });
+  }
+  if (!spine.length) throw new Error("This EPUB has no readable chapters.");
+
+  // Cover image
+  let coverHref = null;
+  for (const it of manifest.values()) if (/cover-image/.test(it.props)) coverHref = it.href;
+  if (!coverHref) {
+    const m = byTag(md, "meta").find((x) => x.getAttribute("name") === "cover");
+    const it = m && manifest.get(m.getAttribute("content"));
+    if (it && /image/.test(it.type)) coverHref = it.href;
+  }
+  if (!coverHref) for (const it of manifest.values()) if (/image/.test(it.type) && /cover/i.test(it.id + it.href)) { coverHref = it.href; break; }
+  // An SVG cover usually wraps a raster image a lone blob can't load: prefer that raster.
+  if (coverHref && /\.svg$/i.test(coverHref)) {
+    const raster = [...manifest.values()].find((it) => /image\/(jpe?g|png|webp)/.test(it.type) && /cover/i.test(it.id + it.href));
+    if (raster) coverHref = raster.href;
+  }
+
+  // Table of contents: EPUB 3 nav, then EPUB 2 NCX.
+  let toc = [];
+  const navItem = [...manifest.values()].find((it) => /\bnav\b/.test(it.props));
+  if (navItem && zip.has(navItem.href)) {
+    try {
+      const d = parseXHTML(await zip.text(navItem.href));
+      const navs = byTag(d, "nav");
+      const nav = navs.find((n) => /toc/.test(n.getAttribute("epub:type") || n.getAttributeNS("http://www.idpf.org/2007/ops", "type") || n.getAttribute("role") || "")) || navs[0];
+      if (nav) {
+        const walk = (ol, depth) => {
+          for (const li of Array.from(ol.children).filter((c) => c.localName === "li")) {
+            const a = Array.from(li.children).find((c) => c.localName === "a" || c.localName === "span");
+            const href = a && a.getAttribute("href");
+            if (a && txt(a)) toc.push({ label: txt(a), href: href ? resolvePath(navItem.href, href) + (href.includes("#") ? "#" + href.split("#")[1] : "") : "", depth });
+            const sub = Array.from(li.children).find((c) => c.localName === "ol" || c.localName === "ul");
+            if (sub) walk(sub, depth + 1);
+          }
+        };
+        const ol = Array.from(nav.children).find((c) => c.localName === "ol" || c.localName === "ul");
+        if (ol) walk(ol, 0);
+      }
+    } catch {}
+  }
+  if (!toc.length) {
+    const ncxItem = manifest.get(spineEl && spineEl.getAttribute("toc")) || [...manifest.values()].find((it) => /ncx/.test(it.type));
+    if (ncxItem && zip.has(ncxItem.href)) {
+      try {
+        const d = parseXML(await zip.text(ncxItem.href));
+        const walk = (parent, depth) => {
+          for (const np of Array.from(parent.children).filter((c) => c.localName === "navPoint")) {
+            const label = txt(first(np, "text"));
+            const src = (first(np, "content") || { getAttribute: () => "" }).getAttribute("src") || "";
+            if (label) toc.push({ label, href: resolvePath(ncxItem.href, src) + (src.includes("#") ? "#" + src.split("#")[1] : ""), depth });
+            walk(np, depth + 1);
+          }
+        };
+        const map = first(d, "navMap");
+        if (map) walk(map, 0);
+      } catch {}
+    }
+  }
+  // Chapter titles from the TOC (first entry pointing at each file).
+  for (const t of toc) {
+    const path = t.href.split("#")[0];
+    const s = spine.find((x) => x.href === path);
+    if (s && !s.title) s.title = t.label;
+  }
+  if (!toc.length) spine.forEach((s, i) => toc.push({ label: s.title || `Section ${i + 1}`, href: s.href, depth: 0 }));
+
+  const urls = new Map();
+  const mimeOf = (p) => { for (const it of manifest.values()) if (it.href === p) return it.type; return /\.svg$/i.test(p) ? "image/svg+xml" : /\.png$/i.test(p) ? "image/png" : /\.gif$/i.test(p) ? "image/gif" : /\.webp$/i.test(p) ? "image/webp" : "image/jpeg"; };
+  const urlFor = (path) => {
+    if (!urls.has(path)) urls.set(path, zip.has(path) ? zip.blob(path, mimeOf(path)).then((b) => URL.createObjectURL(b)).catch(() => null) : Promise.resolve(null));
+    return urls.get(path);
+  };
+  const indexOf = (path) => spine.findIndex((s) => s.href === path);
+
+  return {
+    format: "epub",
+    meta,
+    spine,
+    toc,
+    async chapter(i) {
+      const s = spine[i];
+      const d = parseXHTML(await zip.text(s.href));
+      const body = d.body || first(d, "body") || d.documentElement;
+      const root = document.createElement("div");
+      root.className = "ch-root";
+      for (const n of Array.from(body.childNodes)) root.append(document.importNode(n, true));
+      await sanitize(root, {
+        url: (v) => /^data:image\//i.test(v) ? v : /^[a-z]+:/i.test(v) ? null : urlFor(resolvePath(s.href, v)),
+        link: (v) => {
+          const [p, frag] = v.split("#");
+          const path = p ? resolvePath(s.href, p) : s.href;
+          return path + (frag ? "#" + frag : "");
+        },
+      });
+      return root;
+    },
+    resolve(fromIndex, href) {
+      if (/^https?:/i.test(href)) return { external: href };
+      const [p, frag] = href.split("#");
+      const index = p ? indexOf(p) : fromIndex;
+      return index < 0 ? null : { index, frag: frag || "" };
+    },
+    async coverBlob() { return coverHref && zip.has(coverHref) ? zip.blob(coverHref, mimeOf(coverHref)) : null; },
+    close() { for (const p of urls.values()) p.then((u) => u && URL.revokeObjectURL(u)); urls.clear(); },
+  };
+}
+
+function htmlToText(s) {
+  if (!s || !/[<&]/.test(s)) return s || "";
+  return new DOMParser().parseFromString(s, "text/html").body.textContent.replace(/\s+/g, " ").trim();
+}
+
+/* ------------------------------------------------- in-memory chapter books */
+
+function memoryBook(format, meta, chapters) {
+  // chapters: [{ title, html }]
+  const spine = chapters.map((c, i) => ({ href: "ch" + i, size: Math.max(400, c.html.length), title: c.title || "" }));
+  const toc = chapters.map((c, i) => ({ label: c.title || (chapters.length === 1 ? meta.title : `Part ${i + 1}`), href: "ch" + i, depth: 0 }));
+  return {
+    format, meta, spine, toc,
+    async chapter(i) {
+      const tpl = document.createElement("template");
+      tpl.innerHTML = chapters[i].html;
+      const root = document.createElement("div");
+      root.className = "ch-root";
+      root.append(tpl.content);
+      await sanitize(root, { url: (v) => (/^data:image\//i.test(v) ? v : null), link: (v) => (v.startsWith("#") ? "ch" + i + v : null) });
+      return root;
+    },
+    resolve(fromIndex, href) {
+      if (/^https?:/i.test(href)) return { external: href };
+      const [p, frag] = href.split("#");
+      const m = /^ch(\d+)$/.exec(p || "");
+      const index = m ? +m[1] : fromIndex;
+      if (frag && !m) { // find which chapter holds the id
+        const idx = chapters.findIndex((c) => c.html.includes(`id="${frag}"`) || c.html.includes(`name="${frag}"`));
+        return { index: idx < 0 ? fromIndex : idx, frag };
+      }
+      return { index, frag: frag || "" };
+    },
+    async coverBlob() { return null; },
+    close() {},
+  };
+}
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+/* ---------------------------------------------------------- plain text */
+
+const HEADING = /^(chapter|book|part|volume|act|scene|canto|letter|section|stave|prologue|epilogue|preface|introduction|contents|appendix|footnotes|chap\.)\b|^[IVXLCDM]{1,8}\.?$|^\d{1,3}\.?$/i;
+
+export function textToBook(text, fileTitle = "Untitled") {
+  text = text.replace(/\r\n?/g, "\n").replace(/^﻿/, "");
+  const meta = { title: fileTitle, author: "", lang: "", description: "", subjects: [] };
+  // Project Gutenberg header / footer
+  const head = text.slice(0, 6000);
+  const t = /^Title:\s*(.+)$/m.exec(head), a = /^Author:\s*(.+)$/m.exec(head), l = /^Language:\s*(.+)$/m.exec(head);
+  if (t) meta.title = t[1].trim();
+  if (a) meta.author = a[1].trim();
+  if (l) meta.lang = l[1].trim();
+  const s = /\*{3}\s*START OF (THE|THIS) PROJECT GUTENBERG[^\n]*\n/i.exec(text);
+  if (s) text = text.slice(s.index + s[0].length);
+  const e = /\*{3}\s*END OF (THE|THIS) PROJECT GUTENBERG/i.exec(text) || /\n\s*End of (the )?Project Gutenberg/i.exec(text);
+  if (e) text = text.slice(0, e.index);
+
+  const paras = text.split(/\n[ \t]*\n+/).map((p) => p.replace(/^\n+|\s+$/g, "")).filter((p) => p.trim());
+  const chapters = [];
+  let cur = { title: "", parts: [] };
+  const flush = () => { if (cur.parts.length) chapters.push({ title: cur.title, html: cur.parts.join("\n") }); };
+  for (const p of paras) {
+    const lines = p.split("\n");
+    const one = lines.length <= 2 && p.length < 90;
+    const trimmed = p.trim();
+    const isHead = one && (HEADING.test(trimmed) || (trimmed.length > 2 && trimmed.length < 60 && trimmed === trimmed.toUpperCase() && /[A-Z]/.test(trimmed) && !/[.,;:!?]["”’]?$/.test(trimmed)));
+    if (isHead && (HEADING.test(trimmed) || cur.parts.length > 3 || !chapters.length)) {
+      if (cur.parts.length > 1 || chapters.length) { flush(); cur = { title: "", parts: [] }; }
+      if (!cur.title) cur.title = trimmed.replace(/\s+/g, " ");
+      cur.parts.push(`<h2>${esc(trimmed).replace(/\n/g, "<br>")}</h2>`);
+      continue;
+    }
+    const avg = p.length / lines.length;
+    const verse = lines.length > 1 && avg < 48;
+    const indented = lines.every((x) => /^\s{2,}/.test(x));
+    if (verse || indented) cur.parts.push(`<p class="verse">${lines.map((x) => esc(x.trim())).join("<br>")}</p>`);
+    else cur.parts.push(`<p>${esc(p.replace(/\s*\n\s*/g, " ").trim()).replace(/_([^_]+)_/g, "<i>$1</i>")}</p>`);
+  }
+  flush();
+  // No headings found: split into evenly sized parts so pages stay quick.
+  if (chapters.length <= 1) {
+    const all = chapters.length ? chapters[0].html.split("\n") : [];
+    chapters.length = 0;
+    const per = 60;
+    for (let i = 0; i < all.length; i += per) chapters.push({ title: all.length > per ? `Part ${i / per + 1}` : meta.title, html: all.slice(i, i + per).join("\n") });
+  }
+  // Merge a tiny title page into the next chapter.
+  if (chapters.length > 1 && chapters[0].html.length < 300 && !HEADING.test(chapters[0].title || "")) {
+    chapters[1].html = chapters[0].html + chapters[1].html;
+    chapters.shift();
+  }
+  if (!chapters.length) chapters.push({ title: meta.title, html: "<p>(This file is empty.)</p>" });
+  return memoryBook("txt", meta, chapters);
+}
+
+/* ------------------------------------------------------------ Markdown */
+
+function mdInline(s) {
+  s = esc(s);
+  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  s = s.replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1");
+  s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)[^)]*\)/g, '<a href="$2">$1</a>');
+  s = s.replace(/\[([^\]]+)\]\((#[^)\s]+)\)/g, '<a href="$2">$1</a>');
+  s = s.replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, (_, a, b) => `<strong>${a || b}</strong>`);
+  s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)|(^|[^_\w])_([^_\n]+)_(?!\w)/g, (_, p1, a, p2, b) => `${p1 || p2 || ""}<em>${a || b}</em>`);
+  s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  return s;
+}
+export function markdownToHtml(md) {
+  const lines = md.replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let i = 0;
+  const slug = (s) => s.toLowerCase().replace(/[^\w]+/g, "-").replace(/^-|-$/g, "");
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      const buf = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+      i++;
+      out.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`);
+      continue;
+    }
+    const hm = /^(#{1,6})\s+(.*?)\s*#*$/.exec(line);
+    if (hm) { out.push(`<h${hm[1].length} id="${slug(hm[2])}">${mdInline(hm[2])}</h${hm[1].length}>`); i++; continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
+    if (/^>\s?/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ""));
+      out.push(`<blockquote>${markdownToHtml(buf.join("\n"))}</blockquote>`);
+      continue;
+    }
+    if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
+      const ordered = /^\s*\d/.test(line);
+      const items = [];
+      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
+        let item = lines[i++].replace(/^\s*([-*+]|\d+[.)])\s+/, "");
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) item += " " + lines[i++].trim();
+        const task = /^\[( |x)\]\s+/i.exec(item);
+        items.push(`<li>${task ? (task[1].trim() ? "☑ " : "☐ ") : ""}${mdInline(task ? item.slice(task[0].length) : item)}</li>`);
+      }
+      out.push(`<${ordered ? "ol" : "ul"}>${items.join("")}</${ordered ? "ol" : "ul"}>`);
+      continue;
+    }
+    if (/^\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\|?\s*:?-+/.test(lines[i + 1])) {
+      const row = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const head = row(line);
+      i += 2;
+      const body = [];
+      while (i < lines.length && /^\|.*\|\s*$/.test(lines[i])) body.push(row(lines[i++]));
+      out.push(`<table><thead><tr>${head.map((c) => `<th>${mdInline(c)}</th>`).join("")}</tr></thead><tbody>${body.map((r) => `<tr>${r.map((c) => `<td>${mdInline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+      continue;
+    }
+    if (!line.trim()) { i++; continue; }
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|>|\s*([-*+]|\d+[.)])\s+)/.test(lines[i])) buf.push(lines[i++]);
+    out.push(`<p>${mdInline(buf.join("\n")).replace(/ {2,}\n/g, "<br>").replace(/\n/g, " ")}</p>`);
+  }
+  return out.join("\n");
+}
+
+export function markdownToBook(md, fileTitle = "Untitled") {
+  const fm = /^---\n([\s\S]*?)\n---\n?/.exec(md.replace(/\r\n?/g, "\n"));
+  const meta = { title: fileTitle, author: "", lang: "", description: "", subjects: [] };
+  if (fm) {
+    const t = /^title:\s*["']?(.+?)["']?$/m.exec(fm[1]), a = /^author:\s*["']?(.+?)["']?$/m.exec(fm[1]);
+    if (t) meta.title = t[1];
+    if (a) meta.author = a[1];
+    md = md.replace(/\r\n?/g, "\n").slice(fm[0].length);
+  } else {
+    const h1 = /^#\s+(.+)$/m.exec(md);
+    if (h1) meta.title = h1[1].trim();
+  }
+  return memoryBook("md", meta, splitHtml(markdownToHtml(md)));
+}
+
+/* ----------------------------------------------------------------- HTML */
+
+// Splits a run of HTML into chapters at h1/h2 boundaries (also Gutenberg's
+// <div class="chapter"><h2>…).
+function splitHtml(html) {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  let box = tpl.content;
+  while (box.children.length === 1 && box.firstElementChild.children.length && !/^h[1-6]$/i.test(box.firstElementChild.localName)) box = box.firstElementChild;
+  const isHead = (el) => el.nodeType === 1 && (/^h[12]$/i.test(el.localName)
+    || (/^(section|div|article)$/i.test(el.localName) && el.firstElementChild && /^h[1-3]$/i.test(el.firstElementChild.localName))
+    || /\bchapter\b/i.test(typeof el.className === "string" ? el.className : ""));
+  const heads = Array.from(box.children).filter(isHead);
+  if (heads.length < 2) {
+    const h = tpl.content.querySelector("h1, h2, h3");
+    return [{ title: h ? h.textContent.trim() : "", html }];
+  }
+  const chapters = [];
+  let cur = document.createElement("div"), title = "";
+  for (const n of Array.from(box.childNodes)) {
+    if (isHead(n) && cur.textContent.trim().length > 0) { chapters.push({ title, html: cur.innerHTML }); cur = document.createElement("div"); title = ""; }
+    if (!title && n.nodeType === 1) { const hh = /^h[1-6]$/i.test(n.localName) ? n : n.querySelector && n.querySelector("h1, h2, h3"); if (hh) title = hh.textContent.replace(/\s+/g, " ").trim(); }
+    cur.append(n);
+  }
+  if (cur.textContent.trim()) chapters.push({ title, html: cur.innerHTML });
+  // Very long chapter lists of tiny pieces read badly: merge pieces under 1 KB.
+  const merged = [];
+  for (const c of chapters) {
+    const last = merged[merged.length - 1];
+    if (last && last.html.length < 1000) { last.html += c.html; if (!last.title) last.title = c.title; } else merged.push({ ...c });
+  }
+  return merged;
+}
+
+export function htmlToBook(html, fileTitle = "Untitled") {
+  const d = new DOMParser().parseFromString(html, "text/html");
+  const meta = { title: (d.title || "").trim() || fileTitle, author: "", lang: d.documentElement.lang || "", description: "", subjects: [] };
+  const am = d.querySelector('meta[name="author"], meta[name="DC.Creator"], meta[name="dc.creator"]');
+  if (am) meta.author = am.content;
+  d.querySelectorAll("script, style, link, noscript").forEach((n) => n.remove());
+  // Strip the Gutenberg licence boilerplate when present.
+  d.querySelectorAll("#pg-header, #pg-footer, section.pg-boilerplate, .pg-boilerplate").forEach((n) => n.remove());
+  return memoryBook("html", meta, splitHtml(d.body ? d.body.innerHTML : html));
+}
+
+/* ------------------------------------------------------------ dispatcher */
+
+export function formatOf(name = "", type = "") {
+  const n = name.toLowerCase();
+  if (/\.epub$/.test(n) || /epub/.test(type)) return "epub";
+  if (/\.(md|markdown|mdown)$/.test(n) || /markdown/.test(type)) return "md";
+  if (/\.(x?html?)$/.test(n) || /html/.test(type)) return "html";
+  if (/\.(txt|text)$/.test(n) || /^text\/plain/.test(type)) return "txt";
+  return null;
+}
+
+export async function decodeText(blob) {
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch { return new TextDecoder("windows-1252").decode(buf); }
+}
+
+export async function openBookFile(blob, format, title = "Untitled") {
+  if (format === "epub") return openEpub(blob);
+  const text = await decodeText(blob);
+  if (format === "md") return markdownToBook(text, title);
+  if (format === "html") return htmlToBook(text, title);
+  return textToBook(text, title);
+}
