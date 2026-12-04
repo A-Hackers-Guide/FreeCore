@@ -1,12 +1,16 @@
 // FreeMaps network layer: Photon (suggestions), Nominatim (search, reverse,
-// details; max 1 request/second), Overpass (categories, speed limits),
+// details; max 1 request/second, cached, never search-as-you-type),
+// Overpass (categories, speed limits; 2 at once, cached),
 // Valhalla (routes with options, isochrones, heights; FOSSGIS) with OSRM as
-// the fallback router. All free, keyless and CORS-enabled.
+// the fallback router (1 request/second). All free, keyless and CORS-enabled.
+// The rate limits and caches live in netpolicy.js.
 // Every function returns normalised objects and throws ApiError with a
 // human-readable message on failure.
-import { fetchJSON, sleep } from "../core/core.js";
-import { cumulative, bboxOf, maneuverIcon, instruction, haversine, sampleLine } from "./geo.js";
-import { stepClassShares, unpavedFromEdges } from "./routeflags.js";
+import { fetchJSON } from "../core/core.js";
+import { makeGate, makeLimiter, makeCache, queryKey } from "./netpolicy.js";
+import { haversine, sampleLine } from "./geo.js";
+import { unpavedFromEdges } from "./routeflags.js";
+import { normalizeRoute } from "./routemodel.js";
 import { nameFromTags, kindKey } from "./placename.js";
 
 export const PHOTON = "https://photon.komoot.io/api/";
@@ -24,6 +28,8 @@ export const OSRM = {
 export class ApiError extends Error {
   constructor(message, { retryable = true, cause, final = false } = {}) { super(message); this.retryable = retryable; this.cause = cause; this.final = final; }
 }
+// Sent with every request so each service can tell which site is asking (pages can't set User-Agent).
+const REFERRER = { referrerPolicy: "strict-origin-when-cross-origin" };
 const offline = () => typeof navigator !== "undefined" && navigator.onLine === false;
 function explain(e, what) {
   if (e instanceof ApiError) return e;
@@ -118,7 +124,17 @@ export function placeFromOverpass(el) {
 
 /* ------------------------------------------------ Photon suggestions */
 
+// Photon's public server is for fair interactive use: callers debounce typing,
+// and here at most one request a second goes out (a newer keystroke cancels a
+// waiting one through its signal), with answers cached for 15 minutes.
+const photonGate = makeGate(1000);
+const photonCache = makeCache(120, 15 * 60000);
 export async function suggest(q, { lat, lon, signal, limit = 8 } = {}) {
+  q = String(q || "").trim();
+  if (q.length < 2) return [];
+  const key = queryKey(q, lat, lon) + "|" + limit;
+  const hit = photonCache.get(key);
+  if (hit) return hit;
   const u = new URL(PHOTON);
   u.searchParams.set("q", q);
   u.searchParams.set("limit", limit);
@@ -126,32 +142,30 @@ export async function suggest(q, { lat, lon, signal, limit = 8 } = {}) {
   const lang = (typeof navigator !== "undefined" && navigator.language || "en").slice(0, 2);
   if (["en", "de", "fr", "it"].includes(lang)) u.searchParams.set("lang", lang);
   try {
-    const j = await fetchJSON(u.href, { signal, timeout: 10000, retries: 0 });
-    return (j.features || []).map(placeFromPhoton);
+    const j = await photonGate.run(() => fetchJSON(u.href, { signal, timeout: 10000, retries: 0, ...REFERRER }), signal);
+    return photonCache.set(key, (j.features || []).map(placeFromPhoton));
   } catch (e) { throw explain(e, "search"); }
 }
 
 /* ------------------------------------------------ Nominatim (throttled) */
 
-let nomiQueue = Promise.resolve(), nomiLast = 0;
-// Serialises Nominatim calls with at least 1.1 s between them (usage policy: max 1/s).
-function nominatim(path, params, signal) {
-  const run = async () => {
-    const wait = nomiLast + 1100 - Date.now();
-    if (wait > 0) await sleep(wait);
-    if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
-    nomiLast = Date.now();
-    const u = new URL(NOMINATIM + path);
-    for (const [k, v] of Object.entries(params)) if (v != null) u.searchParams.set(k, v);
-    return fetchJSON(u.href, { signal, timeout: 15000, retries: 0 });
-  };
-  const p = nomiQueue.then(run, run);
-  nomiQueue = p.catch(() => {});
-  return p;
+// Serialises Nominatim calls with at least 1.1 s between them (usage policy:
+// max 1/s, cache results). Answers are cached for 30 minutes per URL.
+export const nominatimGate = makeGate(1100);
+const nomiCache = makeCache(200, 30 * 60000);
+async function nominatim(path, params, signal) {
+  const u = new URL(NOMINATIM + path);
+  for (const [k, v] of Object.entries(params)) if (v != null) u.searchParams.set(k, v);
+  const hit = nomiCache.get(u.href);
+  if (hit !== undefined) return hit;
+  const j = await nominatimGate.run(() => fetchJSON(u.href, { signal, timeout: 15000, retries: 0, ...REFERRER }), signal);
+  return nomiCache.set(u.href, j);
 }
 
 // bounded: only results inside viewbox ("search this area").
 export async function search(q, { viewbox, bounded = false, signal } = {}) {
+  q = String(q || "").trim();
+  if (!q) return [];
   try {
     const j = await nominatim("/search", { format: "jsonv2", q, limit: 15, addressdetails: 1, extratags: 1, viewbox: viewbox ? viewbox.join(",") : null, bounded: bounded && viewbox ? 1 : null }, signal);
     return j.map(placeFromNominatim);
@@ -227,10 +241,19 @@ const abortableSleep = (ms, signal) => new Promise((res, rej) => {
 });
 // Runs an Overpass QL query on the public servers, with mirrors and the
 // exponential backoff they ask for. Results are cached for 10 minutes.
-const opCache = new Map();
+const opCache = makeCache(60, 600000);
+// The public servers give each address two query slots: never run more at once.
+const opSlots = makeLimiter(2);
+export const withOverpassSlot = (fn) => opSlots.run(fn);
 export async function overpass(query, { signal } = {}) {
   const hit = opCache.get(query);
-  if (hit && Date.now() - hit.t < 600000) return hit.j;
+  if (hit) return hit;
+  return opSlots.run(() => overpassNow(query, signal));
+}
+async function overpassNow(query, signal) {
+  const again = opCache.get(query); // asked twice while waiting for a slot
+  if (again) return again;
+  if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
   const body = "data=" + encodeURIComponent(query);
   let lastErr;
   // The public servers ask for exponential backoff when they're at capacity.
@@ -241,15 +264,13 @@ export async function overpass(query, { signal } = {}) {
       // 45 s safety timeout per mirror so a hung server can't stall forever
       const tsig = AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined;
       const sig = signal && tsig && AbortSignal.any ? AbortSignal.any([signal, tsig]) : signal || tsig;
-      const r = await fetch(url, { method: "POST", body, signal: sig, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+      const r = await fetch(url, { method: "POST", body, signal: sig, headers: { "Content-Type": "application/x-www-form-urlencoded" }, ...REFERRER });
       if (!r.ok) throw new Error("HTTP " + r.status);
       const text = await r.text();
       if (!text.trim().startsWith("{")) throw new Error("HTTP 503"); // mirrors answer errors as HTML with status 200
       const j = JSON.parse(text);
       if (j.remark && /runtime error|timed out/i.test(j.remark) && !(j.elements || []).length) throw new Error("HTTP 503");
-      opCache.set(query, { t: Date.now(), j });
-      if (opCache.size > 60) opCache.delete(opCache.keys().next().value);
-      return j;
+      return opCache.set(query, j);
     } catch (e) {
       if (e.name === "AbortError" || (signal && signal.aborted)) throw e;
       lastErr = e.name === "TimeoutError" ? new Error("HTTP 504") : e;
@@ -326,52 +347,31 @@ export const MODES = {
 };
 export const AVOID_LABELS = { tolls: "Tolls", highways: "Motorways", ferries: "Ferries", unpaved: "Unpaved roads" };
 
-// Turns an OSRM route into the model used by directions + navigation:
-// one polyline (coords + cumulative metres) and steps that index into it.
-export function normalizeRoute(r, mode = "car") {
-  const coords = [], steps = [];
-  r.legs.forEach((leg, li) => {
-    leg.steps.forEach((s) => {
-      const g = (s.geometry && s.geometry.coordinates) || [s.maneuver.location];
-      let idx;
-      const last = coords[coords.length - 1];
-      if (last && last[0] === g[0][0] && last[1] === g[0][1]) { idx = coords.length - 1; for (let i = 1; i < g.length; i++) coords.push(g[i]); }
-      else { idx = coords.length; for (const c of g) coords.push(c); }
-      const m = s.maneuver;
-      const ints = s.intersections || [];
-      const lanes = ints[0] && Array.isArray(ints[0].lanes) && ints[0].lanes.length > 1 ? ints[0].lanes.map((l) => ({ ind: l.indications || [], valid: !!l.valid, active: !!l.active })) : null;
-      const step = {
-        type: m.type, modifier: m.modifier, exit: m.exit, location: m.location, bearing_after: m.bearing_after, bearing_before: m.bearing_before,
-        name: s.name || "", ref: s.ref || "", destinations: s.destinations || "", rotary_name: s.rotary_name || "",
-        distance: s.distance, duration: s.duration, idx, leg: li, lanes, ferry: s.mode === "ferry",
-        cls: stepClassShares(ints), // share of toll / motorway / tunnel / ferry intersections (route comparison)
-      };
-      const isLastLeg = li === r.legs.length - 1;
-      step.text = instruction({ ...step, maneuver: m }, { stop: m.type === "arrive" && !isLastLeg ? li + 1 : 0 });
-      const ic = maneuverIcon(m.type, m.modifier);
-      step.icon = ic.icon; step.rot = ic.rot;
-      // Later legs start with a "depart" at the stop we just announced; exits of roundabouts are covered by the entry instruction.
-      step.silent = (m.type === "depart" && li > 0) || m.type === "exit roundabout" || m.type === "exit rotary";
-      // Minor steps (the road just changes name, "continue straight") are listed but not announced or shown as the next turn.
-      step.minor = step.silent || m.type === "new name" || m.type === "notification" ||
-        ((m.type === "continue" || m.type === "use lane") && (!m.modifier || m.modifier === "straight"));
-      steps.push(step);
-    });
-  });
-  // Remove consecutive duplicate points (zero-length segments) while keeping step indices valid.
-  const cum = cumulative(coords);
-  return {
-    mode, coords, cum, steps, distance: r.distance, duration: r.duration,
-    legs: r.legs.map((l) => ({ distance: l.distance, duration: l.duration, summary: l.summary || "" })),
-    summary: r.legs.map((l) => l.summary).filter(Boolean).join(", "),
-    bbox: bboxOf(coords),
-  };
-}
+// normalizeRoute (OSRM / Valhalla-osrm JSON → route model) lives in routemodel.js so Node tests can use it.
+export { normalizeRoute };
 
 // points: [[lon, lat], ...] (2..20). Returns an array of routes (first = best).
 // Valhalla first (it honours avoid options and has more profiles); OSRM if
 // Valhalla is down. Each route gets .source and, after a fallback, .fallback.
 // exclude: [[lon, lat], ...] spots to keep away from ("avoid this road here").
+// FOSSGIS routing servers (Valhalla + OSRM): at most one request a second,
+// and the same request within a minute is answered from memory.
+export const routeGate = makeGate(1000);
+const routeCache = makeCache(30, 60000);
+async function routerJSON(url, init = {}, signal) {
+  const { noCache, ...opts } = init;
+  const key = opts.body ? url + "#" + opts.body : url;
+  const hit = !noCache && routeCache.get(key);
+  if (hit) return hit;
+  const { status, j } = await routeGate.run(async () => {
+    const r = await fetch(url, { ...opts, signal, ...REFERRER });
+    if (r.status === 429) throw new Error("HTTP 429");
+    const j = await r.json().catch(() => { throw new Error("HTTP " + (r.ok ? 502 : r.status)); });
+    return { status: r.status, j };
+  }, signal);
+  if (status < 400 && !noCache) routeCache.set(key, { status, j });
+  return { status, j };
+}
 export async function route(mode, points, { alternatives = true, bearing = null, avoid = [], exclude = [], signal } = {}) {
   const M = MODES[mode] || MODES.car;
   try {
@@ -412,10 +412,7 @@ async function valhallaRoute(M, points, { alternatives, bearing, avoid, exclude 
   if (ex.length) req.exclude_locations = ex;
   let j, status = 0;
   try {
-    const r = await fetch(VALHALLA + "/route?json=" + encodeURIComponent(JSON.stringify(req)), { signal });
-    status = r.status;
-    if (r.status === 429) throw new Error("HTTP 429");
-    j = await r.json().catch(() => { throw new Error("HTTP " + (r.ok ? 502 : r.status)); });
+    ({ status, j } = await routerJSON(VALHALLA + "/route?json=" + encodeURIComponent(JSON.stringify(req)), {}, signal));
   } catch (e) { throw explain(e, "routing"); }
   if (j.code === "Ok" && j.routes && j.routes.length) return j.routes.map((r) => Object.assign(normalizeRoute(r, M.id), { source: "valhalla", avoid }));
   const msg = String(j.error || j.message || "");
@@ -441,9 +438,7 @@ async function osrmRoute(profile, points, { alternatives = true, bearing = null,
   if (bearing != null && isFinite(bearing)) u.searchParams.set("bearings", `${Math.round(bearing) % 360},60` + ";".repeat(points.length - 1));
   let j;
   try {
-    const r = await fetch(u.href, { signal });
-    if (r.status === 429) throw new Error("HTTP 429");
-    j = await r.json().catch(() => { throw new Error("HTTP " + (r.ok ? 502 : r.status)); });
+    ({ j } = await routerJSON(u.href, {}, signal));
   } catch (e) { throw explain(e, "routing"); }
   if (j.code !== "Ok") {
     const msg = {
@@ -468,10 +463,8 @@ export async function unpavedAlong(route, { signal } = {}) {
   if (shape.length > 16000) throw new ApiError("This route is too long to check road surfaces.", { retryable: false });
   let j;
   try {
-    const r = await fetch(VALHALLA + "/trace_attributes", { method: "POST", signal, headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ shape, costing: M.valhalla || "auto", shape_match: "edge_walk", filters: { attributes: ["edge.unpaved", "edge.surface", "edge.length"], action: "include" } }) });
-    if (r.status === 429) throw new Error("HTTP 429");
-    j = await r.json().catch(() => { throw new Error("HTTP " + (r.ok ? 502 : r.status)); });
+    ({ j } = await routerJSON(VALHALLA + "/trace_attributes", { method: "POST", headers: { "Content-Type": "application/json" }, noCache: true,
+      body: JSON.stringify({ shape, costing: M.valhalla || "auto", shape_match: "edge_walk", filters: { attributes: ["edge.unpaved", "edge.surface", "edge.length"], action: "include" } }) }, signal));
   } catch (e) { throw explain(e, "road surface"); }
   if (!Array.isArray(j.edges)) throw new ApiError(j.error || "Couldn't check the road surfaces on this route.", { retryable: false });
   route.unpaved = unpavedFromEdges(j.edges);
@@ -486,7 +479,7 @@ export async function isochrone(mode, lon, lat, minutes = [10, 20, 30], { avoid 
   const req = { locations: [{ lat: +lat.toFixed(6), lon: +lon.toFixed(6) }], costing: M.valhalla || "auto", costing_options: { [M.valhalla || "auto"]: valhallaCosting(M, avoid) },
     contours: minutes.map((t) => ({ time: t })), polygons: true, denoise: 0.4, generalize: 40 };
   let j;
-  try { j = await fetchJSON(VALHALLA + "/isochrone?json=" + encodeURIComponent(JSON.stringify(req)), { signal, timeout: 30000, retries: 1 }); }
+  try { j = await routeGate.run(() => fetchJSON(VALHALLA + "/isochrone?json=" + encodeURIComponent(JSON.stringify(req)), { signal, timeout: 30000, retries: 1, ...REFERRER }), signal); }
   catch (e) { throw explain(e, "reachability"); }
   if (!j.features) throw new ApiError(j.error || "Couldn't compute the reachable area here.", { retryable: false });
   return j.features.map((f) => {
@@ -500,10 +493,9 @@ export async function isochrone(mode, lon, lat, minutes = [10, 20, 30], { avoid 
 export async function elevationProfile(coords, { signal } = {}) {
   const pts = sampleLine(coords, 160);
   try {
-    const r = await fetch(VALHALLA + "/height", { method: "POST", signal, headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ range: true, height_precision: 0, shape: pts.map((p) => ({ lat: +p.point[1].toFixed(6), lon: +p.point[0].toFixed(6) })) }) });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const j = await r.json();
+    const { status, j } = await routerJSON(VALHALLA + "/height", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ range: true, height_precision: 0, shape: pts.map((p) => ({ lat: +p.point[1].toFixed(6), lon: +p.point[0].toFixed(6) })) }) }, signal);
+    if (status >= 400) throw new Error("HTTP " + status);
     if (Array.isArray(j.range_height) && j.range_height.length) return j.range_height.filter((x) => x[1] != null && x[1] > -1000);
     throw new Error("no heights");
   } catch (e) {

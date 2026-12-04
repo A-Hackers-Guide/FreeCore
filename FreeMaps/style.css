@@ -529,6 +529,11 @@ button.fm-step:hover { background: var(--panel-2); }
 @media (max-width: 480px) {
   .fm[data-drive] .fm-narrbox { display: none; }
   .fm[data-drive] .fm-navbottom .icon-btn { width: 44px; height: 44px; }
+  /* The bar is full on phones: driving mode moves to the ⋯ menu and Exit shows just its icon, so the time fits. */
+  .fm-navbottom .fm-drivebtn { display: none; }
+  .fm-exit { padding: 0 12px; }
+  .fm-exitlbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .fm[data-drive] .fm-ntime { font-size: 25px; }
 }
 .fm-ntime { white-space: nowrap; }
 
@@ -965,3 +970,22 @@ span.fm-star svg { width: 15px; height: 15px; }
 @media (max-width: 380px) { .fm-fdgauge { width: 140px; height: 140px; } .fm-fdspeed { font-size: 52px; } .fm-fdmain { gap: 16px; } }
 @media (prefers-reduced-motion: reduce) { .fm-cluster { transition: none; } }
 @media print { .fm-cluster, .fm-elevcur { display: none; } }
+
+/* ================================================================ round 8: accessibility */
+/* High contrast theme: coloured navigation panels become black with white
+   edges (yellow when off the route), and floating controls get outlines
+   because the theme has no shadows. */
+:root[data-theme="contrast"] .fm-banner { background: #000; border: 3px solid #fff; box-shadow: none; }
+:root[data-theme="contrast"] .fm-banner.off { border-color: #ffd400; }
+:root[data-theme="contrast"] .fm-bman .exitno { background: #ffd400; color: #000; }
+:root[data-theme="contrast"] .fm-navstatus, :root[data-theme="contrast"] .fm-simbar, :root[data-theme="contrast"] .fm-navbottom,
+:root[data-theme="contrast"] .fm-speed, :root[data-theme="contrast"] .fm-recenter, :root[data-theme="contrast"] .fm-arrivecard,
+:root[data-theme="contrast"] .fm-camalert, :root[data-theme="contrast"] .fm-ctl, :root[data-theme="contrast"] .fm-search { background: #000; color: #fff; border: 2px solid #fff; box-shadow: none; }
+:root[data-theme="contrast"] .fm-ntime { color: #ffd400; }
+/* System high-contrast (forced colours): keep panel edges visible and icons in the text colour. */
+@media (forced-colors: active) {
+  .fm-banner, .fm-navstatus, .fm-simbar, .fm-navbottom, .fm-speed, .fm-recenter, .fm-arrivecard, .fm-camalert, .fm-ctl, .fm-search { border: 2px solid CanvasText; }
+  .fm-bman .ico svg, .fm-bthen .ico svg { fill: CanvasText; }
+}
+.fm-maplist h3.fm-sec { margin: 0 0 4px; }
+.fm-maplist + .fm-maplist { margin-top: 8px; }

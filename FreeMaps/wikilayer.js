@@ -75,6 +75,15 @@ export function setWiki(on) {
   }
 }
 export const toggleWiki = () => setWiki(!W.on);
+// List alternative to the W pins: articles inside bounds [w, s, e, n], nearest to `near` first.
+export function wikiList([w, s, e, n], near) {
+  if (!W.on) return [];
+  return [...W.items.values()].filter((a) => a.lon >= w && a.lon <= e && a.lat >= s && a.lat <= n)
+    .map((a) => ({ ...a, dist: haversine(near, [a.lon, a.lat]) })).sort((x, y) => x.dist - y.dist);
+}
+export function openWiki(a) {
+  app.openPlace({ id: `pt:${a.lat.toFixed(6)},${a.lon.toFixed(6)}`, name: a.title, lat: a.lat, lon: a.lon, address: a.desc, type: "Wikipedia article", icon: "article", tags: { wikipedia: `${a.lang}:${a.title}` } });
+}
 
 export function initWikiLayer() {
   app.map.addLayer({ id: "wiki", z: 15, draw });
@@ -82,7 +91,7 @@ export function initWikiLayer() {
   app.mapHitTests.push((e) => {
     const a = hit(e.point);
     if (!a) return false;
-    app.openPlace({ id: `pt:${a.lat.toFixed(6)},${a.lon.toFixed(6)}`, name: a.title, lat: a.lat, lon: a.lon, address: a.desc, type: "Wikipedia article", icon: "article", tags: { wikipedia: `${a.lang}:${a.title}` } });
+    openWiki(a);
     return true;
   });
   if (app.store.get("wikiLayer", false)) setWiki(true);

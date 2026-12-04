@@ -2,11 +2,12 @@
 // offline copy; map tiles you've viewed are cached (capped) so the map still
 // works offline in places you've already seen. No bulk tile downloading
 // (the OSM tile policy forbids it). Rain-radar tiles are not cached: they
-// go stale within minutes.
+// go stale within minutes. Screens that load on demand are still listed
+// here so every screen works offline after the first visit.
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freemaps",
-  version: 7,
+  version: 8,
   shell: ["./", "index.html", "app.js", "style.css", "map.js", "geo.js", "api.js", "services.js", "data.js", "location.js", "nav.js", "navui.js",
     "ui.js", "icons.js", "directions.js", "saved.js", "tracks.js", "measure.js", "weather.js", "reach.js", "placeinfo.js",
     "radar.js", "events.js", "bikes.js", "hike.js", "sky.js", "iss.js", "draw.js", "qr.js", "share.js", "travel.js", "access.js", "quiz.js", "commute.js", "countries.js",
@@ -16,6 +17,7 @@ freecoreSW({
     "routeflags.js", "placename.js", "compare.js", "gbfs.js", "placesio.js", "levels.js", "indoor.js",
     "gpsfilter.js", "stoporder.js", "tripcost.js", "printdir.js", "cluster.js", "reminders.js", "freedrive.js", "mapviews.js", "stoplines.js",
     "tripcalc.js", "transitlines.js", "remindlogic.js", "odometer.js", "viewlogic.js",
+    "routemodel.js", "netpolicy.js", "tour.js", "maplist.js",
     "manifest.webmanifest", "icon.svg", "icon-192.png"],
   runtime: [
     /^https:\/\/tile\.openstreetmap\.org\//,

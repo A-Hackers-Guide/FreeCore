@@ -130,6 +130,14 @@ export function setTrails(on, scale) {
     load(true);
   } else if (T.ctl) T.ctl.abort();
 }
+// List alternative to the coloured lines: graded trails crossing bounds [w, s, e, n].
+export function trailList([w, s, e, n]) {
+  if (!T.on) return [];
+  return T.ways.filter((x) => trailStyle(x.tags, T.scale) && x.coords.some(([lon, lat]) => lon >= w && lon <= e && lat >= s && lat <= n))
+    .map((x) => ({ way: x, name: x.tags.name || x.tags.ref || (x.tags.highway === "track" ? "Track" : "Path"), grade: trailStyle(x.tags, T.scale).info, length: lineLength(x.coords) }))
+    .sort((a, b) => String(a.grade.code).localeCompare(String(b.grade.code)) || b.length - a.length);
+}
+export const showTrail = (way) => showInfo(way);
 export const toggleTrails = (scale) => setTrails(scale && scale !== T.scale ? true : !T.on, scale);
 
 export function initTrails() {

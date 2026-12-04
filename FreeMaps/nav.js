@@ -1,7 +1,7 @@
 // Turn-by-turn navigation engine. Pure logic (no DOM): feed it positions,
 // it snaps them to the route, tracks the current step, decides what to
 // announce and when to re-route. Voice and simulation helpers at the bottom.
-import { snapToLine, pointAlong, haversine, spokenDistance, wayName } from "./geo.js";
+import { snapToLine, pointAlong, haversine, spokenDistance, wayName, nearestOnSegment, bearing, angleDiff } from "./geo.js";
 import { wrongWay } from "./gpsfilter.js";
 
 export const OFF_ROUTE_M = 40;       // further than this from the line counts as off route
@@ -18,16 +18,31 @@ export const VOICE_LAG_S = 1.5;
 // Which prompts each verbosity level keeps: "full" everything, "turns" no
 // early far-away and "continue for" prompts, "minimal" only the last two.
 export const VERBOSITY = { full: ["far", "mid", "near", "now", "continue"], turns: ["mid", "near", "now"], minimal: ["near", "now"] };
+// Tunnels / lost signal: with no fix for COAST_AFTER_MS while moving, the
+// position keeps moving along the route at the last speed (dead reckoning)
+// for up to COAST_MAX_MS, so prompts for exits inside tunnels still come.
+// Capped at a minute: stuck in a jam without signal, the guess runs ahead,
+// so it mustn't run far enough to give a "turn now" a long way early.
+export const COAST_AFTER_MS = 2500;
+export const COAST_MAX_MS = 60000;
+// Snapping where the route passes the same road twice (a planned U-turn, an
+// out-and-back, a loop): segments heading against the direction of travel,
+// or far behind our last position, are made to look this much further away.
+export const SNAP_HEADING_PENALTY_M = 35;
+export const SNAP_BACK_PENALTY_M = 25;
 export const rerouteGap = (fails) => Math.min(REROUTE_MAX_GAP_MS, REROUTE_GAP_MS * 2 ** Math.max(0, fails || 0));
 
 // Announcement distances for a speed in m/s ("far" only at road speeds).
+// "now" is about 2.5 s ahead (+ VOICE_LAG_S), "near" about 8 s: at motorway
+// speed that is ~130 m / ~320 m, so the exit prompt isn't too late to act on
+// and the "near" prompt has time to finish before the "now" one.
 export function thresholds(speed) {
   const v = Math.max(1, speed || 1);
   return {
     far: v >= 20 ? 2000 : v >= 9 ? 1000 : 0,
-    mid: Math.min(500, Math.max(150, v * 25)),
-    near: Math.min(150, Math.max(40, v * 7)),
-    now: Math.min(45, Math.max(12, v * 2.5)),
+    mid: Math.min(600, Math.max(150, v * 25)),
+    near: Math.min(320, Math.max(40, v * 8)),
+    now: Math.min(90, Math.max(12, v * 2.5)),
   };
 }
 
@@ -54,13 +69,39 @@ export class NavEngine {
     this.route = route;
     this.lastIdx = 0;
     this.lastAlong = 0;
+    this.fixAlong = 0;
     this.announced = new Map(); // step index → Set(levels)
     this.stepIdx = 0;
     this.started = !initial ? true : false;
     this.continueSaid = new Set();
+    this.segBrg = null; // per-segment bearings, filled on first use
+  }
+  // Nearest point of the route to p between segments from..to, preferring
+  // segments that run the way we're heading and aren't behind us. Returns
+  // { index, t, point, dist (real metres off the line), along }.
+  snap(p, from, to, heading, speed) {
+    const { coords, cum } = this.route;
+    const n = coords.length;
+    if (n === 1) return { index: 0, t: 0, point: coords[0], dist: haversine(p, coords[0]), along: 0 };
+    if (!this.segBrg) { this.segBrg = new Float32Array(n - 1); for (let i = 0; i < n - 1; i++) this.segBrg[i] = bearing(coords[i], coords[i + 1]); }
+    from = Math.max(0, from); to = Math.min(n - 1, to);
+    const useHeading = heading != null && isFinite(heading) && speed >= 2;
+    const behind = this.lastAlong - Math.max(BACK_JITTER_M * 2, 60);
+    let best = null, bestCost = Infinity;
+    for (let i = from; i < to; i++) {
+      if (cum[i + 1] === cum[i]) continue;
+      const r = nearestOnSegment(p, coords[i], coords[i + 1]);
+      let cost = r.dist;
+      if (useHeading && Math.abs(angleDiff(heading, this.segBrg[i])) > 100) cost += SNAP_HEADING_PENALTY_M;
+      const along = cum[i] + (cum[i + 1] - cum[i]) * r.t;
+      if (this.started && along < behind) cost += SNAP_BACK_PENALTY_M;
+      if (cost < bestCost) { bestCost = cost; best = { index: i, t: r.t, point: r.point, dist: r.dist, along }; }
+    }
+    return best || this.snap(p, 0, n - 1, heading, speed);
   }
   units() { return this.opts.units ? this.opts.units() : "metric"; }
-  say(text, prio = 1) { if (this.opts.speak) this.opts.speak(text, prio); }
+  // meta: { kind: "start"|"turn"|"continue"|"reroute"|"offline"|"arrive", k, level, dist } (for tests and the screen-reader log).
+  say(text, prio = 1, meta = {}) { if (this.opts.speak) this.opts.speak(text, prio, meta); }
 
   // Index of the step we're on for a distance along the route.
   stepAt(along) {
@@ -73,6 +114,24 @@ export class NavEngine {
     const { steps } = this.route;
     for (let k = i + 1; k < steps.length; k++) if (!steps[k].minor) return k;
     return -1;
+  }
+
+  // Dead reckoning while fixes are missing (call about once a second): moves
+  // along the route at the last speed. Returns the state, or null when it
+  // doesn't apply (recent fix, stopped, off route, arrived, or too long ago).
+  coast(now = Date.now()) {
+    const f = this.lastFix, st = this.state;
+    if (!f || !st || this.arrived || !st.onRoute || this.rerouting) return null;
+    const gap = now - f.timestamp, v = this.speedAvg || 0;
+    if (gap < COAST_AFTER_MS || gap > COAST_MAX_MS || v < 3) return null;
+    const r = this.route, total = r.cum[r.cum.length - 1];
+    // Never coast onto the destination: arrival needs a real fix.
+    const d = Math.min(this.fixAlong + v * gap / 1000, total - 40);
+    if (d <= this.lastAlong) return null;
+    const at = pointAlong(r.coords, r.cum, d, this.lastIdx);
+    const s = this.update({ lon: at.point[0], lat: at.point[1], accuracy: 10, speed: v, heading: at.bearing, timestamp: now, coasting: true });
+    s.coasting = true;
+    return s;
   }
 
   // Main entry point: returns the navigation state for a position.
@@ -88,9 +147,10 @@ export class NavEngine {
     let end = this.lastIdx;
     const ahead = this.lastAlong + Math.max(400, speed * 40);
     while (end < r.coords.length - 1 && r.cum[end] < ahead) end++;
-    let snap = snapToLine(p, r.coords, r.cum, Math.max(0, this.lastIdx - 2), Math.max(end, this.lastIdx + 2) + 1);
+    const hdg = pos.heading, hspd = spd ?? speed;
+    let snap = this.snap(p, Math.max(0, this.lastIdx - 2), Math.max(end, this.lastIdx + 2) + 1, hdg, hspd);
     if (snap.dist > OFF_ROUTE_M) {
-      const g = snapToLine(p, r.coords, r.cum);
+      const g = this.snap(p, 0, r.coords.length - 1, hdg, hspd);
       if (g.dist < snap.dist - 10) snap = g;
     }
     const tol = Math.max(OFF_ROUTE_M, Math.min(pos.accuracy || 0, 80));
@@ -111,6 +171,7 @@ export class NavEngine {
       if (!this.offSince) this.offSince = now;
       this.offCount++;
     }
+    if (!pos.coasting) { this.lastFix = pos; this.fixAlong = this.lastAlong; }
     const along = this.lastAlong;
     const total = r.cum[r.cum.length - 1];
     const i = this.stepAt(along);
@@ -142,7 +203,7 @@ export class NavEngine {
     let justArrived = false;
     if (!this.arrived && (remainingDist < arriveR || (distToEnd < arriveR && along > total * 0.5))) {
       this.arrived = true; justArrived = true;
-      this.say(`You have arrived${this.opts.destName ? " at " + this.opts.destName : ""}.`, 2);
+      this.say(`You have arrived${this.opts.destName ? " at " + this.opts.destName : ""}.`, 2, { kind: "arrive" });
     }
 
     // Voice.
@@ -152,14 +213,14 @@ export class NavEngine {
         const first = steps[0];
         let s = first.text;
         if (next && next.type !== "arrive" && distToNext < 400) s += ", then " + lower(next.text);
-        this.say(s + ".", 2);
+        this.say(s + ".", 2, { kind: "start" });
         if (nk >= 0) this.markAbove(nk, distToNext, speed);
       } else if (onRoute && next) {
         this.announce(nk, next, Math.max(0, distToNext - speed * VOICE_LAG_S), speed, nextNext, gapToNextNext);
         if (stepChanged && distToNext > thresholdsFor(speed).continueAt && !this.continueSaid.has(i)) {
           this.continueSaid.add(i);
           const way = wayName(cur);
-          if (this.verbosity().includes("continue")) this.say(`Continue${way ? " on " + way : ""} for ${spokenDistance(distToNext, this.units())}.`, 1);
+          if (this.verbosity().includes("continue")) this.say(`Continue${way ? " on " + way : ""} for ${spokenDistance(distToNext, this.units())}.`, 1, { kind: "continue", k: i });
         }
       }
     }
@@ -172,12 +233,12 @@ export class NavEngine {
       if (this.opts.online && !this.opts.online()) {
         // No network: say it once, then keep guiding back to the old line.
         offline = true;
-        if (!this.offlineSaid) { this.offlineSaid = true; this.say("You're off the route, and there's no connection to plan a new one. Head back to the route.", 2); }
+        if (!this.offlineSaid) { this.offlineSaid = true; this.say("You're off the route, and there's no connection to plan a new one. Head back to the route.", 2, { kind: "offline" }); }
       } else {
         wantReroute = true;
         this.lastReroute = now;
         this.rerouting = true;
-        this.say(wrong ? "Make a U-turn when possible. Rerouting." : "Rerouting.", 2);
+        this.say(wrong ? "Make a U-turn when possible. Rerouting." : "Rerouting.", 2, { kind: "reroute" });
         Promise.resolve(this.opts.reroute(pos, this)).then((nr) => {
           if (nr) { this.setRoute(nr); this.offSince = 0; this.offCount = 0; this.wrongCount = 0; this.rerouteFails = 0; this.offlineSaid = false; }
           else if (this.stillOff()) this.rerouteFails++;
@@ -190,7 +251,7 @@ export class NavEngine {
       onRoute, offBy: snap.dist, snapped: onRoute ? at.point : p, routeBearing: at.bearing, along, total,
       stepIndex: i, step: cur, next, nextIndex: nk, nextNext, gapToNextNext, distToNext,
       remainingDist, remainingTime, eta: new Date(now + remainingTime * 1000),
-      speed: spd ?? speed, arrived: this.arrived, justArrived, rerouting: this.rerouting, wantReroute, leg, wrongWay: wrong, offline, poorFix: poor,
+      speed: spd ?? speed, arrived: this.arrived, justArrived, coasting: !!pos.coasting, rerouting: this.rerouting, wantReroute, leg, wrongWay: wrong, offline, poorFix: poor,
     };
     return this.state;
   }
@@ -218,6 +279,10 @@ export class NavEngine {
     if (!level || set.has(level)) return;
     // Levels the user turned off still count as said (so a lower one isn't skipped as "repeat").
     if (!this.verbosity().includes(level)) { set.add(level); return; }
+    // The final destination: "You have arrived" covers the last moment, and
+    // one early "In 500 meters, you will reach..." is enough.
+    const final = next.type === "arrive" && next.leg >= this.route.legs.length - 1;
+    if (final && (level === "now" || set.has("far") || set.has("mid") || set.has("near"))) { set.add(level); return; }
     // Don't repeat ourselves when two levels fall close together on short steps.
     if (level === "near" && set.lastDist != null && set.lastDist - dist < t.near) { set.add("near"); return; }
     set.lastDist = dist;
@@ -231,7 +296,7 @@ export class NavEngine {
       if (level === "now" && next.leg < this.route.legs.length - 1) text = `You have reached stop ${next.leg + 1}`;
     } else if (level === "now") text = next.text + then;
     else text = `In ${spokenDistance(dist, units)}, ${lower(next.text)}${then}`;
-    this.say(text + ".", level === "now" ? 2 : 1);
+    this.say(text + ".", level === "now" ? 2 : 1, { kind: "turn", k, level, dist: Math.round(dist) });
     this.lastSpoken = { k, level, text };
   }
 }

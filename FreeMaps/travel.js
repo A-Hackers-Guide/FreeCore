@@ -7,11 +7,12 @@ import * as api from "./api.js";
 import * as svc from "./services.js";
 import { haversine, formatLatLon } from "./geo.js";
 import { app, ico, header, errorBox, loadingBox } from "./ui.js";
-import { COUNTRIES } from "./countries.js";
+// The country table (~24 KB) is only loaded when a country card is shown.
+const countries = () => import("./countries.js").then((m) => m.COUNTRIES);
 
 const lang = () => { const l = (navigator.language || "en").slice(0, 2).toLowerCase(); return /^[a-z]{2}$/.test(l) ? l : "en"; };
 const VOY_LANGS = ["en", "de", "fr", "it", "es", "nl", "pl", "pt", "ru", "sv", "zh", "fi", "he", "ja", "uk", "vi", "fa", "el", "eo", "tr", "bn", "hi", "ps", "shn"];
-export const countryByCode = (code) => { const r = COUNTRIES.find((c) => c[0] === code); return r && { code: r[0], name: r[1], capital: r[2], capLat: r[3], capLon: r[4], population: r[5],
+export const countryByCode = async (code) => { const r = (await countries()).find((c) => c[0] === code); return r && { code: r[0], name: r[1], capital: r[2], capLat: r[3], capLon: r[4], population: r[5],
   currency: r[6], currencyName: r[7], calling: r[8], drive: r[9], languages: r[10], continent: r[11], area: r[12] }; };
 export const flag = (code) => (code && code.length === 2 ? String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "");
 
@@ -74,8 +75,8 @@ export function travelBox(p, { open = false } = {}) {
       const draw = () => { if (!timeRow.isConnected && timer) { clearInterval(timer); return; } clear(timeRow).append(ico("timer"), h("div.grow", h("b", `${localClock(t.offset)} local time`), h("div.muted.small", `${t.zone} (${t.abbr && !/^[+-]/.test(t.abbr) ? t.abbr + ", " : ""}${offText(t.offset)}) · ${diffText(t.diffH)}`))); };
       draw(); timer = setInterval(draw, 30e3);
     }).catch(() => timeRow.remove());
-    api.countryAt(p.lat, p.lon).then((c) => {
-      const info = c && countryByCode(c.code);
+    api.countryAt(p.lat, p.lon).then(async (c) => {
+      const info = c && await countryByCode(c.code);
       if (!info) { if (c && c.name) countryEl.append(h("div.fm-row", h("span.fm-flag", flag(c.code)), h("div.grow", h("b", c.name)))); return; }
       countryEl.append(countryCard(info));
     }).catch(() => {});

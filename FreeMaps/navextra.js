@@ -137,7 +137,8 @@ const X = { S: null, cams: [], camWarned: new Set(), hud: null, camEl: null, las
 export function navStart(S) {
   X.S = S; X.cams = S.route.cameras || []; X.camWarned = new Set(); X.lastStep = null;
   if (DRIVE.test(S.mode) && camerasWanted() && !S.route.cameras) speedCameras(S.route).then((c) => { if (X.S === S) X.cams = c; }).catch(() => {});
-  X.camEl = h("div.fm-camalert", { hidden: true, role: "alert" }, ico("speedcam"), h("b"));
+  // Not a live region (its distance changes every second); the warning is announced once below.
+  X.camEl = h("div.fm-camalert", { hidden: true }, ico("speedcam"), h("b"));
   S.dom.root.append(X.camEl);
 }
 export function navUpdate(S, st, p) {
@@ -152,7 +153,9 @@ export function navUpdate(S, st, p) {
     X.camEl.querySelector("b").textContent = cam.ahead > 20 ? `Speed camera in ${distText(cam.ahead)}${cam.c.maxspeed ? " · " + cam.c.maxspeed.text : ""}` : "Speed camera";
     if (!X.camWarned.has(cam.c.id) && cam.ahead < 500) {
       X.camWarned.add(cam.c.id);
-      Voice.speak(`Speed camera ahead${cam.c.maxspeed && isFinite(cam.c.maxspeed.kmh) ? ", limit " + cam.c.maxspeed.text : ""}.`, 2);
+      const said = `Speed camera ahead${cam.c.maxspeed && isFinite(cam.c.maxspeed.kmh) ? ", limit " + cam.c.maxspeed.text : ""}.`;
+      Voice.speak(said, 2);
+      if (S.dom && S.dom.log) S.dom.log.append(h("p", said));
       buzz([200, 100, 200]);
     }
   }

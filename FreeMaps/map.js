@@ -48,6 +48,8 @@ export const TILE_PATTERNS = [/^https:\/\/tile\.openstreetmap\.org\//, /^https:\
 
 const MIN_ZOOM = 1, MAX_ZOOM = 20.5;
 const CACHE_MAX = 500;
+// Reduced motion (system setting or Settings → This device → Animations): camera moves jump instead of gliding, no fling.
+const reducedMotion = () => typeof document !== "undefined" && document.documentElement.hasAttribute("data-reducemotion");
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 export class MapView {
@@ -254,6 +256,8 @@ export class MapView {
     }
     const img = new Image();
     if (t.cors) img.crossOrigin = "anonymous";
+    // Tile servers ask for a valid Referer (pages can't set User-Agent).
+    img.referrerPolicy = "strict-origin-when-cross-origin";
     img.decoding = "async";
     t.img = img; t.tries++;
     img.onload = () => { if (t.img !== img) return; if (t.recolor) t.img = recolorTile(img, t.recolor); t.loaded = true; t.loadedAt = performance.now(); this.redraw(); };
@@ -457,7 +461,7 @@ export class MapView {
     // Long hops zoom out in the middle so the move stays readable.
     const distPx = Math.hypot(x1 - x0, y1 - y0) * TILE * 2 ** Math.min(z0, z1);
     const bump = o.center && distPx > Math.max(this.W, this.H) * 1.5 ? Math.min(Math.log2(distPx / Math.max(this.W, this.H)) + 0.5, Math.min(z0, z1) - 1.5) : 0;
-    const dur = bump > 0 ? Math.max(duration, Math.min(2200, 700 + bump * 180)) : duration;
+    const dur = reducedMotion() ? 0 : bump > 0 ? Math.max(duration, Math.min(2200, 700 + bump * 180)) : duration;
     if (dur <= 0) { this.x = x1; this.y = y1; this.zoom = z1; this.bearing = b1; this._changed(); return; }
     const start = performance.now();
     const step = (now) => {
@@ -588,7 +592,7 @@ export class MapView {
         // inertia
         const s = g.samples, first = s[0], last = s[s.length - 1];
         const dt = last.t - first.t;
-        if (dt > 0 && performance.now() - last.t < 60 && e.type === "pointerup") {
+        if (dt > 0 && performance.now() - last.t < 60 && e.type === "pointerup" && !reducedMotion()) {
           let vx = (last.p[0] - first.p[0]) / dt, vy = (last.p[1] - first.p[1]) / dt;
           const sp = Math.hypot(vx, vy);
           if (sp > 0.25) {

@@ -45,7 +45,8 @@ export function compassView(params, query, isCurrent) {
     <g class="fm-target"><path d="M100 22 L111 52 L100 46 L89 52 Z" fill="var(--accent)"/><line x1="100" y1="46" x2="100" y2="100" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/></g>
     <path d="M100 4 L106 16 L94 16 Z" fill="currentColor"/>`;
   const parts = { rose: svgNode.querySelector(".fm-rose"), sun: svgNode.querySelector(".fm-sunmk"), moon: svgNode.querySelector(".fm-moonmk"), arrow: svgNode.querySelector(".fm-target") };
-  const big = h("div.fm-cbig", { "aria-live": "polite" }), sub = h("div.fm-csub.muted"), headingEl = h("div.fm-chead");
+  // Not live: it changes with every compass reading (a screen reader would never stop talking).
+  const big = h("div.fm-cbig"), sub = h("div.fm-csub.muted"), headingEl = h("div.fm-chead");
   const facts = h("div.fm-stats.fm-cfacts");
   const warn = h("p.small.muted.fm-cwarn", { hidden: true });
   parts.arrow.style.display = target ? "" : "none";

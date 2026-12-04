@@ -16,30 +16,23 @@ import { directionsView, setDirections, initRouteLayer } from "./directions.js";
 import { initNavUI } from "./navui.js";
 import { savedView, savedListView, saveDialog, initSavedMarkers, homeWorkRow, openKind } from "./saved.js";
 import { tracksView, trackView, importFiles, initRecorder, recorderMenuItem } from "./tracks.js";
-import { measureView } from "./measure.js";
 import { weatherView } from "./weather.js";
-import { reachView } from "./reach.js";
 import { placeExtras } from "./placeinfo.js";
 import { initRadar, toggleRadar, radarOn } from "./radar.js";
 import { initEvents, toggleEvents, eventsOn, eventsView, eventView } from "./events.js";
 import { initBikes, toggleBikes, bikesOn, bikesView } from "./bikes.js";
-import { hikeView } from "./hike.js";
-import { skyView } from "./sky.js";
 import { initISS, toggleISS, issOn, issView } from "./iss.js";
 import { initDraw, drawView, exportPNG } from "./draw.js";
 import { sharePlace, shareMyLocation } from "./share.js";
 import { guideView } from "./travel.js";
 import { speakPlace, describeCentre } from "./access.js";
-import { quizView } from "./quiz.js";
 import { initCommute, commuteStrip, commuteView } from "./commute.js";
 import "./terrain.js"; // registers the contour, slope and relief overlays
 import { SLOPE_BANDS, elevationAt } from "./terrain.js";
 import { initOffline, offlineView, offlineSummary } from "./offline.js";
-import { compassView, coordsView } from "./compass.js";
 import { notesBox, notesView } from "./notes.js";
 import { initParking, parkingBox, clearParkingExtras } from "./parking.js";
 import { activitiesView, initHeatmap, toggleHeatmap } from "./fitness.js";
-import { waybackView } from "./wayback.js";
 import { listShareView } from "./saved.js";
 import { etaView, camerasWanted } from "./navextra.js";
 import { ohWeek } from "./oh.js";
@@ -48,16 +41,32 @@ import { parseAnyCoord } from "./coords.js";
 import { filterPlaces, plugsIn, evSummary, evInfo } from "./filters.js";
 import { initTrails, toggleTrails, trailsOn, trailChips, trailFacts } from "./trails.js";
 import { initWikiLayer, toggleWiki, wikiOn } from "./wikilayer.js";
-import { sosView } from "./sos.js";
 import { checkinView, initCheckin, checkinActive, compose as checkinCompose } from "./checkin.js";
 import { distinctType, placeSub } from "./placename.js";
 import { placesView, importPlacesFlow } from "./saved.js";
-import { indoorView, initIndoor, openIndoor, indoorWorthy } from "./indoor.js";
+import { indoorWorthy } from "./levels.js";
 // Round 7: free drive, saved map views, nearby reminders, trip cost.
-import { freeDriveView } from "./freedrive.js";
 import { viewsDialog, saveCurrentView } from "./mapviews.js";
 import { initReminders, addReminder, remindersDialog } from "./reminders.js";
 import { costDialog } from "./tripcost.js";
+// Screens opened from the menu load on first use (smaller first load).
+// The router awaits the view function, so a lazy view is just an async one.
+const lazyView = (load, name) => async (params, query, isCurrent) => (await load())[name](params, query, isCurrent);
+const measureView = lazyView(() => import("./measure.js"), "measureView");
+const reachView = lazyView(() => import("./reach.js"), "reachView");
+const hikeView = lazyView(() => import("./hike.js"), "hikeView");
+const skyView = lazyView(() => import("./sky.js"), "skyView");
+const quizView = lazyView(() => import("./quiz.js"), "quizView");
+const compassView = lazyView(() => import("./compass.js"), "compassView");
+const coordsView = lazyView(() => import("./compass.js"), "coordsView");
+const waybackView = lazyView(() => import("./wayback.js"), "waybackView");
+const sosView = lazyView(() => import("./sos.js"), "sosView");
+const freeDriveView = lazyView(() => import("./freedrive.js"), "freeDriveView");
+// Floors & entrances: its map layer only draws while that screen is open, so it's set up on first use.
+let indoorMod = null;
+const loadIndoor = () => (indoorMod ||= import("./indoor.js").then((m) => { m.initIndoor(); return m; }));
+const indoorView = lazyView(loadIndoor, "indoorView");
+const openIndoor = (p) => loadIndoor().then((m) => m.openIndoor(p));
 
 const store = data.store;
 const enc = encodeURIComponent;
@@ -129,7 +138,8 @@ app.root = root; app.panel = panel; app.body = body; app.navLayer = navLayer; ap
 
 /* ================================================================ map */
 
-const lastView = store.get("view", null);
+// Ignore a saved view that is damaged (or from an older format): a NaN centre would stick.
+const lastView = ((v) => v && isFinite(v.lon) && isFinite(v.lat) && Math.abs(v.lat) <= 85.06 && isFinite(v.z) ? v : null)(store.get("view", null));
 const map = new MapView(mapEl, {
   center: lastView ? [lastView.lon, lastView.lat] : [10, 30],
   zoom: lastView ? lastView.z : 2.3,
@@ -306,6 +316,23 @@ router.onChange(() => {
   app.onMapClick = null;
   closeSuggest();
 });
+// Focus management: when a screen replaces the one that had keyboard focus
+// (the focused button is gone), move focus to the new screen's heading so
+// keyboard and screen-reader users land in the new content, not on <body>.
+{
+  const render = router.render;
+  router.render = async () => {
+    const a = document.activeElement;
+    const had = a && a !== document.body && body.contains(a);
+    await render();
+    const now = document.activeElement;
+    if (!had || (now && now !== document.body && now.isConnected)) return;
+    const head = body.querySelector("h1, h2, [role=heading]");
+    if (!head) return;
+    if (!head.hasAttribute("tabindex")) head.setAttribute("tabindex", "-1");
+    head.focus({ preventScroll: true });
+  };
+}
 // view(name, sheetState) - call at the start of each view.
 app.view = (name, state = "half", opts) => {
   root.dataset.view = name;
@@ -335,7 +362,8 @@ app.follow = "off"; // off | follow | heading | nav
 app.gpsTarget = (lon, lat) => {
   const now = performance.now();
   const cur = gps.disp ? currentDisp(now) : null;
-  if (!cur || haversine([cur.lon, cur.lat], [lon, lat]) > 300) { gps.disp = gps.from = gps.to = { lon, lat }; gps.t0 = now - gps.dur; }
+  // Reduced motion: the dot (and a following camera) jumps to each fix instead of gliding.
+  if (!cur || haversine([cur.lon, cur.lat], [lon, lat]) > 300 || document.documentElement.hasAttribute("data-reducemotion")) { gps.disp = gps.from = gps.to = { lon, lat }; gps.t0 = now - gps.dur; }
   else { gps.from = cur; gps.to = { lon, lat }; gps.t0 = now; }
   map.redraw();
 };
@@ -1270,9 +1298,11 @@ function mainMenu(e) {
     { label: "Import GPX, KML or GeoJSON…", icon: "upload", onclick: async () => importFiles(await pickFiles({ accept: IMPORT_ACCEPT })) },
     "-",
     { label: "Map layers", icon: "layers", onclick: layersDialog },
+    { label: "List what's on the map", icon: "listView", onclick: () => openMapList() },
     { label: "Settings", icon: "settings", onclick: () => openSettings("maps") },
     { label: "Free apps", icon: "apps", onclick: () => openSwitcher("maps") },
     matchMedia("(pointer: fine)").matches ? { label: "Keyboard shortcuts", icon: "keyboard", onclick: shortcutsHelp } : null,
+    { label: "Quick tour", icon: "info", onclick: () => openTour(true) },
   ]);
 }
 
@@ -1326,8 +1356,13 @@ function layersDialog() {
     device.lowEnd ? h("p.muted.small", "Hillshade stays off on this device to keep the map fast.") : null,
     sw("darkAuto", "Dark map when the theme is dark"),
     sw("northLock", "Keep north up (no rotating)"),
-    sw("showSaved", "Show saved places on the map")) });
+    sw("showSaved", "Show saved places on the map"),
+    h("button.btn.block", { type: "button", onclick: () => { closeTopDialog(); openMapList(); } }, ico("listView"), "List what's on the map")) });
 }
+// Plain-list alternative to everything drawn on the map (loaded on demand).
+const openMapList = () => import("./maplist.js").then((m) => m.mapListDialog());
+// First-run tour (core onboarding), loaded only when it will show.
+const openTour = (force) => import("./tour.js").then((m) => m.startTour({ force }));
 
 extraSettings.maps = () => {
   const sel = (key, opts, onchange) => {
@@ -1430,6 +1465,7 @@ shortcut("p", "Find my parked car (or save the spot)", () => (app.parking() ? op
 shortcut("i", "What's at the map centre", () => { const [lon, lat] = map.getCenter(); whatsHere(lon, lat); });
 shortcut("c", "Copy the map centre's coordinates", () => { const [lon, lat] = map.getCenter(); copyText(formatLatLon(lat, lon), "Coordinates copied"); });
 shortcut("v", "Map layers", () => layersDialog());
+shortcut("shift+l", "List what's on the map", () => openMapList());
 shortcut("k", "Map menu at the centre", () => { const [lon, lat] = map.getCenter(); const r = mapEl.getBoundingClientRect(); mapMenu({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }, lon, lat); });
 shortcut("g", "Focus the map (arrows pan, Enter: what's here)", () => focusMap());
 if (SR) shortcut("ctrl+m", "Search by voice", () => voiceSearch());
@@ -1487,6 +1523,8 @@ function registerCommands() {
   c("share", "Share my location", "share", () => shareMyLocation(), { key: "Shift+S", keywords: ["send", "messenger", "qr"] });
   c("import", "Import GPX, KML or GeoJSON…", "upload", async () => importFiles(await pickFiles({ accept: IMPORT_ACCEPT })), { keywords: ["open file"] });
   c("layers", "Map layers", "layers", () => layersDialog(), { key: "V", keywords: ["style", "satellite", "base map"] });
+  c("maplist", "List what's on the map", "listView", () => openMapList(), { key: "Shift+L", keywords: ["accessible", "screen reader", "text", "nearby", "pins"] });
+  c("tour", "Show the FreeMaps tour", "info", () => openTour(true), { keywords: ["help", "intro", "welcome", "how to", "onboarding"] });
   for (const [id, icon] of [["osm", "map"], ["topo", "terrain"], ["satellite", "satellite"], ["cycle", "bike"], ["transit", "bus"], ["dark", "moon"], ["light", "sun"], ["contrast", "contrast"]])
     c("layer-" + id, "Map style: " + LAYERS[id].name, icon, () => { store.set("layer", id); toast(LAYERS[id].name + " map"); }, { keywords: ["layer", "base map"] });
   for (const [id, icon] of [["hillshade", "terrain"], ["hiking", "hike"], ["cycling", "bike"], ["rail", "train"]])
@@ -1656,7 +1694,6 @@ initHeatmap();
 initTrails();
 initWikiLayer();
 initCheckin();
-initIndoor();
 initReminders();
 registerCommands();
 
@@ -1716,6 +1753,14 @@ if ("launchQueue" in window) {
 })();
 
 router.render();
+
+// First visit: a short tour of the main controls (once; Esc skips it).
+setTimeout(() => {
+  let seen = true;
+  try { seen = !!localStorage.getItem("freecore.tour.maps"); } catch {}
+  if (seen || root.dataset.view !== "home" || root.dataset.nav || document.querySelector(".backdrop")) return;
+  openTour(false).catch(() => {});
+}, 1500);
 
 // Show the blue dot straight away if location was allowed before.
 permissionState().catch(() => "prompt").then((s) => {

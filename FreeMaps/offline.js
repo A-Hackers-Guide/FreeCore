@@ -15,6 +15,7 @@ import * as data from "./data.js";
 import { KINDS, POI_KEYS, buildPack, searchPois, bboxKm2 } from "./offpack.js";
 import { app, ico, ibtn, header, errorBox, loadingBox } from "./ui.js";
 import { demTilesFor, demUrl, setOfflineDEM, TERRAIN_CREDIT } from "./terrain.js";
+import { offlineBudget } from "./netpolicy.js";
 
 export const odb = openDB("freemaps-offline", ["areas", "packs", "tiles"]);
 export const MAX_AREA_KM2 = 30;
@@ -200,13 +201,15 @@ export async function searchOffline(q, near) {
 
 /* ------------------------------------------------ downloading */
 
-async function fetchOverpassStream(query, onBytes, signal) {
+// Shares the two Overpass slots with the rest of the app (api.withOverpassSlot).
+const fetchOverpassStream = (query, onBytes, signal) => api.withOverpassSlot(() => fetchOverpassStreamNow(query, onBytes, signal));
+async function fetchOverpassStreamNow(query, onBytes, signal) {
   let lastErr;
   for (const wait of [0, 4000, 10000]) {
     if (wait) await new Promise((r) => setTimeout(r, wait));
     for (const url of api.OVERPASS) {
       try {
-        const r = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(query), signal, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+        const r = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(query), signal, headers: { "Content-Type": "application/x-www-form-urlencoded" }, referrerPolicy: "strict-origin-when-cross-origin" });
         if (!r.ok) throw new Error("HTTP " + r.status);
         const reader = r.body.getReader(), chunks = [];
         let got = 0;
@@ -230,6 +233,11 @@ async function fetchOverpassStream(query, onBytes, signal) {
 export async function downloadArea({ id, name, bbox }, onProgress = () => {}, signal) {
   if (bboxKm2(bbox) > MAX_AREA_KM2 * 1.05) throw new Error(`Areas can be up to ${MAX_AREA_KM2} km². Zoom in a little.`);
   if (O.busy) throw new Error("Another area is downloading.");
+  // Bulk-download guard: a cap on areas and on downloads a day, per device.
+  const others = O.areas.filter((a) => a.id !== id).length;
+  const budget = offlineBudget(app.store.get("offlineLog", []), others);
+  if (!budget.ok) throw new Error(budget.reason);
+  app.store.set("offlineLog", budget.recent.concat(Date.now()));
   O.busy = { name };
   notify();
   try {

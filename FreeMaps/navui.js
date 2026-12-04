@@ -64,13 +64,22 @@ function renderLimit() {
   el.setAttribute("aria-label", `Speed limit ${v} ${imperial ? "mph" : "km/h"}`);
 }
 
+function toggleDriveMode() {
+  const next = driveWanted() ? "off" : "on";
+  app.store.set("driveMode", next);
+  applyDriveMode();
+  toast(next === "on" ? "Driving mode on" : "Driving mode off", { action: "Auto", onAction: () => { app.store.set("driveMode", "auto"); applyDriveMode(); } });
+}
 function buildDom(simulate) {
   const man = h("div.fm-bman");
   const dist = h("div.fm-bdist");
   const instr = h("div.fm-binstr");
   const thenEl = h("div.fm-bthen", { hidden: true });
   const lanesSlot = h("div.fm-blanes", { hidden: true });
-  const banner = h("div.fm-banner", { role: "status", "aria-live": "polite", "aria-atomic": "true" }, man, h("div.fm-btext", dist, instr), lanesSlot, thenEl);
+  // The banner changes every second (distance), so it isn't a live region;
+  // screen readers get each spoken prompt once through `log` instead.
+  const banner = h("div.fm-banner", { role: "group", "aria-label": "Next maneuver" }, man, h("div.fm-btext", dist, instr), lanesSlot, thenEl);
+  const log = h("div.sr-only", { role: "log", "aria-live": "polite", "aria-relevant": "additions" });
   const time = h("b.fm-ntime");
   const sub = h("span.fm-nsub");
   const voiceBtn = ibtn(Voice.enabled ? "volume" : "volumeOff", "Voice guidance", () => {
@@ -82,15 +91,11 @@ function buildDom(simulate) {
     toast(Voice.enabled ? "Voice guidance on" : "Voice guidance muted");
   }, Voice.enabled ? "on" : "");
   const overviewBtn = ibtn("route", "Route overview", () => overview());
-  const driveBtn = ibtn("car2", "Driving mode (big display)", () => {
-    const next = driveWanted() ? "off" : "on";
-    app.store.set("driveMode", next);
-    applyDriveMode();
-    toast(next === "on" ? "Driving mode on" : "Driving mode off", { action: "Auto", onAction: () => { app.store.set("driveMode", "auto"); applyDriveMode(); } });
-  });
+  const driveBtn = ibtn("car2", "Driving mode (big display)", () => toggleDriveMode(), "fm-drivebtn");
   const stepsBtn = ibtn("listView", "Steps", () => stepsDialog());
   const moreBtn = ibtn("more", "More navigation options", () => moreMenu(moreBtn));
-  const exitBtn = h("button.btn.danger.sm.fm-exit", { type: "button", onclick: () => stopNavigation() }, ico("close"), "Exit");
+  // On narrow phones the label is hidden (the bar is full); the button keeps its name.
+  const exitBtn = h("button.btn.danger.sm.fm-exit", { type: "button", "aria-label": "Exit navigation", onclick: () => stopNavigation() }, ico("close"), h("span.fm-exitlbl", "Exit"));
   const arriveAt = h("b.fm-narr");
   const bottom = h("div.fm-navbottom", h("div.fm-nstats", time, sub), h("div.fm-narrbox", h("span", "Arrive"), arriveAt), voiceBtn, driveBtn, overviewBtn, stepsBtn, moreBtn, exitBtn);
   const speed = h("div.fm-speed", { "aria-label": "Current speed" }, h("b", "–"), h("span", settings.get("units") === "imperial" ? "mph" : "km/h"));
@@ -107,8 +112,8 @@ function buildDom(simulate) {
       } }, r + "×")));
   }
   const arrive = h("div.fm-arrive", { hidden: true });
-  const root = h("div.fm-nav", h("div.fm-navtop", banner, status, simbar), h("div.fm-speedbox", limit, speed), recenter, bottom, arrive);
-  return { root, banner, man, dist, instr, thenEl, time, sub, speed, limit, lanes: lanesSlot, arriveAt, recenter, status, arrive, voiceBtn, driveBtn };
+  const root = h("div.fm-nav", { role: "region", "aria-label": "Navigation" }, h("div.fm-navtop", banner, status, simbar), h("div.fm-speedbox", limit, speed), recenter, bottom, arrive, log);
+  return { root, log, banner, man, dist, instr, thenEl, time, sub, speed, limit, lanes: lanesSlot, arriveAt, recenter, status, arrive, voiceBtn, driveBtn };
 }
 
 export async function startNavigation({ route, waypoints, mode, destName, simulate = false, avoid = [], exclude = [] }) {
@@ -119,6 +124,10 @@ export async function startNavigation({ route, waypoints, mode, destName, simula
   app.root.dataset.nav = simulate ? "sim" : "live";
   applyDriveMode();
   app.navLayer.append(dom.root);
+  // Keyboard / screen-reader focus moves into navigation, and back where it was afterwards.
+  S.prevFocus = document.activeElement;
+  dom.banner.tabIndex = -1;
+  setTimeout(() => { if (S && S.dom === dom) dom.banner.focus({ preventScroll: true }); }, 50);
   app.navRoute = { route, along: 0, snapped: null, next: null };
   app.follow = "nav";
   app.updateLocateBtn();
@@ -132,7 +141,7 @@ export async function startNavigation({ route, waypoints, mode, destName, simula
   S.engine = new NavEngine(route, {
     units: () => settings.get("units"),
     // Turn alerts also buzz on phones: a short tap ahead of time, a stronger one at the turn.
-    speak: (t, p) => { Voice.speak(t, p); extra.turnHaptic(S && S.state && S.state.next, p); },
+    speak: (t, p) => { Voice.speak(t, p); extra.turnHaptic(S && S.state && S.state.next, p); announce(t); },
     reroute: (pos, eng) => reroute(pos, eng),
     verbosity: () => app.store.get("voiceVerbosity", "full"),
     online: () => S && S.simulate ? true : navigator.onLine !== false,
@@ -140,6 +149,8 @@ export async function startNavigation({ route, waypoints, mode, destName, simula
   });
   autoRecordStart(simulate);
   S.off.push(Loc.on("position", onPos));
+  // Lost signal (tunnels): keep the arrow moving along the route at the last speed.
+  if (!simulate) { const tm = setInterval(coastTick, 1000); S.off.push(() => clearInterval(tm)); }
   extra.navStart(S);
   app.map.easeTo({ zoom: 17, duration: 600 });
   if (simulate) {
@@ -168,10 +179,26 @@ function zoomFor(st, mode) {
   return z;
 }
 
+// Each prompt goes to the screen-reader log once (kept short: last 5).
+function announce(text) {
+  if (!S || !text) return;
+  const log = S.dom.log;
+  log.append(h("p", text));
+  while (log.childElementCount > 5) log.firstElementChild.remove();
+}
+function coastTick() {
+  if (!S || S.simulate) return;
+  const st = S.engine.coast(Date.now());
+  if (st) render(st, { lon: st.snapped[0], lat: st.snapped[1], heading: st.routeBearing, speed: st.speed, timestamp: Date.now(), coasting: true });
+}
+function setText(el, t) { if (el.textContent !== t) el.textContent = t; }
+
 function onPos(p) {
   if (!S) return;
+  render(S.engine.update(p), p);
+}
+function render(st, p) {
   const eng = S.engine;
-  const st = eng.update(p);
   S.state = st;
   const dom = S.dom;
   app.navRoute = { route: eng.route, along: st.along, snapped: st.onRoute ? st.snapped : null, next: st.next };
@@ -180,8 +207,9 @@ function onPos(p) {
   const heading = st.onRoute ? st.routeBearing : p.heading;
   if (heading != null && (moving || app.navHeading == null)) app.navHeading = heading;
   app.navCamera = { bearing: moving || !Loc.compass ? app.navHeading : Loc.compass, zoom: zoomFor(st, S.mode) };
-  dom.status.hidden = !(st.rerouting || !st.onRoute) || st.arrived;
-  if (!dom.status.hidden) dom.status.textContent = st.rerouting ? "Rerouting…" : st.wrongWay ? "Wrong direction: turn around when it's safe" : st.offline ? "Off the route · no connection to re-route" : "You're off the route";
+  dom.status.hidden = !(st.rerouting || !st.onRoute || st.coasting) || st.arrived;
+  // Only touch the alert when its message changes (re-setting it re-announces it).
+  if (!dom.status.hidden) setText(dom.status, st.rerouting ? "Rerouting…" : st.wrongWay ? "Wrong direction: turn around when it's safe" : st.offline ? "Off the route · no connection to re-route" : st.coasting ? "No GPS signal: estimating your position" : "You're off the route");
   dom.banner.classList.toggle("off", !st.onRoute && !st.arrived);
 
   // Banner
@@ -270,6 +298,7 @@ function moreMenu(anchor) {
   const S0 = S;
   menu(anchor, [
     { label: "Share arrival time", icon: "share", onclick: () => extra.shareEta(S0) },
+    { label: driveWanted() ? "Driving mode (big display): on" : "Driving mode (big display): off", icon: "car2", onclick: () => toggleDriveMode() },
     { label: "HUD mode (windscreen)", icon: "mirror", onclick: () => extra.toggleHud() },
     { label: "Steps with landmarks", icon: "accessible", onclick: () => extra.landmarkDialog(S0.engine.route) },
     { label: extra.camerasWanted() ? "Speed camera alerts: on" : "Speed camera alerts: off", icon: "speedcam", onclick: () => {
@@ -298,6 +327,8 @@ function showArrival() {
     h("div.grow", h("h2", "You've arrived"), S.destName ? h("div.muted", S.destName) : null),
     h("button.btn.primary", { type: "button", onclick: () => stopNavigation() }, "Done")));
   a.hidden = false;
+  // Only take focus if it was inside navigation (don't pull it from elsewhere).
+  if (S.dom.root.contains(document.activeElement)) a.querySelector(".btn.primary").focus({ preventScroll: true });
   if (S.sim) S.sim.stop();
 }
 
@@ -311,7 +342,9 @@ export function stopNavigation({ quiet = false } = {}) {
   autoRecordStop(s);
   Voice.stop();
   keepAwake(false, "nav");
+  const hadFocus = s.dom.root.contains(document.activeElement);
   s.dom.root.remove();
+  if (hadFocus && s.prevFocus && s.prevFocus.isConnected && s.prevFocus.focus) s.prevFocus.focus({ preventScroll: true });
   delete app.root.dataset.nav;
   delete app.root.dataset.drive;
   if (s.night) { delete app.root.dataset.night; app.setNightMap && app.setNightMap(false); }
