@@ -20,6 +20,9 @@ export const PREF_DEFAULTS = {
   seekPreview: true,   // thumbnails over the seek bar
   gestures: true,      // phone swipes for volume / brightness, pinch to zoom
   castFromStart: false,
+  autoPiP: false,      // picture-in-picture when switching tabs / apps
+  keymap: null,        // { actionId: combo } overrides for player keys
+  miniGeom: null,      // { r, b, w } desktop mini-player position and width
 };
 
 const RESUME_MAX = 300, HISTORY_MAX = 300;
@@ -183,8 +186,38 @@ export function makeState(store, now = () => Date.now()) {
     setSubDelay(key, d) { const all = store.get("subDelay", {}); if (d) all[key] = d; else delete all[key]; store.set("subDelay", all); },
   };
 
+  // Timestamped notes per video (key "source:id[#ep]"): [{ t, text, at }]
+  const NOTE_MAX = 500;
+  const notes = {
+    all: () => store.get("notes", {}),
+    list: (key) => (notes.all()[key] || []).slice().sort((a, b) => a.t - b.t),
+    add(key, t, text) {
+      const s = String(text || "").trim().slice(0, 4000);
+      if (!key || !s) return null;
+      const all = notes.all();
+      let at = now();
+      while ((all[key] || []).some((x) => x.at === at)) at++; // `at` identifies a note
+      const n = { t: Math.max(0, Math.round((+t || 0) * 10) / 10), text: s, at };
+      all[key] = [...(all[key] || []), n].slice(-NOTE_MAX);
+      store.set("notes", all);
+      return n;
+    },
+    update(key, at, text) { const all = notes.all(); const n = (all[key] || []).find((x) => x.at === at); if (!n) return; n.text = String(text).trim().slice(0, 4000); store.set("notes", all); },
+    remove(key, at) { const all = notes.all(); all[key] = (all[key] || []).filter((x) => x.at !== at); if (!all[key].length) delete all[key]; store.set("notes", all); },
+    count: (key) => (notes.all()[key] || []).length,
+  };
+
+  // Wellbeing bookkeeping: extra minutes granted per day, bedtime override.
+  const wb = {
+    extra: (day) => +(store.get("wbExtra", {})[day] || 0),
+    addExtra(day, min) { const all = store.get("wbExtra", {}); for (const k of Object.keys(all)) if (k !== day) delete all[k]; all[day] = (+all[day] || 0) + min; store.set("wbExtra", all); return all[day]; },
+    bedOkUntil: () => +store.get("wbBedOk", 0) || 0,
+    allowBedtime(min) { store.set("wbBedOk", now() + min * 60000); },
+    today: () => stats.raw().days[dayKey(now())] || 0,
+  };
+
   const finishedMap = () => store.get("watched", {});
-  return { prefs, resume, history, later, ratings, playlists, stats, marks, finishedMap };
+  return { prefs, resume, history, later, ratings, playlists, stats, marks, notes, wb, finishedMap };
 }
 
 // Profiles: each profile keeps its own lists/history/ratings under a key

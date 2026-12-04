@@ -34,10 +34,13 @@ export const SOURCES = {
   jellyfin: { label: "My server", short: "Server", icon: "server" },
   commons: { label: "Wikimedia Commons", short: "Commons", icon: "globe" },
   peertube: { label: "PeerTube", short: "PeerTube", icon: "globe2" },
+  loc: { label: "Library of Congress", short: "LOC", icon: "library" },
+  stream: { label: "Network stream", short: "Stream", icon: "tv" },
 };
 
 export function itemHref(c) {
   if (c.source === "jellyfin") return `#/server/item/${encodeURIComponent(c.id)}`;
+  if (c.source === "stream") return `#/watch/stream/${encodeURIComponent(c.id)}`;
   return `#/item/${c.source}/${encodeURIComponent(c.id)}`;
 }
 

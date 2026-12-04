@@ -54,7 +54,7 @@ export function chapterJump(ch, t, dir) {
 
 /* ---------------------------------------------------- video adjustments */
 
-export const ADJ_DEFAULTS = { brightness: 1, contrast: 1, saturate: 1, hue: 0, zoom: 1, rotate: 0, flipH: false, flipV: false, fill: false };
+export const ADJ_DEFAULTS = { brightness: 1, contrast: 1, saturate: 1, hue: 0, warmth: 0, zoom: 1, rotate: 0, flipH: false, flipV: false, fill: false };
 export const isDefaultAdj = (a) => Object.keys(ADJ_DEFAULTS).every((k) => (a[k] ?? ADJ_DEFAULTS[k]) === ADJ_DEFAULTS[k]);
 export function filterCSS(a = {}) {
   const v = { ...ADJ_DEFAULTS, ...a };
@@ -63,6 +63,7 @@ export function filterCSS(a = {}) {
   if (v.contrast !== 1) parts.push(`contrast(${+v.contrast.toFixed(2)})`);
   if (v.saturate !== 1) parts.push(`saturate(${+v.saturate.toFixed(2)})`);
   if (v.hue) parts.push(`hue-rotate(${Math.round(v.hue)}deg)`);
+  if (v.warmth) parts.push(`sepia(${+v.warmth.toFixed(2)})`);
   return parts.join(" ") || "none";
 }
 export function transformCSS(a = {}) {

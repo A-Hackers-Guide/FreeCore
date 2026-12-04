@@ -1,10 +1,10 @@
 import { h, debounce } from "../../core/core.js";
-import { store, jf, jfVisible, isKids, profiles, archiveSearch, nasaSearch, commonsSearch, peertubeSearch } from "../ctx.js";
+import { store, jf, jfVisible, isKids, profiles, archiveSearch, nasaSearch, commonsSearch, peertubeSearch, locSearch } from "../ctx.js";
 import * as local from "../local.js";
 import { tile, skeletonTiles, emptyBox, errorText, SOURCES } from "../ui.js";
 import { pagedGrid } from "./browse.js";
 
-const SRCS = [["all", "All"], ["archive", "Films & TV"], ["nasa", "NASA"], ["commons", "Commons"], ["peertube", "PeerTube"], ["local", "My videos"], ["jellyfin", "My server"]];
+const SRCS = [["all", "All"], ["archive", "Films & TV"], ["nasa", "NASA"], ["commons", "Commons"], ["peertube", "PeerTube"], ["loc", "Library of Congress"], ["local", "My videos"], ["jellyfin", "My server"]];
 const localOK = () => !isKids() || !!profiles.current().allowLocal;
 const srcOK = (k) => (k !== "jellyfin" || jfVisible()) && (k !== "local" || localOK());
 const SUGGEST = ["Charlie Chaplin", "Buster Keaton", "Popeye", "Superman", "Night of the Living Dead", "Hitchcock", "Apollo 11", "Mars rover", "Hubble", "Twilight", "Western", "Sherlock Holmes"];
@@ -59,6 +59,7 @@ export function searchPage(_, query) {
         ["nasa", () => nasaSearch({ q, pageSize: 18 })],
         ["commons", () => commonsSearch({ q, limit: 18 })],
         ["peertube", () => peertubeSearch({ q, count: 18 })],
+        ["loc", () => locSearch({ q, rows: 18 })],
         ...(localOK() ? [["local", async () => ({ items: await localSearch(q) })]] : []),
         ...(jfVisible() ? [["jellyfin", () => jf().items({ search: q, limit: 18, types: "Movie,Series,Episode,Video" })]] : []),
       ];
@@ -89,6 +90,7 @@ export function searchPage(_, query) {
     else if (src === "nasa") results.replaceChildren(pagedGrid((page) => nasaSearch({ q, page, pageSize: 36 }), { empty }));
     else if (src === "commons") { let off = 0; results.replaceChildren(pagedGrid(async (page) => { if (page === 1) off = 0; const r = await commonsSearch({ q, limit: 36, offset: off }); off = r.next || off + 36; return r; }, { empty })); }
     else if (src === "peertube") results.replaceChildren(pagedGrid(async (page) => { const r = await peertubeSearch({ q, start: (page - 1) * 36, count: 36 }); return { items: r.items, hasNext: page * 36 < (r.total || 0) }; }, { empty }));
+    else if (src === "loc") results.replaceChildren(pagedGrid((page) => locSearch({ q, page, rows: 30 }), { empty, ratio: "4/3" }));
     else if (src === "jellyfin") results.replaceChildren(pagedGrid(async (page) => { const r = await jf().items({ search: q, start: (page - 1) * 48, limit: 48, types: "Movie,Series,Episode,Video" }); return r; }, { empty, ratio: "2/3" }));
   }
 

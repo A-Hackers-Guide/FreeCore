@@ -1,5 +1,5 @@
 import { h, fmt, toast, pickFiles } from "../../core/core.js";
-import { S, archiveItem, nasaItem, commonsItem, peertubeItem, watchHref, resumeKey } from "../ctx.js";
+import { S, archiveItem, nasaItem, commonsItem, peertubeItem, locItem, watchHref, resumeKey } from "../ctx.js";
 import { htmlToText } from "../sources/net.js";
 import { collectionTitle } from "../sources/archive.js";
 import * as local from "../local.js";
@@ -60,6 +60,8 @@ export function itemPage({ source, id }) {
       else if (source === "commons") root.replaceChildren(...await commonsDetail(id));
       else if (source === "peertube") root.replaceChildren(...await peertubeDetail(id));
       else if (source === "local") root.replaceChildren(...await localDetail(id, load));
+      else if (source === "loc") root.replaceChildren(...await locDetail(id));
+      else if (source === "stream") { location.replace("#/stream"); return; }
       else root.replaceChildren(emptyBox("warning", "Unknown source", ""));
     } catch (e) {
       if (e.code === "notfound") root.replaceChildren(emptyBox("warning", "Not available", e.message || "This video wasn't found.", h("a.btn.ghost", { href: "#/" }, "Home")));
@@ -123,6 +125,24 @@ async function nasaDetail(id) {
   if (desc) out.push(paragraphs(desc));
   if (ep.subs.length) out.push(h("p.muted.small", "Captions: ", ...ep.subs.map((s, i) => [i ? ", " : "", h("a", { href: s.url, target: "_blank", rel: "noopener", download: s.name }, s.name)])));
   if (item.keywords.length) out.push(h("div.chips.wrap.tags", item.keywords.map((k) => h("a.chip", { href: `#/search?q=${encodeURIComponent(k)}&src=nasa` }, k))));
+  return out;
+}
+
+async function locDetail(id) {
+  const { item, episodes } = await locItem(id);
+  const ep = episodes[0];
+  const playable = !!(ep && (ep.qualities.length || ep.hls));
+  const card = { source: "loc", id, title: item.title, poster: item.poster, year: item.year, sub: [item.year, (item.genres || [])[0]].filter(Boolean).join(" · "), ratio: "4/3", type: "movie" };
+  const out = [hero(item, {
+    meta: [item.year, item.runtime ? fmt.time(item.runtime) : "", item.creator, item.medium].filter(Boolean).join(" · "),
+    actions: playable ? [...playButtons("loc", id, ""), laterButton(card), ...moreActions(card, { download: ep.qualities.length > 0 })] : [laterButton(card)],
+    credit: h("div.credit.small", "Library of Congress, National Screening Room · ", item.license, " · ", h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "View on loc.gov")),
+  })];
+  if (!playable) out.push(h("div.card.notice", vi("warning"), h("span", "This item has no video file a browser can play.")));
+  if (item.description) out.push(paragraphs(item.description));
+  if (item.rights) out.push(h("p.muted.small", "Rights: " + item.rights.slice(0, 600)));
+  const tags = [...new Set([...(item.genres || []), ...(item.subjects || [])])].slice(0, 12);
+  if (tags.length) out.push(h("div.chips.wrap.tags", tags.map((k) => h("a.chip", { href: `#/search?q=${encodeURIComponent(k)}&src=loc` }, k))));
   return out;
 }
 

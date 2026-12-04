@@ -50,7 +50,7 @@ async function subsFor(videoName, subFiles) {
 }
 
 // Files from <input type=file> (or drag & drop). Returns the new records.
-export async function importFiles(files, { folder = "" } = {}) {
+export async function importFiles(files, { folder = "", copy = false, title = "" } = {}) {
   const vids = files.filter((f) => VIDEO_RE.test(f.name) || (f.type || "").startsWith("video/"));
   const subs = files.filter((f) => SUB_RE.test(f.name));
   const existing = await list();
@@ -65,11 +65,11 @@ export async function importFiles(files, { folder = "" } = {}) {
       continue;
     }
     const rec = {
-      id: uid(), name: f.name, title: prettyTitle(f.name), size: f.size, type: f.type || "", lastModified: f.lastModified || 0,
+      id: uid(), name: f.name, title: title || prettyTitle(f.name), size: f.size, type: f.type || "", lastModified: f.lastModified || 0,
       added: Date.now(), folder: folder || (f.webkitRelativePath ? f.webkitRelativePath.split("/").slice(0, -1).join("/") : ""),
       subs: await subsFor(f.name, subs), duration: 0, width: 0, height: 0, thumb: null,
     };
-    if (f.size <= COPY_LIMIT) rec.blob = f;
+    if (f.size <= COPY_LIMIT || copy) rec.blob = f; // recordings / clips are always kept
     else rec.relink = true;
     session.set(rec.id, f);
     await db.put("videos", rec.id, rec);
@@ -231,6 +231,8 @@ export const isAvailable = (rec) => session.has(rec.id) || !!rec.blob || !!rec.h
 /* ----------------------------------------------------------- thumbnails */
 
 // Reads duration/size and grabs a frame at ~10%. Resolves even on failure.
+// Recorder WebM files may report an infinite duration: store 0 instead.
+const fin = (d) => (isFinite(d) && d > 0 ? d : 0);
 export function probe(file, { width = 480 } = {}) {
   return new Promise((resolve) => {
     const v = document.createElement("video");
@@ -242,7 +244,7 @@ export function probe(file, { width = 480 } = {}) {
       v.removeAttribute("src"); v.load(); URL.revokeObjectURL(url);
       resolve(out);
     };
-    const timer = setTimeout(() => finish({ duration: v.duration || 0, width: v.videoWidth, height: v.videoHeight, thumb: null, playable: !!v.videoWidth }), 15000);
+    const timer = setTimeout(() => finish({ duration: fin(v.duration), width: v.videoWidth, height: v.videoHeight, thumb: null, playable: !!v.videoWidth }), 15000);
     v.muted = true; v.preload = "auto"; v.playsInline = true;
     v.addEventListener("error", () => finish({ duration: 0, width: 0, height: 0, thumb: null, playable: false }));
     v.addEventListener("loadedmetadata", () => {
@@ -256,8 +258,8 @@ export function probe(file, { width = 480 } = {}) {
       c.width = Math.min(width, v.videoWidth); c.height = Math.round(c.width / ar);
       try {
         c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
-        c.toBlob((b) => finish({ duration: v.duration, width: v.videoWidth, height: v.videoHeight, thumb: b, playable: true }), "image/jpeg", 0.8);
-      } catch { finish({ duration: v.duration, width: v.videoWidth, height: v.videoHeight, thumb: null, playable: true }); }
+        c.toBlob((b) => finish({ duration: fin(v.duration), width: v.videoWidth, height: v.videoHeight, thumb: b, playable: true }), "image/jpeg", 0.8);
+      } catch { finish({ duration: fin(v.duration), width: v.videoWidth, height: v.videoHeight, thumb: null, playable: true }); }
     }, { once: true });
     v.src = url;
   });

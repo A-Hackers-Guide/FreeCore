@@ -46,13 +46,19 @@ export function libraryPage(_, query, isCurrent) {
   const filterIn = h("input.input", { type: "search", placeholder: "Filter", "aria-label": "Filter videos", oninput: () => { filter = filterIn.value.trim().toLowerCase(); draw(); } });
   const sortSel = h("select.input", { "aria-label": "Sort by", onchange: () => { sort = sortSel.value; history.replaceState(null, "", "#/library?sort=" + sort); draw(); } },
     Object.entries(SORTS).map(([k, l]) => h("option", { value: k, selected: k === sort }, l)));
-  const tools = h("div.lib-tools", filterIn, sortSel, status);
+  // Bulk actions: select several videos, then add them to a collection, move them to a folder or remove them.
+  const sel = new Set();
+  let selecting = false;
+  const selectBtn = h("button.btn.ghost.sm", { type: "button", "aria-pressed": "false", onclick: () => { selecting = !selecting; sel.clear(); selectBtn.setAttribute("aria-pressed", String(selecting)); selectBtn.classList.toggle("on", selecting); draw(); } }, vi("doneAll"), "Select");
+  const bulkBar = h("div.bulk-bar", { hidden: true, role: "toolbar", "aria-label": "Selected videos" });
+  const tools = h("div.lib-tools", filterIn, sortSel, selectBtn, status);
   const content = h("div");
-  const body = h("div", tools, content);
+  const body = h("div", tools, bulkBar, content);
   const root = h("div.page.library",
     pageHead("My videos",
       h("button.btn.primary", { type: "button", onclick: importPicked }, vi("add"), "Add videos"),
-      h("button.btn.ghost", { type: "button", onclick: importFolder }, vi("folder"), "Add folder")),
+      h("button.btn.ghost", { type: "button", onclick: importFolder }, vi("folder"), "Add folder"),
+      h("a.btn.ghost", { href: "#/studio" }, vi("record"), "Record")),
     dirBox, body);
 
   // Drag & drop anywhere on the page
@@ -104,18 +110,58 @@ export function libraryPage(_, query, isCurrent) {
       folder: (a, b) => (a.folder || "").localeCompare(b.folder || "") || a.title.localeCompare(b.title, undefined, { numeric: true }),
     }[sort];
     list.sort(cmp);
+    drawBulk(list);
+    grid.classList.toggle("selecting", selecting);
     grid.replaceChildren(...list.map((r) => {
       const prog = S.resume.progress("local:" + r.id);
       const t = tile(local.toCard(r), { progress: prog, badge: !local.isAvailable(r) ? "Re-link" : r.playable === false ? "May not play" : null });
       const more = vbtn("more", "More actions", (e) => { e.preventDefault(); e.stopPropagation(); itemMenu(e, r); }, "tile-more");
       t.querySelector(".art").append(more);
       t.addEventListener("contextmenu", (e) => { e.preventDefault(); itemMenu(e, r); });
+      if (selecting) {
+        const box = h("span.sel-box", { "aria-hidden": "true" }, vi("check"));
+        t.querySelector(".art").append(box);
+        t.classList.toggle("selected", sel.has(r.id));
+        t.setAttribute("aria-pressed", String(sel.has(r.id)));
+        t.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (sel.has(r.id)) sel.delete(r.id); else sel.add(r.id); t.classList.toggle("selected", sel.has(r.id)); t.setAttribute("aria-pressed", String(sel.has(r.id))); drawBulk(list); }, true);
+      }
       return t;
     }));
     const total = recs.reduce((s, r) => s + (r.size || 0), 0);
     const pending = local.thumbsPending();
     status.textContent = `${recs.length} video${recs.length === 1 ? "" : "s"} · ${fmt.bytes(total)}` + (pending ? ` · reading ${pending}…` : "");
     content.replaceChildren(list.length ? grid : emptyBox("search", "No matches", "Try another filter."));
+  }
+
+  function drawBulk(list) {
+    bulkBar.hidden = !selecting;
+    if (!selecting) return;
+    const picked = () => recs.filter((r) => sel.has(r.id));
+    const n = sel.size;
+    bulkBar.replaceChildren(
+      h("strong", n ? `${n} selected` : "Tap videos to select them"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => { const all = list.every((r) => sel.has(r.id)); list.forEach((r) => (all ? sel.delete(r.id) : sel.add(r.id))); draw(); } }, list.every((r) => sel.has(r.id)) && list.length ? "Select none" : "Select all"),
+      h("button.btn.ghost.sm", { type: "button", disabled: !n, onclick: (e) => bulkCollect(e, picked()) }, vi("playlistAdd"), "Add to collection"),
+      h("button.btn.ghost.sm", { type: "button", disabled: !n, onclick: async () => {
+        const f = await promptDialog("Move to folder", { label: "Folder name (empty = no folder)", value: (picked()[0] || {}).folder || "" });
+        if (f == null) return;
+        for (const r of picked()) await local.update(r.id, { folder: f.trim().slice(0, 120) });
+        toast(`Moved ${n} video${n === 1 ? "" : "s"}`); sel.clear(); load();
+      } }, vi("folder"), "Move to folder"),
+      h("button.btn.ghost.sm.danger", { type: "button", disabled: !n, onclick: async () => {
+        if (!(await confirmDialog(`Remove ${n} video${n === 1 ? "" : "s"}?`, "They'll be removed from FreeVideo (and copies kept in the browser are freed). Files on your device are not deleted.", "Remove", true))) return;
+        for (const r of picked()) { await local.remove(r.id); S.resume.remove("local:" + r.id); }
+        toast(`Removed ${n} video${n === 1 ? "" : "s"}`); sel.clear(); load();
+      } }, vi("delete"), "Remove"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => selectBtn.click() }, "Done"));
+  }
+  function bulkCollect(e, items) {
+    const cards = items.map((r) => ({ source: "local", id: r.id, title: r.title, poster: "", sub: r.folder || "My videos" }));
+    const addAll = (p) => { cards.forEach((c) => S.playlists.add(p.id, c)); toast(`Added ${cards.length} to “${p.name}”`); };
+    menu(e.currentTarget, [
+      ...S.playlists.list().slice(0, 12).map((p) => ({ label: p.name, icon: "playlist", onclick: () => addAll(p) })),
+      { label: "New collection…", icon: "playlistAdd", onclick: async () => { const n = await promptDialog("New collection", { label: "Name", okLabel: "Create" }); if (n && n.trim()) addAll(S.playlists.create(n.trim(), [])); } },
+    ]);
   }
 
   const off = local.onChange(throttle(() => { if (!root.isConnected) { off(); return; } load(); }, 800));
@@ -129,6 +175,7 @@ export function itemMenu(e, r, after) {
     { label: "Play", icon: "play", onclick: () => { location.hash = `/watch/local/${encodeURIComponent(r.id)}`; } },
     { label: "Details", icon: "info", onclick: () => { location.hash = `/item/local/${encodeURIComponent(r.id)}`; } },
     { label: "Rename", icon: "edit", onclick: async () => { const t = await promptDialog("Rename", { value: r.title, label: "Title" }); if (t && t.trim()) { await local.update(r.id, { title: t.trim() }); after && after(); } } },
+    { label: "Clip, GIF & poster frame…", icon: "movie", onclick: () => { location.hash = `/watch/local/${encodeURIComponent(r.id)}?clip=1`; } },
     { label: "Add subtitles…", icon: "subtitles", onclick: async () => { const [f] = await pickFiles({ accept: ".srt,.vtt,.ass,.ssa", multiple: false }); if (f) { await local.addSubtitle(r.id, f); toast("Subtitles added."); after && after(); } } },
     !local.isAvailable(r) || r.relink ? { label: "Re-link file…", icon: "link", onclick: async () => { const files = await pickFiles({ accept: "video/*,.mkv,.mov,.avi", multiple: false }); if (files.length) { const res = await local.importFiles(files); if (res.added[0] && res.added[0].id === r.id) toast("Re-linked."); else toast("That file didn't match; it was added as a new video."); after && after(); } } } : null,
     "-",

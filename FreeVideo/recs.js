@@ -93,6 +93,7 @@ export function kidsAllowed(item = {}) {
     case "peertube": return item.category == null || KIDS_PEERTUBE_CATEGORIES.includes(+item.category);
     case "jellyfin": return !!item.official && KIDS_RATINGS.test(String(item.official).trim());
     case "commons": return /\b(animation|animated|cartoon|nature|animals?|space|science|education)\b/i.test(text);
+    case "loc": return /\b(animat\w*|cartoons?|children|puppet\w*)\b/i.test(text);
     case "local": return false; // your own files: allowed only if the Kids profile opts in
     default: return false;
   }

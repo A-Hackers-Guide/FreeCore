@@ -7,6 +7,7 @@ import * as archive from "./sources/archive.js";
 import * as nasa from "./sources/nasa.js";
 import * as commons from "./sources/commons.js";
 import * as peertube from "./sources/peertube.js";
+import * as loc from "./sources/loc.js";
 import { kidsAllowed, kidsArchiveQuery, KIDS_PEERTUBE_CATEGORIES } from "./recs.js";
 
 export const store = makeStore("freevideo");
@@ -80,6 +81,8 @@ export const archiveSearch = (opts) => {
 };
 export const nasaSearch = (opts) => cached("fv.nasa." + JSON.stringify(opts), 30 * MIN, () => nasa.search(opts));
 export const commonsSearch = (opts) => cached("fv.wc." + JSON.stringify(opts), 30 * MIN, () => commons.search(opts)).then(kidsFilter);
+// Library of Congress films: Kids profiles only get the animation topic.
+export const locSearch = (opts) => cached("fv.loc." + JSON.stringify(opts), 30 * MIN, () => loc.search(opts)).then((res) => (isKids() ? { ...res, items: res.items.filter((c) => kidsAllowed({ source: "loc", title: c.title, subjects: c.subjects })) } : res));
 export const peertubeSearch = (opts) => {
   const o = isKids() ? { ...opts, categories: KIDS_PEERTUBE_CATEGORIES } : opts;
   return cached("fv.pt." + JSON.stringify(o), 20 * MIN, () => peertube.search(o)).then(kidsFilter);
@@ -98,6 +101,7 @@ export const archiveItem = (id) => once("a:" + id, () => archive.getItem(id));
 export const nasaItem = (id) => once("n:" + id, () => nasa.getItem(id));
 export const commonsItem = (id) => once("c:" + id, () => commons.getItem(id));
 export const peertubeItem = (id) => once("p:" + id, () => peertube.getItem(id));
+export const locItem = (id) => once("l:" + id, () => loc.getItem(id));
 
 /* ------------------------------------------------------------- helpers */
 

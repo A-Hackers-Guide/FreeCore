@@ -1,6 +1,7 @@
 // "You" pages: downloads, stats, profiles.
 import { h, fmt, toast, dialog, promptDialog, confirmDialog, storageInfo, persistStorage, throttle } from "../../core/core.js";
 import { S, profiles, pinHash, isKids, jf } from "../ctx.js";
+import { wbConfig, wbActive, wbSummary } from "../wellbeing.js";
 import * as dl from "../downloads.js";
 import { buildTaste, topTerms } from "../recs.js";
 import { emptyBox, vi, vbtn, pageHead, SOURCES } from "../ui.js";
@@ -86,7 +87,7 @@ export async function profilesDialog() {
     body.replaceChildren(
       h("div.profile-grid", profiles.list().map((p) => h("div.profile" + (p.id === cur.id ? ".on" : ""),
         h("button.avatar", { type: "button", style: { "--c": p.color }, "aria-label": "Switch to " + p.name, onclick: () => switchTo(p) }, p.kids ? vi("kids") : (p.name[0] || "?").toUpperCase()),
-        h("strong", p.name), h("span.muted.small", p.kids ? "Kids" : p.id === cur.id ? "Watching" : ""),
+        h("strong", p.name), h("span.muted.small", p.kids ? "Kids" : p.id === cur.id ? "Watching" : ""), wbActive(wbConfig(p)) ? h("span.muted.small.wb-sum", vi("timer"), wbSummary(wbConfig(p))) : null,
         isKids() ? null : h("button.btn.ghost.sm", { type: "button", onclick: () => editProfile(p).then(draw) }, "Edit")))),
       isKids() ? h("p.muted.small", "Kids profiles can't add or edit profiles.") :
         h("div.row.wrap", h("button.btn.ghost", { type: "button", onclick: async () => { const n = await promptDialog("New profile", { label: "Name", okLabel: "Add" }); if (n && n.trim()) { profiles.add({ name: n.trim() }); draw(); } } }, vi("add"), "Add profile"),
@@ -115,14 +116,27 @@ async function editProfile(p) {
   const pin = h("input.input", { type: "password", inputmode: "numeric", placeholder: p.pin ? "PIN set (leave empty to keep)" : "Optional 4-digit PIN", maxlength: "8", "aria-label": "PIN" });
   const allowLocal = h("input", { type: "checkbox", checked: !!p.allowLocal });
   const allowServer = h("input", { type: "checkbox", checked: !!p.allowServer });
+  const wb = wbConfig(p);
+  const numIn = (v, max) => h("input.input", { type: "number", min: "0", max: String(max), step: "1", inputmode: "numeric", value: String(v || 0) });
+  const wbLimit = numIn(wb.limitMin, 1440), wbWarn = numIn(wb.warnMin, 60), wbStill = numIn(wb.stillN, 20), wbBreak = numIn(wb.breakMin, 240);
+  const wbFrom = h("input.input", { type: "time", value: wb.bedFrom || "" }), wbTo = h("input.input", { type: "time", value: wb.bedTo || "" });
+  const num = (input, label) => h("label.field", h("span", label), input);
   const sw = (input, label, hint) => h("label.row.setting", h("div.grow", h("div", label), hint ? h("div.muted.small", hint) : null), h("span.switch", input, h("i")));
   const v = await dialog({
     title: "Edit profile",
     body: h("div.stack", h("label.field", h("span", "Name"), name),
       sw(kids, "Kids profile", "Only family-friendly sources and titles."),
-      h("label.field", h("span", "PIN to leave the Kids profile"), pin),
+      h("label.field", h("span", "PIN (to leave Kids, or to add screen time)"), pin),
       sw(allowLocal, "Allow “My videos” in Kids", "Your own files can't be checked automatically."),
-      jf() ? sw(allowServer, "Allow my Jellyfin server in Kids", "Only items rated G / TV-Y / TV-G / PG / U are shown.") : null),
+      jf() ? sw(allowServer, "Allow my Jellyfin server in Kids", "Only items rated G / TV-Y / TV-G / PG / U are shown.") : null,
+      h("h3", "Screen time & wellbeing"),
+      h("p.muted.small", "Works for any profile. With a PIN set, adding time or staying up needs the PIN."),
+      h("div.row.wrap.wb-fields",
+        num(wbLimit, "Daily limit (minutes, 0 = none)"), num(wbWarn, "Wind-down warning (minutes before)")),
+      h("div.row.wrap.wb-fields",
+        h("label.field", h("span", "Bedtime from"), wbFrom), h("label.field", h("span", "until"), wbTo)),
+      h("div.row.wrap.wb-fields",
+        num(wbStill, "“Still watching?” after N autoplayed episodes (0 = off)"), num(wbBreak, "Break reminder every N minutes (0 = off)"))),
     actions: [
       ...(p.id !== "main" ? [{ label: "Delete", danger: true, value: "delete" }] : []),
       { label: "Cancel", value: null }, { label: "Save", primary: true, value: "save" }],
@@ -133,7 +147,9 @@ async function editProfile(p) {
   }
   if (v !== "save") return;
   const patch = { name: name.value.trim() || p.name, kids: kids.checked, allowLocal: allowLocal.checked, allowServer: allowServer.checked };
+  const n = (el, max) => Math.max(0, Math.min(max, Math.round(+el.value || 0)));
+  patch.wb = { limitMin: n(wbLimit, 1440), warnMin: n(wbWarn, 60) || 5, bedFrom: wbFrom.value && wbTo.value ? wbFrom.value : "", bedTo: wbFrom.value && wbTo.value ? wbTo.value : "", stillN: n(wbStill, 20), breakMin: n(wbBreak, 240) };
   if (pin.value.trim()) patch.pin = pinHash(pin.value.trim());
-  if (!kids.checked) delete patch.pin;
+  if (!kids.checked && !wbActive(patch.wb)) patch.pin = undefined;
   profiles.update(p.id, patch);
 }

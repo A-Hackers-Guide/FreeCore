@@ -1,7 +1,9 @@
-import { h } from "../../core/core.js";
-import { isKids, archiveSearch, archiveCurated, nasaSearch, commonsSearch, peertubeSearch } from "../ctx.js";
+import { h, toast } from "../../core/core.js";
+import { isKids, archiveSearch, archiveCurated, nasaSearch, commonsSearch, peertubeSearch, locSearch } from "../ctx.js";
 import { COLLECTIONS, CURATED, SORTS, collectionTitle } from "../sources/archive.js";
-import { TOPICS, topicById } from "../sources/nasa.js";
+import { TOPICS, MISSIONS, topicById } from "../sources/nasa.js";
+import { TOPICS as LOC_TOPICS, DECADES as LOC_DECADES } from "../sources/loc.js";
+import { CLASSIC_COLLECTIONS, DECADES as CL_DECADES, GENRES, facetQuery, randomClassic } from "../sources/classics.js";
 import { TOPICS as WC_TOPICS } from "../sources/commons.js";
 import { TOPICS as PT_TOPICS } from "../sources/peertube.js";
 import { KIDS_ARCHIVE_COLLECTIONS } from "../recs.js";
@@ -25,6 +27,12 @@ export function browsePage() {
     h("div.cats", cols.map((c) => card(`#/browse/${c.id}`, c.title, c.desc, c.color, c.id === "classic_tv" ? "tv" : "movie"))),
     h("div.section", h("h2", "Space"), h("span.muted.small", "NASA Image and Video Library")),
     h("div.cats", TOPICS.map((t) => card(`#/browse/nasa/${t.id}`, t.title, "", t.color, "rocket"))),
+    h("div.section", h("h2", "Missions"), h("span.muted.small", "NASA, by mission")),
+    h("div.cats", MISSIONS.map((t) => card(`#/browse/nasa/${t.id}`, t.title, t.yearStart ? "From " + t.yearStart : "", t.color, "rocket"))),
+    kids ? null : h("div.section", h("h2", "Classics explorer"), h("span.muted.small", "Internet Archive · by decade and genre")),
+    kids ? null : h("div.cats", card("#/classics", "Explore the classics", "Filter by collection, decade and genre", "#9f1239", "movie"), card("#/classics?random=1", "Random classic", "Surprise me with a well-loved old film", "#b45309", "shuffle")),
+    h("div.section", h("h2", "Library of Congress"), h("span.muted.small", "National Screening Room · free to use")),
+    h("div.cats", (kids ? LOC_TOPICS.filter((t) => t.id === "animation") : LOC_TOPICS).map((t) => card(`#/browse/loc/${t.id}`, t.title, "", t.color, "library"))),
     h("div.section", h("h2", "Wikimedia Commons"), h("span.muted.small", "Freely licensed videos")),
     h("div.cats", wcTopics.map((t) => card(`#/browse/commons/${t.id}`, t.title, "", t.color, "globe"))),
     h("div.section", h("h2", "PeerTube"), h("span.muted.small", "Creative Commons videos, via SepiaSearch")),
@@ -73,7 +81,47 @@ export function collectionPage({ collection }, query) {
 
 export function nasaTopicPage({ topic }) {
   const t = topicById(topic) || { title: topic, q: topic };
-  return h("div.page", backHead("NASA: " + t.title), pagedGrid((page) => nasaSearch({ q: t.q, page, pageSize: 36 })));
+  return h("div.page", backHead("NASA: " + t.title), pagedGrid((page) => nasaSearch({ q: t.q, page, pageSize: 36, yearStart: t.yearStart || 0, yearEnd: t.yearEnd || 0, center: t.center || "" })));
+}
+
+export function locTopicPage({ topic }, query) {
+  const t = LOC_TOPICS.find((x) => x.id === topic) || { title: topic, q: topic };
+  const decade = +query.decade || 0;
+  const chips = h("div.chips", h("a.chip" + (!decade ? ".on" : ""), { href: `#/browse/loc/${encodeURIComponent(topic)}` }, "All years"),
+    ...LOC_DECADES.map((d) => h("a.chip" + (d === decade ? ".on" : ""), { href: `#/browse/loc/${encodeURIComponent(topic)}?decade=${d}` }, d + "s")));
+  return h("div.page", backHead(t.title + " · Library of Congress"), chips, h("div.gap"),
+    pagedGrid((page) => locSearch({ q: t.q, decade, page, rows: 30 }), { ratio: "4/3" }),
+    h("p.muted.small.credits", "Films from the Library of Congress National Screening Room, free to use and reuse. Their servers can be slow; give it a moment."));
+}
+
+// Classics explorer: collection + decade + genre facets, and a random pick.
+export function classicsPage(_, query) {
+  const kids = isKids();
+  const st = { col: query.col || "feature_films", decade: +query.decade || 0, genre: query.genre || "" };
+  const genres = GENRES.filter((g) => !kids || !g.adult);
+  const cols = kids ? CLASSIC_COLLECTIONS.filter((c) => c.id === "animationandcartoons") : CLASSIC_COLLECTIONS;
+  if (kids) st.col = "animationandcartoons";
+  const href = (patch) => { const n = { ...st, ...patch }; return "#/classics?" + [`col=${encodeURIComponent(n.col)}`, n.decade ? `decade=${n.decade}` : "", n.genre ? `genre=${encodeURIComponent(n.genre)}` : ""].filter(Boolean).join("&"); };
+  const row = (label, items) => h("div.facet", h("span.facet-label.muted.small", label), h("div.chips", items));
+  const randomBtn = h("button.btn.primary", { type: "button", onclick: async () => {
+    randomBtn.disabled = true;
+    try {
+      const pick = await randomClassic({ collection: st.col, decade: st.decade, genre: st.genre }, archiveSearch);
+      if (pick) location.hash = `/item/archive/${encodeURIComponent(pick.id)}`;
+      else toast("Nothing matches those filters. Try fewer.");
+    } catch (e) { toast("Couldn't pick one: " + (e.message || e)); }
+    randomBtn.disabled = false;
+  } }, vi("shuffle"), "Random classic");
+  const page = h("div.page.classics",
+    backHead("Classics explorer"),
+    h("div.row.wrap", randomBtn, h("span.muted.small", "Picks a well-loved film that matches your filters.")),
+    row("Collection", cols.map((c) => h("a.chip" + (c.id === st.col ? ".on" : ""), { href: href({ col: c.id }) }, c.title))),
+    row("Decade", [h("a.chip" + (!st.decade ? ".on" : ""), { href: href({ decade: 0 }) }, "Any"), ...CL_DECADES.map((d) => h("a.chip" + (d === st.decade ? ".on" : ""), { href: href({ decade: d }) }, d + "s"))]),
+    row("Genre", [h("a.chip" + (!st.genre ? ".on" : ""), { href: href({ genre: "" }) }, "Any"), ...genres.map((g) => h("a.chip" + (g.id === st.genre ? ".on" : ""), { href: href({ genre: g.id }) }, g.title))]),
+    h("div.gap"),
+    pagedGrid((pg) => archiveSearch({ collection: st.col, extra: facetQuery({ decade: st.decade, genre: st.genre }), sort: "downloads desc", rows: 36, page: pg }), { empty: () => emptyBox("search", "Nothing matches", "Try another decade or genre.") }));
+  if (query.random) setTimeout(() => randomBtn.click(), 50);
+  return page;
 }
 
 export function curatedPage({ id }) {

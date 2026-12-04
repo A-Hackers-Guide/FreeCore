@@ -20,12 +20,35 @@ export const TOPICS = [
   { id: "moon", title: "The Moon", q: "moon", color: "#64748b" },
   { id: "aeronautics", title: "Aeronautics", q: "aeronautics aircraft", color: "#0369a1" },
 ];
-export const topicById = (id) => TOPICS.find((t) => t.id === id);
+// Missions: a query plus the years the mission flew (narrows the archive).
+export const MISSIONS = [
+  { id: "apollo8", title: "Apollo 8", q: "apollo 8", color: "#475569" },
+  { id: "apollo11", title: "Apollo 11", q: "apollo 11", color: "#1f2937" },
+  { id: "apollo13", title: "Apollo 13", q: "apollo 13", color: "#7c2d12" },
+  { id: "skylab", title: "Skylab", q: "skylab", color: "#365314" },
+  { id: "shuttle", title: "Space Shuttle", q: "space shuttle", color: "#1e40af" },
+  { id: "hubbleservicing", title: "Hubble servicing missions", q: "hubble servicing", color: "#1d4ed8" },
+  { id: "voyager", title: "Voyager", q: "voyager", color: "#312e81" },
+  { id: "cassini", title: "Cassini at Saturn", q: "cassini saturn", color: "#a16207" },
+  { id: "newhorizons", title: "New Horizons", q: "new horizons pluto", color: "#6d28d9" },
+  { id: "juno", title: "Juno at Jupiter", q: "juno jupiter", color: "#b45309" },
+  { id: "perseverance", title: "Perseverance & Ingenuity", q: "perseverance rover", color: "#c2410c" },
+  { id: "artemis1", title: "Artemis I", q: "artemis i", yearStart: 2022, color: "#7a4dff" },
+  { id: "dart", title: "DART", q: "dart asteroid", color: "#0f766e" },
+  { id: "osirisrex", title: "OSIRIS-REx", q: "osiris-rex", color: "#0e7490" },
+];
+export const CENTERS = ["JSC", "KSC", "GSFC", "JPL", "MSFC", "ARC", "AFRC", "LaRC", "GRC", "SSC", "HQ"];
+export const topicById = (id) => TOPICS.find((t) => t.id === id) || MISSIONS.find((t) => t.id === id);
 
-export function buildSearchURL({ q = "", page = 1, pageSize = 24, nasaId = "" } = {}) {
+export function buildSearchURL({ q = "", page = 1, pageSize = 24, nasaId = "", yearStart = 0, yearEnd = 0, center = "" } = {}) {
   const p = new URLSearchParams();
   if (nasaId) p.set("nasa_id", nasaId);
-  else { p.set("q", q); p.set("media_type", "video"); p.set("page", page); p.set("page_size", pageSize); }
+  else {
+    p.set("q", q); p.set("media_type", "video"); p.set("page", page); p.set("page_size", pageSize);
+    if (yearStart) p.set("year_start", String(yearStart));
+    if (yearEnd) p.set("year_end", String(yearEnd));
+    if (center) p.set("center", center);
+  }
   return `${API}/search?${p}`;
 }
 

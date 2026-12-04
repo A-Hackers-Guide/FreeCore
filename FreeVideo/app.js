@@ -3,17 +3,22 @@
 import { h, shell, boot, makeRouter, shortcut, shortcutsHelp, extraSettings, iconBtn, menu, confirmDialog, toast, closeTopDialog, device, gamepadMap } from "../core/core.js";
 import { S, prefs, nav, jfInfo, jfDisconnect, profiles, isKids } from "./ctx.js";
 import { emptyBox } from "./ui.js";
+import { wbConfig, wbSummary } from "./wellbeing.js";
 import { shareTargetRoute, fileKind, SUB_SIZES, SUB_COLORS, SUB_BGS, SUB_POS } from "./logic.js";
 import * as local from "./local.js";
 import { homePage } from "./pages/home.js";
-import { browsePage, collectionPage, nasaTopicPage, curatedPage, commonsTopicPage, peertubeTopicPage } from "./pages/browse.js";
+import { browsePage, collectionPage, nasaTopicPage, curatedPage, commonsTopicPage, peertubeTopicPage, locTopicPage, classicsPage } from "./pages/browse.js";
 import { searchPage } from "./pages/search.js";
-import { libraryPage } from "./pages/library.js";
+import { libraryPage, importPicked, importFolder } from "./pages/library.js";
+import { streamPage, streamListPage } from "./pages/stream.js";
+import { studioPage } from "./pages/studio.js";
+import { registerAppCommands } from "./commands.js";
+import { PLAYER_ACTIONS, currentKeymap, keysDialog } from "./keys.js";
 import { serverPage, serverLibPage, serverItemPage } from "./pages/server.js";
 import { itemPage } from "./pages/item.js";
 import { watchPage } from "./pages/watch.js";
 import { laterPage, historyPage } from "./pages/lists.js";
-import { collectionsPage, collectionPage as playlistPage } from "./pages/collections.js";
+import { collectionsPage, collectionPage as playlistPage, exportAllCollections, importCollectionsFile } from "./pages/collections.js";
 import { downloadsPage, statsPage, profilesDialog } from "./pages/me.js";
 
 /* --------------------------------------------------------------- profile */
@@ -36,6 +41,9 @@ const { main, dock } = shell({
     { href: "#/search", label: "Search", icon: "search", tab: true },
     { href: "#/library", label: "My videos", icon: "folder", tab: true, short: "Library" },
     { href: "#/server", label: "My server", icon: "server", tab: true, short: "Server" },
+    { href: "#/stream", label: "Network stream", icon: "tv" },
+    { href: "#/studio", label: "Studio", icon: "record" },
+    { href: "#/classics", label: "Classics explorer", icon: "movie" },
     "-",
     { label: "Your lists" },
     { href: "#/later", label: "Watch later", icon: "watchLater" },
@@ -52,6 +60,8 @@ const { main, dock } = shell({
       { label: "History", icon: "history", onclick: () => { location.hash = "/history"; } },
       { label: "Your stats", icon: "timer", onclick: () => { location.hash = "/stats"; } },
       "-",
+      { label: "Network stream", icon: "tv", onclick: () => { location.hash = "/stream"; } },
+      { label: "Studio (record)", icon: "record", onclick: () => { location.hash = "/studio"; } },
       { label: "Keyboard shortcuts", icon: "keyboard", onclick: () => shortcutsHelp() },
     ])),
     avatar,
@@ -72,6 +82,11 @@ router
   .add("/browse/curated/:id", curatedPage)
   .add("/browse/commons/:topic", commonsTopicPage)
   .add("/browse/peertube/:topic", peertubeTopicPage)
+  .add("/browse/loc/:topic", locTopicPage)
+  .add("/classics", classicsPage)
+  .add("/stream", streamPage)
+  .add("/stream/list/:id", streamListPage)
+  .add("/studio", studioPage)
   .add("/browse/:collection", collectionPage)
   .add("/search", searchPage)
   .add("/library", libraryPage)
@@ -199,8 +214,8 @@ router.render();
 // open. Core shortcuts always preventDefault, so a capture listener swallows
 // these keys when no player is open (or a dialog is up) to keep Space/arrows
 // working normally on the rest of the app.
-const PLAYER_KEYS = new Set([" ", "k", "j", "l", "arrowleft", "arrowright", "arrowup", "arrowdown", "f", "m", "c", "p", "t", "n", "<", ">", ",", ".", "b", "s", "g", "h", "i", "q", "home", "end",
-  "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+// Rebuilt from the (remappable) player key table; digits are fixed.
+const PLAYER_KEYS = new Set();
 addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (!PLAYER_KEYS.has(k) || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -221,37 +236,27 @@ const arrow = (dir, fallback) => (p, e) => {
   if (device.tenFoot) { p.tvArrow(dir); return; }
   fallback(p, e);
 };
-S_(" ", "Play / pause", (p) => p.toggle());
-S_("k", "Play / pause", (p) => p.toggle());
-S_("j", "Back 10 seconds", (p) => p.skip(-10));
-S_("l", "Forward 10 seconds", (p) => p.skip(10));
-S_("arrowleft", "Back 5 seconds", arrow("left", (p) => p.skip(-5)));
-S_("arrowright", "Forward 5 seconds", arrow("right", (p) => p.skip(5)));
-S_("arrowup", "Volume up", arrow("up", (p) => p.volumeBy(0.05)));
-S_("arrowdown", "Volume down", arrow("down", (p) => p.volumeBy(-0.05)));
-S_("shift+arrowleft", "Previous chapter", (p) => p.chapterJump(-1));
-S_("shift+arrowright", "Next chapter", (p) => p.chapterJump(1));
-S_(",", "Previous frame (paused)", (p) => p.frameStep(-1));
-S_(".", "Next frame (paused)", (p) => p.frameStep(1));
-S_("home", "Go to start", (p) => p.seekTo(0));
-S_("end", "Go to end", (p) => p.duration && p.seekTo(p.duration - 1));
-S_("f", "Fullscreen", (p) => p.toggleFullscreen());
-S_("m", "Mute", (p) => p.toggleMute());
-S_("c", "Subtitles on / off", (p) => p.toggleSubs());
-S_("g", "Subtitles earlier (−0.1 s)", (p) => p.setSubDelay(p.subDelay - 0.1));
-S_("h", "Subtitles later (+0.1 s)", (p) => p.setSubDelay(p.subDelay + 0.1));
-S_("b", "A–B loop (set A, set B, clear)", (p) => p.abCycle());
-S_("i", "Skip intro / mark intro", (p) => p.skipIntro());
-S_("s", "Screenshot", (p) => p.screenshot());
-S_("q", "Player settings", (p) => p.openPanel("root"));
-S_("p", "Picture-in-picture", (p) => p.togglePiP());
-S_("t", "Theater mode", (p) => p.toggleTheater());
-S_("n", "Next episode", (p) => p.media.hasNext && p.o.onNext());
-S_("<", "Slower", (p) => p.speedStep(-1));
-S_(">", "Faster", (p) => p.speedStep(1));
+let keyOffs = [];
+function bindPlayerKeys() {
+  keyOffs.forEach((f) => f());
+  keyOffs = [];
+  PLAYER_KEYS.clear();
+  for (let d = 0; d <= 9; d++) PLAYER_KEYS.add(String(d));
+  const map = currentKeymap();
+  for (const a of PLAYER_ACTIONS) {
+    const c = map[a.id];
+    if (!c) continue;
+    keyOffs.push(S_(c, a.desc, a.tv ? arrow(a.tv, a.run) : a.run));
+    if (!/(^|\+)(ctrl|alt)\+/.test(c)) PLAYER_KEYS.add(c.replace(/^shift\+/, ""));
+  }
+}
+bindPlayerKeys();
+nav.keysDialog = () => keysDialog(bindPlayerKeys);
+addEventListener("fv:profile", bindPlayerKeys);
 for (let d = 0; d <= 9; d++) shortcut(String(d), d === 0 ? "Jump to 0–90% (keys 0–9)" : "", P((p) => p.seekPercent(d / 10)), { when });
 shortcut("/", "Search", () => { location.hash = "/search"; setTimeout(() => { const i = document.querySelector(".big-search input"); i && i.focus(); }, 60); });
 shortcut("?", "Keyboard shortcuts", () => shortcutsHelp());
+registerAppCommands({ keysDialog: () => nav.keysDialog(), importPicked, importFolder, profilesDialog, exportCollections: exportAllCollections, importCollections: importCollectionsFile });
 
 // Game controllers (standard mapping): X subtitles, Y play/pause, LB/RB −10/+10 s,
 // LT/RT previous/next, Menu the player menu. A/B/D-pad are core navigation.
@@ -286,7 +291,8 @@ extraSettings.video = () => {
       h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); profilesDialog(); } }, "Switch / manage")),
     sw("autoplayNext", "Autoplay next episode", "Plays the next episode after a 5-second countdown."),
     sw("autoSkipIntro", "Skip intros automatically", "When you've marked a series' intro (player menu → Intro)."),
-    sw("miniPlayer", "Mini-player", "Keep watching in a small player while you browse."),
+    sw("miniPlayer", "Mini-player", "Keep watching in a small player while you browse. On a computer, drag it by its bar and resize it from the corner."),
+    sw("autoPiP", "Picture-in-picture when switching tabs", "A playing video pops out into a floating window when you switch to another tab or app."),
     sw("seekPreview", "Seek bar previews", "Thumbnails while scrubbing (uses a little extra data)."),
     sw("gestures", "Touch gestures", "Double-tap to skip, swipe for volume / brightness, pinch to zoom."),
     sel("speed", "Default playback speed", [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => [s, s === 1 ? "Normal" : s + "×"])),
@@ -300,7 +306,10 @@ extraSettings.video = () => {
     h("div.row.wrap",
       h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear watch history?", "This profile's list of watched videos on this device will be deleted. Recommendations start fresh.", "Clear", true)) { S.history.clear(); toast("History cleared"); } } }, "Clear history"),
       h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear resume positions?", "Continue watching and “watched” marks will be reset for this profile.", "Clear", true)) { S.resume.clear(); toast("Resume data cleared"); } } }, "Clear resume data"),
-      h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); shortcutsHelp(); } }, "Keyboard shortcuts")),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); shortcutsHelp(); } }, "Keyboard shortcuts"),
+      device.touch ? null : h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); nav.keysDialog(); } }, "Change player keys")),
+    h("div.row.setting", h("div.grow", h("div", "Screen time & wellbeing"), h("div.muted.small", wbSummary(wbConfig(p)) + " · set per profile (daily limit, bedtime, “still watching?”, breaks)")),
+      isKids() ? null : h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); profilesDialog(); } }, "Edit profiles")),
     h("div.row.setting",
       h("div.grow", h("div", "Jellyfin server"), h("div.muted.small", info ? `${info.serverName} · ${info.userName} · ${info.server}` : "Not connected")),
       info ? h("button.btn.ghost.sm", { type: "button", onclick: async () => { await jfDisconnect(); toast("Disconnected"); closeTopDialog(); router.render(); } }, "Disconnect")

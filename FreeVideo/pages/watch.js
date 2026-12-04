@@ -1,6 +1,15 @@
 // The watch page: player + info + episode list, for every source.
 import { h, fmt, toast, uid, dialog, device, haptic } from "../../core/core.js";
-import { S, prefs, jf, jfInfo, archiveItem, nasaItem, commonsItem, peertubeItem, shareItem, watchHref, watchPath, resumeKey, nav, appURL, isKids, profiles } from "../ctx.js";
+import { S, prefs, jf, jfInfo, archiveItem, nasaItem, commonsItem, peertubeItem, locItem, shareItem, watchHref, watchPath, resumeKey, nav, appURL, isKids, profiles } from "../ctx.js";
+import * as streams from "../streams.js";
+import { hasMSE, canNativeHls } from "../hlsplay.js";
+import { chaptersFromText } from "../learn.js";
+import { nowNext, streamKind } from "../m3u.js";
+import { guardPlayer, markAutoNext } from "../wbguard.js";
+import { session as party, partyDialog, applySyncedStart } from "../party.js";
+import { learnPanel } from "../learnpanel.js";
+import { clipDialog } from "./studio.js";
+import { registerPlayerCommands } from "../commands.js";
 import { chooseQuality, fallbackQuality, MIN_RESUME } from "../state.js";
 import { getText, htmlToText } from "../sources/net.js";
 import { corsURL } from "../sources/archive.js";
@@ -23,6 +32,8 @@ async function resolve(source, id, query) {
   if (source === "peertube") return resolvePeertube(id);
   if (source === "local") return resolveLocal(id);
   if (source === "jellyfin") return resolveJellyfin(id);
+  if (source === "loc") return resolveLoc(id);
+  if (source === "stream") return resolveStream(id);
   throw notFound("Unknown source.");
 }
 
@@ -141,9 +152,9 @@ async function resolvePeertube(id) {
   const ep = episodes[0];
   if (!item.freeLicence) throw notFound(`This video's licence (${item.license}) isn't Creative Commons or public domain, so FreeVideo doesn't play it. You can watch it on ${item.host}.`);
   if (item.live) throw notFound("Live streams aren't supported yet. Watch it on " + item.host + ".");
-  const nativeHls = !!document.createElement("video").canPlayType("application/vnd.apple.mpegurl");
   const qualities = ep.qualities.map((q) => ({ ...q, kind: "file" }));
-  if (!qualities.length && ep.hls && nativeHls) qualities.push({ label: "Adaptive (HLS)", url: ep.hls, kind: "file", rank: 0, height: 0, transcode: true });
+  // HLS-only videos: hls.js (Media Source Extensions) or the browser's own HLS player.
+  if (!qualities.length && ep.hls && (hasMSE() || canNativeHls())) qualities.push({ label: "Adaptive (HLS)", url: ep.hls, kind: "hls", rank: 0, height: 0, transcode: true });
   if (!qualities.length) throw notFound(`This video is only available as an adaptive stream your browser can't play directly. Watch it on ${item.host}.`);
   const media = {
     key: resumeKey("peertube", id), title: item.title, subtitle: [item.channel, item.host, item.license].filter(Boolean).join(" · "), poster: item.poster, sourceLabel: "PeerTube",
@@ -204,7 +215,7 @@ async function resolveJellyfin(id) {
   const v = ms.streams.find((s) => s.type === "Video");
   const opts = (bitrate, maxHeight) => ({ mediaSourceId: ms.id, playSessionId, bitrate, maxHeight, audioStreamIndex: audioIdx });
   const tq = (label, bitrate, maxHeight) => nativeHls
-    ? { label, kind: "file", rank: 1, height: maxHeight, get url() { return c.hlsURL(it.id, opts(bitrate, maxHeight)); }, transcode: true }
+    ? { label, kind: "file", nativeOnly: true, rank: 1, height: maxHeight, get url() { return c.hlsURL(it.id, opts(bitrate, maxHeight)); }, transcode: true }
     : { label, kind: "restart", rank: 1, height: maxHeight, url: "", restartAt: (t) => c.transcodeURL(it.id, { ...opts(bitrate, maxHeight), startSec: t }), transcode: true };
   const qualities = [
     { label: "Original" + (v && v.height ? ` · ${v.height}p` : "") + (ms.container ? ` · ${ms.container.toUpperCase()}` : ""), kind: "file", rank: 0, height: v ? v.height : 0, url: c.streamURL(it.id, { mediaSourceId: ms.id, playSessionId }), size: ms.size },
@@ -274,6 +285,80 @@ async function resolveJellyfin(id) {
   };
 }
 
+async function resolveLoc(id) {
+  const { item, episodes } = await locItem(id);
+  const ep = episodes[0];
+  if (!ep || (!ep.qualities.length && !ep.hls)) throw notFound("This Library of Congress item has no video a browser can play.");
+  const qualities = ep.qualities.map((q) => ({ ...q, kind: "file" }));
+  // The adaptive stream starts faster on slow connections; the MP4 stays first (downloadable, seekable everywhere).
+  if (ep.hls && (hasMSE() || canNativeHls())) qualities.push({ label: "Adaptive (HLS)", url: ep.hls, kind: "hls", rank: 1, height: 0, transcode: true });
+  const low = prefs.get("dataSaver") || device.lowEnd;
+  const media = {
+    key: resumeKey("loc", id), title: item.title, subtitle: ["Library of Congress", item.year].filter(Boolean).join(" · "), poster: item.poster, sourceLabel: "Library of Congress",
+    qualities, qualityIndex: low && qualities.length > 1 ? qualities.length - 1 : 0,
+    subs: ep.subs.map((s) => ({ label: s.label, lang: s.lang, name: s.name, url: s.url, load: () => getText(s.url) })),
+    duration: ep.duration || item.runtime || 0, hasNext: false, hasPrev: false, cors: true, downloadable: qualities.some((q) => q.kind === "file"),
+    errorHint: "The Library of Congress servers can be slow; try again or pick “Adaptive (HLS)”.",
+  };
+  return {
+    media,
+    info: { source: "loc", id, ep: "", title: item.title, sub: media.subtitle, poster: item.poster, itemHref: `#/item/loc/${encodeURIComponent(id)}`,
+      card: { source: "loc", id, title: item.title, poster: item.poster, year: item.year, sub: [item.year, (item.genres || [])[0]].filter(Boolean).join(" · "), ratio: "4/3" },
+      meta: [item.year, media.duration ? fmt.time(media.duration) : "", item.license].filter(Boolean).join(" · "),
+      description: item.description, credit: h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "Library of Congress"),
+      terms: termsOf({ subjects: [...(item.subjects || []), ...(item.genres || [])], creator: item.creator }), kidsItem: { source: "loc", title: item.title, subjects: [...(item.subjects || []), ...(item.genres || [])] } },
+  };
+}
+
+// Your own network streams: a pasted link ("u.<base64url>") or a channel of a saved playlist ("<list>~<channel>").
+async function resolveStream(id) {
+  if (isKids()) { const e = new Error("Network streams are off in Kids profiles."); e.code = "kids"; throw e; }
+  const direct = streams.urlFromId(id);
+  const qOf = (url, kind) => {
+    if (kind === "unsupported" || kind === "dash") throw notFound(kind === "dash" ? "DASH (.mpd) streams aren't supported. Use an HLS (.m3u8) or MP4 link." : "Browsers can't play this kind of link (rtmp, rtsp, udp…).");
+    return [{ label: kind === "hls" ? "Adaptive (HLS)" : "Direct", url, kind: kind === "hls" ? "hls" : "file", rank: 0, height: 0, transcode: kind === "hls" }];
+  };
+  const base = { subs: [], hasNext: false, hasPrev: false, cors: false, sourceLabel: "Network stream", errorHint: "Check the link. Streams only play in a browser when their server allows web pages to load them (CORS) and they use H.264/AAC (or VP9/Opus).", qualityIndex: 0 };
+  if (direct) {
+    const kind = streamKind(direct);
+    const rec = streams.recent().find((x) => x.url === direct);
+    let host = direct; try { host = new URL(direct).hostname; } catch {}
+    const title = (rec && rec.title) || decodeURIComponent(direct.split(/[?#]/)[0].split("/").pop() || host) || host;
+    const media = { ...base, key: resumeKey("stream", id), title, subtitle: host, poster: "", qualities: qOf(direct, kind), duration: 0 };
+    return { media, info: { source: "stream", id, ep: "", title, sub: host, poster: "", itemHref: "#/stream", card: { source: "stream", id, title, sub: host, poster: "" }, meta: "Network stream · " + host, description: "", credit: null, noShare: true, terms: [], kidsItem: { source: "stream" } } };
+  }
+  const [listId, chId] = streams.splitChannelId(id);
+  if (!listId) throw notFound("That stream link is incomplete.");
+  const meta = streams.getList(listId);
+  if (!meta) throw notFound("That playlist isn't saved on this device any more.");
+  const { channels } = await streams.loadList(listId);
+  const i = channels.findIndex((c) => c.id === chId);
+  if (i < 0) throw notFound("That stream isn't in the playlist any more (it may have been updated).");
+  const ch = channels[i];
+  const group = channels.filter((c) => (c.group || "") === (ch.group || ""));
+  const gi = group.indexOf(ch);
+  const hrefOf = (c) => watchHref("stream", streams.channelId(listId, c.id));
+  const guide = streams.cachedGuide(listId);
+  const progs = guide && guide.byChannel.get(ch.id);
+  const nn = progs ? nowNext(progs, Date.now()) : null;
+  const logo = ch.logo || (guide && guide.icons.get(ch.id)) || "";
+  // "-1" in an M3U only means "unknown length": hls.js / the browser tell whether it's really live.
+  const live = !(ch.duration > 0);
+  const media = { ...base, key: resumeKey("stream", id), title: ch.name, subtitle: [meta.name, ch.group].filter(Boolean).join(" · "), poster: logo, qualities: qOf(ch.url, ch.kind === "unknown" && /\.m3u8/i.test(ch.url) ? "hls" : ch.kind), duration: ch.duration > 0 ? ch.duration : 0,
+    hasNext: gi < group.length - 1, hasPrev: gi > 0 };
+  const near = group.slice(Math.max(0, gi - 25), gi + 40);
+  return {
+    media,
+    info: { source: "stream", id, ep: "", title: ch.name, sub: media.subtitle, poster: logo, itemHref: `#/stream/list/${listId}`, card: { source: "stream", id, title: ch.name, sub: media.subtitle, poster: logo },
+      meta: [live ? "Stream" : fmt.time(ch.duration), nn && nn.now ? `Now: ${nn.now.title}` : "", nn && nn.next ? `Next ${new Date(nn.next.start).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}: ${nn.next.title}` : ""].filter(Boolean).join(" · "),
+      description: nn && nn.now && nn.now.desc ? nn.now.desc : "", credit: h("a", { href: `#/stream/list/${listId}` }, meta.name), noShare: true, terms: [], kidsItem: { source: "stream" } },
+    list: near.map((c) => ({ title: c.name, href: hrefOf(c), current: c === ch, sub: c.group || "", thumb: "" })),
+    listTitle: ch.group || meta.name,
+    next: media.hasNext ? { href: hrefOf(group[gi + 1]), title: group[gi + 1].name, poster: group[gi + 1].logo } : null,
+    prev: media.hasPrev ? { href: hrefOf(group[gi - 1]) } : null,
+  };
+}
+
 /* ------------------------------------------------------------ playlists */
 
 // Watching from a collection (?list=<id>&i=<n>): next/previous follow it.
@@ -339,7 +424,7 @@ export function watchPage({ source, id }, query, isCurrent) {
         r = await resolveOfflineOnly(source, id, query);
         if (!r) throw e;
       }
-      if (["archive", "nasa", "commons", "peertube"].includes(source) && !r.info.offline) r = await withOffline(r);
+      if (["archive", "nasa", "commons", "peertube", "loc"].includes(source) && !r.info.offline) r = await withOffline(r);
       if (isKids()) {
         const p = profiles.current();
         const ok = source === "local" ? !!p.allowLocal : source === "jellyfin" ? !!p.allowServer && kidsAllowed(r.info.kidsItem || {}) : kidsAllowed(r.info.kidsItem || {});
@@ -360,7 +445,8 @@ export function watchPage({ source, id }, query, isCurrent) {
       prefs, marks: S.marks,
       onProgress: (t, d, force, final) => {
         if (!started) return;
-        S.resume.save(media.key, t, d, saveInfo);
+        // Live streams have no position worth resuming.
+        if (!(media.live || player.isLive())) S.resume.save(media.key, t, d, saveInfo);
         if (r.jfReport) { if (final) r.jfReport.stop(t); else r.jfReport.progress(t, player.v.paused, force); }
       },
       onEnded: () => {
@@ -369,7 +455,7 @@ export function watchPage({ source, id }, query, isCurrent) {
         if (!was) S.stats.addFinished();
         if (r.jfReport) r.jfReport.stop(player.duration);
         if (player.v.loop) return;
-        if (r.next) player.showUpNext(r.next, prefs.get("autoplayNext") ? 5 : 0, () => location.replace(r.next.href), () => { player.seekTo(0); player.play(); });
+        if (r.next) player.showUpNext(r.next, prefs.get("autoplayNext") ? 5 : 0, () => { markAutoNext(); location.replace(r.next.href); }, () => { player.seekTo(0); player.play(); });
         else player.showEnded(() => { player.seekTo(0); player.play(); });
       },
       onWatch: (sec) => S.stats.addWatch(info.source, sec),
@@ -382,6 +468,10 @@ export function watchPage({ source, id }, query, isCurrent) {
       onDownload: media.downloadable ? () => downloadDialog(r) : null,
       onExpand: () => { if (nav.mini) location.hash = nav.mini.href; },
       onMiniClose: () => { if (nav.closeMini) nav.closeMini(); },
+      onParty: () => partyDialog(info, player),
+      onNotes: () => { const lp = nav.mini && nav.mini.learn; if (lp) lp.open("notes"); },
+      onClip: (t) => clipDialog(player, r, t),
+      onKeys: nav.keysDialog ? () => nav.keysDialog() : null,
     });
     player.el.dataset.nav = "capture"; // the player owns the arrow keys (TV / remote)
     nav.player = player;
@@ -404,8 +494,18 @@ export function watchPage({ source, id }, query, isCurrent) {
     if (query.t != null && query.t !== "") startAt = isFinite(qt) ? Math.max(0, qt) : 0;
     else if (entry && entry.pos > MIN_RESUME) askResume = Math.max(entry.pos, r.serverPos || 0);
     else if (r.serverPos > MIN_RESUME) askResume = r.serverPos;
-    player.load(media, { startAt, askResume, autoplay: true });
+    // Chapters written in the description ("0:00 Intro") when the source has none.
+    if (!(media.chapters && media.chapters.length) && info.description) { const ch = chaptersFromText(info.description); if (ch.length) media.chapters = ch; }
+    const at = +query.at || 0;
+    player.load(media, { startAt, askResume, autoplay: !at });
     if (startAt === 0 && query.t != null) S.resume.remove(media.key);
+    // "Start together" links: wait for (or catch up with) the shared start time.
+    if (at) player.v.addEventListener("loadedmetadata", () => applySyncedStart(player, startAt, at), { once: true });
+    if (query.clip) player.v.addEventListener("loadedmetadata", () => setTimeout(() => { if (player.canClip()) clipDialog(player, r, player.time); else toast("This video can't be clipped (its server doesn't share the pixels with web pages)."); }, 300), { once: true });
+    const guard = guardPlayer(player);
+    addEventListener("fv:player-destroy", function off(e) { if (e.detail === player) { removeEventListener("fv:player-destroy", off); guard.stop(); } });
+    party.bind(player, r);
+    registerPlayerCommands(player);
 
     drawInfo(r);
     drawSide(r);
@@ -437,6 +537,9 @@ export function watchPage({ source, id }, query, isCurrent) {
     const desc = info.description ? paragraphs(info.description, "desc clamp") : null;
     if (desc) desc.addEventListener("click", () => desc.classList.toggle("clamp"));
     const card = { ...info.card, ep: info.ep };
+    const player = nav.player;
+    let lp = nav.mini && nav.mini.learn;
+    if (player && (!lp || lp.player !== player)) { lp = learnPanel(player, r); lp.player = player; if (nav.mini) nav.mini.learn = lp; }
     infoBox.replaceChildren(
       h("h1.watch-title", info.title),
       h("div.watch-meta.muted", [...new Set([info.sub, info.meta].filter(Boolean).join(" · ").split(" · "))].join(" · "), info.offline ? h("span.badge.offline-badge", vi("offline"), "Offline copy") : null),
@@ -450,7 +553,8 @@ export function watchPage({ source, id }, query, isCurrent) {
         info.credit ? h("span.muted.small.watch-credit", "Source: ", info.credit) : null),
       info.captions && info.captions.length ? h("p.muted.small", "Caption file" + (info.captions.length > 1 ? "s" : "") + ": ",
         ...info.captions.map((s, k) => [k ? ", " : "", h("a", { href: s.url, target: "_blank", rel: "noopener", download: s.name }, s.name)]), " — download, then use Subtitles → Load subtitle file…") : null,
-      desc);
+      desc,
+      lp ? lp.el : null);
   }
 
   function drawSide(r) {

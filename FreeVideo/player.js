@@ -7,6 +7,9 @@
 // (brightness, contrast, saturation, zoom, rotate, flip, fill), subtitle
 // styling and offset, sleep timer, skip intro, casting, screenshots, touch
 // gestures, TV remote / D-pad handling and a mini-player mode.
+// Round 3: HLS / live streams (hls.js), audio-only mode, automatic
+// picture-in-picture, picture presets, dual subtitles, speed-learning presets,
+// a lock overlay (watch-time limits) and a draggable, resizable mini-player.
 import { h, fmt, clamp, downloadBlob, pickFiles, keepAwake, device, haptic, shortcutsHelp } from "../core/core.js";
 import { vicon, vi } from "./ui.js";
 import { parseSubtitles, cueSegments } from "./subs.js";
@@ -15,6 +18,9 @@ import {
   ADJ_DEFAULTS, isDefaultAdj, filterCSS, transformCSS, SLEEP_CHOICES, sleepLabel, SUB_SIZES, SUB_SCALE, SUB_COLORS, SUB_BGS, SUB_POS,
 } from "./logic.js";
 import { AudioFX, SeekPreview } from "./fx.js";
+import { attachHls, isHlsURL, canNativeHls, hasMSE } from "./hlsplay.js";
+import { EQ_PRESETS, presetOf } from "./extras.js";
+import { SPEED_PRESETS } from "./learn.js";
 
 const IS_TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
 const FOCUSABLE = "button:not([disabled]):not([hidden]), input:not([disabled]), [tabindex='0']";
@@ -43,6 +49,11 @@ export class Player {
     this.boost = 1;
     this.night = !!this.prefs.get("night");
     this.mini = false;
+    this.cues2 = [];
+    this.subIndex2 = -1;
+    this.audioOnly = false;
+    this.locked = null;
+    this.hlsCtl = null;
     this.build();
   }
 
@@ -87,6 +98,8 @@ export class Player {
     this.timeEl = h("button.vp-time", { type: "button", title: "Toggle remaining time", onclick: () => { this.showRemaining = !this.showRemaining; this.updateTime(); } }, "0:00 / 0:00");
     this.chapEl = h("button.vp-chap.ellipsis", { type: "button", title: "Chapters", onclick: () => this.openPanel("chapters", true) });
     this.chapEl.hidden = true;
+    this.liveBtn = h("button.vp-live", { type: "button", title: "Jump to live", onclick: () => this.goLive() }, h("i"), "LIVE");
+    this.liveBtn.hidden = true;
     this.ccBtn = btn("subtitles", "Subtitles (c)", () => this.openPanel("subs", true));
     this.setBtn = btn("settings", "Settings (q)", () => this.openPanel("root", true));
     this.castBtn = btn("cast", "Cast to a TV", () => this.cast(), "vp-hide-sm");
@@ -104,7 +117,7 @@ export class Player {
         btn("replay10", "Back 10 seconds (j)", () => this.skip(-10), "vp-hide-xs"),
         btn("forward10", "Forward 10 seconds (l)", () => this.skip(10), "vp-hide-xs"),
         h("div.vp-volwrap", this.muteBtn, this.vol),
-        this.timeEl, this.chapEl,
+        this.timeEl, this.liveBtn, this.chapEl,
         h("div.grow"),
         this.ccBtn, this.setBtn, this.castBtn, this.pipBtn, this.theaterBtn, this.fsBtn));
 
@@ -114,10 +127,12 @@ export class Player {
       h("div.grow"),
       btn("close", "Close mini-player", () => this.o.onMiniClose && this.o.onMiniClose(), "sm"));
     this.miniPlay = btn("play", "Play / pause", () => this.toggle(), "vp-miniplay");
+    this.miniResize = h("div.vp-miniresize", { title: "Drag to resize", "aria-hidden": "true" });
+    this.audioArt = h("div.vp-audioart", { "aria-hidden": "true" }, h("div.vp-aa-img"), h("div.vp-aa-text", h("strong"), h("span", "Audio only — the screen can turn off")));
 
     this.el = h("div.vp", { tabindex: "-1", role: "region", "aria-label": "Video player" },
       this.surface, this.subsEl, this.spinner, this.rippleL, this.rippleR, this.bigPlay, this.osd, this.gestureEl, this.skipBtn,
-      this.top, this.controls, this.overlay, this.panel, this.miniBar, this.miniPlay);
+      this.audioArt, this.top, this.controls, this.overlay, this.panel, this.miniBar, this.miniPlay, this.miniResize);
     this.makeVideo();
     this.applySubStyle();
     // Subtitle style can also be changed from the Settings dialog while playing.
@@ -126,6 +141,18 @@ export class Player {
     this.updateButtons();
     const hasCast = ("remote" in HTMLMediaElement.prototype) || typeof window.PresentationRequest === "function" || "webkitShowPlaybackTargetPicker" in HTMLMediaElement.prototype;
     this.castBtn.hidden = !hasCast;
+    this.bindMiniDrag();
+    // Automatic picture-in-picture when you switch to another tab or app.
+    this.onVis = () => {
+      if (this.destroyed || !this.media) return;
+      const pip = document.pictureInPictureElement === this.v;
+      if (document.visibilityState === "hidden") {
+        if (this.prefs.get("autoPiP") && !this.v.paused && !pip && !this.audioOnly && this.v.requestPictureInPicture && this.v.videoWidth) {
+          this.v.requestPictureInPicture().then(() => { this._autoPip = true; }).catch(() => {});
+        }
+      } else if (this._autoPip && pip) { this._autoPip = false; document.exitPictureInPicture().catch(() => {}); }
+    };
+    document.addEventListener("visibilitychange", this.onVis);
   }
 
   // The <video> element can be replaced (e.g. to drop a WebAudio graph when a
@@ -147,7 +174,7 @@ export class Player {
   bindVideo(v) {
     // Events queued after destroy() (pause, emptied, error...) must not touch saved progress.
     const on = (ev, f) => v.addEventListener(ev, (e) => { if (!this.destroyed && v === this.v) f(e); });
-    on("play", () => { this.updateButtons(); this.poke(); keepAwake(true, "video"); this.cueLoop(); this._wall = performance.now(); if (this.fx) this.fx.resume(); });
+    on("play", () => { if (this.locked) { v.pause(); return; } this.updateButtons(); this.poke(); if (!this.audioOnly) keepAwake(true, "video"); this.cueLoop(); this._wall = performance.now(); if (this.fx) this.fx.resume(); });
     on("pause", () => { this.updateButtons(); this.showControls(); keepAwake(false, "video"); this.flushWatch(); this.o.onProgress && this.o.onProgress(this.time, this.duration, true); });
     on("waiting", () => this.el.classList.add("buffering"));
     on("playing", () => { this.el.classList.remove("buffering"); this.hideOverlayIf("error"); });
@@ -156,8 +183,8 @@ export class Player {
     on("seeked", () => this.el.classList.remove("buffering"));
     on("timeupdate", () => { this.updateTime(); this.tickProgress(); this.tickExtras(); });
     on("progress", () => this.updateBuffered());
-    on("durationchange", () => { this.updateTime(); this.updateBuffered(); this.drawTicks(); if (this.preview) this.preview.setDuration(this.duration); });
-    on("loadedmetadata", () => { this.updateTime(); this.mediaSessionPosition(); this.el.classList.toggle("portrait", v.videoHeight > v.videoWidth); this.drawTicks(); this.measureFps(); });
+    on("durationchange", () => { this.updateLive(); this.updateTime(); this.updateBuffered(); this.drawTicks(); if (this.preview) this.preview.setDuration(this.duration); });
+    on("loadedmetadata", () => { this.updateLive(); this.updateTime(); this.mediaSessionPosition(); this.el.classList.toggle("portrait", v.videoHeight > v.videoWidth); this.drawTicks(); this.measureFps(); });
     on("volumechange", () => { this.updateButtons(); this.vol.value = v.muted ? 0 : v.volume; this.setVolFill(); });
     on("ratechange", () => this.mediaSessionPosition());
     on("ended", () => {
@@ -417,7 +444,10 @@ export class Player {
     this.v.playbackRate = this.v.defaultPlaybackRate = +this.prefs.get("speed") || 1;
     this.v.loop = false;
     this.ab = null;
-    this.cues = []; this.subIndex = -1; this.renderCues([]);
+    this.cues = []; this.subIndex = -1; this.cues2 = []; this.subIndex2 = -1; this.renderCues([]);
+    this.audioArt.querySelector("strong").textContent = media.title || "";
+    this.audioArt.firstChild.style.backgroundImage = media.poster ? `url("${String(media.poster).replace(/["\\\n]/g, encodeURIComponent)}")` : "";
+    this.el.classList.toggle("is-live", !!media.live);
     this.subDelay = (this.o.marks && media.key) ? this.o.marks.subDelay(media.key) || 0 : 0;
     this._introDone = false;
     this.setupPreview();
@@ -442,15 +472,10 @@ export class Player {
     const v = this.v;
     this.el.classList.add("buffering");
     this.offset = 0;
+    this.destroyHls();
     // CORS-clean sources are fetched with crossOrigin so screenshots and WebAudio work.
     const wantCors = !!(this.media.cors && !q.noCors);
     if (wantCors) v.crossOrigin = "anonymous"; else v.removeAttribute("crossorigin");
-    if (q.kind === "restart" && q.restartAt) {
-      this.offset = at || 0;
-      v.src = q.restartAt(this.offset);
-    } else {
-      v.src = q.url;
-    }
     const token = (this._srcToken = {});
     this._pendingAt = q.kind === "restart" ? 0 : at;
     const after = () => {
@@ -461,12 +486,62 @@ export class Player {
       else this.el.classList.remove("buffering");
     };
     v.addEventListener("loadedmetadata", after, { once: true });
+    // HLS: hls.js where Media Source Extensions exist, the browser's own player otherwise.
+    const url = q.kind === "restart" ? "" : q.url;
+    if (q.kind === "hls" || (q.kind !== "restart" && isHlsURL(url) && (!canNativeHls() || hasMSE()) && !q.nativeOnly)) {
+      v.removeAttribute("src");
+      attachHls(v, url, {
+        startAt: at > 0 ? at : -1,
+        onFatal: (msg) => { if (token === this._srcToken) this.streamFail(msg); },
+        onLevels: () => { if (token === this._srcToken && this.panelPage === "quality") this.openPanel("quality"); },
+      }).then((ctl) => {
+        if (token !== this._srcToken || this.destroyed) { ctl.destroy(); return; }
+        this.hlsCtl = ctl;
+        if (ctl.native) v.load();
+      }).catch((e) => { if (token === this._srcToken) this.streamFail(e.message || String(e)); });
+      this.updateButtons();
+      return;
+    }
+    if (q.kind === "restart" && q.restartAt) {
+      this.offset = at || 0;
+      v.src = q.restartAt(this.offset);
+    } else {
+      v.src = q.url;
+    }
     v.load();
     this.updateButtons();
+  }
+  destroyHls() { if (this.hlsCtl) { this.hlsCtl.destroy(); this.hlsCtl = null; } }
+  streamFail(msg) {
+    this.el.classList.remove("buffering");
+    const untried = this.media.qualities.map((q, i) => ({ q, i })).filter((x) => !this.tried.has(x.i));
+    if (untried.length) { this.flash("hd", "Trying " + untried[0].q.label + "…", 2500); this.setSource(untried[0].i, this.time, true); return; }
+    this.showOverlay("error", vi("warning"), h("h3", "Can't play this stream"), h("p", msg), this.media.errorHint ? h("p.muted.small", this.media.errorHint) : null,
+      h("div.row.wrap.center", h("button.btn.primary", { type: "button", onclick: () => { this.hideOverlay(); this.tried.delete(this.qi); this.setSource(this.qi, this.time, true); } }, vi("refresh"), "Retry")));
+  }
+
+  /* ------------------------------------------------------------ live */
+  isLive() { return !!(this.media && (this.media.live || (!this.media.local && this.v.duration === Infinity) || (this.hlsCtl && this.hlsCtl.live))); }
+  updateLive() {
+    const live = this.isLive();
+    this.el.classList.toggle("is-live", live);
+    this.liveBtn.hidden = !live;
+  }
+  liveEdge() {
+    if (this.hlsCtl && this.hlsCtl.liveEdge) return this.hlsCtl.liveEdge;
+    const s = this.v.seekable;
+    return s && s.length ? s.end(s.length - 1) - 1 : null;
+  }
+  goLive() {
+    const e = this.liveEdge();
+    if (e != null && isFinite(e)) { try { this.v.currentTime = e; } catch {} }
+    if (this.v.paused) this.play();
+    this.flash("tv", "Live");
   }
 
   async play() {
     if (!this.media) return;
+    if (this.locked) { this.flash("lock", this.locked === "bedtime" ? "It's bedtime" : "Locked", 1500); return; }
     this.hideOverlayIf("ended");
     try { await this.v.play(); }
     catch (e) {
@@ -684,7 +759,27 @@ export class Player {
     this.applyAdj();
     if (!quiet) this.saveAdj();
   }
-  saveAdj() { const { brightness, contrast, saturate, hue } = this.adj; this.prefs.set("adj", { brightness, contrast, saturate, hue }); }
+  saveAdj() { const { brightness, contrast, saturate, hue, warmth } = this.adj; this.prefs.set("adj", { brightness, contrast, saturate, hue, warmth }); }
+  applyPreset(id) {
+    const p = EQ_PRESETS.find((x) => x.id === id);
+    if (!p) return;
+    this.setAdj({ ...p.adj });
+    this.flash("tune", "Picture: " + p.label);
+  }
+  applySpeedPreset(id) {
+    const p = SPEED_PRESETS.find((x) => x.id === id);
+    if (!p || !this.media) return;
+    this.v.playbackRate = clampSpeed(p.speed);
+    const subs = this.media.subs || [];
+    if (p.subs && this.subIndex < 0 && subs.length) this.toggleSubs();
+    if (p.dual && subs.length > 1) {
+      const main = this.subIndex >= 0 ? subs[this.subIndex] : subs[0];
+      const j = subs.findIndex((s) => s !== main && (s.lang || s.label) !== (main.lang || main.label));
+      if (j >= 0) this.selectSub2(j, true);
+    }
+    if (p.id === "normal" && this.subIndex2 >= 0) this.selectSub2(-1, true);
+    this.flash("speed", p.label + " · " + p.speed + "×", 1400);
+  }
   resetAdj() { this.adj = { ...ADJ_DEFAULTS }; this.applyAdj(); this.saveAdj(); this.flash("tune", "Picture reset"); }
 
   // Audio boost / night mode need CORS-clean media (see fx.js).
@@ -712,6 +807,7 @@ export class Player {
     const subs = this.media.subs || [];
     if (i < 0 || !subs[i]) {
       this.subIndex = -1; this.cues = []; this.renderCues([]); this.syncNativeTrack();
+      this.el.dispatchEvent(new CustomEvent("vp:cues"));
       if (!quiet) { this.prefs.set("subLang", ""); this.flash("subtitles", "Subtitles off"); }
       this.updateButtons();
       return;
@@ -730,10 +826,28 @@ export class Player {
       this.cues = s.cues;
       this.syncNativeTrack();
       this.updateCues();
+      this.el.dispatchEvent(new CustomEvent("vp:cues"));
       if (!quiet) { this.prefs.set("subLang", s.lang || ""); this.flash("subtitles", s.label); }
     } catch (e) {
       if (this.subIndex === i) { this.subIndex = -1; this.cues = []; this.updateButtons(); }
       this.flash("warning", s.failHint || ("Couldn't load subtitles: " + (e.message || e)), 5000);
+    }
+  }
+  // A second subtitle track shown above the first (language learning).
+  async selectSub2(i, quiet = false) {
+    const subs = (this.media && this.media.subs) || [];
+    if (i < 0 || !subs[i]) { this.subIndex2 = -1; this.cues2 = []; this.updateCues(); if (!quiet) this.flash("subtitles", "Second subtitles off"); return; }
+    const s = subs[i];
+    this.subIndex2 = i;
+    try {
+      if (!s.cues) { s.cues = parseSubtitles(await s.load(), s.name || ""); if (!s.cues.length) throw new Error("The subtitle file has no cues."); }
+      if (this.subIndex2 !== i) return;
+      this.cues2 = s.cues;
+      this.updateCues();
+      if (!quiet) this.flash("subtitles", "Second: " + s.label);
+    } catch (e) {
+      if (this.subIndex2 === i) { this.subIndex2 = -1; this.cues2 = []; }
+      this.flash("warning", "Couldn't load subtitles: " + (e.message || e), 4000);
     }
   }
   toggleSubs() {
@@ -772,23 +886,23 @@ export class Player {
     cancelAnimationFrame(this._raf);
     const loop = () => {
       if (this.destroyed || this.v.paused) return;
-      if (this.cues.length) this.updateCues();
+      if (this.cues.length || this.cues2.length) this.updateCues();
       this._raf = requestAnimationFrame(loop);
     };
     this._raf = requestAnimationFrame(loop);
   }
   updateCues() {
-    if (!this.cues.length) { this.renderCues([]); return; }
+    if (!this.cues.length && !this.cues2.length) { this.renderCues([]); return; }
     const t = this.time - this.subDelay;
-    const active = [];
-    for (const c of this.cues) { if (c.start > t) break; if (t < c.end) active.push(c); }
-    this.renderCues(active);
+    const pick = (cues) => { const out = []; for (const c of cues) { if (c.start > t) break; if (t < c.end) out.push(c); } return out; };
+    this.renderCues(pick(this.cues), pick(this.cues2));
   }
-  renderCues(active) {
-    const key = active.map((c) => c.text).join("\u0001");
+  renderCues(active, second = []) {
+    const key = active.map((c) => c.text).join("\u0001") + "\u0002" + second.map((c) => c.text).join("\u0001");
     if (key === this._cueKey) return;
     this._cueKey = key;
-    this.subsEl.replaceChildren(...active.map((c) => {
+    const all = [...second.map((c) => ({ c, sec2: true })), ...active.map((c) => ({ c, sec2: false }))];
+    this.subsEl.replaceChildren(...all.map(({ c, sec2 }) => {
       const box = h("div.vp-cue");
       for (const seg of cueSegments(c.text)) {
         seg.text.split("\n").forEach((part, k) => {
@@ -801,7 +915,7 @@ export class Player {
           box.append(node);
         });
       }
-      return h("div.vp-cue-line", box);
+      return h("div.vp-cue-line" + (sec2 ? ".second" : ""), box);
     }));
   }
   // A native text track mirrors the cues so subtitles also show in picture-in-picture.
@@ -860,12 +974,13 @@ export class Player {
       const intro = this.introMarks();
       body = [
         row("Speed", v.playbackRate === 1 ? "Normal" : v.playbackRate + "×", () => this.openPanel("speed"), { icon: "speed", more: true }),
-        m.qualities.length > 1 ? row("Quality", m.qualities[this.qi].label, () => this.openPanel("quality"), { icon: "hd", more: true }) : null,
+        m.qualities.length > 1 || (this.hlsCtl && this.hlsCtl.levels().length > 1) ? row("Quality", this.qualityLabel(), () => this.openPanel("quality"), { icon: "hd", more: true }) : null,
         row("Subtitles", this.subIndex >= 0 ? m.subs[this.subIndex].label : "Off", () => this.openPanel("subs"), { icon: "subtitles", more: true }),
         row("Subtitle style", SUB_SIZES[this.prefs.get("subSize")], () => this.openPanel("substyle"), { icon: "textsize", more: true }),
         row("Audio track", m.audio && m.audio.length > 1 ? (m.audio.find((a) => a.on) || m.audio[0]).label : (this.nativeAudio().length > 1 ? "Choose" : "Default"), () => this.openPanel("audio"), { icon: "audiotrack", more: true }),
         row("Sound: boost & night mode", (this.night ? "Night · " : "") + pct(this.boost), () => this.openPanel("sound"), { icon: "equalizer", more: true }),
-        row("Picture", isDefaultAdj(this.adj) ? "Normal" : "Adjusted", () => this.openPanel("picture"), { icon: "tune", more: true }),
+        row("Picture", isDefaultAdj(this.adj) ? "Normal" : (EQ_PRESETS.find((p) => p.id === presetOf(this.adj)) || { label: "Adjusted" }).label, () => this.openPanel("picture"), { icon: "tune", more: true }),
+        row("Audio only", this.audioOnly ? "On" : "Off", () => { this.toggleAudioOnly(); this.openPanel("root"); }, { icon: "audiotrack" }),
         row("Chapters & markers", this.chapters.length ? String(this.chapters.length) : "Add", () => this.openPanel("chapters"), { icon: "bookmark", more: true }),
         row("A–B loop", this.ab ? (this.ab.b != null ? `${fmt.time(this.ab.a)}–${fmt.time(this.ab.b)}` : "A set") : "Off", () => this.openPanel("ab"), { icon: "repeatOne", more: true }),
         m.seriesKey ? row("Skip intro", intro && intro.end ? "until " + fmt.time(intro.end) : "Not set", () => this.openPanel("intro"), { icon: "next", more: true }) : null,
@@ -873,17 +988,29 @@ export class Player {
         row("Loop video", v.loop ? "On" : "Off", () => { v.loop = !v.loop; this.flash("repeat", v.loop ? "Loop on" : "Loop off"); this.openPanel("root"); }, { icon: "repeat" }),
         row("Screenshot", null, () => { this.closePanel(); this.screenshot(); }, { icon: "camera" }),
         this.o.onShare ? row("Share at " + fmt.time(this.time), null, () => { this.closePanel(); this.o.onShare(this.time); }, { icon: "share" }) : null,
+        this.o.onParty ? row("Watch together", null, () => { this.closePanel(); this.o.onParty(); }, { icon: "devices" }) : null,
+        this.o.onNotes ? row("Notes & transcript", null, () => { this.closePanel(); this.o.onNotes(); }, { icon: "edit" }) : null,
+        this.o.onClip && this.canClip() ? row("Clip, GIF & poster frame", null, () => { this.closePanel(); this.o.onClip(this.time); }, { icon: "movie" }) : null,
+        document.pictureInPictureEnabled ? row("Picture-in-picture when I switch tabs", this.prefs.get("autoPiP") ? "On" : "Off", () => { this.prefs.set("autoPiP", !this.prefs.get("autoPiP")); this.mediaSession(); this.openPanel("root"); }, { icon: "pip" }) : null,
         this.o.onDownload && m.downloadable ? row("Download for offline", null, () => { this.closePanel(); this.o.onDownload(); }, { icon: "download" }) : null,
         !this.castBtn.hidden ? row("Cast to a TV", null, () => { this.closePanel(); this.cast(); }, { icon: "cast" }) : null,
         !IS_TOUCH ? row("Keyboard shortcuts", "?", () => { this.closePanel(); shortcutsHelp(); }, { icon: "keyboard" }) : null,
+        !IS_TOUCH && this.o.onKeys ? row("Change player keys…", null, () => { this.closePanel(); this.o.onKeys(); }, { icon: "keyboard" }) : null,
       ];
     } else if (page === "speed") {
       body = [head("Playback speed"),
+        sec("Speed learning"),
+        ...SPEED_PRESETS.map((p) => row(p.label, p.hint, () => { this.applySpeedPreset(p.id); this.openPanel("speed"); }, { icon: p.id === "normal" ? "play" : "speed" })),
+        sec("Speed"),
         slider("Custom speed", 0.25, 4, 0.05, v.playbackRate, (x) => x.toFixed(2) + "×", (x) => { v.playbackRate = clampSpeed(x); }),
         ...SPEEDS.map((s) => row(s === 1 ? "Normal" : s + "×", null, () => { this.setSpeed(s); this.openPanel("speed"); }, { radio: true, on: Math.abs(v.playbackRate - s) < 0.01 })),
         row("Use this speed by default", null, () => { this.prefs.set("speed", v.playbackRate); this.flash("speed", "Default speed " + v.playbackRate + "×"); }, { icon: "check" })];
     } else if (page === "quality") {
-      body = [head("Quality"), ...m.qualities.map((q, i) => row(q.label, q.size ? fmt.bytes(q.size) : null, () => { this.closePanel(); this.setQuality(i); }, { radio: true, on: i === this.qi }))];
+      const lv = this.hlsCtl ? this.hlsCtl.levels() : [];
+      body = [head("Quality"), ...(m.qualities.length > 1 ? m.qualities.map((q, i) => row(q.label, q.size ? fmt.bytes(q.size) : null, () => { this.closePanel(); this.setQuality(i); }, { radio: true, on: i === this.qi && (!lv.length || m.qualities.length > 1) })) : []),
+        ...(lv.length > 1 ? [sec("Stream quality"),
+          row("Automatic", null, () => { this.hlsCtl.setLevel(-1); this.flash("hd", "Automatic quality"); this.openPanel("quality"); }, { radio: true, on: this.hlsCtl.level() < 0 }),
+          ...lv.slice().sort((a, b) => b.height - a.height || b.bitrate - a.bitrate).map((l) => row(l.label, null, () => { this.hlsCtl.setLevel(l.i); this.flash("hd", l.label); this.openPanel("quality"); }, { radio: true, on: this.hlsCtl.level() === l.i }))] : [])];
     } else if (page === "subs") {
       const subs = m.subs || [];
       body = [
@@ -891,6 +1018,7 @@ export class Player {
         row("Off", null, () => { this.selectSub(-1); this.openPanel("subs"); }, { radio: true, on: this.subIndex < 0 }),
         ...subs.map((s, i) => row(s.label, null, () => { this.selectSub(i); this.openPanel("subs"); }, { radio: true, on: i === this.subIndex })),
         row("Load subtitle file…", ".srt .vtt .ass", () => { this.closePanel(); this.loadSubFile(); }, { icon: "upload" }),
+        subs.length > 1 ? row("Second subtitles", this.subIndex2 >= 0 ? subs[this.subIndex2].label : "Off", () => this.openPanel("subs2"), { icon: "subtitles", more: true }) : null,
         h("div.vp-offset", h("span.grow", "Offset"),
           h("button.btn.sm.ghost", { type: "button", onclick: () => this.setSubDelay(this.subDelay - 0.5), "aria-label": "Subtitles 0.5 s earlier" }, "−0.5"),
           h("button.btn.sm.ghost", { type: "button", onclick: () => this.setSubDelay(this.subDelay - 0.1), "aria-label": "Subtitles 0.1 s earlier" }, "−0.1"),
@@ -901,6 +1029,13 @@ export class Player {
         row("Subtitle style", null, () => this.openPanel("substyle"), { icon: "textsize", more: true }),
         ...(m.subNote ? [h("p.vp-note", m.subNote)] : []),
       ];
+    } else if (page === "subs2") {
+      const subs = m.subs || [];
+      this.panelBack = "subs";
+      body = [head("Second subtitles", "subs"),
+        h("p.vp-note", "Shown above the main subtitles, e.g. your own language over the one you're learning."),
+        row("Off", null, () => { this.selectSub2(-1); this.openPanel("subs2"); }, { radio: true, on: this.subIndex2 < 0 }),
+        ...subs.map((s, i) => i === this.subIndex ? null : row(s.label, null, () => { this.selectSub2(i); this.openPanel("subs2"); }, { radio: true, on: i === this.subIndex2 }))];
     } else if (page === "substyle") {
       const pick = (key, map, title, label = (x) => x) => [sec(title), ...Object.entries(map).map(([k, l]) => row(label(l), null, () => { this.prefs.set(key, k); this.applySubStyle(); this.openPanel("substyle"); }, { radio: true, on: (this.prefs.get(key) || "bottom") === k }))];
       body = [head("Subtitle style"),
@@ -925,7 +1060,12 @@ export class Player {
         row("Reset", null, () => { this.boost = 1; this.setNight(false); this.openPanel("sound"); }, { icon: "refresh" })].filter(Boolean);
     } else if (page === "picture") {
       const a = this.adj;
+      const cur = presetOf(a);
       body = [head("Picture"),
+        sec("Presets"),
+        h("div.vp-presets", EQ_PRESETS.map((p) => h("button.chip" + (cur === p.id ? ".on" : ""), { type: "button", "aria-pressed": String(cur === p.id), onclick: () => { this.applyPreset(p.id); this.openPanel("picture"); } }, p.label))),
+        sec("Adjust"),
+        slider("Warmth (less blue light)", 0, 0.8, 0.02, a.warmth || 0, pct, (x) => this.setAdj({ warmth: x })),
         slider("Brightness", 0.3, 1.8, 0.05, a.brightness, pct, (x) => this.setAdj({ brightness: x })),
         slider("Contrast", 0.5, 2, 0.05, a.contrast, pct, (x) => this.setAdj({ contrast: x })),
         slider("Saturation", 0, 2.5, 0.05, a.saturate, pct, (x) => this.setAdj({ saturate: x })),
@@ -974,6 +1114,32 @@ export class Player {
     if (refresh && focusedIdx >= 0 && list[focusedIdx]) list[focusedIdx].focus({ preventScroll: true });
     else if (!refresh) { const f = P.querySelector(".vp-row.on, .vp-row, button"); f && f.focus({ preventScroll: true }); }
   }
+  qualityLabel() {
+    if (this.hlsCtl && this.hlsCtl.levels().length > 1) { const l = this.hlsCtl.level(); return l < 0 ? "Auto" : (this.hlsCtl.levels()[l] || {}).label || "Auto"; }
+    return this.media.qualities[this.qi].label;
+  }
+  // Clip / GIF / poster tools read frames, so they need same-origin or CORS media.
+  canClip() { return !!(this.media && !this.isLive() && (this.media.local || (this.media.cors && this.v.crossOrigin === "anonymous")) && this.media.qualities[this.qi] && this.media.qualities[this.qi].kind !== "restart"); }
+
+  // Audio only: the picture is hidden and the screen may sleep (no wake lock);
+  // MediaSession keeps lock-screen / headset controls working.
+  toggleAudioOnly(on = !this.audioOnly) {
+    this.audioOnly = !!on;
+    this.el.classList.toggle("audio-only", this.audioOnly);
+    if (this.audioOnly) { keepAwake(false, "video"); if (document.pictureInPictureElement === this.v) document.exitPictureInPicture().catch(() => {}); }
+    else if (!this.v.paused) keepAwake(true, "video");
+    this.flash("audiotrack", this.audioOnly ? "Audio only: the screen can turn off" : "Video back on", 1600);
+  }
+
+  // Lock overlay (watch-time limit, bedtime, "still watching?", breaks).
+  lock(kind, ...content) {
+    this.locked = kind;
+    if (!this.v.paused) this.v.pause();
+    if (document.pictureInPictureElement === this.v) document.exitPictureInPicture().catch(() => {});
+    this.showOverlay("lock", ...content);
+  }
+  unlock() { this.locked = null; this.hideOverlayIf("lock"); }
+
   closePanel() { if (this.panel.hidden) return; this._panelClosedAt = Date.now(); this.panel.hidden = true; this.panelPage = ""; this.el.classList.remove("panel-open"); this.poke(); }
   nativeAudio() { const a = this.v.audioTracks; return a ? Array.from(a) : []; }
 
@@ -995,6 +1161,16 @@ export class Player {
   }
   updateTime(t = this.time) {
     const d = this.duration;
+    if (this.isLive()) {
+      const e = this.liveEdge();
+      const behind = e != null && isFinite(e) ? Math.max(0, e - (this.v.currentTime || 0)) : 0;
+      this.timeEl.textContent = behind > 8 ? "−" + fmt.time(behind) : "";
+      this.timeEl.hidden = behind <= 8;
+      this.liveBtn.classList.toggle("behind", behind > 8);
+      this.updateCues();
+      return;
+    }
+    this.timeEl.hidden = false;
     this.timeEl.textContent = (this.showRemaining && d ? "-" + fmt.time(d - t) : fmt.time(t)) + " / " + (d ? fmt.time(d) : "--:--");
     const p = d ? clamp(t / d, 0, 1) * 100 : 0;
     this.played.style.width = p + "%";
@@ -1083,9 +1259,50 @@ export class Player {
     this.mini = !!on;
     this.el.classList.toggle("mini", this.mini);
     this.closePanel();
-    if (this.mini) { this.el.removeAttribute("data-nav"); this.skipBtn.hidden = true; if (this.isFullscreen()) document.exitFullscreen().catch(() => {}); }
-    else this.el.dataset.nav = "capture";
+    if (this.mini) { this.el.removeAttribute("data-nav"); this.skipBtn.hidden = true; if (this.isFullscreen()) document.exitFullscreen().catch(() => {}); this.applyMiniGeom(); }
+    else { this.el.dataset.nav = "capture"; this.el.style.removeProperty("right"); this.el.style.removeProperty("bottom"); this.el.style.removeProperty("width"); }
     this.updateButtons();
+  }
+  // Desktop: drag the mini-player by its top bar, resize it from the top-left corner.
+  applyMiniGeom() {
+    const g = this.prefs.get("miniGeom");
+    if (!g || IS_TOUCH || innerWidth < 761) return;
+    const w = clamp(g.w || 380, 240, Math.min(900, innerWidth - 24));
+    this.el.style.width = w + "px";
+    this.el.style.right = clamp(g.r ?? 16, 0, Math.max(0, innerWidth - w)) + "px";
+    this.el.style.bottom = clamp(g.b ?? 16, 0, Math.max(0, innerHeight - 120)) + "px";
+  }
+  bindMiniDrag() {
+    if (IS_TOUCH) return;
+    const start = (e, mode) => {
+      if (!this.mini || e.button !== 0 || innerWidth < 761) return;
+      if (mode === "move" && e.target.closest("button")) return;
+      e.preventDefault();
+      const r = this.el.getBoundingClientRect();
+      const s = { x: e.clientX, y: e.clientY, right: innerWidth - r.right, bottom: innerHeight - r.bottom, w: r.width };
+      const tgt = e.currentTarget;
+      tgt.setPointerCapture(e.pointerId);
+      this.el.classList.add("dragging");
+      const move = (ev) => {
+        const dx = ev.clientX - s.x, dy = ev.clientY - s.y;
+        if (mode === "move") {
+          this.el.style.right = clamp(s.right - dx, 0, innerWidth - s.w) + "px";
+          this.el.style.bottom = clamp(s.bottom - dy, 0, innerHeight - r.height) + "px";
+        } else {
+          this.el.style.width = clamp(s.w - dx, 240, Math.min(900, innerWidth - s.right - 8)) + "px";
+        }
+      };
+      const up = () => {
+        tgt.removeEventListener("pointermove", move); tgt.removeEventListener("pointerup", up); tgt.removeEventListener("pointercancel", up);
+        this.el.classList.remove("dragging");
+        const rr = this.el.getBoundingClientRect();
+        this.prefs.set("miniGeom", { r: Math.round(innerWidth - rr.right), b: Math.round(innerHeight - rr.bottom), w: Math.round(rr.width) });
+      };
+      tgt.addEventListener("pointermove", move); tgt.addEventListener("pointerup", up); tgt.addEventListener("pointercancel", up);
+    };
+    this.miniBar.addEventListener("pointerdown", (e) => start(e, "move"));
+    this.miniResize.addEventListener("pointerdown", (e) => start(e, "resize"));
+    this.miniBar.title = "Drag to move";
   }
 
   /* ------------------------------------------------------- overlays */
@@ -1276,6 +1493,8 @@ export class Player {
     set("seekto", (d) => { if (d.seekTime != null) this.seekTo(d.seekTime); });
     set("previoustrack", m.hasPrev ? () => this.o.onPrev && this.o.onPrev() : null);
     set("nexttrack", m.hasNext ? () => this.o.onNext && this.o.onNext() : null);
+    // Chrome's automatic picture-in-picture (when the tab is hidden while playing).
+    set("enterpictureinpicture", this.prefs.get("autoPiP") ? () => { if (!this.audioOnly) this.v.requestPictureInPicture().then(() => { this._autoPip = true; }).catch(() => {}); } : null);
   }
   mediaSessionPosition() {
     if (!("mediaSession" in navigator) || !navigator.mediaSession.setPositionState) return;
@@ -1292,6 +1511,8 @@ export class Player {
     clearInterval(this._countT); clearTimeout(this._idleT); clearTimeout(this._osdT); cancelAnimationFrame(this._raf); clearInterval(this._sleepFade);
     document.removeEventListener("fullscreenchange", this.onFs);
     document.removeEventListener("webkitfullscreenchange", this.onFs);
+    document.removeEventListener("visibilitychange", this.onVis);
+    this.destroyHls();
     if (this.isFullscreen()) { try { document.exitFullscreen(); } catch {} }
     if (document.pictureInPictureElement === this.v) { try { document.exitPictureInPicture(); } catch {} }
     this.v.pause();
@@ -1302,9 +1523,10 @@ export class Player {
     keepAwake(false, "video");
     if ("mediaSession" in navigator) {
       try { navigator.mediaSession.metadata = null; } catch {}
-      for (const a of ["play", "pause", "stop", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) { try { navigator.mediaSession.setActionHandler(a, null); } catch {} }
+      for (const a of ["play", "pause", "stop", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack", "enterpictureinpicture"]) { try { navigator.mediaSession.setActionHandler(a, null); } catch {} }
     }
     this.el.remove();
+    dispatchEvent(new CustomEvent("fv:player-destroy", { detail: this }));
   }
 }
 
