@@ -4,7 +4,8 @@
 // local dev server (tools/serve.mjs mirrors the layout).
 export const ORIGIN = "https://a-hackers-guide.github.io";
 
-export const APPS = [
+// `soon: true` keeps an app out of every menu until it ships.
+export const ALL_APPS = [
   { id: "hub", name: "FreeCore", path: "/FreeCore/", color: "#2f6fed", icon: "apps", desc: "Every Free app in one place." },
   { id: "messenger", name: "FreeMessenger", path: "/FreeMessenger/", color: "#2f6fed", icon: "chat", desc: "Free texting, voice and video calls. Your username works like a phone number." },
   { id: "music", name: "FreeMusic", path: "/FreeCore/FreeMusic/", color: "#e0405e", icon: "music", desc: "Live radio from 50,000 stations, free legal music, your own library, lyrics and an equalizer." },
@@ -15,6 +16,7 @@ export const APPS = [
   { id: "notes", name: "FreeNotes", path: "/FreeCore/FreeNotes/", color: "#e08a00", icon: "note", desc: "Notes, to-dos, checklists and a calendar that stay on your device. Markdown, tags, reminders, offline." },
   { id: "photos", name: "FreePhotos", path: "/FreeCore/FreePhotos/", color: "#c026d3", icon: "photo", desc: "Your photo gallery and a full editor: crop, filters, adjustments, collages, albums and slideshows." },
   { id: "games", name: "FreeGames", path: "/FreeCore/FreeGames/", color: "#e5484d", icon: "gamepad", desc: "Original arcade, puzzle and board games for one or two players. Touch, keyboard and controller." },
-  { id: "math", name: "FreeArithmetic", path: "/FreeCore/FreeArithmetic/", color: "#65a30d", icon: "calc", desc: "Every school subject for every grade, Pre-K to college: maths, science, English, history, languages and more, with lessons, simulations, practice, tests and games. Progress stays in your browser." },
+  { id: "math", soon: true, name: "FreeArithmetic", path: "/FreeCore/FreeArithmetic/", color: "#65a30d", icon: "calc", desc: "Every school subject for every grade, Pre-K to college: maths, science, English, history, languages and more, with lessons, simulations, practice, tests and games. Progress stays in your browser." },
   { id: "tools", name: "FreeTools", path: "/FreeCore/FreeTools/", color: "#5b6b7f", icon: "build", desc: "Calculator, unit and currency converter, timers, QR codes, PDF and image tools, and dozens more utilities." },
 ];
+export const APPS = ALL_APPS.filter((a) => !a.soon);

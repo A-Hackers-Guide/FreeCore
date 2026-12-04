@@ -62,6 +62,7 @@ const NEWS = [
   ["FreeMessenger", "Now in the Free apps menu, so you can jump between every Free app."],
 ];
 const appByName = Object.fromEntries(APPS.map((a) => [a.name, a]));
+const shipped = (who) => who === "Every app" || !!appByName[who];
 registerCommand({ id: "hub:backup", label: "Backup all Free apps", icon: "backup", run: backupDialog });
 
 document.body.append(h("div.hub",
@@ -71,7 +72,7 @@ document.body.append(h("div.hub",
     iconBtn("settings", "Settings", () => openSettings("hub"))),
   h("section.hero",
     h("h1", { html: "Everyday apps, <em>completely free.</em>" }),
-    h("p", "FreeCore is a family of open-source apps for talking, listening, getting around, watching, reading, writing, photos, games, learning and everyday tools. No ads, no accounts, no tracking, and free for everyone, including the people who host it."),
+    h("p", "FreeCore is a family of open-source apps for talking, listening, getting around, watching, reading, writing, photos, games and everyday tools. No ads, no accounts, no tracking, and free for everyone, including the people who host it."),
     h("div.pills", ["No ads", "No sign-up", "Open source", "Works offline", "Every device"].map((t) => h("span.pill", { html: icon("check") + t })))),
   h("button.hub-search", { type: "button", onclick: openPalette, "aria-label": "Search Free apps and actions" },
     h("span", { html: icon("search"), style: "display:contents" }), h("span.grow", "Open an app or search any action…"), h("kbd.badge", device.apple ? "⌘K" : "Ctrl K")),
@@ -87,7 +88,7 @@ document.body.append(h("div.hub",
   h("div.section", h("h2", "Works on every device")),
   guide,
   h("div.section", h("h2", "What's new")),
-  h("div.list.news", NEWS.map(([who, what]) => { const a = appByName[who]; return h(a ? "a.item" : "div.item", a ? { href: a.path } : {},
+  h("div.list.news", NEWS.filter(([who]) => shipped(who)).map(([who, what]) => { const a = appByName[who]; return h(a ? "a.item" : "div.item", a ? { href: a.path } : {},
     a ? appIcon(a, 36) : h("span.thumb", { html: icon("apps") }), h("div.meta", h("div.title", who), h("div.sub.wrap", what))); })),
   h("div.section", h("h2", "Your stuff, your device")),
   h("div.card.row.wrap",

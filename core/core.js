@@ -412,8 +412,8 @@ export function makeRouter(outlet, { notFound } = {}) {
 /* ------------------------------------------------------------ the suite */
 
 // The registry lives in apps.js (side-effect free) so launcher.js can share it.
-import { ORIGIN, APPS } from "./apps.js";
-export { ORIGIN, APPS };
+import { ORIGIN, APPS, ALL_APPS } from "./apps.js";
+export { ORIGIN, APPS, ALL_APPS };
 
 export function appIcon(app, size = 52) {
   return h("span.app-icon", { style: { background: app.color, width: size + "px", height: size + "px", borderRadius: size * 0.29 + "px" }, html: icon(app.icon) });
@@ -436,7 +436,7 @@ export const canInstall = () => canPrompt();
 import { initSuite, registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink } from "./suite.js";
 export { registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink };
 const ui = () => ({ dialog, h, toast, icon });
-const metaOf = (app) => APPS.find((a) => a.id === app) || APPS.find((a) => a.id === document.documentElement.dataset.app) || APPS[0];
+const metaOf = (app) => ALL_APPS.find((a) => a.id === app) || ALL_APPS.find((a) => a.id === document.documentElement.dataset.app) || APPS[0];
 export async function install(app) { return installGuide(metaOf(app), ui()); }
 
 export function registerSW(url = "sw.js") {
@@ -542,7 +542,7 @@ export function hashColor(s) {
 // Builds the responsive app frame: side nav (desktop) / top bar + tab bar
 // (phone), a <main> outlet, and a .dock slot for players. Returns the parts.
 export function shell({ app, nav, footer = [], topActions = [] }) {
-  const meta = APPS.find((a) => a.id === app) || APPS[0];
+  const meta = ALL_APPS.find((a) => a.id === app) || APPS[0];
   document.documentElement.dataset.app = app;
   applyTheme();
   const brand = () => h("a.brand", { href: "#/" }, h("span.logo", { html: icon(meta.icon) }), meta.name);
@@ -582,7 +582,7 @@ export function openSettings(app) {
     const s = h("select.input", { onchange: () => settings.set(key, s.value) }, opts.map(([v, l]) => h("option", { value: v, selected: settings.get(key) === v }, l)));
     return s;
   };
-  const meta = APPS.find((a) => a.id === app) || APPS[0];
+  const meta = ALL_APPS.find((a) => a.id === app) || APPS[0];
   const body = h("div.stack",
     h("label.field", h("span", "Theme (all Free apps)"), sel("theme", [["auto", "Match device"], ["light", "Light"], ["dark", "Dark"], ["black", "Black (OLED)"], ["contrast", "High contrast"]])),
     h("div.row.wrap",
