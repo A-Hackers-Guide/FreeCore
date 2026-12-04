@@ -46,6 +46,18 @@ export async function homePage() {
         h("p.muted", "Classic literature from Project Gutenberg and Standard Ebooks, plus your own files. No account, no ads, nothing tracked.")),
       searchBox()),
   );
+  // Offline: say once what still works, instead of a row of errors.
+  if (navigator.onLine === false) page.append(h("div.note.offline-note", { role: "status" }, h("span", { html: icon("wifiOff"), style: "display:contents" }),
+    h("div.grow", h("strong", "You're offline"), h("div.small", "The catalogue needs a connection. Books you've downloaded or imported open from your library as usual, with your highlights and notes.")),
+    h("a.btn.sm.primary", { href: "#/library" }, "Your library")));
+  // A brand-new library: three ways to start, instead of an empty shelf.
+  if (!books.length) page.append(h("section.card.start-card",
+    h("h2", "Start your library"),
+    h("ol.start-steps",
+      h("li", h("strong", "Find a free classic. "), "Search above or browse a genre below: 70,000+ public-domain books."),
+      h("li", h("strong", "Or bring your own. "), "Import EPUB, PDF, comics, Word, text or Markdown files; they stay on this device."),
+      h("li", h("strong", "Read your way. "), "Highlights, notes, read-aloud, night shift and free audiobooks are built in.")),
+    h("div.row.wrap", h("a.btn.primary", { href: "#/shelf/" + CURATED[0].id }, "Browse " + CURATED[0].label.toLowerCase()), h("a.btn", { href: "#/library?import=1" }, "Import files"))));
   if (reading.length) {
     page.append(h("section",
       h("div.section", h("h2", "Continue reading"), h("a.small", { href: "#/library" }, "Library")),

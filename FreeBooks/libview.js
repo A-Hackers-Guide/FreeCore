@@ -4,12 +4,14 @@ import { h, icon, iconBtn, toast, dialog, menu, confirmDialog, promptDialog, pic
 import { store, allBooks, allProgress, allShelves, saveShelf, deleteShelf, patchBook, removeBook, allStats, streakOf, today, goal, wpm, allHighlights, getBook, on } from "./store.js";
 import { importFiles, download, itemFromRecord } from "./books.js";
 import { tile, emptyState, btn, go, bookHref, readHref, STATUS, plural, cover } from "./ui.js";
-import { highlightsMarkdown } from "./reader.js";
+import { highlightsMarkdown } from "./logic.js";
 import { myBooks, multiProfile, currentProfile, profilesDialog } from "./profiles.js";
 import { challengesSection, wrapDialog, starsText } from "./journal.js";
 import { exportCsv, quoteCardDialog } from "./review.js";
 import { heatmapCard, paceLine, forecastCard, forecastFor, mixCard, achievementsCard } from "./insights.js";
-import { extractTags, highlightsHtml } from "./logic.js";
+import { extractTags, highlightsHtml, bookHaystack, filterBooks, libraryCounts } from "./logic.js";
+import { virtualGrid, VIRTUAL_MIN } from "./virtual.js";
+import { debounce } from "../core/core.js";
 import { editBookDialog, bulkMenu, libraryToolsMenu, coverDialog } from "./tools.js";
 
 // Library select mode (bulk actions); kept while you filter and sort.
@@ -117,15 +119,15 @@ export async function libraryPage(q = {}) {
       h("span.icon-btn.fill.lg", { html: icon("book") })));
   }
 
-  const counts = { all: books.length, reading: books.filter((b) => b.status === "reading").length, want: books.filter((b) => b.status === "want").length, finished: books.filter((b) => b.status === "finished").length, dnf: books.filter((b) => b.status === "dnf").length, downloaded: books.filter((b) => b.downloaded).length, mine: books.filter((b) => b.source && b.source.kind === "local").length };
+  const counts = libraryCounts(books); // one pass, also tags and shelves
   const chip = (id, label) => h("a.chip" + (filter === id ? ".on" : ""), { href: "#/library?f=" + encodeURIComponent(id), onclick: () => store.set("libFilter", id) }, label);
   const search = h("input.input", { type: "search", placeholder: "Filter by title or author", "aria-label": "Filter library", value: q.q || "" });
   const sortSel = h("select.input.sm-select", { "aria-label": "Sort", onchange: () => { store.set("libSort", sortSel.value); refresh(); } }, SORTS.map(([v, l]) => h("option", { value: v, selected: v === sort }, l)));
   page.append(
     h("div.chips.lib-chips", chip("all", `All ${counts.all}`), chip("reading", `Reading ${counts.reading}`), chip("want", `Want to read ${counts.want}`), chip("finished", `Finished ${counts.finished}`), counts.dnf ? chip("dnf", `Did not finish ${counts.dnf}`) : null,
       chip("downloaded", `On this device ${counts.downloaded}`), counts.mine ? chip("mine", `My files ${counts.mine}`) : null,
-      ...[...new Set(books.flatMap((b) => b.tags || []))].sort().map((t) => chip("tag:" + t, `#${t} ${books.filter((b) => (b.tags || []).includes(t)).length}`)),
-      ...shelves.map((s) => chip("shelf:" + s.id, `${s.name} ${books.filter((b) => (b.shelves || []).includes(s.id)).length}`)),
+      ...[...counts.tags.keys()].sort().map((t) => chip("tag:" + t, `#${t} ${counts.tags.get(t)}`)),
+      ...shelves.map((s) => chip("shelf:" + s.id, `${s.name} ${counts.shelves.get(s.id) || 0}`)),
       h("button.chip.add-chip", { type: "button", onclick: async () => { const n = await promptDialog("New shelf", { placeholder: "e.g. Summer reading", okLabel: "Create" }); if (n && n.trim()) { const s = await saveShelf({ name: n.trim() }); store.set("libFilter", "shelf:" + s.id); go("#/library?f=shelf:" + s.id); } } }, "+ Shelf")),
     h("div.row.lib-tools", h("div.search.grow", h("span", { html: icon("search"), style: "display:contents" }), search), sortSel));
 
@@ -147,37 +149,57 @@ export async function libraryPage(q = {}) {
     series: (a, b) => (a.series ? 0 : 1) - (b.series ? 0 : 1) || ((a.series || {}).name || "").localeCompare((b.series || {}).name || "") || ((a.series || {}).n || 0) - ((b.series || {}).n || 0) || a.title.localeCompare(b.title),
   };
   list.sort(by[sort] || by.recent);
-  const box = h("div");
+  const box = h("div.lib-box");
+  // Search index: one folded string per book, built once (accents ignored, every word must match).
+  const hay = new Map();
+  const hayOf = (b) => { let x = hay.get(b.id); if (x == null) { x = bookHaystack(b); hay.set(b.id, x); } return x; };
+  const status = h("p.sr-only", { role: "status", "aria-live": "polite" });
+  let vg = null;
   const shelfHead = filter.startsWith("shelf:") ? shelves.find((s) => s.id === filter.slice(6)) : null;
   if (shelfHead) page.append(h("div.row.shelf-head", h("h2.grow", shelfHead.name),
     btn("ghost.sm", "edit", "Rename", async () => { const n = await promptDialog("Rename shelf", { value: shelfHead.name }); if (n && n.trim()) { shelfHead.name = n.trim(); await saveShelf(shelfHead); refresh(); } }),
     btn("ghost.sm", "delete", "Delete shelf", async () => { if (await confirmDialog("Delete shelf?", `The books stay in your library.`, "Delete", true)) { await deleteShelf(shelfHead.id); store.set("libFilter", "all"); go("#/library"); } })));
+  const listRow = (b) => {
+    const p = prog[b.id];
+    return h("div.item.lib-row" + (selected.has(b.id) ? ".sel" : ""), { dataset: { bid: b.id } },
+      h("a.thumb.cv", { href: b.downloaded ? readHref(b.id) : bookHref(b.id), "aria-label": b.title }, cover(b, { size: "mini" })),
+      h("a.meta", { href: b.downloaded ? readHref(b.id) : bookHref(b.id) }, h("span.title", b.title), h("span.sub", [b.author, b.status ? STATUS[b.status] : null, b.rating ? starsText(b.rating) : null, b.series ? `${b.series.name}${b.series.n ? " #" + b.series.n : ""}` : null, p ? Math.floor(p.pct * 100) + "%" : null, !b.downloaded ? "Not downloaded" : null].filter(Boolean).join(" · "))),
+      iconBtn("more", "Options", (e) => bookMenu(e, b, refresh)));
+  };
+  const gridTile = (b) => {
+    const p = prog[b.id];
+    const t = tile(b, { href: b.downloaded ? readHref(b.id) : bookHref(b.id), progress: p ? p.pct : null,
+      badge: b.status === "finished" ? (b.rating ? starsText(b.rating) : "Finished") : b.status === "dnf" ? "DNF" : b.format === "pdf" ? "PDF" : b.format === "cbz" ? "Comic" : !b.downloaded ? "Cloud" : b.source && b.source.kind === "local" ? "Mine" : null,
+      sub: p && b.status !== "finished" ? `${Math.floor(p.pct * 100)}% · ${b.author || ""}` : b.author || "Unknown author",
+      onmenu: (e) => bookMenu(e, b, refresh) });
+    t.dataset.bid = b.id;
+    if (selecting) { t.classList.toggle("sel", selected.has(b.id)); t.setAttribute("aria-pressed", selected.has(b.id)); }
+    t.querySelector(".art").append(h("button.tile-more", { type: "button", "aria-label": "Options for " + b.title, html: icon("more"), onclick: (e) => { e.preventDefault(); e.stopPropagation(); bookMenu(e, b, refresh); } }));
+    return t;
+  };
+  const EMPTY = {
+    want: ["bookmark", "Nothing on your want-to-read list", "Tap \"Want to read\" on any book's page to save it for later. Shuffle the list from the palette (Ctrl+K) when you can't decide."],
+    reading: ["book", "Nothing in progress", "Open any book and it shows up here, with your place kept on this device."],
+    finished: ["check", "No finished books yet", "Reach the last page, or choose \"Mark: Finished\" from a book's menu. Finished books count towards your yearly goal."],
+    downloaded: ["download", "No books on this device", "Download a book from its page to read it offline."],
+    mine: ["upload", "No files of your own", "Import EPUB, PDF, comics (CBZ), FB2, Word, text or Markdown files. They never leave this device."],
+  };
   const render = () => {
-    const needle = search.value.trim().toLowerCase();
-    const shown = needle ? list.filter((b) => (b.title + " " + (b.author || "") + " " + (b.tags || []).join(" ") + " " + ((b.series || {}).name || "")).toLowerCase().includes(needle)) : list;
+    const needle = search.value.trim();
+    const shown = needle ? filterBooks(list, needle, hayOf) : list;
     renderBulk(shown);
-    if (!shown.length) { box.replaceChildren(emptyState("library", needle ? "No matches" : "Nothing here yet", needle ? "" : filter === "want" ? "Tap \"Want to read\" on any book to save it here." : "")); return; }
-    if (view === "list") {
-      box.replaceChildren(h("div.list.lib-list", shown.map((b) => {
-        const p = prog[b.id];
-        return h("div.item.lib-row" + (selected.has(b.id) ? ".sel" : ""), { dataset: { bid: b.id } },
-          h("a.thumb.cv", { href: b.downloaded ? readHref(b.id) : bookHref(b.id), "aria-label": b.title }, cover(b, { size: "mini" })),
-          h("a.meta", { href: b.downloaded ? readHref(b.id) : bookHref(b.id) }, h("span.title", b.title), h("span.sub", [b.author, b.status ? STATUS[b.status] : null, b.rating ? starsText(b.rating) : null, b.series ? `${b.series.name}${b.series.n ? " #" + b.series.n : ""}` : null, p ? Math.floor(p.pct * 100) + "%" : null, !b.downloaded ? "Not downloaded" : null].filter(Boolean).join(" · "))),
-          iconBtn("more", "Options", (e) => bookMenu(e, b, refresh)));
-      })));
-    } else {
-      box.replaceChildren(h("div.grid.books", shown.map((b) => {
-        const p = prog[b.id];
-        const t = tile(b, { href: b.downloaded ? readHref(b.id) : bookHref(b.id), progress: p ? p.pct : null,
-          badge: b.status === "finished" ? (b.rating ? starsText(b.rating) : "Finished") : b.status === "dnf" ? "DNF" : b.format === "pdf" ? "PDF" : b.format === "cbz" ? "Comic" : !b.downloaded ? "Cloud" : b.source && b.source.kind === "local" ? "Mine" : null,
-          sub: p && b.status !== "finished" ? `${Math.floor(p.pct * 100)}% · ${b.author || ""}` : b.author || "Unknown author",
-          onmenu: (e) => bookMenu(e, b, refresh) });
-        t.dataset.bid = b.id;
-        if (selecting) { t.classList.toggle("sel", selected.has(b.id)); t.setAttribute("aria-pressed", selected.has(b.id)); }
-        t.querySelector(".art").append(h("button.tile-more", { type: "button", "aria-label": "Options for " + b.title, html: icon("more"), onclick: (e) => { e.preventDefault(); e.stopPropagation(); bookMenu(e, b, refresh); } }));
-        return t;
-      })));
+    if (vg) { vg.destroy(); vg = null; }
+    status.textContent = needle ? (shown.length ? plural(shown.length, "book") + " found" : "No matches") : "";
+    if (!shown.length) {
+      const [ic, t, x] = needle ? ["search", "No matches", `Nothing in this view matches "${needle}". Try fewer words, or search the free catalogue.`] : EMPTY[filter] || ["library", filter.startsWith("shelf:") ? "This shelf is empty" : "Nothing here yet", filter.startsWith("shelf:") ? "Add books from their menu (⋯ → Add to shelf)." : ""];
+      box.replaceChildren(emptyState(ic, t, x, needle ? h("a.btn", { href: "#/search?q=" + encodeURIComponent(needle) }, "Search free books") : filter === "mine" ? btn("primary", "upload", "Import files", importDialog) : null));
+      return;
     }
+    const inner = view === "list" ? h("div.list.lib-list") : h("div.grid.books");
+    const make = view === "list" ? listRow : gridTile;
+    // Big libraries are windowed: only the tiles on screen exist.
+    if (shown.length >= VIRTUAL_MIN) { vg = virtualGrid(inner, shown, make, { list: view === "list", label: `Library, ${plural(shown.length, "book")}` }); box.replaceChildren(vg); }
+    else { inner.append(...shown.map(make)); box.replaceChildren(inner); }
   };
   // Select mode: tapping a book selects it; the bar offers bulk actions.
   const bulk = h("div.bulk-bar", { role: "toolbar", "aria-label": "Selected books" });
@@ -200,11 +222,11 @@ export async function libraryPage(q = {}) {
     if (selected.has(id)) selected.delete(id); else selected.add(id);
     el.classList.toggle("sel", selected.has(id));
     el.setAttribute("aria-pressed", selected.has(id));
-    renderBulk(list.filter((b) => !search.value.trim() || box.querySelector(`[data-bid="${CSS.escape(b.id)}"]`)));
+    renderBulk(search.value.trim() ? filterBooks(list, search.value, hayOf) : list);
   }, true);
-  search.addEventListener("input", render);
+  search.addEventListener("input", list.length > 300 ? debounce(render, 120) : render);
   render();
-  page.append(box);
+  page.append(status, box);
   return page;
 }
 

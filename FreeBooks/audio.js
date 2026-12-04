@@ -10,7 +10,7 @@
 // level meter; the Internet Archive serves the MP3s with CORS headers).
 import { h, icon, iconBtn, toast, dialog, menu, fetchJSON, cached, fmt, clamp, promptDialog, keepAwake, uid, plural } from "../core/core.js";
 import { store } from "./store.js";
-import { fadeGain, rmsLevel, silenceStep } from "./logic.js";
+import { fadeGain, rmsLevel, silenceStep, netMessage } from "./logic.js";
 
 const IA = "https://archive.org";
 const iaq = (s) => String(s || "").replace(/[():"\\^~*?[\]{}!+\-/]/g, " ").replace(/\s+/g, " ").trim();
@@ -87,21 +87,38 @@ export function trackForChapter(tracks, ch, chapters) {
 /* ---------------------------------------------------------------- player */
 // A = { bookId, bookTitle, ab, track, audio }
 let A = null;
-const audio = typeof Audio === "function" ? new Audio() : null;
+// The <audio> element can be swapped for a fresh one (turning skip silence off
+// unhooks it from Web Audio, which can't be undone on the same element).
+let audio = typeof Audio === "function" ? new Audio() : null;
 if (audio) audio.preload = "auto";
+// Each load gets a number, so a slow "loadedmetadata" from an earlier book or
+// track can't seek the one that's playing now.
+let loadGen = 0, pendingSeek = null;
+function seekWhenReady(t) {
+  const gen = ++loadGen;
+  pendingSeek = t || null;
+  if (!t) return;
+  const el = audio;
+  el.addEventListener("loadedmetadata", () => { if (gen === loadGen && el === audio) { el.currentTime = Math.max(0, Math.min(t, (el.duration || t + 1) - 1)); pendingSeek = null; } }, { once: true });
+}
+const offlineMsg = () => netMessage(null, false).replace("Books you've downloaded", "Audiobooks stream from the Internet Archive, but books you've downloaded");
 const emit = () => dispatchEvent(new CustomEvent("fb:audio", { detail: state() }));
 export const state = () => (A ? { bookId: A.bookId, title: A.ab.title, track: A.track, trackTitle: A.ab.tracks[A.track].title, playing: !audio.paused, time: audio.currentTime, dur: audio.duration || A.ab.tracks[A.track].dur, tracks: A.ab.tracks.length, rate: baseRate(), abId: A.ab.id, sleep: sleepLeft() } : null);
 const baseRate = () => store.get("abRate", 1);
 export const audioPos = (bookId) => (store.get("audiopos", {})[bookId] || null);
 function savePos() {
   if (!A) return;
-  store.update("audiopos", {}, (m) => ({ ...m, [A.bookId]: { abId: A.ab.id, abTitle: A.ab.title, track: A.track, time: Math.floor(audio.currentTime || 0), updated: Date.now() } }));
+  store.update("audiopos", {}, (m) => ({ ...m, [A.bookId]: { abId: A.ab.id, abTitle: A.ab.title, track: A.track, time: Math.floor(pendingSeek != null ? pendingSeek : audio.currentTime || 0), updated: Date.now() } }));
 }
-let saveTimer = 0;
+let saveTimer = 0, playCalls = 0;
 
 export async function playAudiobook(bookId, bookTitle, abId, { track = null, time = null } = {}) {
   if (!audio) { toast("Audio playback isn't supported here."); return; }
+  if (navigator.onLine === false) { toast(offlineMsg()); return; }
+  const call = ++playCalls;
   const ab = A && A.ab.id === abId ? A.ab : await loadAudiobook(abId);
+  if (call !== playCalls) return; // another book was picked meanwhile
+  if (A) savePos(); // keep the previous book's place exactly
   const pos = audioPos(bookId);
   const t = track != null ? track : pos && pos.abId === abId ? pos.track : 0;
   A = { bookId, bookTitle, ab, track: clamp(t, 0, ab.tracks.length - 1) };
@@ -109,42 +126,46 @@ export async function playAudiobook(bookId, bookTitle, abId, { track = null, tim
   audio.src = ab.tracks[A.track].url;
   audio.playbackRate = baseRate();
   const start = time != null ? time : track == null && pos && pos.abId === abId ? pos.time : 0;
-  audio.addEventListener("loadedmetadata", () => { if (start) audio.currentTime = Math.min(start, (audio.duration || start + 1) - 1); }, { once: true });
+  seekWhenReady(start);
+  store.set("abLast", { bookId, bookTitle, abId });
   stopSpeech();
   try { await audio.play(); } catch (e) { if (e.name !== "AbortError") toast("Couldn't start the audiobook: " + e.message); }
   mediaSession();
   showBar();
   emit();
 }
-export function toggle() { if (!A) return; if (audio.paused) { stopSpeech(); audio.play().catch(() => {}); } else audio.pause(); }
+export function toggle() { if (!A) { resumeSession(); return; } if (audio.paused) { stopSpeech(); audio.play().catch(() => {}); } else audio.pause(); }
 export function pause() { if (A && !audio.paused) audio.pause(); }
-export function seek(d) { if (A) audio.currentTime = clamp(audio.currentTime + d, 0, audio.duration || 1e9); }
+export function seek(d) { if (!A) { resumeSession(); return; } if (A) audio.currentTime = clamp(audio.currentTime + d, 0, audio.duration || 1e9); }
 export function goTrack(i, time = 0) {
   if (!A) return;
   A.track = clamp(i, 0, A.ab.tracks.length - 1);
   audio.src = A.ab.tracks[A.track].url;
   audio.playbackRate = baseRate();
-  if (time) audio.addEventListener("loadedmetadata", () => { audio.currentTime = time; }, { once: true });
+  seekWhenReady(time);
   audio.play().catch(() => {});
   mediaSession(); emit();
 }
-export function stopAudio() { if (!A) return; savePos(); endSleep(); closeCar(); audio.pause(); audio.removeAttribute("src"); audio.load(); A = null; hideBar(); emit(); }
+export function stopAudio() { store.remove("abLast"); resumeInfo = null; if (!A) { hideBar(); return; } savePos(); endSleep(); closeCar(); audio.pause(); audio.removeAttribute("src"); audio.load(); A = null; hideBar(); emit(); }
 export const current = () => A;
 function stopSpeech() { try { if (speechSynthesis.speaking) speechSynthesis.cancel(); } catch {} dispatchEvent(new CustomEvent("fb:audio-start")); }
 
-if (audio) {
-  audio.addEventListener("ended", () => {
+function bindAudio(el) {
+  // Only the current element counts (an old one being swapped out still fires pause/error).
+  const on = (ev, fn) => el.addEventListener(ev, (e) => { if (el === audio) fn(e); });
+  on("ended", () => {
     if (!A) return;
-    if (SL.endOfTrack) { endSleep(); if (A.track < A.ab.tracks.length - 1) { A.track++; audio.src = A.ab.tracks[A.track].url; audio.playbackRate = baseRate(); savePos(); emit(); } toast("Sleep timer: stopped at the end of the chapter."); return; }
+    if (SL.endOfTrack) { endSleep(); if (A.track < A.ab.tracks.length - 1) { A.track++; audio.src = A.ab.tracks[A.track].url; seekWhenReady(0); audio.playbackRate = baseRate(); savePos(); emit(); } toast("Sleep timer: stopped at the end of the chapter."); return; }
     if (A.track < A.ab.tracks.length - 1) goTrack(A.track + 1); else { toast("End of the audiobook."); savePos(); emit(); }
   });
   // A new src resets the rate in some browsers.
-  audio.addEventListener("loadedmetadata", () => { if (Math.abs(audio.playbackRate - baseRate()) > 0.01 && !skipping) audio.playbackRate = baseRate(); });
-  for (const ev of ["play", "pause", "ratechange", "loadedmetadata"]) audio.addEventListener(ev, () => { emit(); if (ev === "pause") savePos(); if ("mediaSession" in navigator && A) navigator.mediaSession.playbackState = audio.paused ? "paused" : "playing"; });
-  audio.addEventListener("timeupdate", () => { if (!A) return; renderBarTime(); if (Date.now() - saveTimer > 5000) { saveTimer = Date.now(); savePos(); } });
-  audio.addEventListener("error", () => { if (A && audio.getAttribute("src")) toast("Couldn't play this track (network problem?)."); });
-  addEventListener("pagehide", savePos);
+  on("loadedmetadata", () => { if (Math.abs(audio.playbackRate - baseRate()) > 0.01 && !skipping) audio.playbackRate = baseRate(); });
+  for (const ev of ["play", "pause", "ratechange", "loadedmetadata"]) on(ev, () => { emit(); if (ev === "pause") savePos(); if ("mediaSession" in navigator && A) navigator.mediaSession.playbackState = audio.paused ? "paused" : "playing"; });
+  on("timeupdate", () => { if (!A) return; renderBarTime(); if (Date.now() - saveTimer > 5000) { saveTimer = Date.now(); savePos(); } });
+  on("error", () => { if (A && audio.getAttribute("src")) toast(navigator.onLine === false ? offlineMsg() : "Couldn't play this track (network problem?). Try again in a moment."); });
+  on("play", () => { if (store.get("abSkip", false) && actx) { actx.resume().catch(() => {}); if (!skipTimer) startSkipLoop(); } });
 }
+if (audio) { bindAudio(audio); addEventListener("pagehide", savePos); }
 
 function mediaSession() {
   if (!("mediaSession" in navigator) || !A) return;
@@ -163,7 +184,33 @@ let bar = null, els = null;
 export let readAlongHandler = null; // set by the reader: (state) => void
 export function setReadAlong(fn) { readAlongHandler = fn; }
 let dockEl = null;
-export function mountDock(dock) { dockEl = dock; if (A) showBar(); }
+export function mountDock(dock) { dockEl = dock; if (A) showBar(); else restoreSession(); }
+
+// After a reload the player comes back paused where you were (nothing streams until you press play).
+let resumeInfo = null;
+function restoreSession() {
+  const last = store.get("abLast", null);
+  const pos = last && audioPos(last.bookId);
+  if (!last || !pos || pos.abId !== last.abId) return;
+  resumeInfo = { ...last, pos };
+  if (!bar) buildBar();
+  (dockEl || document.body).append(bar);
+  bar.hidden = false;
+  els.play.innerHTML = icon("play");
+  els.title.textContent = pos.abTitle || last.bookTitle || "Audiobook";
+  els.sub.textContent = `${last.bookTitle || ""} · resume at ${fmt.time(pos.time || 0)}`;
+  els.time.textContent = "";
+  els.prog.firstChild.style.width = "0";
+  els.img.src = `${IA}/services/img/${encodeURIComponent(last.abId)}`;
+}
+async function resumeSession() {
+  const r = resumeInfo;
+  if (!r) return false;
+  resumeInfo = null;
+  try { await playAudiobook(r.bookId, r.bookTitle, r.abId); }
+  catch (e) { resumeInfo = r; toast(navigator.onLine === false ? offlineMsg() : "Couldn't load the audiobook: " + netMessage(e)); }
+  return true;
+}
 
 function showBar() {
   if (!bar) buildBar();
@@ -207,7 +254,7 @@ function renderBarTime() {
   els.time.textContent = `${fmt.time(audio.currentTime || 0)}${d ? " / " + fmt.time(d) : ""}`;
 }
 function barMenu(e) {
-  if (!A) return;
+  if (!A) { menu(e, [{ label: "Resume", icon: "play", onclick: () => resumeSession() }, { label: "Close the player", icon: "close", onclick: () => stopAudio() }]); return; }
   const marks = abMarks(A.bookId).length;
   menu(e, [
     { label: "Chapters", icon: "queue", onclick: tracksDialog },
@@ -242,7 +289,7 @@ export async function chooseAudiobook(title, author) {
       h("div.list", list.map((a) => h("button.item", { type: "button", onclick: () => { chosen = a.id; close(); } },
         h("img.thumb", { src: `${IA}/services/img/${encodeURIComponent(a.id)}`, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }),
         h("span.meta", h("span.title", a.title), h("span.sub", [a.creator, a.runtime, a.lang && a.lang !== "eng" && a.lang !== "English" ? a.lang : "", a.downloads ? fmt.num(a.downloads) + " plays" : ""].filter(Boolean).join(" · ")))))));
-  } catch (e) { body.replaceChildren(h("p.muted", "Couldn't reach the Internet Archive: " + e.message)); }
+  } catch (e) { body.replaceChildren(h("p.muted", navigator.onLine === false ? offlineMsg() : "Couldn't reach the Internet Archive. " + netMessage(e))); }
   await p;
   return chosen;
 }
@@ -295,7 +342,7 @@ function endSleep(restore = true) {
   SL.at = 0; SL.endOfTrack = false; SL.timer = 0;
   emit();
 }
-// Shaking or touching the player during the fade gives five more minutes (like Audible); here: any player button press.
+// Shaking or touching the player during the fade gives five more minutes; here: any player button press.
 function extendIfFading() { if (SL.at && SL.at - Date.now() < SL.fadeMs) { SL.at = Date.now() + 5 * 60000; audio.volume = SL.vol; toast("Sleep timer: 5 more minutes."); } }
 export function sleepMenu(e) {
   menu(e, [
@@ -352,6 +399,27 @@ function prepareSkip() {
     return true;
   } catch (e) { console.warn(e); actx = null; return false; }
 }
+// Turning skip silence off: a fresh <audio> element (not routed through Web
+// Audio) takes over at the same place, and the AudioContext and its nodes are
+// released. Before, the routing stayed until the page was reloaded.
+function unrouteSkip() {
+  if (!actx) return;
+  const old = audio, t = old.currentTime, playing = !old.paused, src = old.getAttribute("src");
+  const el = new Audio();
+  el.preload = "auto";
+  bindAudio(el);
+  audio = el;
+  try { old.pause(); old.removeAttribute("src"); old.load(); } catch {}
+  try { analyser.disconnect(); gainNode.disconnect(); } catch {}
+  actx.close().catch(() => {});
+  actx = null; analyser = null; gainNode = null;
+  if (src && A) {
+    el.src = src;
+    el.playbackRate = baseRate();
+    seekWhenReady(t);
+    if (playing) el.play().catch(() => {});
+  }
+}
 function startSkipLoop() {
   clearInterval(skipTimer);
   const buf = new Float32Array(analyser.fftSize);
@@ -372,18 +440,18 @@ export function setSkip(on) {
     if (!prepareSkip()) { toast("Skip silence isn't available here."); return; }
     store.set("abSkip", true);
     actx.resume().catch(() => {});
-    if (needReload) { const t = audio.currentTime, playing = !audio.paused; audio.src = A.ab.tracks[A.track].url; audio.addEventListener("loadedmetadata", () => { audio.currentTime = t; }, { once: true }); if (playing) audio.play().catch(() => {}); }
+    if (needReload) { const t = audio.currentTime, playing = !audio.paused; audio.src = A.ab.tracks[A.track].url; seekWhenReady(t); if (playing) audio.play().catch(() => {}); }
     startSkipLoop();
     toast("Skip silence on: pauses between sentences are shortened.");
   } else {
     store.set("abSkip", false);
-    clearInterval(skipTimer); skipping = false;
+    clearInterval(skipTimer); skipTimer = 0; skipping = false;
     if (audio) audio.playbackRate = baseRate();
+    unrouteSkip();
     toast(skipState.savedMs > 60000 ? `Skip silence off. It saved you ${fmt.duration(skipState.savedMs / 1000)}.` : "Skip silence off.");
   }
   emit();
 }
-if (audio) audio.addEventListener("play", () => { if (store.get("abSkip", false) && actx) { actx.resume().catch(() => {}); if (!skipTimer) startSkipLoop(); } });
 
 /* --------------------------------------------------------------- car mode */
 let car = null;
@@ -405,8 +473,19 @@ export function openCar() {
   };
   car._render = render;
   const onKey = (e) => { if (e.key === "Escape" || e.key === "BrowserBack") { e.preventDefault(); closeCar(); } else if (e.key === " " || e.key === "MediaPlayPause") { e.preventDefault(); toggle(); } else if (e.key === "ArrowLeft") seek(-30); else if (e.key === "ArrowRight") seek(30); };
-  car._off = () => { removeEventListener("fb:audio", render); audio.removeEventListener("timeupdate", render); removeEventListener("keydown", onKey, true); };
-  addEventListener("fb:audio", render); audio.addEventListener("timeupdate", render); addEventListener("keydown", onKey, true);
+  // Time ticks come from a timer, not the <audio> element (which can be swapped).
+  const tick = setInterval(render, 1000);
+  const prevFocus = document.activeElement;
+  // Focus stays inside car mode (it's a modal) and returns where it was afterwards.
+  const trap = (e) => {
+    if (e.key !== "Tab") return;
+    const f = [...car.querySelectorAll("button")].filter((b) => b.getClientRects().length);
+    if (!f.length) return;
+    const i = f.indexOf(document.activeElement);
+    if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+  };
+  car._off = () => { removeEventListener("fb:audio", render); clearInterval(tick); removeEventListener("keydown", onKey, true); car.removeEventListener("keydown", trap); if (prevFocus && prevFocus.isConnected) prevFocus.focus(); };
+  addEventListener("fb:audio", render); addEventListener("keydown", onKey, true); car.addEventListener("keydown", trap);
   document.body.append(car);
   keepAwake(true, "books-car");
   render();

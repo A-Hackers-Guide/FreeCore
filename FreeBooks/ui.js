@@ -1,6 +1,7 @@
 // FreeBooks shared UI pieces: covers, tiles, rows, empty states.
 import { h, icon, hashColor, escapeHtml } from "../core/core.js";
 import { coverUrl } from "./store.js";
+import { netMessage } from "./logic.js";
 
 export const go = (hash) => { location.hash = hash; };
 export const bookHref = (key) => "#/book/" + encodeURIComponent(key);
@@ -68,10 +69,16 @@ export function backLink(label = "Back") {
 
 export const btn = (cls, ic, label, onclick, attrs = {}) => h("button.btn" + (cls ? "." + cls : ""), { type: "button", onclick, ...attrs }, ic ? h("span", { html: icon(ic), style: "display:contents" }) : null, label);
 
+// Network failures say what happened and what still works; offline, the box
+// links to the library and retries by itself when the connection is back.
 export function errorBox(e, retry) {
-  return h("div.note.err", h("span", { html: icon("warning"), style: "display:contents" }),
-    h("div.grow", h("strong", "Couldn't load this"), h("div.small", e && e.message ? e.message : String(e || "Network problem"))),
+  const offline = navigator.onLine === false;
+  const box = h("div.note.err", { role: "alert" }, h("span", { html: icon(offline ? "wifiOff" : "warning"), style: "display:contents" }),
+    h("div.grow", h("strong", offline ? "You're offline" : "Couldn't load this"), h("div.small", netMessage(e, !offline))),
+    offline ? h("a.btn.sm", { href: "#/library" }, "Your library") : null,
     retry ? h("button.btn.sm", { type: "button", onclick: retry }, "Try again") : null);
+  if (offline && retry) addEventListener("online", () => { if (box.isConnected) retry(); }, { once: true });
+  return box;
 }
 
 export const plural = (n, one, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;

@@ -12,6 +12,7 @@
 // styles, no remote loads) before it is shown.
 import { openZip } from "./zip.js";
 import { fb2ToBook, decodeXml, openComic, openPdfInfo } from "./formats-more.js";
+import { cleanStyle, packageInfo, isRtlLang } from "./logic.js";
 
 const XHTML = "http://www.w3.org/1999/xhtml";
 export const ID_PREFIX = "fbx-";
@@ -20,7 +21,7 @@ export const ID_PREFIX = "fbx-";
 
 export function dirname(p) { const i = p.lastIndexOf("/"); return i < 0 ? "" : p.slice(0, i + 1); }
 export function resolvePath(base, rel) {
-  if (!rel) return base;
+  if (!rel || rel.startsWith("#")) return base; // "#frag" = the same file
   if (/^[a-z][a-z0-9+.-]*:/i.test(rel)) return rel;
   rel = rel.split("#")[0].split("?")[0];
   try { rel = decodeURIComponent(rel); } catch {}
@@ -55,7 +56,6 @@ function parseXHTML(text) {
 const DROP = new Set(["script", "style", "link", "meta", "title", "base", "iframe", "frame", "frameset", "object", "embed", "applet",
   "noscript", "template", "canvas", "audio", "video", "source", "track", "input", "textarea", "select", "option", "head", "portal"]);
 const UNWRAP = new Set(["form", "button", "font", "center", "html", "body"]);
-const KEEP_STYLE = /^(text-align|font-style|font-weight|font-variant|text-decoration|text-indent|margin-left|padding-left|vertical-align|text-transform|white-space)$/;
 
 // Clean `root` in place. opts.url(path) -> blob URL or null for images,
 // opts.link(href) -> value for data-href (internal) or { external }.
@@ -90,20 +90,23 @@ function cleanAttrs(el, tag, opts, pending) {
     const local = (a.localName || n).toLowerCase();
     if (n.startsWith("on") || n === "srcset" || n === "formaction" || n === "contenteditable" || n === "tabindex" || n === "autofocus") { el.removeAttribute(a.name); continue; }
     if (n === "style") {
-      const keep = a.value.split(";").map((d) => d.trim()).filter((d) => KEEP_STYLE.test(d.split(":")[0].trim().toLowerCase()) && !/url\(|expression/i.test(d));
-      if (keep.length) el.setAttribute("style", keep.join(";")); else el.removeAttribute("style");
+      // Only typographic properties survive, minus values that break paginated columns.
+      const keep = cleanStyle(a.value);
+      if (keep) el.setAttribute("style", keep); else el.removeAttribute("style");
       continue;
     }
     if (n === "id") { el.setAttribute("id", ID_PREFIX + a.value); continue; }
     if (n === "name" && tag === "a") { if (!el.id) el.setAttribute("id", ID_PREFIX + a.value); el.removeAttribute("name"); continue; }
     if (local === "href" && (tag === "image" || tag === "use")) {
       el.removeAttributeNode(a);
-      if (opts.url) pending.push(Promise.resolve(opts.url(a.value)).then((u) => { if (u) el.setAttribute("href", u); }));
+      // Internal SVG references (<use href="#dot">) point at ids we prefix.
+      if (a.value.trim().startsWith("#")) { el.setAttribute("href", "#" + ID_PREFIX + a.value.trim().slice(1)); continue; }
+      if (opts.url) pending.push(Promise.resolve(opts.url(a.value)).then((u) => { if (u && u !== true) el.setAttribute("href", u); }));
       continue;
     }
     if (n === "src") {
       el.removeAttribute("src");
-      if (tag === "img" && opts.url) pending.push(Promise.resolve(opts.url(a.value)).then((u) => { if (u) el.setAttribute("src", u); else el.replaceWith(document.createTextNode(el.getAttribute("alt") || "")); }));
+      if (tag === "img" && opts.url) pending.push(Promise.resolve(opts.url(a.value)).then((u) => { if (u) { if (u !== true) el.setAttribute("src", u); } else el.replaceWith(document.createTextNode(el.getAttribute("alt") || "")); }));
       else if (tag === "img") el.replaceWith(document.createTextNode(el.getAttribute("alt") || ""));
       continue;
     }
@@ -131,7 +134,9 @@ export async function openEpub(blob) {
   const rootfile = first(container, "rootfile");
   const opfPath = rootfile && rootfile.getAttribute("full-path");
   if (!opfPath || !zip.has(opfPath)) throw new Error("This EPUB is missing its package file.");
-  const opf = parseXML(await zip.text(opfPath));
+  const opfText = await zip.text(opfPath);
+  const opf = parseXML(opfText);
+  const pkg = packageInfo(opfText);
   const md = first(opf, "metadata") || opf;
   const creators = byTag(md, "creator");
   const author = creators.filter((c) => !c.getAttribute("opf:role") || /aut/.test(c.getAttribute("opf:role") || "")).map(txt).filter(Boolean)[0] || creators.map(txt)[0] || "";
@@ -145,6 +150,10 @@ export async function openEpub(blob) {
     date: txt(first(md, "date")),
     identifier: txt(first(md, "identifier")),
   };
+  // Page direction: the spine says so, or the language is written right to left.
+  meta.rtl = pkg.rtl != null ? pkg.rtl : isRtlLang(meta.lang);
+  // Fixed layout (picture books, comics): shown reflowed, one page per spine item.
+  meta.fixed = pkg.fixed;
   const manifest = new Map();
   for (const it of byTag(opf, "item")) {
     manifest.set(it.getAttribute("id"), { id: it.getAttribute("id"), href: resolvePath(opfPath, it.getAttribute("href") || ""), type: it.getAttribute("media-type") || "", props: it.getAttribute("properties") || "" });
@@ -221,7 +230,8 @@ export async function openEpub(blob) {
     const s = spine.find((x) => x.href === path);
     if (s && !s.title) s.title = t.label;
   }
-  if (!toc.length) spine.forEach((s, i) => toc.push({ label: s.title || `Section ${i + 1}`, href: s.href, depth: 0 }));
+  // No table of contents at all: one entry per chapter, titled from its first heading once opened.
+  if (!toc.length) spine.forEach((s, i) => toc.push({ label: s.title || `Section ${i + 1}`, href: s.href, depth: 0, synth: true }));
 
   const urls = new Map();
   const mimeOf = (p) => { for (const it of manifest.values()) if (it.href === p) return it.type; return /\.svg$/i.test(p) ? "image/svg+xml" : /\.png$/i.test(p) ? "image/png" : /\.gif$/i.test(p) ? "image/gif" : /\.webp$/i.test(p) ? "image/webp" : "image/jpeg"; };
@@ -236,23 +246,36 @@ export async function openEpub(blob) {
     meta,
     spine,
     toc,
-    async chapter(i) {
+    async chapter(i, { text = false } = {}) {
       const s = spine[i];
       const d = parseXHTML(await zip.text(s.href));
       const body = d.body || first(d, "body") || d.documentElement;
       const root = document.createElement("div");
       root.className = "ch-root";
+      // Text direction and language live on <html>/<body>, which aren't copied.
+      const html = d.documentElement;
+      const dir = (body.getAttribute && body.getAttribute("dir")) || (html && html.getAttribute && html.getAttribute("dir")) || "";
+      if (/^(rtl|ltr)$/i.test(dir)) root.dir = dir.toLowerCase(); else if (meta.rtl) root.dir = "rtl";
+      const lang = (body.getAttribute && (body.getAttribute("xml:lang") || body.getAttribute("lang"))) || (html && html.getAttribute && (html.getAttribute("xml:lang") || html.getAttribute("lang") || html.getAttributeNS("http://www.w3.org/XML/1998/namespace", "lang"))) || "";
+      if (lang) root.lang = lang;
       for (const n of Array.from(body.childNodes)) root.append(document.importNode(n, true));
       await sanitize(root, {
-        url: (v) => /^data:image\//i.test(v) ? v : /^[a-z]+:/i.test(v) ? null : urlFor(resolvePath(s.href, v)),
+        // Text-only (search, X-Ray, speed reader): same text, but images aren't unpacked.
+        url: (v) => /^data:image\//i.test(v) ? v : /^[a-z]+:/i.test(v) ? null : text ? zip.has(resolvePath(s.href, v)) : urlFor(resolvePath(s.href, v)),
         link: (v) => {
           const [p, frag] = v.split("#");
           const path = p ? resolvePath(s.href, p) : s.href;
           return path + (frag ? "#" + frag : "");
         },
       });
+      if (!s.title && !text) {
+        const hd = root.querySelector("h1, h2, h3");
+        const t = hd ? txt(hd).slice(0, 80) : "";
+        if (t) { s.title = t; const e = toc.find((x) => x.synth && x.href === s.href); if (e) e.label = t; }
+      }
       return root;
     },
+    async chapterText(i) { return (await this.chapter(i, { text: true })).textContent; },
     resolve(fromIndex, href) {
       if (/^https?:/i.test(href)) return { external: href };
       const [p, frag] = href.split("#");

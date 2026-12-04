@@ -2,7 +2,7 @@
 // offline reading, import the user's own files (kept on this device only),
 // open a stored book.
 import { h, toast, dialog, fmt, uid, persistStorage } from "../core/core.js";
-import { getBook, saveBook, putFile, getFile, files, patchBook, emit } from "./store.js";
+import { getBook, saveBook, putFile, getFile, files, patchBook, emit, guard } from "./store.js";
 import { downloadItem } from "./sources.js";
 import { openBookFile, formatOf } from "./formats.js";
 import { canUnzip } from "./zip.js";
@@ -90,7 +90,7 @@ async function enrichFromFile(b, blob, { overwrite = false } = {}) {
     const cb = await book.coverBlob().catch(() => null);
     // SVG covers often reference images inside the EPUB that a lone blob can't load; keep the online cover then.
     const svg = cb && /svg/.test(cb.type);
-    if (cb && cb.size > 500 && !(svg && b.cover)) { await files.put("files", "cover:" + b.id, cb); b.hasCover = true; }
+    if (cb && cb.size > 500 && !(svg && b.cover)) { await guard(files.put("files", "cover:" + b.id, cb)); b.hasCover = true; }
     book.close();
   } catch (e) { console.warn("FreeBooks: couldn't read book details", e); }
 }
@@ -113,7 +113,8 @@ export async function importFiles(list, extra = {}) {
     const name = f.name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim();
     b = b || { id, title: name, author: "", lang: "", cover: null, subjects: [], source: { kind: "local", id: f.name, ...(extra.source || {}) }, added: Date.now(), status: "reading", shelves: [], readSec: 0, profile: currentProfileId() };
     b.format = format; b.size = f.size; b.downloaded = true; b.fileName = f.name;
-    await putFile(id, f);
+    try { await putFile(id, f); }
+    catch (e) { if (e.quota) break; toast(`Couldn't add "${f.name}": ${e.message}`); continue; }
     await enrichFromFile(b, f, { overwrite: true });
     if (!b.title) b.title = name;
     await saveBook(b);

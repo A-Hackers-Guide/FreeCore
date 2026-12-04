@@ -109,7 +109,7 @@ export function citation(book = {}, style = "apa", { accessed = new Date() } = {
   const P = (s) => ({ t: s, h: esc(s) });
   let parts = [];
   if (style === "apa") {
-    const t = sentenceCase(title);
+    const t = (book.apaTitle && String(book.apaTitle).trim()) || sentenceCase(title);
     const a = apaAuthors(authors);
     const extra = [ed ? ed + " ed." : "", tr.length ? tr.map((p) => (p.first ? initials(p.first) + " " : "") + p.last).join(" & ") + ", Trans." : ""].filter(Boolean).join("; ");
     parts = a ? [P(end(a) + " "), P(`(${year || "n.d."}). `)] : [];
@@ -149,5 +149,5 @@ export function citation(book = {}, style = "apa", { accessed = new Date() } = {
 export function citeFields(rec = {}) {
   const s = rec.source || {};
   const pub = s.kind === "gutenberg" ? "Project Gutenberg" : s.kind === "se" ? "Standard Ebooks" : s.kind === "wikisource" ? "Wikisource" : s.kind === "ia" ? "Internet Archive" : rec.publisher || "";
-  return { title: rec.title || "", author: rec.author || "", year: rec.year || "", publisher: rec.publisher || pub, url: rec.citeUrl || s.url || "", translator: rec.translator || "", edition: rec.edition || "" };
+  return { title: rec.title || "", author: rec.author || "", year: rec.year || "", publisher: rec.publisher || pub, url: rec.citeUrl || s.url || "", translator: rec.translator || "", edition: rec.edition || "", apaTitle: rec.apaTitle || "" };
 }

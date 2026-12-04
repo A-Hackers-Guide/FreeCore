@@ -2,7 +2,8 @@
 //   localStorage  "freebooks.*"      reader settings, goals, reading speed, recent searches
 //   IndexedDB     "freebooks"        books (metadata), progress, highlights, bookmarks, shelves, stats
 //   IndexedDB     "freebooks-files"  downloaded books, imported files + extracted covers (big; on this device only; not in suite backup)
-import { makeStore, openDB, uid } from "../core/core.js";
+import { makeStore, openDB, uid, toast } from "../core/core.js";
+import { isQuotaError } from "./logic.js";
 
 export const store = makeStore("freebooks");
 export const db = openDB("freebooks", ["books", "progress", "highlights", "bookmarks", "shelves", "stats"]);
@@ -24,7 +25,7 @@ export async function allBooks() { return (await db.all("books")) || []; }
 export const getBook = (id) => db.get("books", id);
 export async function saveBook(book) {
   book.updated = Date.now();
-  await db.put("books", book.id, book);
+  await guard(db.put("books", book.id, book));
   emit("books", book);
   return book;
 }
@@ -37,6 +38,7 @@ export async function patchBook(id, patch) {
 export async function removeBook(id, { keepRecord = false } = {}) {
   await files.del("files", id).catch(() => {});
   await files.del("files", "cover:" + id).catch(() => {});
+  forgetCover(id); // release the cover's blob: URL too
   if (keepRecord) { await patchBook(id, { downloaded: false, size: 0 }); return; }
   await db.del("books", id);
   await db.del("progress", id);
@@ -45,7 +47,25 @@ export async function removeBook(id, { keepRecord = false } = {}) {
   emit("books", { id, removed: true });
 }
 
-export async function putFile(id, blob) { await files.put("files", id, blob); }
+export async function putFile(id, blob) { await guard(files.put("files", id, blob)); }
+
+/* ------------------------------------------------------- storage full */
+// IndexedDB quota errors are cryptic ("QuotaExceededError"): say what to do instead.
+export const STORAGE_FULL = "Not enough storage space on this device for that. Remove downloads of books you've finished (they stay in your library and can be downloaded again), then try again.";
+let lastQuotaToast = 0;
+export function storageFullToast() {
+  if (Date.now() - lastQuotaToast < 4000) return;
+  lastQuotaToast = Date.now();
+  toast(STORAGE_FULL, { ms: 12000, id: "fb-quota", action: "Show downloads", onAction: () => { store.set("libFilter", "downloaded"); location.hash = "#/library?f=downloaded"; } });
+}
+export async function guard(p) {
+  try { return await p; }
+  catch (e) {
+    if (!isQuotaError(e)) throw e;
+    storageFullToast();
+    throw Object.assign(new Error(STORAGE_FULL), { quota: true, cause: e });
+  }
+}
 export const getFile = (id) => files.get("files", id);
 
 // Object URLs for covers stored as blobs (imported files, extracted EPUB covers).
@@ -66,14 +86,14 @@ export async function coverUrl(book) {
 export function forgetCover(id) { const u = coverUrls.get(id); if (u) { URL.revokeObjectURL(u); coverUrls.delete(id); } }
 
 export const getProgress = (id) => db.get("progress", id);
-export async function saveProgress(id, p) { p.updated = Date.now(); await db.put("progress", id, p); emit("progress", { id, ...p }); }
+export async function saveProgress(id, p) { p.updated = Date.now(); await guard(db.put("progress", id, p)).catch((e) => { if (!e.quota) throw e; }); emit("progress", { id, ...p }); }
 export async function allProgress() { return Object.fromEntries(await db.entries("progress")); }
 
 /* ------------------------------------------------- highlights / notes */
 // { id, bookId, ch, start, end, text, color, note, created, chTitle }
 export async function highlightsFor(bookId) { return (await db.all("highlights")).filter((h) => h.bookId === bookId).sort((a, b) => a.ch - b.ch || a.start - b.start); }
 export async function allHighlights() { return (await db.all("highlights")).sort((a, b) => b.created - a.created); }
-export async function saveHighlight(h) { if (!h.id) h.id = uid(); if (!h.created) h.created = Date.now(); await db.put("highlights", h.id, h); emit("highlights", h); return h; }
+export async function saveHighlight(h) { if (!h.id) h.id = uid(); if (!h.created) h.created = Date.now(); await guard(db.put("highlights", h.id, h)); emit("highlights", h); return h; }
 export async function deleteHighlight(id) { await db.del("highlights", id); emit("highlights", { id, removed: true }); }
 
 /* ---------------------------------------------------------- bookmarks */

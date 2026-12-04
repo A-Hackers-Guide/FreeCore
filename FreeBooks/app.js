@@ -1,13 +1,23 @@
 // FreeBooks: free classic ebooks and your own files, with a reader that's a
 // pleasure to use. Entry point: shell, routes, commands, settings, device
 // adaptations and OS integrations (file handlers, share target, drag & drop).
-import { h, shell, makeRouter, boot, shortcut, extraSettings, toast, fmt, iconBtn, menu, device, gamepadMap, registerCommand, confirmDialog, storageInfo, icon } from "../core/core.js";
+import { h, shell, makeRouter, boot, shortcut, extraSettings, toast, fmt, iconBtn, menu, device, gamepadMap, registerCommand, confirmDialog, storageInfo, icon, onboarding, resetOnboarding } from "../core/core.js";
 import { homePage, searchPage, shelfPage, browsePage, authorPage, bookPage } from "./views.js";
 import { libraryPage, statsPage, notesPage, importDialog } from "./libview.js";
-import { readerView, closeReader, readerOpen as textReaderOpen, readerAction as textReaderAction } from "./reader.js";
-import { pagesView, closePages, pagesOpen, pagesAction } from "./pages.js";
+// The reader (the biggest module) and the page viewer load on first use; the
+// service worker has them cached, so this works offline too.
+let RD = null, PV = null;
+const loadReader = async () => (RD = RD || (await import("./reader.js")));
+const loadPages = async () => (PV = PV || (await import("./pages.js")));
+const textReaderOpen = () => !!RD && RD.readerOpen();
+const textReaderAction = (name) => RD && RD.readerAction(name);
+const pagesOpen = () => !!PV && PV.pagesOpen();
+const pagesAction = (name) => PV && PV.pagesAction(name);
+const closeReader = () => RD && RD.closeReader();
+const closePages = () => PV && PV.closePages();
 import { importFiles } from "./books.js";
-import { allBooks, removeBook, store, readerPrefs, setReaderPref, allProgress, getBook } from "./store.js";
+import { allBooks, removeBook, store, readerPrefs, setReaderPref, allProgress, getBook, storageFullToast } from "./store.js";
+import { isQuotaError } from "./logic.js";
 import { FIXED } from "./formats.js";
 import { listsPage, kidsPage, randomBook, randomPage, LISTS } from "./discover.js";
 import { reviewPage, exportCsv } from "./review.js";
@@ -96,7 +106,8 @@ router
   .add("/club", (p, q) => clubPage(q))
   .add("/read/:id", async (p, q) => {
     const b = await getBook(p.id);
-    return b && FIXED.has(b.format) ? pagesView(p.id, q) : readerView(p.id, q);
+    if (b && FIXED.has(b.format)) return (await loadPages()).pagesView(p.id, q);
+    return (await loadReader()).readerView(p.id, q);
   });
 router.onChange((path) => {
   const r = path.split("/")[1] || "home";
@@ -105,6 +116,24 @@ router.onChange((path) => {
 });
 router.render();
 setTimeout(() => { try { clubReminder(); } catch (e) { console.warn(e); } }, 2500);
+// Warm the reader module while idle so the first book opens without a wait.
+(window.requestIdleCallback || ((f) => setTimeout(f, 3000)))(() => loadReader().catch(() => {}));
+// Storage full anywhere (a write we didn't catch): an actionable toast, not a silent failure.
+addEventListener("unhandledrejection", (e) => { if (isQuotaError(e.reason) || (e.reason && e.reason.quota)) { e.preventDefault(); storageFullToast(); } });
+
+/* ----------------------------------------------------------- first run */
+// A short tour of the app on the first visit (replay: palette → "FreeBooks tour").
+function appTour(force = false) {
+  const tab = (href) => document.querySelector(`.tabbar a[href="${href}"], .nav a[href="${href}"]`);
+  return onboarding("books", [
+    { title: "Welcome to FreeBooks", text: "70,000+ free classics and your own files, in a reader you can make your own. Nothing leaves this device: no account, no tracking." },
+    { target: tab("#/search"), title: "Find a book", text: "Search Project Gutenberg and Standard Ebooks by title, author or subject. Press / anywhere." },
+    { target: tab("#/library"), title: "Your library", text: "Books you save, download or import live here, with your place, highlights and reading goals." },
+    { target: '[aria-label="Import books"]', title: "Bring your own", text: "Import EPUB, PDF, comics, Word, text or Markdown files, or drop them on the window." },
+    { target: ".top-more", title: "Lots more", text: "Daily highlight review, vocabulary, book clubs, audiobooks, Wikisource and more. Ctrl+K finds anything." },
+  ], { force });
+}
+setTimeout(() => { if (!textReaderOpen() && !pagesOpen() && !document.querySelector(".backdrop")) appTour(); }, 1200);
 
 /* ------------------------------------------------------- e-ink everywhere */
 const applyEink = () => document.documentElement.toggleAttribute("data-eink", !!readerPrefs().eink);
@@ -148,6 +177,8 @@ cmd("paste", "Read it later: paste text, Markdown or a link", "file", () => past
 cmd("clippings", "Import Kindle highlights (My Clippings.txt)", "upload", () => importClippingsDialog(), ["kindle", "readwise", "clippings", "import"]);
 cmd("heatmap", "Reading heatmap, forecasts & achievements", "equalizer", () => go("#/stats"), ["calendar", "badges", "awards", "finish date", "mix"]);
 cmd("continue", "Continue reading", "book", continueReading, ["resume", "last book"]);
+cmd("tour", "FreeBooks tour: what's where", "info", () => { go("#/"); setTimeout(() => appTour(true), 300); }, ["help", "onboarding", "welcome", "how to", "tips"]);
+cmd("reader-tour", "Reader tour (shown next time you open a book)", "info", () => { resetOnboarding("books-reader"); store.set("seenReaderHelp", false); toast("The reader tour will show the next time you open a book."); }, ["help", "reader", "tips"]);
 cmd("eink", "E-ink mode on/off", "contrast", () => { setReaderPref("eink", !readerPrefs().eink); toast(readerPrefs().eink ? "E-ink mode on." : "E-ink mode off."); }, ["kindle", "paper", "black and white"]);
 // Round 4: library tools, study, book clubs, audiobook player extras.
 cmd("libtools-select", "Select books in your library (bulk tag, shelve, remove)", "check", () => { go("#/library"); setTimeout(startSelect, 150); }, ["bulk", "multi", "batch", "tag", "calibre"]);

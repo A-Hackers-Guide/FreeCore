@@ -542,3 +542,159 @@ export function clubIcs(club = {}, stamp = new Date()) {
   lines.push("END:VCALENDAR");
   return lines.join("\r\n") + "\r\n";
 }
+
+/* ===================================================== round 5: quality */
+// Publisher inline styles: only a few typographic properties are kept, and
+// values that break paginated columns are dropped (nowrap/pre lines that run
+// off the page, -9999px "image replacement" indents, huge margins).
+const KEEP_STYLE = /^(text-align|font-style|font-weight|font-variant|text-decoration|text-indent|margin-left|padding-left|vertical-align|text-transform|white-space)$/;
+// A CSS length in rough "em" (16px = 1em, 12pt = 1em; % of a ~35em column). null when it isn't a plain length.
+export function lengthEm(v = "") {
+  const m = /^(-?\d*\.?\d+)\s*(px|em|rem|pt|%|ex|ch|vw|cm|mm|in)?$/i.exec(String(v).trim());
+  if (!m) return /^(0|auto|inherit|initial|normal)$/i.test(String(v).trim()) ? 0 : null;
+  const n = +m[1], u = (m[2] || "px").toLowerCase();
+  return u === "px" ? n / 16 : u === "pt" ? n / 12 : u === "%" ? n * 0.35 : u === "ex" || u === "ch" ? n / 2 : u === "vw" ? n * 0.25 : u === "cm" ? n * 2.36 : u === "mm" ? n * 0.236 : u === "in" ? n * 6 : n;
+}
+export function cleanStyle(style = "") {
+  const out = [];
+  for (const d of String(style).split(";")) {
+    const i = d.indexOf(":");
+    if (i < 0) continue;
+    const prop = d.slice(0, i).trim().toLowerCase(), val = d.slice(i + 1).trim().replace(/\s*!important$/i, "");
+    if (!KEEP_STYLE.test(prop) || !val || /url\(|expression|javascript:/i.test(val)) continue;
+    if (prop === "white-space") {
+      const v = val.toLowerCase();
+      if (v === "pre" || v === "pre-wrap" || v === "break-spaces") out.push("white-space:pre-wrap");
+      else if (v === "pre-line") out.push("white-space:pre-line");
+      continue; // nowrap / normal: dropped
+    }
+    if (prop === "text-indent" || prop === "margin-left" || prop === "padding-left") {
+      const em = lengthEm(val);
+      if (em == null) continue;
+      if (prop === "text-indent" ? em < -4 || em > 6 : em < 0 || em > 8) continue;
+    }
+    out.push(prop + ":" + val);
+  }
+  return out.join(";");
+}
+
+// Right-to-left scripts (Arabic, Hebrew, Persian, Urdu, Yiddish, Pashto, ...).
+export const isRtlLang = (lang = "") => /^(ar|he|iw|fa|ur|yi|ji|ps|sd|ckb|dv|syr|ug|arc|nqo)(\b|[-_])/i.test(String(lang).trim());
+// What an EPUB package says about its layout and page direction (regex, no DOM needed).
+export function packageInfo(opf = "") {
+  const fixed = /rendition:layout["']?\s*>\s*pre-paginated/i.test(opf) || /<meta[^>]+name=["']fixed-layout["'][^>]+content=["']true/i.test(opf) || /<meta[^>]+property=["']rendition:layout["'][^>]*content=["']pre-paginated/i.test(opf);
+  const ppd = /<spine[^>]*page-progression-direction=["'](rtl|ltr)["']/i.exec(opf);
+  return { fixed, rtl: ppd ? ppd[1].toLowerCase() === "rtl" : null };
+}
+
+// Highlights are character offsets into a chapter's text plus the quoted
+// text. If the chapter text changed (another edition of the file, different
+// cleaning), find the quote again nearest to where it was. Returns the range
+// to use ({ start, end, moved }), or null when the quote can't be found (the
+// caller keeps the old offsets then).
+const squash = (s) => String(s || "").replace(/\s+/g, "");
+function isSubseq(needle, hay) {
+  let j = 0;
+  for (let i = 0; i < hay.length && j < needle.length; i++) if (hay[i] === needle[j]) j++;
+  return j === needle.length;
+}
+export function reanchor(chText = "", hl = {}) {
+  const want = squash(hl.text).slice(0, 3000);
+  const start = hl.start | 0, end = Math.max(start, hl.end | 0);
+  if (!want) return { start, end, moved: false };
+  const here = squash(chText.slice(start, end));
+  // Same text (selection strings drop hidden page numbers: allow extra characters in the book).
+  if (here.startsWith(want) || here === want || (here.length <= want.length * 1.3 + 20 && isSubseq(want, here))) return { start, end, moved: false };
+  // Map squashed positions back to the real text.
+  const pos = [];
+  let flat = "";
+  for (let i = 0; i < chText.length; i++) if (!/\s/.test(chText[i])) { flat += chText[i]; pos.push(i); }
+  let best = -1, bestD = Infinity;
+  for (let p = flat.indexOf(want); p >= 0; p = flat.indexOf(want, p + 1)) {
+    const d = Math.abs(pos[p] - start);
+    if (d < bestD) { best = p; bestD = d; }
+  }
+  if (best < 0) return null;
+  const s = pos[best], e = pos[best + want.length - 1] + 1;
+  const full = squash(hl.text).length > want.length ? Math.min(chText.length, s + (end - start)) : e;
+  return { start: s, end: Math.max(e, full), moved: true };
+}
+
+// Windowed (virtual) grid: which items to render for a scroll position.
+// top = where the list starts inside the scroller, rowH = row height incl. gap.
+export function gridWindow({ scrollTop = 0, viewH = 800, top = 0, rowH = 300, cols = 1, count = 0, overscan = 3 } = {}) {
+  cols = Math.max(1, cols | 0);
+  const rows = Math.ceil(count / cols);
+  if (!count || rowH <= 0) return { start: 0, end: 0, firstRow: 0, rows };
+  const y = scrollTop - top;
+  const firstRow = Math.max(0, Math.min(rows - 1, Math.floor(y / rowH) - overscan));
+  const lastRow = Math.max(firstRow + 1, Math.min(rows, Math.ceil((y + viewH) / rowH) + overscan));
+  return { start: firstRow * cols, end: Math.min(count, lastRow * cols), firstRow, rows };
+}
+
+// Library search: one folded haystack per book, built once; every word typed must match.
+export const fold = (s = "") => String(s).normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
+export function bookHaystack(b = {}) {
+  return fold([b.title, b.author, (b.tags || []).join(" "), (b.series || {}).name, b.lang, b.publisher, b.translator, (b.subjects || []).join(" ")].filter(Boolean).join(" \u0001 "));
+}
+export function filterBooks(list = [], query = "", hay = bookHaystack) {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return list;
+  return list.filter((b) => { const s = hay(b); return words.every((w) => s.includes(w)); });
+}
+// Library chip counts in one pass (statuses, downloaded, own files, tags, shelves).
+export function libraryCounts(books = []) {
+  const c = { all: books.length, reading: 0, want: 0, finished: 0, dnf: 0, downloaded: 0, mine: 0, tags: new Map(), shelves: new Map() };
+  for (const b of books) {
+    if (b.status && c[b.status] != null && b.status !== "all") c[b.status]++;
+    if (b.downloaded) c.downloaded++;
+    if (b.source && b.source.kind === "local") c.mine++;
+    for (const t of b.tags || []) c.tags.set(t, (c.tags.get(t) || 0) + 1);
+    for (const s of b.shelves || []) c.shelves.set(s, (c.shelves.get(s) || 0) + 1);
+  }
+  return c;
+}
+
+// Storage full? (IndexedDB / Cache quota errors differ between browsers.)
+export function isQuotaError(e) {
+  if (!e) return false;
+  const n = e.name || (e.inner && e.inner.name) || "";
+  return n === "QuotaExceededError" || n === "NS_ERROR_DOM_QUOTA_REACHED" || e.code === 22 || e.code === 1014 || /quota|disk is full|storage is full|not enough (storage|space)/i.test(String(e.message || ""));
+}
+// A short, actionable message for a network failure.
+export function netMessage(e, online = true) {
+  if (!online) return "You're offline. Books you've downloaded still open from your library.";
+  const m = String((e && e.message) || e || "");
+  if (/failed to fetch|networkerror|load failed|network request failed|err_internet|timed? ?out|timeout|aborted/i.test(m)) return "Couldn't reach the server. Check your connection and try again.";
+  return m || "Something went wrong.";
+}
+
+// Reader links carry a one-off position (?ch=&off=, ?q=, ?listen=); once
+// used it's removed, so reloading the page resumes where you are now.
+export function stripReadQuery(hash = "") {
+  const i = hash.indexOf("?");
+  if (i < 0) return hash;
+  const qs = new URLSearchParams(hash.slice(i + 1));
+  for (const k of ["ch", "off", "q", "listen"]) qs.delete(k);
+  const rest = qs.toString();
+  return hash.slice(0, i) + (rest ? "?" + rest : "");
+}
+// Reader announcements for screen readers (page turns are terse, chapters say their title).
+export function pageAnnouncement({ page = 0, pages = 1, chTitle = "", chapterChanged = false, pct = 0, mode = "paged" } = {}) {
+  const where = mode === "paged" ? `Page ${page + 1} of ${pages}` : `${Math.floor(pct * 100)}% through the book`;
+  return chapterChanged ? `${chTitle}. ${where}.` : `${where}.`;
+}
+// Right-to-left books turn the other way: the left side goes forward.
+export const flipForRtl = (act, rtl) => (!rtl ? act : act === "next" ? "prev" : act === "prev" ? "next" : act);
+
+// Highlights of one book as Markdown (also used by the library's export).
+export function highlightsMarkdown(record = {}, hls = []) {
+  const lines = [`# ${record.title}`, record.author ? `*${record.author}*` : "", "", `Highlights and notes exported from FreeBooks on ${new Date().toLocaleDateString()}.`, ""];
+  let last = null;
+  for (const x of [...hls].sort((a, b) => a.ch - b.ch || a.start - b.start)) {
+    if (x.chTitle !== last) { lines.push(`## ${x.chTitle || "Section " + (x.ch + 1)}`, ""); last = x.chTitle; }
+    lines.push(...x.text.split("\n").map((l) => "> " + l), "");
+    if (x.note) lines.push(x.note, "");
+  }
+  return lines.join("\n");
+}

@@ -4,7 +4,7 @@
 // this device in localStorage "freebooks.summaries" ({ bookId: { ch: { title, text, updated } } }).
 import { h, toast, dialog, downloadBlob, shareOrCopy, plural } from "../core/core.js";
 import { store, getBook, patchBook, highlightsFor } from "./store.js";
-import { citation, citeFields, STYLES } from "./cite.js";
+import { citation, citeFields, STYLES, sentenceCase } from "./cite.js";
 import { studyGuideMarkdown, studyGuideHtml } from "./logic.js";
 import { vocabList } from "./vocab.js";
 import { openStored } from "./books.js";
@@ -42,21 +42,29 @@ function citePanel(rec) {
   const inputs = {};
   const row = (k, label, ph = "") => { inputs[k] = h("input.input", { value: fields[k] || "", placeholder: ph, oninput: render }); return h("label.field", h("span", label), inputs[k]); };
   const out = h("div.cite-out", { "aria-live": "polite" });
+  // APA wants sentence case, but only you know which words are names: the guess is editable.
+  const apaRow = row("apaTitle", "APA title (sentence case: capitals only for names)", sentenceCase(fields.title || ""));
+  const apaNote = h("p.small.muted.apa-note", "");
   function render() {
     const f = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value]));
     const c = citation(f, style.value);
     out.innerHTML = c.html;
     out.dataset.text = c.text;
+    const apa = style.value === "apa";
+    apaRow.hidden = !apa;
+    apaNote.textContent = apa && !f.apaTitle.trim() ? `APA titles use sentence case. FreeBooks guessed "${sentenceCase(f.title)}"; if a word is a name (a person, place or holiday) keep its capital: set the APA title below.` : "";
   }
   style.addEventListener("change", () => { store.set("citeStyle", style.value); render(); });
   const panel = h("div.stack",
     h("label.field", h("span", "Style"), style),
     out,
+    apaNote,
+    apaRow,
     h("div.row.wrap",
       h("button.btn.primary.sm", { type: "button", onclick: () => copy(out.dataset.text) }, "Copy citation"),
       h("button.btn.ghost.sm", { type: "button", onclick: async () => {
         const f = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]));
-        await patchBook(rec.id, { year: f.year, publisher: f.publisher, translator: f.translator, edition: f.edition, citeUrl: f.url !== ((rec.source || {}).url || "") ? f.url : rec.citeUrl || "" });
+        await patchBook(rec.id, { year: f.year, publisher: f.publisher, translator: f.translator, edition: f.edition, apaTitle: f.apaTitle, citeUrl: f.url !== ((rec.source || {}).url || "") ? f.url : rec.citeUrl || "" });
         toast("Citation details saved with the book.");
       } }, "Save these details")),
     h("details", h("summary.small", "Edit the details"),

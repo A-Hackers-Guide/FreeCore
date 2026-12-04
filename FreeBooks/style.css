@@ -235,15 +235,17 @@ blockquote.quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--ac
 .ch-root hr { border: 0; border-top: 1px solid var(--rd-line); width: 30%; margin: 1.5em auto; }
 .ch-root pre { white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace; font-size: .85em; }
 .ch-root code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; }
-.ch-root ul, .ch-root ol { padding-left: 1.6em; margin: .6em 0; }
-.ch-root table { border-collapse: collapse; margin: 1em 0; font-size: .9em; max-width: 100%; }
+.ch-root ul, .ch-root ol { padding-inline-start: 1.6em; margin: .6em 0; }
+/* Wide tables scroll sideways instead of spilling into the next page. */
+.ch-root table { border-collapse: collapse; margin: 1em 0; font-size: .9em; max-width: 100%; display: block; overflow-x: auto; }
+.ch-root table > * { display: revert; }
 .ch-root td, .ch-root th { border: 1px solid var(--rd-line); padding: .25em .5em; vertical-align: top; }
 .ch-root sup, .ch-root sub { line-height: 0; }
 .ch-root .smcap, .ch-root .smallcaps, .ch-root .sc, .ch-root abbr.name { font-variant: small-caps; }
 .ch-root .center, .ch-root .c, .ch-root .titlepage, .ch-root [epub\:type~="title"] { text-align: center; text-indent: 0; }
 .ch-root .right, .ch-root .signature { text-align: right; }
 .ch-root .poem, .ch-root .stanza, .ch-root .verse, .ch-root [epub\:type~="z3998:poem"] p, .ch-root [epub\:type~="z3998:verse"] p { text-indent: 0; text-align: left !important; }
-.ch-root .poem, .ch-root [epub\:type~="z3998:poem"] { margin: 1em 0 1em 1.5em; }
+.ch-root .poem, .ch-root [epub\:type~="z3998:poem"] { margin-block: 1em; margin-inline: 1.5em 0; }
 .ch-root .stanza, .ch-root .verse { margin: 0 0 .9em; }
 .ch-root .poem .i2 { padding-left: 2em; } .ch-root .poem .i4 { padding-left: 4em; }
 .ch-root .pagenum, .ch-root [epub\:type~="pagebreak"] { display: none; }
@@ -278,10 +280,11 @@ blockquote.quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--ac
 
 /* Chrome (top & bottom bars) */
 .rd-top, .rd-bottom { position: absolute; left: 0; right: 0; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 6px 8px; background: var(--rd-chrome); color: var(--rd-fg);
-  transition: transform .2s ease, opacity .2s; opacity: 0; pointer-events: none; font-family: var(--font); -webkit-user-select: none; user-select: none; }
+  /* Hidden menus are also out of the Tab order (visibility), not just transparent. */
+  transition: transform .2s ease, opacity .2s, visibility 0s linear .2s; opacity: 0; visibility: hidden; pointer-events: none; font-family: var(--font); -webkit-user-select: none; user-select: none; }
 .rd-top { top: 0; transform: translateY(-100%); border-bottom: 1px solid var(--rd-line); padding-top: max(6px, env(safe-area-inset-top)); }
 .rd-bottom { bottom: 0; transform: translateY(100%); border-top: 1px solid var(--rd-line); padding-bottom: max(8px, env(safe-area-inset-bottom)); }
-.reader.chrome .rd-top, .reader.chrome .rd-bottom { transform: none; opacity: 1; pointer-events: auto; }
+.reader.chrome .rd-top, .reader.chrome .rd-bottom { transform: none; opacity: 1; visibility: visible; pointer-events: auto; transition-delay: 0s; }
 .rd-top .icon-btn, .rd-bottom .icon-btn { color: var(--rd-fg); }
 .rd-top .icon-btn:hover, .rd-bottom .icon-btn:hover { background: var(--rd-line); }
 .rd-top .icon-btn.on { color: var(--accent); background: var(--accent-soft); }
@@ -711,3 +714,41 @@ body > .ab-bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + e
 .car-small .car-btn { min-height: 60px; }
 @media (max-width: 520px) { .car-row { flex-wrap: nowrap; gap: 8px; } .car-btn { min-width: 56px; min-height: 64px; padding: 6px; } .car-btn svg { width: 32px; height: 32px; } .car-row:not(.car-small) .car-lbl { display: none; } .car-play { min-width: 96px; min-height: 96px; } .car-small .car-btn { min-width: 120px; } }
 :root[data-form="tv"] .car-btn { min-width: 110px; min-height: 110px; }
+
+/* =====================================================================
+   Round 5: quality (RTL, fixed layout, accessibility, big libraries)
+   ===================================================================== */
+.ch-root { overflow-wrap: break-word; }
+.ch-root pre, .ch-root code { overflow-wrap: anywhere; }
+.ch-root [dir="rtl"], .ch-root[dir="rtl"] { text-align: start; }
+.reader[data-rtl] .ch-root blockquote { margin-inline: 1.2em; }
+/* Fixed-layout books: each spine item is one picture-led page, fitted to the screen. */
+.reader.fxl .ch-root img, .reader.fxl .ch-root svg { display: block; margin: 0 auto; max-height: calc(var(--rd-h, 600px) - 8px); width: auto; }
+.reader.fxl .ch-root p { text-indent: 0; text-align: center; }
+/* Keyboard / remote focus is always visible in the reader, in every theme. */
+.reader :is(.rd-top, .rd-bottom, .rd-panel, .rd-selbar, .rd-side, .rd-autobar) :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.reader .rd-flow:focus-visible { outline: 2px dashed color-mix(in srgb, var(--rd-fg) 45%, transparent); outline-offset: -6px; }
+.reader[data-rtheme="contrast"] :focus-visible { outline-color: #ffd400 !important; }
+:root[data-form="tv"] .reader :is(.rd-top, .rd-bottom, .rd-panel) :focus { outline: 4px solid var(--accent); outline-offset: 3px; transform: scale(1.06); }
+:root[data-form="tv"] .lib-row:focus-within, :root[data-form="tv"] .nb-item:focus { outline: 4px solid var(--accent); outline-offset: 2px; }
+/* Reduced motion (system setting or Settings → This device). */
+:root[data-reducemotion] .rd-top, :root[data-reducemotion] .rd-bottom, :root[data-reducemotion] .rd-panel { transition: none; animation: none; }
+@media (prefers-reduced-motion: reduce) { .rd-top, .rd-bottom, .rd-panel { transition: none; animation: none; } }
+/* Windows high contrast / forced colours: highlights and the selection bar stay visible. */
+@media (forced-colors: active) {
+  .ch-root mark.hl { forced-color-adjust: none; background: Mark !important; color: MarkText; outline: 1px solid CanvasText; }
+  .rd-selbar, .rd-panel, .rd-top, .rd-bottom { border: 1px solid CanvasText; }
+  .rd-selbar .sw { forced-color-adjust: none; }
+  ::highlight(fb-tts), ::highlight(fb-search) { background-color: Highlight; color: HighlightText; }
+}
+/* Windowed library grid/list. */
+.vgrid { position: relative; }
+.vgrid .vpad { height: 0; }
+.vgrid .v-away { position: absolute !important; left: -9999px; top: 0; }
+/* Offline and first-run cards. */
+.offline-note { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; }
+.offline-note svg { width: 26px; height: 26px; fill: currentColor; flex: none; }
+.start-card { margin: 0 0 20px; }
+.start-card h2 { margin: 0 0 8px; }
+.start-steps { margin: 0 0 12px; padding-inline-start: 1.3em; display: grid; gap: 6px; }
+.note.err svg { width: 22px; height: 22px; fill: currentColor; flex: none; }
