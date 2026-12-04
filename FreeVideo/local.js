@@ -301,12 +301,22 @@ export function probe(file, { width = 480 } = {}) {
     const timer = setTimeout(() => finish({ duration: fin(v.duration), width: v.videoWidth, height: v.videoHeight, thumb: null, playable: !!v.videoWidth }), 15000);
     v.muted = true; v.preload = "auto"; v.playsInline = true;
     v.addEventListener("error", () => finish({ duration: 0, width: 0, height: 0, thumb: null, playable: false }));
+    // Recorder WebM (screen recordings, editor exports) has no duration in its
+    // header: seeking far past the end makes the browser work it out.
+    let measuring = false;
+    const toThumb = () => {
+      const d = fin(v.duration);
+      try { v.currentTime = d ? Math.min(d * 0.1, 600) : 1; } catch { finish({ duration: d, width: v.videoWidth, height: v.videoHeight, thumb: null, playable: true }); }
+    };
     v.addEventListener("loadedmetadata", () => {
       const d = isFinite(v.duration) ? v.duration : 0;
       if (!v.videoWidth) { finish({ duration: d, width: 0, height: 0, thumb: null, playable: d > 0 ? "audio" : false }); return; }
-      try { v.currentTime = d ? Math.min(d * 0.1, 600) : 1; } catch { finish({ duration: d, width: v.videoWidth, height: v.videoHeight, thumb: null, playable: true }); }
+      if (v.duration === Infinity) { measuring = true; try { v.currentTime = 1e9; return; } catch { measuring = false; } }
+      toThumb();
     });
     v.addEventListener("seeked", () => {
+      if (done) return;
+      if (measuring) { measuring = false; toThumb(); return; }
       const c = document.createElement("canvas");
       const ar = v.videoWidth / v.videoHeight;
       c.width = Math.min(width, v.videoWidth); c.height = Math.round(c.width / ar);
@@ -314,7 +324,7 @@ export function probe(file, { width = 480 } = {}) {
         c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
         c.toBlob((b) => finish({ duration: fin(v.duration), width: v.videoWidth, height: v.videoHeight, thumb: b, playable: true }), "image/jpeg", 0.8);
       } catch { finish({ duration: fin(v.duration), width: v.videoWidth, height: v.videoHeight, thumb: null, playable: true }); }
-    }, { once: true });
+    });
     v.src = url;
   });
 }

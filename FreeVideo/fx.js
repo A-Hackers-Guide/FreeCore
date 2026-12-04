@@ -5,9 +5,20 @@
 // allows CORS (otherwise the browser outputs silence), so the player only
 // creates this for CORS-clean sources: your files, downloads, Commons, NASA,
 // PeerTube and (usually) Jellyfin.
-//   source -> night compressor -> gain (up to 3x) -> limiter -> speakers
+//   source -> night compressor -> gain (up to 3x) -> loudness normaliser -> limiter -> speakers
+// The normaliser measures the level (RMS) and slowly rides a gain towards a
+// target, so quiet and loud videos play at a similar loudness.
+export const NORM_TARGET = 0.1;   // RMS (about -20 dBFS)
+export const NORM_MIN = 0.35, NORM_MAX = 4;
+// One step of the normaliser's gain: towards target/rms, fast down, slow up; silence leaves it alone.
+export function normGainStep(cur, rms, dt, { target = NORM_TARGET, min = NORM_MIN, max = NORM_MAX } = {}) {
+  if (!(rms > 0.003)) return cur;
+  const want = Math.min(max, Math.max(min, target / rms));
+  const tau = want < cur ? 0.6 : 4;
+  return cur + (want - cur) * (1 - Math.exp(-Math.max(0, dt) / tau));
+}
 export class AudioFX {
-  constructor(video) { this.v = video; this.ctx = null; this.gain = 1; this.night = false; }
+  constructor(video) { this.v = video; this.ctx = null; this.gain = 1; this.night = false; this.norm = false; this.normGain = 1; this.normTimer = 0; }
   get active() { return !!this.ctx; }
   static supported() { return typeof window !== "undefined" && !!(window.AudioContext || window.webkitAudioContext); }
   ensure() {
@@ -19,22 +30,36 @@ export class AudioFX {
     this.g = this.ctx.createGain();
     this.limit = this.ctx.createDynamicsCompressor();
     this.limit.threshold.value = -1; this.limit.knee.value = 0; this.limit.ratio.value = 20; this.limit.attack.value = 0.002; this.limit.release.value = 0.1;
-    this.src.connect(this.comp); this.comp.connect(this.g); this.g.connect(this.limit); this.limit.connect(this.ctx.destination);
+    this.ng = this.ctx.createGain();
+    this.an = this.ctx.createAnalyser(); this.an.fftSize = 2048; this.buf = new Float32Array(this.an.fftSize);
+    this.src.connect(this.comp); this.comp.connect(this.g); this.g.connect(this.ng); this.g.connect(this.an); this.ng.connect(this.limit); this.limit.connect(this.ctx.destination);
   }
-  set({ gain = this.gain, night = this.night } = {}) {
+  level() { if (!this.an) return 0; this.an.getFloatTimeDomainData(this.buf); let s = 0; for (let i = 0; i < this.buf.length; i++) s += this.buf[i] * this.buf[i]; return Math.sqrt(s / this.buf.length); }
+  set({ gain = this.gain, night = this.night, norm = this.norm } = {}) {
     this.gain = Math.min(3, Math.max(1, gain));
     this.night = !!night;
-    if (!this.ctx && this.gain === 1 && !this.night) return;
+    this.norm = !!norm;
+    if (!this.ctx && this.gain === 1 && !this.night && !this.norm) return;
     this.ensure();
     const c = this.comp, t = this.ctx.currentTime;
     // Night mode: squash loud explosions, lift quiet dialogue.
     if (this.night) { c.threshold.setValueAtTime(-42, t); c.knee.setValueAtTime(18, t); c.ratio.setValueAtTime(10, t); c.attack.setValueAtTime(0.004, t); c.release.setValueAtTime(0.3, t); }
     else { c.threshold.setValueAtTime(0, t); c.knee.setValueAtTime(0, t); c.ratio.setValueAtTime(1, t); }
     this.g.gain.setTargetAtTime(this.gain * (this.night ? 1.8 : 1), t, 0.05);
+    clearInterval(this.normTimer);
+    if (this.norm) {
+      let last = performance.now();
+      this.normTimer = setInterval(() => {
+        if (!this.ctx) { clearInterval(this.normTimer); return; }
+        const now = performance.now();
+        if (!this.v.paused) { this.normGain = normGainStep(this.normGain, this.level(), (now - last) / 1000); this.ng.gain.setTargetAtTime(this.normGain, this.ctx.currentTime, 0.1); }
+        last = now;
+      }, 200);
+    } else { this.normGain = 1; this.ng.gain.setTargetAtTime(1, t, 0.1); }
     if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
   }
   resume() { if (this.ctx && this.ctx.state === "suspended") this.ctx.resume().catch(() => {}); }
-  close() { try { this.ctx && this.ctx.close(); } catch {} this.ctx = null; }
+  close() { clearInterval(this.normTimer); try { this.ctx && this.ctx.close(); } catch {} this.ctx = null; }
 }
 
 // Seek preview: frames are grabbed from a hidden, muted copy of the video

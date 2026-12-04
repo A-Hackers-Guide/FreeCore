@@ -38,6 +38,15 @@ export function registerAppCommands({ keysDialog, importPicked, importFolder, pr
   C("goal", "Set a weekly watch goal…", "timer", go("/learn"), { keywords: ["goal", "habit"] });
   C("importPlaylist", "Import a playlist file (M3U / XSPF)…", "playlist", () => importPlaylist(), { keywords: ["vlc", "xspf", "m3u", "kodi"] });
   C("randomClassic", "Random classic film", "shuffle", go("/classics?random=1"), { keywords: ["surprise", "lucky"] });
+  // Round 5: diary, editor, subtitle editor, festival, kids
+  C("diary", "Diary: films you've watched", "today", go("/diary"), { keywords: ["letterboxd", "trakt", "log", "watched", "ratings", "reviews"] });
+  C("diary.stats", "Diary stats: your year in film", "stats", go("/diary?view=stats"), { keywords: ["year in review", "wrapped", "statistics"] });
+  C("diary.reviews", "Your reviews", "edit", go("/diary?view=reviews"), { keywords: ["review", "letterboxd"] });
+  C("editor", "Video editor (Studio)", "movie", go("/studio/edit"), { keywords: ["edit", "timeline", "trim", "split", "montage", "transitions", "titles"] });
+  C("editor.new", "New video editor project", "add", async () => { const { newProject } = await import("./pages/editor.js"); newProject(); }, { keywords: ["edit", "timeline"] });
+  C("subeditor", "Subtitle editor (Studio)", "subtitles", go("/studio/subs"), { keywords: ["srt", "vtt", "captions", "create subtitles", "tap to time"] });
+  C("festival", "Festival picks: curated programmes", "star", go("/festival"), { keywords: ["curated", "film festival", "programme", "essays"] });
+  C("kidsHome", "Kids corner (big buttons)", "kids", go("/"), { keywords: ["kids", "children"], when: () => isKids() });
   C("smart.inprogress", "Smart collection: In progress", "history", go("/collection/smart:in-progress"), { keywords: ["continue"] });
   C("smart.unwatched", "Smart collection: Unwatched", "watchLater", go("/collection/smart:unwatched"));
   C("smart.short", "Smart collection: Short films (< 20 min)", "timer", go("/collection/smart:short"));
@@ -94,7 +103,8 @@ export function registerPlayerCommands(player) {
   const icons = { toggle: "play", toggleK: "play", back10: "replay10", fwd10: "forward10", back5: "replay10", fwd5: "forward10", volUp: "volume", volDown: "volume", prevChapter: "prev", nextChapter: "next",
     framePrev: "prev", frameNext: "next", start: "replay10", end: "next", fullscreen: "fullscreen", mute: "volume", subs: "subtitles", subEarlier: "subtitles", subLater: "subtitles", ab: "repeat",
     intro: "next", screenshot: "photo", menu: "settings", pip: "pip", theater: "tv", next: "next", prev: "prev", slower: "speed", faster: "speed", audioOnly: "music", note: "edit", live: "tv", party: "devices", clip: "movie",
-    chUp: "next", chDown: "prev", stats: "info", ambient: "contrast", subSync: "subtitles", companion: "pip" };
+    chUp: "next", chDown: "prev", stats: "info", ambient: "contrast", subSync: "subtitles", companion: "pip",
+    bookmark: "bookmark", burst: "camera", view360: "globe", tools: "build", chapterEdit: "listView", autoChapters: "movie", loudNorm: "equalizer", diaryLog: "today" };
   for (const a of PLAYER_ACTIONS) {
     if (a.id === "toggleK") continue;
     P(a.id, a.desc, icons[a.id] || "play", a.run, { key: keyLabel(a.id) || undefined });

@@ -2,7 +2,8 @@
 // Recordings and clips are saved in My videos (on this device) and can be
 // downloaded. Nothing is uploaded.
 import { h, fmt, toast, dialog, downloadBlob, keepAwake, confirmDialog } from "../../core/core.js";
-import { prefs } from "../ctx.js";
+import { prefs, store } from "../ctx.js";
+import * as T from "../timeline.js";
 import * as local from "../local.js";
 import { canRecord, canScreen, canCamera, screenStream, cameraStream, recordStream, extFor, exportClip, makeGif, frameAt } from "../media.js";
 import { emptyBox, vi, pageHead } from "../ui.js";
@@ -18,7 +19,7 @@ export async function saveToLibrary(blob, title, folder = "Recordings") {
 }
 
 // Result card: preview + Save / Download / Discard.
-function resultBox(blob, title, { onDone, folder = "Recordings", saved = null } = {}) {
+export function resultBox(blob, title, { onDone, folder = "Recordings", saved = null } = {}) {
   const url = URL.createObjectURL(blob);
   const isGif = blob.type === "image/gif";
   const media = isGif ? h("img.result-media", { src: url, alt: title }) : h("video.result-media", { src: url, controls: true, playsInline: true });
@@ -70,7 +71,16 @@ export function studioPage() {
         h("div.card.studio-card",
           h("h2", vi("movie"), "Clips, GIFs & poster frames"),
           h("p.muted.small", "Open a video (yours, or any open-licence film) and choose “Clip, GIF & poster frame” in the player menu, or press the command palette (Ctrl+K) → “Clip”."),
-          h("a.btn.ghost", { href: "#/library" }, vi("folder"), "Pick from My videos"))),
+          h("a.btn.ghost", { href: "#/library" }, vi("folder"), "Pick from My videos")),
+        h("div.card.studio-card",
+          h("h2", vi("movie"), "Video editor"),
+          h("p.muted.small", "Put clips on a timeline: trim, split, reorder, change speed (with ramps), crossfade, add titles and lower thirds, and background music that ducks under speech. Exports a new video on this device."),
+          (() => { const l = T.makeProjects(store).list(); return l.length ? h("div.muted.small", "Recent: ", ...l.slice(0, 3).map((p, i) => [i ? ", " : "", h("a", { href: `#/studio/edit/${p.id}` }, p.name)])) : null; })(),
+          h("div.row.wrap", h("a.btn.primary", { href: "#/studio/edit" }, vi("movie"), "Open the editor"))),
+        h("div.card.studio-card",
+          h("h2", vi("subtitles"), "Subtitle editor"),
+          h("p.muted.small", "Write or fix SRT / WebVTT subtitles for your videos with tap-to-time, reading-speed checks and timing tools, then save them onto the video."),
+          h("a.btn.ghost", { href: "#/studio/subs" }, vi("subtitles"), "Write subtitles"))),
       h("p.muted.small", "Recordings stay on this device (My videos → “Recordings”). The browser always asks before sharing your screen, camera or microphone."));
   }
 

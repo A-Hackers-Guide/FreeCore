@@ -50,6 +50,7 @@ export class Player {
     this.adj = { ...ADJ_DEFAULTS, ...(this.prefs.get("adj") || {}), zoom: 1, rotate: 0, flipH: false, flipV: false, fill: false };
     this.boost = 1;
     this.night = !!this.prefs.get("night");
+    this.norm = !!this.prefs.get("loudNorm");
     this.mini = false;
     this.cues2 = [];
     this.subIndex2 = -1;
@@ -191,7 +192,7 @@ export class Player {
     on("timeupdate", () => { this.updateTime(); this.tickProgress(); this.tickExtras(); });
     on("progress", () => this.updateBuffered());
     on("durationchange", () => { this.updateLive(); this.updateTime(); this.updateBuffered(); this.drawTicks(); if (this.preview) this.preview.setDuration(this.duration); });
-    on("loadedmetadata", () => { this.updateLive(); this.updateTime(); this.mediaSessionPosition(); this.el.classList.toggle("portrait", v.videoHeight > v.videoWidth); this.drawTicks(); this.measureFps(); });
+    on("loadedmetadata", () => { this.updateLive(); this.updateTime(); this.mediaSessionPosition(); this.el.classList.toggle("portrait", v.videoHeight > v.videoWidth); this.drawTicks(); this.measureFps(); this.measureDuration(); });
     on("volumechange", () => { this.updateButtons(); this.vol.value = v.muted ? 0 : v.volume; this.setVolFill(); });
     on("ratechange", () => this.mediaSessionPosition());
     on("ended", () => {
@@ -468,7 +469,7 @@ export class Player {
       this.setSource(this.qi, startAt, autoplay);
     }
     this.autoSubs();
-    if (media.cors && (this.night || this.boost > 1)) this.applyAudio();
+    if (media.cors && (this.night || this.boost > 1 || this.norm)) this.applyAudio();
     const reduce = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     this.setAmbient(!!this.prefs.get("ambient") && !device.lowEnd && !device.tenFoot && !reduce && !this.mini);
   }
@@ -562,6 +563,23 @@ export class Player {
   }
   pause() { this.v.pause(); }
   toggle() { const start = this.v.paused || this.v.ended; if (start) this.play(); else this.pause(); this.flash(start ? "play" : "pause"); }
+
+  // Recorder WebM files (screen recordings, editor exports) carry no duration:
+  // a hidden element seeks far past the end so the browser works it out.
+  measureDuration() {
+    const m = this.media, src = this.v.currentSrc;
+    if (!m || !m.local || m.duration > 0 || this.v.duration !== Infinity || !src) return;
+    const t = document.createElement("video");
+    t.muted = true; t.preload = "metadata";
+    const end = () => { t.removeAttribute("src"); t.load(); };
+    t.addEventListener("loadedmetadata", () => { try { t.currentTime = 1e9; } catch { end(); } }, { once: true });
+    t.addEventListener("seeked", () => {
+      if (isFinite(t.duration) && t.duration > 0 && this.media === m) { m.duration = t.duration; this.updateTime(); this.drawTicks(); if (this.preview) this.preview.setDuration(this.duration); }
+      end();
+    }, { once: true });
+    t.addEventListener("error", end, { once: true });
+    t.src = src;
+  }
 
   get time() { return this.offset + (this.v.currentTime || 0); }
   get duration() {
@@ -818,9 +836,10 @@ export class Player {
   canProcessAudio() { return !!(this.fx && this.media && this.media.cors && this.v.crossOrigin === "anonymous"); }
   setBoost(g) { this.boost = clamp(g, 1, 3); this.applyAudio(true); }
   setNight(on) { this.night = !!on; this.prefs.set("night", this.night); this.applyAudio(true); }
+  setNorm(on) { this.norm = !!on; this.prefs.set("loudNorm", this.norm); this.applyAudio(false); if (this.canProcessAudio()) this.flash("volume", "Normalise loudness: " + (this.norm ? "on" : "off")); else this.flash("warning", "This video's host doesn't allow sound processing.", 3000); }
   applyAudio(loud = false) {
     if (!this.canProcessAudio()) { if (loud && (this.boost > 1 || this.night)) this.flash("warning", "This video's host doesn't allow sound processing. Download it (or use your own copy) to boost it.", 4000); return; }
-    try { this.fx.set({ gain: this.boost, night: this.night }); } catch {}
+    try { this.fx.set({ gain: this.boost, night: this.night, norm: this.norm }); } catch {}
     if (loud) this.flash("volume", (this.night ? "Night mode · " : "") + "Volume boost " + Math.round(this.boost * 100) + "%");
   }
 
@@ -1027,6 +1046,8 @@ export class Player {
         this.o.onParty ? row("Watch together", null, () => { this.closePanel(); this.o.onParty(); }, { icon: "devices" }) : null,
         this.o.onNotes ? row("Notes & transcript", null, () => { this.closePanel(); this.o.onNotes(); }, { icon: "edit" }) : null,
         this.o.onClip && this.canClip() ? row("Clip, GIF & poster frame", null, () => { this.closePanel(); this.o.onClip(this.time); }, { icon: "movie" }) : null,
+        this.o.onTools ? row("Tools: bookmarks, chapters, burst, 360°…", null, () => { this.closePanel(); this.o.onTools(); }, { icon: "build", more: true }) : null,
+        this.o.onLog ? row("Log in my diary", null, () => { this.closePanel(); this.o.onLog(); }, { icon: "today" }) : null,
         document.pictureInPictureEnabled ? row("Picture-in-picture when I switch tabs", this.prefs.get("autoPiP") ? "On" : "Off", () => { this.prefs.set("autoPiP", !this.prefs.get("autoPiP")); this.mediaSession(); this.openPanel("root"); }, { icon: "pip" }) : null,
         this.o.onDownload && m.downloadable ? row("Download for offline", null, () => { this.closePanel(); this.o.onDownload(); }, { icon: "download" }) : null,
         !this.castBtn.hidden ? row("Cast to a TV", null, () => { this.closePanel(); this.cast(); }, { icon: "cast" }) : null,
@@ -1107,7 +1128,9 @@ export class Player {
         slider("Volume boost", 1, 3, 0.05, this.boost, pct, (x) => { this.boost = x; this.applyAudio(); }),
         row("Night mode", this.night ? "On" : "Off", () => { this.setNight(!this.night); this.openPanel("sound"); }, { icon: "moon" }),
         h("p.vp-note", "Night mode evens out the volume: quiet dialogue gets louder, explosions quieter."),
-        row("Reset", null, () => { this.boost = 1; this.setNight(false); this.openPanel("sound"); }, { icon: "refresh" })].filter(Boolean);
+        row("Normalise loudness", this.norm ? "On" : "Off", () => { this.setNorm(!this.norm); this.openPanel("sound"); }, { icon: "equalizer" }),
+        h("p.vp-note", "Keeps every video at a similar loudness, so you don't reach for the volume between a quiet film and a loud one."),
+        row("Reset", null, () => { this.boost = 1; this.setNight(false); if (this.norm) this.setNorm(false); this.openPanel("sound"); }, { icon: "refresh" })].filter(Boolean);
     } else if (page === "picture") {
       const a = this.adj;
       const cur = presetOf(a);

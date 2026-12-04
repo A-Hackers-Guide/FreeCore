@@ -7,6 +7,7 @@ import { errorBox, emptyBox, vi, paragraphs, SOURCES } from "../ui.js";
 import { itemMenu } from "./library.js";
 import { addToCollection, shareDialog, downloadDialog, ratingButtons } from "./collections.js";
 import { resolveMedia } from "./watch.js";
+import { logButton } from "./diary.js";
 
 // Rate / Save to collection / Share (with QR) / Download for offline.
 function moreActions(card, { download = true, ep = "" } = {}) {
@@ -19,6 +20,7 @@ function moreActions(card, { download = true, ep = "" } = {}) {
       try { await downloadDialog(await resolveMedia(card.source, card.id, ep ? { ep } : {})); } catch (err) { toast(err.message || "Can't download this video."); } finally { b.disabled = false; }
     } }, vi("download"), "Download") : null,
     ratingButtons(resumeKey(card.source, card.id, ep)),
+    logButton(card, ep),
   ];
 }
 

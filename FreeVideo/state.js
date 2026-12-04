@@ -1,3 +1,5 @@
+import { makeDiary } from "./diary.js";
+
 // Local state: resume positions, watch history, watch later, preferences.
 // Takes any store with get(key, def) / set(key, value) (core makeStore in the
 // app, a Map-backed fake in tests), so the logic is unit-testable in node.
@@ -29,6 +31,8 @@ export const PREF_DEFAULTS = {
   smartDownloads: false, // finishing a downloaded episode downloads the next one
   smartDelete: false,  // ...and deletes the one you finished
   heroPreview: true,   // muted preview in the home page's featured banner
+  diaryAuto: true,     // finishing a video logs it in the diary (no rating)
+  loudNorm: false,     // loudness normaliser (WebAudio compressor) where sound can be processed
 };
 
 const RESUME_MAX = 300, HISTORY_MAX = 300;
@@ -172,12 +176,35 @@ export function makeState(store, now = () => Date.now()) {
       return all[series] || null;
     },
     markers: (key) => (store.get("markers", {})[key] || []),
-    addMarker(key, start, title) {
+    addMarker(key, start, title, thumb = "") {
       const all = store.get("markers", {});
       const l = (all[key] || []).filter((m) => Math.abs(m.start - start) > 1);
-      l.push({ start: Math.round(start * 10) / 10, title: String(title || "").slice(0, 80) });
+      const m = { start: Math.round(start * 10) / 10, title: String(title || "").slice(0, 80) };
+      // A small JPEG data URL (bookmark with thumbnail); at most 40 per video keep one.
+      if (typeof thumb === "string" && thumb.startsWith("data:image/") && thumb.length < 12000 && l.filter((x) => x.thumb).length < 40) m.thumb = thumb;
+      l.push(m);
       l.sort((a, b) => a.start - b.start);
       all[key] = l;
+      store.set("markers", all);
+      return l;
+    },
+    renameMarker(key, start, title) {
+      const all = store.get("markers", {});
+      const m = (all[key] || []).find((x) => x.start === start);
+      if (!m) return all[key] || [];
+      m.title = String(title || "").slice(0, 80);
+      store.set("markers", all);
+      return all[key];
+    },
+    // Replaces all markers of a video (chapter editor, auto chapters).
+    setMarkers(key, list) {
+      const all = store.get("markers", {});
+      const l = (list || []).filter((m) => m && Number.isFinite(+m.start) && +m.start >= 0).map((m) => {
+        const o = { start: Math.round(+m.start * 10) / 10, title: String(m.title || "").slice(0, 80) };
+        if (typeof m.thumb === "string" && m.thumb.startsWith("data:image/") && m.thumb.length < 12000) o.thumb = m.thumb;
+        return o;
+      }).sort((a, b) => a.start - b.start).filter((m, i, arr) => i === 0 || m.start - arr[i - 1].start > 0.5).slice(0, 200);
+      if (l.length) all[key] = l; else delete all[key];
       store.set("markers", all);
       return l;
     },
@@ -277,7 +304,8 @@ export function makeState(store, now = () => Date.now()) {
   };
 
   const finishedMap = () => store.get("watched", {});
-  return { prefs, resume, history, later, ratings, playlists, stats, marks, notes, wb, plays, heat, goal, finishedMap };
+  const diary = makeDiary(store, now);
+  return { prefs, resume, history, later, ratings, playlists, stats, marks, notes, wb, plays, heat, goal, finishedMap, diary };
 }
 
 // Smooths replay bins into a 0-1 curve; null until some part was replayed.

@@ -25,6 +25,11 @@ import { livePage } from "./pages/live.js";
 import { showsPage, showPage, importPlaylistFile } from "./pages/shows.js";
 import { learnPage } from "./pages/learnhub.js";
 import { SUB_FONTS, SUB_EDGES } from "./a11y.js";
+import { channelsFor } from "./channels.js";
+import { diaryPage } from "./pages/diary.js";
+import { editorListPage, editorPage } from "./pages/editor.js";
+import { subEditorPage } from "./pages/subeditor.js";
+import { festivalPage, programmePage } from "./pages/festival.js";
 
 /* --------------------------------------------------------------- profile */
 
@@ -51,6 +56,7 @@ const { main, dock } = shell({
     { href: "#/server", label: "My server", icon: "server" },
     { href: "#/stream", label: "Network stream", icon: "tv" },
     { href: "#/studio", label: "Studio", icon: "record" },
+    { href: "#/festival", label: "Festival picks", icon: "star" },
     { href: "#/classics", label: "Classics explorer", icon: "movie" },
     "-",
     { label: "Your lists" },
@@ -58,6 +64,7 @@ const { main, dock } = shell({
     { href: "#/collections", label: "Collections", icon: "playlist" },
     { href: "#/downloads", label: "Downloads", icon: "download" },
     { href: "#/history", label: "History", icon: "history" },
+    { href: "#/diary", label: "Diary", icon: "today" },
     { href: "#/stats", label: "Your stats", icon: "timer" },
   ],
   topActions: [
@@ -66,6 +73,7 @@ const { main, dock } = shell({
       { label: "Collections", icon: "playlist", onclick: () => { location.hash = "/collections"; } },
       { label: "Downloads", icon: "download", onclick: () => { location.hash = "/downloads"; } },
       { label: "History", icon: "history", onclick: () => { location.hash = "/history"; } },
+      { label: "Diary", icon: "today", onclick: () => { location.hash = "/diary"; } },
       { label: "Your stats", icon: "timer", onclick: () => { location.hash = "/stats"; } },
       "-",
       { label: "My server", icon: "server", onclick: () => { location.hash = "/server"; } },
@@ -73,6 +81,8 @@ const { main, dock } = shell({
       { label: "Learn", icon: "book", onclick: () => { location.hash = "/learn"; } },
       { label: "Network stream", icon: "tv", onclick: () => { location.hash = "/stream"; } },
       { label: "Studio (record)", icon: "record", onclick: () => { location.hash = "/studio"; } },
+      { label: "Video editor", icon: "movie", onclick: () => { location.hash = "/studio/edit"; } },
+      { label: "Festival picks", icon: "star", onclick: () => { location.hash = "/festival"; } },
       { label: "Keyboard shortcuts", icon: "keyboard", onclick: () => shortcutsHelp() },
     ])),
     avatar,
@@ -98,6 +108,12 @@ router
   .add("/stream", streamPage)
   .add("/stream/list/:id", streamListPage)
   .add("/studio", studioPage)
+  .add("/studio/edit", editorListPage)
+  .add("/studio/edit/:id", editorPage)
+  .add("/studio/subs", subEditorPage)
+  .add("/diary", diaryPage)
+  .add("/festival", festivalPage)
+  .add("/festival/:id", programmePage)
   .add("/browse/:collection", collectionPage)
   .add("/search", searchPage)
   .add("/library", libraryPage)
@@ -268,7 +284,24 @@ function bindPlayerKeys() {
 bindPlayerKeys();
 nav.keysDialog = () => keysDialog(bindPlayerKeys);
 addEventListener("fv:profile", bindPlayerKeys);
-for (let d = 0; d <= 9; d++) shortcut(String(d), d === 0 ? "Jump to 0–90% (keys 0–9)" : "", P((p) => p.seekPercent(d / 10)), { when });
+// Digits jump to 0–90 %; on a live channel they type a channel number like a TV remote (101, 102…).
+let chanBuf = "", chanTimer = 0;
+function channelDigit(p, d) {
+  chanBuf = (chanBuf + d).slice(-3);
+  const list = channelsFor({ kids: isKids() });
+  const go = () => {
+    const n = +chanBuf; chanBuf = "";
+    const ch = list[n - 101];
+    if (!ch) { p.flash("tv", `No channel ${n}`, 1500); return; }
+    location.hash = `/watch/channel/${ch.id}`;
+  };
+  clearTimeout(chanTimer);
+  const want = list[+chanBuf - 101];
+  p.flash("tv", chanBuf.padEnd(3, "–") + (want ? " · " + want.name : ""), 1600);
+  if (chanBuf.length >= 3) go(); else chanTimer = setTimeout(go, 1500);
+}
+const onChannel = () => !!(nav.mini && nav.mini.r && nav.mini.r.channel);
+for (let d = 0; d <= 9; d++) shortcut(String(d), d === 0 ? "Jump to 0–90% (keys 0–9); on live TV: channel number" : "", P((p) => (onChannel() ? channelDigit(p, d) : p.seekPercent(d / 10))), { when });
 shortcut("/", "Search", () => { location.hash = "/search"; setTimeout(() => { const i = document.querySelector(".big-search input"); i && i.focus(); }, 60); });
 shortcut("?", "Keyboard shortcuts", () => shortcutsHelp());
 registerAppCommands({ keysDialog: () => nav.keysDialog(), importPicked, importFolder, profilesDialog, exportCollections: exportAllCollections, importCollections: importCollectionsFile, importPlaylist: importPlaylistFile });
@@ -326,6 +359,8 @@ extraSettings.video = () => {
     sw("heroPreview", "Previews on the home page", "A short muted preview in the featured banner (never with data saver or reduced motion)."),
     sw("smartDownloads", "Smart downloads", "Finishing a downloaded episode downloads the next one."),
     sw("smartDelete", "…and delete the finished episode", "Frees space automatically (with smart downloads)."),
+    sw("diaryAuto", "Log finished videos in my diary", "Adds a diary entry (without a rating) when you watch something to the end."),
+    sw("loudNorm", "Normalise loudness", "Keeps videos at a similar volume where the host allows sound processing (your files, NASA, Commons, PeerTube)."),
     sel("speed", "Default playback speed", [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => [s, s === 1 ? "Normal" : s + "×"])),
     sel("quality", "Preferred quality", [["auto", "Automatic (best that plays reliably, up to 1080p)"], ["high", "Highest available"], ["low", "Lowest (save data)"]]),
     sw("dataSaver", "Data saver", "Always start with the smallest version of a video." + (device.lowEnd ? " (On automatically on this device.)" : "")),

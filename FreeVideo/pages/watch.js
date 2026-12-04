@@ -8,6 +8,8 @@ import { nowNext, streamKind } from "../m3u.js";
 import { guardPlayer, markAutoNext } from "../wbguard.js";
 import { session as party, partyDialog, applySyncedStart } from "../party.js";
 import { learnPanel } from "../learnpanel.js";
+import { toolsDialog } from "../tools.js";
+import { logDialog, logButton } from "./diary.js";
 import { clipDialog } from "./studio.js";
 import { registerPlayerCommands } from "../commands.js";
 import { chooseQuality, fallbackQuality, MIN_RESUME } from "../state.js";
@@ -567,6 +569,12 @@ export function watchPage({ source, id }, query, isCurrent) {
         const was = S.resume.watched(media.key);
         S.resume.save(media.key, player.duration, player.duration, saveInfo);
         if (!was) S.stats.addFinished();
+        // Diary: finishing a film / episode logs it (once a day, without a rating).
+        if (!r.channel && prefs.get("diaryAuto") && !(media.live || player.isLive())) {
+          const card = info.card || {};
+          const e = S.diary.autoLog({ key: media.key, source: info.source, vid: info.id, ep: info.ep || "", title: info.title, poster: info.source === "local" ? "" : (card.poster || info.poster || ""), year: card.year || "" });
+          if (e) toast("Logged in your diary", { action: "Rate it", onAction: () => logDialog(card, { entry: e }), ms: 6000 });
+        }
         if (r.jfReport) r.jfReport.stop(player.duration);
         if (player.v.loop) return;
         if (r.channel) { retune(); return; }
@@ -592,6 +600,8 @@ export function watchPage({ source, id }, query, isCurrent) {
       onParty: () => partyDialog(info, player),
       onNotes: () => { const lp = nav.mini && nav.mini.learn; if (lp) lp.open("notes"); },
       onClip: (t) => clipDialog(player, r, t),
+      onTools: () => toolsDialog(player, r),
+      onLog: r.channel ? null : () => logDialog({ ...info.card, poster: info.source === "local" ? "" : info.card.poster }, { ep: info.ep || "" }),
       onKeys: nav.keysDialog ? () => nav.keysDialog() : null,
     });
     player.el.dataset.nav = "capture"; // the player owns the arrow keys (TV / remote)
@@ -685,6 +695,7 @@ export function watchPage({ source, id }, query, isCurrent) {
       h("div.row.wrap.watch-actions",
         ratingButtons(resumeKey(info.source, info.id)),
         laterBtn,
+        r.channel ? null : (() => { const b = logButton({ ...info.card, poster: info.source === "local" ? "" : info.card.poster }, info.ep || ""); b.classList.add("sm"); return b; })(),
         h("button.btn.ghost.sm", { type: "button", onclick: (e) => addToCollection(e, card) }, vi("playlistAdd"), "Save"),
         info.noShare ? null : h("button.btn.ghost.sm", { type: "button", onclick: () => shareDialog(info, nav.player ? nav.player.time : 0) }, vi("share"), "Share"),
         r.media.downloadable && !info.offline ? h("button.btn.ghost.sm", { type: "button", onclick: () => downloadDialog(r) }, vi("download"), "Download") : null,

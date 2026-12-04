@@ -10,6 +10,8 @@ import { TOPICS as WC_TOPICS } from "../sources/commons.js";
 import { TOPICS as PT_TOPICS } from "../sources/peertube.js";
 import { buildTaste, becauseSeed, rankCandidates, cardTerms, topTerms } from "../recs.js";
 import * as local from "../local.js";
+import { vicon } from "../ui.js";
+import { wbConfig, wellbeingCheck, limitState, dayKey as wbDay } from "../wellbeing.js";
 import * as dl from "../downloads.js";
 import { tile, shelf, vbtn, vi, itemHref } from "../ui.js";
 
@@ -105,6 +107,7 @@ export function homePage() {
       h("span", { html: searchIcon, style: "display:contents" }),
       h("input.input", { name: "q", type: "search", placeholder: "Search films, NASA, your videos…", "aria-label": "Search" })));
   root.append(top);
+  if (kids) root.append(kidsCorner(prof));
   featured(root);
 
   // Continue watching
@@ -219,4 +222,25 @@ export function homePage() {
   root.append(src);
   root.append(h("p.muted.small.credits", "Films and TV from the Internet Archive (public domain and openly licensed collections), space videos from the NASA Image and Video Library, freely licensed videos from Wikimedia Commons, and Creative Commons videos from PeerTube (found with SepiaSearch). FreeVideo isn't affiliated with any of them."));
   return root;
+}
+
+// Kids profiles: big, bright buttons to the best places, and how much watching is left today.
+export function kidsCorner(prof) {
+  const cfg = wbConfig(prof);
+  const used = S.wb.today();
+  const lim = limitState({ usedSec: used, limitMin: cfg.limitMin, warnMin: cfg.warnMin, extraMin: S.wb.extra(wbDay()) });
+  const chk = wellbeingCheck({ now: new Date(), usedSec: used, cfg, extraMin: S.wb.extra(wbDay()), bedOkUntil: S.wb.bedOkUntil() });
+  const left = chk.block === "bedtime" ? "It's bedtime: videos are sleeping too." : chk.block === "limit" ? "That's all the watching for today. See you tomorrow!"
+    : lim.state !== "off" ? `${Math.max(1, Math.round(lim.leftSec / 60))} minutes of watching left today` + (cfg.bedFrom ? ` · bedtime ${cfg.bedFrom}` : "") : cfg.bedFrom ? `Bedtime at ${cfg.bedFrom}` : "";
+  const cont = S.resume.list()[0];
+  const big = (href, label, iconName, color) => h("a.kid-tile", { href, style: `--c:${color}` }, h("span.kid-ic", { html: vicon(iconName) }), h("span", label));
+  return h("section.kids-corner", { "aria-label": "Kids corner" },
+    left ? h("div.kid-left" + (chk.block ? ".over" : ""), { html: vicon(chk.block === "bedtime" ? "sleep" : "timer") }, h("span", left)) : null,
+    h("div.kid-grid",
+      cont ? big(cont.href || "#/history", "Keep watching", "play", "#16a34a") : null,
+      big("#/browse/curated/toons", "Cartoons", "movie", "#ea580c"),
+      big("#/watch/channel/toons", "Cartoon TV", "tv", "#e0405e"),
+      big("#/browse/nasa/artemis", "Space", "rocket", "#2563eb"),
+      big("#/browse/peertube/animals", "Animals", "globe", "#15803d"),
+      big("#/festival/ink-and-rubber", "Old cartoons", "star", "#a16207")));
 }

@@ -5,6 +5,8 @@ import { h, toast, dialog } from "../core/core.js";
 import { prefs } from "./ctx.js";
 import { mergeKeymap, rebind, keyConflicts, comboFromEvent, prettyCombo, RESERVED_KEYS } from "./extras.js";
 import { vi } from "./ui.js";
+import { bookmarkHere, burst, chapterEditor, autoChapters } from "./tools.js";
+import { toggle360 } from "./vr360.js";
 
 // tv: arrow direction that moves focus on TV remotes instead.
 export const PLAYER_ACTIONS = [
@@ -48,6 +50,14 @@ export const PLAYER_ACTIONS = [
   { id: "ambient", desc: "Ambient glow on / off", key: "", run: (p) => p.setAmbient(!p.prefs.get("ambient"), true) },
   { id: "subSync", desc: "Sync subtitles by ear", key: "", run: (p) => (p.cues.length ? p.openPanel("subsync") : toast("Turn subtitles on first.")) },
   { id: "companion", desc: "Sign language / audio description track", key: "", run: (p) => p.o.onCompanion && p.o.onCompanion() },
+  { id: "bookmark", desc: "Bookmark this moment (with a thumbnail)", key: "x", run: (p) => bookmarkHere(p) },
+  { id: "burst", desc: "Screenshot burst (contact sheet)", key: "shift+s", run: (p) => burst(p) },
+  { id: "view360", desc: "360° view on / off", key: "v", run: (p) => { try { toggle360(p); } catch (e) { toast(e.message || String(e)); } } },
+  { id: "tools", desc: "Player tools (chapters, bookmarks, 360°…)", key: "o", run: (p) => p.o.onTools && p.o.onTools() },
+  { id: "chapterEdit", desc: "Chapter editor", key: "", run: (p) => chapterEditor(p) },
+  { id: "autoChapters", desc: "Automatic chapters from scene changes", key: "", run: (p) => autoChapters(p) },
+  { id: "loudNorm", desc: "Normalise loudness on / off", key: "", run: (p) => p.setNorm(!p.norm) },
+  { id: "diaryLog", desc: "Log this video in your diary", key: "", run: (p) => p.o.onLog && p.o.onLog() },
 ];
 export const DEFAULT_KEYS = Object.fromEntries(PLAYER_ACTIONS.map((a) => [a.id, a.key]));
 export const currentKeymap = () => mergeKeymap(DEFAULT_KEYS, prefs.get("keymap") || {});

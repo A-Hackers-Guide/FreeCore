@@ -43,6 +43,21 @@ export function guardPlayer(player) {
   let lastTick = performance.now();
   let pending = 0; // watched seconds not yet in the stats
 
+  // On-screen countdown for the last minutes before the limit / bedtime.
+  let chip = null, endsAt = 0, chipTimer = 0;
+  const showCount = (leftSec, kind) => {
+    endsAt = Date.now() + leftSec * 1000;
+    if (!chip) {
+      chip = h("div.wb-count", { role: "timer", "aria-live": "off" }, vi(kind === "bedtime" ? "sleep" : "timer"), h("span"));
+      player.el.append(chip);
+      chipTimer = setInterval(() => {
+        const s = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
+        chip.lastChild.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} ${kind === "bedtime" ? "to bedtime" : "left"}`;
+        chip.classList.toggle("last", s <= 60);
+      }, 1000);
+    }
+  };
+  const hideCount = () => { if (chip) { clearInterval(chipTimer); chip.remove(); chip = null; } };
   const interact = () => { if (!player.locked) resetInARow(); inARow = 0; };
   player.el.addEventListener("pointerdown", interact);
   player.el.addEventListener("keydown", interact);
@@ -72,7 +87,8 @@ export function guardPlayer(player) {
     const c = cont();
     if (playing) { pending += dt; c.sec += dt; c.last = Date.now(); SS.set("cont", c); }
     const r = wellbeingCheck({ now: new Date(), usedSec: S.wb.today() + (player._watchAcc || 0), cfg, continuousSec: c.sec, inARow, extraMin: S.wb.extra(dayKey()), bedOkUntil: S.wb.bedOkUntil() });
-    if (r.block) { blockUI(r.block); return; }
+    if (r.block) { hideCount(); blockUI(r.block); return; }
+    if (r.warn) showCount(r.warn.leftSec, r.warn.kind); else hideCount();
     if (player.locked === "limit" || player.locked === "bedtime") player.unlock();
     if (r.warn && playing) {
       const mins = Math.max(1, Math.ceil(r.warn.leftSec / 60));
@@ -103,6 +119,7 @@ export function guardPlayer(player) {
   player.v.addEventListener("play", onPlay);
   function stop() {
     clearInterval(t);
+    hideCount();
     player.v.removeEventListener("play", onPlay);
     player.el.removeEventListener("pointerdown", interact);
     player.el.removeEventListener("keydown", interact);
