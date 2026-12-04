@@ -4,7 +4,7 @@
 //   PDF             shown by the browser's own PDF viewer (pages.js); here we only read title/author/page count.
 // Everything runs on the device.
 import { openZip } from "./zip.js";
-import { memoryBook, esc, decodeText } from "./formats.js";
+import { memoryBook, esc, decodeText, imageType, pictureUrl } from "./formats.js";
 
 const byTag = (root, name) => Array.from(root.getElementsByTagNameNS("*", name));
 const first = (root, name) => byTag(root, name)[0] || null;
@@ -50,8 +50,10 @@ export function fb2ToBook(xml, fileTitle = "Untitled") {
       const bin = atob(b.textContent.replace(/\s+/g, ""));
       const u8 = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-      const blob = new Blob([u8], { type: b.getAttribute("content-type") || "image/jpeg" });
-      const u = URL.createObjectURL(blob);
+      // The declared type comes from the file: only picture types are used (SVG as a data: URL).
+      const type = imageType(b.getAttribute("content-type") || "", "");
+      const blob = new Blob([u8], { type });
+      const u = pictureUrl(u8, type);
       urls.push(u);
       imgs.set(b.getAttribute("id"), { u, blob });
     } catch {}

@@ -229,6 +229,8 @@ blockquote.quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--ac
 .ch-root :is(h1, h2, h3):first-child { margin-top: .4em; }
 .ch-root a { color: var(--rd-link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .ch-root a[href="#"]:not([data-href]) { color: inherit; text-decoration: none; }
+/* Links that leave the book (another site, mail): marked so they're never mistaken for a page in the book. */
+.ch-root a.bk-ext::after { content: "\2197"; content: "\2197" / ""; display: inline-block; margin-inline-start: .15em; font-size: .8em; text-decoration: none; opacity: .75; }
 .ch-root img, .ch-root svg { max-width: 100%; max-height: calc(var(--rd-h, 600px) - 24px); height: auto; object-fit: contain; break-inside: avoid; display: inline-block; }
 .ch-root figure, .ch-root .figcenter, .ch-root .illus { margin: 1em 0; text-align: center; break-inside: avoid; }
 .ch-root p > img:only-child { display: block; margin: .6em auto; }

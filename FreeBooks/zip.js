@@ -9,7 +9,16 @@ export const canUnzip = () => typeof DecompressionStream === "function" && (() =
   try { new DecompressionStream("deflate-raw"); return true; } catch { return false; }
 })();
 
-export async function openZip(blob) {
+// Limits for untrusted archives (zip bombs, absurd directories). Sizes are what
+// an entry inflates to; an entry may never inflate past what its directory
+// record declares either, so the declared total bounds the whole archive.
+export const ZIP_LIMITS = { maxEntry: 256 * 1024 * 1024, maxTotal: 2 * 1024 * 1024 * 1024, maxEntries: 20000 };
+const TOO_BIG = "This file is too big to open safely (it may be a zip bomb).";
+// Names that try to climb out of the archive or are absolute are never listed or opened.
+const badName = (n) => !n || /\u0000/.test(n) || /^([\\/]|[a-z]:)/i.test(n) || /(^|[\\/])\.\.([\\/]|$)/.test(n);
+
+export async function openZip(blob, opts = {}) {
+  const lim = { ...ZIP_LIMITS, ...opts };
   const size = blob.size;
   if (size < 22) throw new Error("This file is too small to be an EPUB.");
   const tailLen = Math.min(size, 65557);
@@ -20,12 +29,14 @@ export async function openZip(blob) {
   const count = tail.getUint16(eocd + 10, true);
   const cdSize = tail.getUint32(eocd + 12, true);
   const cdOff = tail.getUint32(eocd + 16, true);
+  if (count > lim.maxEntries) throw new Error("This archive has too many files to open safely.");
+  if (cdOff + cdSize > size) throw new Error("This file isn't a valid EPUB (zip) file: its directory is damaged.");
   const cd = new DataView(await blob.slice(cdOff, cdOff + cdSize).arrayBuffer());
   const utf8 = new TextDecoder("utf-8");
   const latin = new TextDecoder("windows-1252");
   const entries = new Map();
   const lower = new Map();
-  let p = 0;
+  let p = 0, total = 0;
   for (let n = 0; n < count && p + 46 <= cd.byteLength; n++) {
     if (cd.getUint32(p, true) !== SIG_CEN) break;
     const flags = cd.getUint16(p + 8, true);
@@ -37,11 +48,14 @@ export async function openZip(blob) {
     const raw = new Uint8Array(cd.buffer, cd.byteOffset + p + 46, nlen);
     let name;
     try { name = (flags & 0x800) ? utf8.decode(raw) : new TextDecoder("utf-8", { fatal: true }).decode(raw); } catch { name = latin.decode(raw); }
+    p += 46 + nlen + xlen + clen;
+    if (badName(name)) continue;
     const e = { name, method, csize, usize, local };
+    total += usize;
     entries.set(name, e);
     lower.set(name.toLowerCase(), e);
-    p += 46 + nlen + xlen + clen;
   }
+  if (total > lim.maxTotal) throw new Error(TOO_BIG);
 
   const find = (name) => {
     if (!name) return null;
@@ -54,14 +68,33 @@ export async function openZip(blob) {
   async function bytes(name) {
     const e = find(name);
     if (!e) throw new Error("Missing file in EPUB: " + name);
+    if (e.usize > lim.maxEntry || e.csize > lim.maxEntry) throw new Error(TOO_BIG);
+    if (e.local + 30 > size) throw new Error("Damaged EPUB entry: " + name);
     const head = new DataView(await blob.slice(e.local, e.local + 30).arrayBuffer());
     if (head.getUint32(0, true) !== SIG_LOC) throw new Error("Damaged EPUB entry: " + name);
     const start = e.local + 30 + head.getUint16(26, true) + head.getUint16(28, true);
     const data = blob.slice(start, start + e.csize);
     if (e.method === 0) return new Uint8Array(await data.arrayBuffer());
     if (e.method !== 8) throw new Error("Unsupported compression in EPUB.");
-    const stream = data.stream().pipeThrough(new DecompressionStream("deflate-raw"));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    // Inflate as a stream and stop as soon as it grows past what the entry declared (or the cap).
+    const max = Math.min(e.usize, lim.maxEntry);
+    const reader = data.stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+    const chunks = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      got += value.length;
+      if (got > max) {
+        reader.cancel().catch(() => {});
+        throw new Error(e.usize > lim.maxEntry || got > lim.maxEntry ? TOO_BIG : "Damaged EPUB entry (bigger than it says): " + name);
+      }
+      chunks.push(value);
+    }
+    const out = new Uint8Array(got);
+    let o = 0;
+    for (const c of chunks) { out.set(c, o); o += c.length; }
+    return out;
   }
 
   return {

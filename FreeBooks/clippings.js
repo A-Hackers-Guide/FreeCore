@@ -17,6 +17,7 @@ export { looksLikeClippings };
 export async function importClippingsDialog() {
   const fs = await pickFiles({ accept: ".txt,text/plain", multiple: false });
   if (!fs.length) return;
+  if (fs[0].size > 50e6) { toast("That file is too big to be a \"My Clippings.txt\" file."); return; }
   const text = await fs[0].text();
   if (!looksLikeClippings(text)) { toast("That doesn't look like a \"My Clippings.txt\" file."); return; }
   return importClippingsText(text);

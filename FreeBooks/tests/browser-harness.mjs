@@ -107,14 +107,17 @@ async function openPage(size) {
   const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
   const errors = [];
+  const requests = []; // every request the page made: { url, type } (Network.requestWillBeSent)
   const onEvent = (m) => {
     if (m.sessionId !== sessionId) return;
+    if (m.method === "Network.requestWillBeSent") requests.push({ url: m.params.request.url, type: m.params.type || "" });
     if (m.method === "Runtime.exceptionThrown") { const d = m.params.exceptionDetails; const msg = (d.exception && d.exception.description) || d.text; errors.push(msg); if (VERBOSE) console.log(`  [${size}] exception:`, msg); }
     if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") { const msg = m.params.args.map((a) => a.value ?? a.description ?? "").join(" "); errors.push(msg); if (VERBOSE) console.log(`  [${size}] console.error:`, msg); }
   };
   listeners.add(onEvent);
   await send("Runtime.enable", {}, sessionId);
   await send("Page.enable", {}, sessionId);
+  await send("Network.enable", {}, sessionId);
   await send("Emulation.setDeviceMetricsOverride", { width: s.w, height: s.h, deviceScaleFactor: 1, mobile: s.mobile, screenWidth: s.w, screenHeight: s.h }, sessionId);
   await send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId).catch(() => {});
   if (s.mobile) await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, sessionId);
@@ -150,7 +153,7 @@ async function openPage(size) {
     await send("Target.closeTarget", { targetId }).catch(() => {});
     await send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
   };
-  return { sessionId, evaluate, waitFor, key, close, errors, shot };
+  return { sessionId, evaluate, waitFor, key, close, errors, shot, requests };
 }
 
 /* -------------------------------------------------------------- checks */
@@ -306,6 +309,38 @@ async function runSize(size) {
       await waitFor(`(async () => !(await import(${M("pages.js")})).pagesOpen())()`, "PDF viewer closed").catch(() => {});
       return { ok: /brightness/.test(r.filter) && /of 2/.test(r.info), detail: JSON.stringify(r) };
     });
+    // 5. Hostile books: the in-browser security checks (tests/security-browser.mjs), then a
+    // malicious EPUB and HTML file opened in the real reader. Nothing may run, and the page
+    // may not request anything from a host other than this dev server while reading.
+    await step(size, "security-browser.mjs loads", () => waitFor(`import(${M("tests/security-browser.mjs")}).then(() => true)`, "security checks module"));
+    const remote = (from) => pg.requests.slice(from).filter((r) => { try { const u = new URL(r.url); return /^(https?|wss?):$/.test(u.protocol) && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname); } catch { return false; } }).map((r) => r.url);
+    let mark = pg.requests.length;
+    const sec = await evaluate(`import(${M("tests/security-browser.mjs")}).then((m) => m.runSecurityChecks())`, { timeout: 60000 }).catch((e) => [{ name: "runSecurityChecks", ok: false, detail: e.message }]);
+    for (const c of sec) record(size, "security: " + c.name, c.ok, c.ok ? "" : c.detail);
+    record(size, "security: parsing hostile books made no remote request", remote(mark).length === 0, remote(mark).slice(0, 4).join(" "));
+    const evilIds = await evaluate(`(async () => {
+      window.__fbPwned = [];
+      const g = await import(${M("tests/evilgen.mjs")});
+      const b = await import(${M("books.js")});
+      const out = await b.importFiles([new File([g.evilEpub()], "evil.epub", { type: "application/epub+zip" }), new File([g.evilHtml()], "evil.html", { type: "text/html" }), new File([g.evilFb2()], "evil.fb2", { type: "" })]);
+      return out.map((r) => r.id);
+    })()`).catch((e) => { record(size, "security: import hostile books", false, e.message); return []; });
+    record(size, "security: import hostile books", evilIds.length === 3, evilIds.join(", "));
+    mark = pg.requests.length;
+    for (const [i, id] of evilIds.entries()) {
+      await evaluate(`location.hash = "#/read/" + encodeURIComponent(${JSON.stringify(id)}); true`);
+      await step(size, `security: hostile book ${i + 1} opens in the reader`, () => waitFor(`(async () => { const d = (await import(${M("reader.js")})).readerDebug(); return d && !d.rendering && document.querySelector(".rd-flow") && document.querySelector(".rd-flow").textContent.trim().length > 3 ? "ch " + d.ch : null; })()`, "hostile book reader"));
+      if (i === 0) {
+        await evaluate(`(async () => { (await import(${M("reader.js")})).readerAction("nextChapter"); return true; })()`);
+        await waitFor(`(async () => { const d = (await import(${M("reader.js")})).readerDebug(); return d && d.ch === 1 && !d.rendering; })()`, "hostile chapter 2").catch(() => {});
+      }
+      await sleep(1200);
+      await shot("hostile-" + (i + 1));
+      await evaluate(`location.hash = "#/library"; true`);
+      await waitFor(`(async () => !(await import(${M("reader.js")})).readerOpen())()`, "reader closed").catch(() => {});
+    }
+    await step(size, "security: no payload ran while reading", async () => { const p = await evaluate(`(window.__fbPwned || []).join(", ")`); return { ok: !p, detail: p }; });
+    record(size, "security: zero requests to other hosts while reading", remote(mark).length === 0, remote(mark).slice(0, 4).join(" ") || `${pg.requests.length - mark} local requests`);
     const errs = pg.errors.filter((e) => !/Failed to load resource|net::ERR_|favicon|gutendex|standardebooks|archive\.org|wikipedia|wikimedia/i.test(e));
     record(size, "no uncaught page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
   } finally { await pg.close(); }

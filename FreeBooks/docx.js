@@ -5,7 +5,9 @@
 // FreeBooks' own reader (zip.js) on top of the browser's DecompressionStream.
 
 const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
-export const xmlText = (s = "") => s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) => e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENT[e] ?? m);
+// Character references outside Unicode (or NUL) become U+FFFD instead of throwing and failing the import.
+const cp = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "�");
+export const xmlText = (s = "") => s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) => e[0] === "#" ? cp(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENT[e] ?? m);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const attr = (tag, name) => { const m = new RegExp(`\\b${name}="([^"]*)"`).exec(tag); return m ? xmlText(m[1]) : null; };
 // <w:b/> is on, <w:b w:val="0"/> or "false" is off.
@@ -189,7 +191,7 @@ export function orderedLists(numberingXml = "") {
 
 // Browser: open a .docx Blob as an in-memory book (same shape as formats.js books).
 export async function openDocx(blob, fileTitle = "Untitled") {
-  const [{ openZip }, { memoryBook, resolvePath }] = await Promise.all([import("./zip.js"), import("./formats.js")]);
+  const [{ openZip }, { memoryBook, resolvePath, pictureUrl }] = await Promise.all([import("./zip.js"), import("./formats.js")]);
   const zip = await openZip(blob);
   const read = (n) => (zip.has(n) ? zip.text(n) : Promise.resolve(""));
   if (!zip.has("word/document.xml")) throw new Error("This isn't a Word document (no word/document.xml inside).");
@@ -203,9 +205,10 @@ export async function openDocx(blob, fileTitle = "Untitled") {
     const ext = (path.split(".").pop() || "").toLowerCase();
     const type = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", bmp: "image/bmp" }[ext];
     if (!type) continue; // EMF/WMF can't be shown in a browser
-    const b = await zip.blob(path, type);
+    const u8 = await zip.bytes(path);
+    const b = new Blob([u8], { type });
     if (!cover && b.size > 8000 && type !== "image/svg+xml") cover = b;
-    const u = URL.createObjectURL(b);
+    const u = pictureUrl(u8, type); // SVG becomes a data: URL, never a same-origin blob document
     urls.set(m, u); images.push(u);
   }
   for (const c of chapters) c.html = c.html.replace(/docx-media:([^"]+)/g, (x, p) => urls.get(p) || "").replace(/<img src="" alt="">/g, "");

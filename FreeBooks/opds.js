@@ -23,14 +23,36 @@ const canOpen = (t) => !/mobi/i.test(t);
 // Normalised feed: { title, entries: [{ kind: "nav"|"pub", title, href, author, summary, cover, acq: [{ href, type, rel }], alt: [href] }],
 //                    next, prev, search (template with {searchTerms}), facets: [{ title, href }] }
 
+// Feeds come from any server the user adds: only web addresses are fetched, and
+// a feed is read with a size cap (a huge or endless answer can't eat the memory).
+export const FEED_MAX = 20 * 1024 * 1024;
+const MAX_ENTRIES = 2000;
+export const okUrl = (u) => { try { return /^https?:$/.test(new URL(u).protocol); } catch { return false; } };
+export async function readLimited(r, max = FEED_MAX) {
+  const len = +r.headers.get("content-length") || 0;
+  if (len > max) throw new Error("This catalog page is too big to read.");
+  if (!r.body) return "";
+  const reader = r.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    got += value.length;
+    if (got > max) { reader.cancel().catch(() => {}); throw new Error("This catalog page is too big to read."); }
+    parts.push(value);
+  }
+  return new TextDecoder().decode(await new Blob(parts).arrayBuffer());
+}
+
 async function fetchFeed(url) {
+  if (!okUrl(url)) throw new Error("That isn't a web address (it must start with https://).");
   let r;
   try { r = await fetch(url, { headers: { Accept: "application/opds+json, application/atom+xml, application/xml;q=0.9, */*;q=0.8" } }); }
   catch { throw new Error("Couldn't reach this catalog. It may be offline, or it doesn't allow web apps to read it (the server must send an Access-Control-Allow-Origin header)."); }
   if (r.status === 401 || r.status === 403) throw new Error("This catalog needs a login. FreeBooks only supports open catalogs.");
   if (!r.ok) throw new Error("The catalog answered with an error (HTTP " + r.status + ").");
   const type = r.headers.get("content-type") || "";
-  const text = await r.text();
+  const text = await readLimited(r);
   const base = r.url || url;
   if (/json/.test(type) || /^\s*\{/.test(text)) return parseJson(JSON.parse(text), base);
   return parseAtom(text, base);
@@ -53,7 +75,7 @@ function parseAtom(text, base) {
   const s = fl.find((l) => l.rel === "search");
   if (s) out.searchDesc = s;
   out.facets = fl.filter((l) => /facet/.test(l.rel)).map((l) => ({ title: (l.facetGroup ? l.facetGroup + ": " : "") + l.title, href: l.href }));
-  for (const e of kids(feed, "entry")) {
+  for (const e of kids(feed, "entry").slice(0, MAX_ENTRIES)) {
     const ls = links(e);
     const acq = ls.filter((l) => /acquisition/.test(l.rel) && !/sample|preview|borrow|buy|subscribe/.test(l.rel));
     const img = ls.find((l) => /image\/thumbnail|thumbnail/.test(l.rel)) || ls.find((l) => /opds-spec.org\/image|cover/.test(l.rel));
@@ -79,7 +101,7 @@ function parseJson(j, base) {
   for (const n of j.navigation || []) out.entries.push({ kind: "nav", title: n.title || "", href: abs(n.href, base), summary: "" });
   const pubs = [...(j.publications || []), ...(j.groups || []).flatMap((g) => g.publications || [])];
   for (const g of j.groups || []) for (const n of g.navigation || []) out.entries.push({ kind: "nav", title: n.title || "", href: abs(n.href, base) });
-  for (const p of pubs) {
+  for (const p of pubs.slice(0, MAX_ENTRIES)) {
     const m = p.metadata || {};
     const ls = L(p.links);
     const acq = ls.filter((l) => /acquisition/.test(l.rel) && !/sample|preview|borrow|buy|subscribe/.test(l.rel));
@@ -95,9 +117,10 @@ async function searchTemplate(feed) {
   if (feed.search) return feed.search;
   if (!feed.searchDesc) return "";
   if (/atom\+xml/.test(feed.searchDesc.type) && /\{searchTerms\}/.test(feed.searchDesc.href)) return feed.searchDesc.href;
+  if (!okUrl(feed.searchDesc.href)) return "";
   try {
     const r = await fetch(feed.searchDesc.href);
-    const d = new DOMParser().parseFromString(await r.text(), "application/xml");
+    const d = new DOMParser().parseFromString(await readLimited(r, 1024 * 1024), "application/xml");
     const urls = Array.from(d.getElementsByTagNameNS("*", "Url"));
     const u = urls.find((x) => /atom|opds/.test(x.getAttribute("type") || "")) || urls[0];
     return u ? abs(u.getAttribute("template"), feed.searchDesc.href) : "";
@@ -195,6 +218,7 @@ async function getPub(p, a) {
       const { blob } = await downloadItem({ source: "se", slug: se[1], epub: a.href.replace(/\?.*$/, "") });
       file = new File([blob], `${p.title}.epub`, { type: "application/epub+zip" });
     } else {
+      if (!okUrl(a.href)) throw new Error("That download link isn't a web address.");
       const r = await fetch(a.href);
       if (!r.ok) throw new Error("HTTP " + r.status);
       const blob = await r.blob();

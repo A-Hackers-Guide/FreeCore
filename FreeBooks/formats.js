@@ -52,10 +52,36 @@ function parseXHTML(text) {
 }
 
 /* ------------------------------------------------------------ sanitiser */
+// Book markup is untrusted (EPUBs, imports and pages from anywhere). It is
+// cleaned while it still lives in an inert document (a DOMParser document or a
+// <template>), so nothing in it can load or run before it is clean: no scripts,
+// event handlers, script URLs, frames, forms, media, publisher CSS, SVG
+// animation, or remote resources of any kind (pictures come from the book file
+// itself). External links are kept, marked, and open in a new tab without
+// opener or referrer.
 
 const DROP = new Set(["script", "style", "link", "meta", "title", "base", "iframe", "frame", "frameset", "object", "embed", "applet",
-  "noscript", "template", "canvas", "audio", "video", "source", "track", "input", "textarea", "select", "option", "head", "portal"]);
+  "noscript", "template", "canvas", "audio", "video", "source", "track", "input", "textarea", "select", "option", "head", "portal", "fencedframe",
+  "param", "keygen", "isindex", "slot",
+  // SVG animation can rewrite a link's href after cleaning; SVG event listeners.
+  "animate", "set", "animatemotion", "animatetransform", "animatecolor", "discard", "handler", "listener"]);
 const UNWRAP = new Set(["form", "button", "font", "center", "html", "body"]);
+// Attributes that load something, submit somewhere or name things in the page's global scope.
+const DROP_ATTR = new Set(["srcset", "srcdoc", "formaction", "action", "background", "poster", "ping", "lowsrc", "dynsrc", "longdesc", "codebase",
+  "data", "manifest", "xml:base", "target", "contenteditable", "tabindex", "autofocus", "is", "popover", "popovertarget", "imagesrcset", "attributionsrc"]);
+// Text attributes that may legitimately start with "data:" or "javascript:" as words.
+const TEXT_ATTR = /^(alt|title|aria-.*|lang|xml:lang|dir|class|id)$/;
+// Control characters and whitespace are ignored by URL parsers ("java\tscript:" is javascript:).
+const squashUrl = (v) => String(v).replace(/[\u0000-\u0020\u007f-\u009f]+/g, "").toLowerCase();
+export const isScriptUrl = (v) => /^(javascript|vbscript|livescript|data|blob|filesystem|file):/.test(squashUrl(v));
+const prefixRef = (v) => "#" + ID_PREFIX + v.trim().slice(1);
+// SVG paint/filter/clip references: url(#id) follows the prefixed ids; anything else (a remote file) is refused.
+function fixUrlRefs(v) {
+  let ok = true;
+  const out = v.replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi, (m, q, ref) => { if (ref.trim().startsWith("#")) return `url(${prefixRef(ref)})`; ok = false; return m; });
+  return ok && !/url\(/i.test(out.replace(/url\(#[^)]*\)/gi, "")) ? out : null;
+}
+const hostOf = (u) => { try { return new URL(u).host; } catch { return ""; } };
 
 // Clean `root` in place. opts.url(path) -> blob URL or null for images,
 // opts.link(href) -> value for data-href (internal) or { external }.
@@ -65,19 +91,17 @@ export function sanitize(root, opts = {}) {
     for (const child of Array.from(el.children)) {
       const tag = child.localName.toLowerCase();
       if (DROP.has(tag)) { child.remove(); continue; }
-      if (tag === "center") { child.setAttribute("style", "text-align:center"); }
       walk(child);
       cleanAttrs(child, tag, opts, pending);
       if (UNWRAP.has(tag)) {
-        const isCenter = tag === "center";
-        if (isCenter) { const d = document.createElement("div"); d.style.textAlign = "center"; d.append(...child.childNodes); child.replaceWith(d); }
+        if (tag === "center") { const d = child.ownerDocument.createElementNS(XHTML, "div"); d.setAttribute("style", "text-align:center"); d.append(...child.childNodes); child.replaceWith(d); }
         else child.replaceWith(...child.childNodes);
       }
     }
   };
   walk(root);
   // Remove comments / processing instructions.
-  const tw = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_PROCESSING_INSTRUCTION);
+  const tw = (root.ownerDocument || document).createTreeWalker(root, NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_PROCESSING_INSTRUCTION);
   const dead = [];
   while (tw.nextNode()) dead.push(tw.currentNode);
   dead.forEach((n) => n.remove());
@@ -85,44 +109,114 @@ export function sanitize(root, opts = {}) {
 }
 
 function cleanAttrs(el, tag, opts, pending) {
+  let link = null;
   for (const a of Array.from(el.attributes)) {
     const n = a.name.toLowerCase();
     const local = (a.localName || n).toLowerCase();
-    if (n.startsWith("on") || n === "srcset" || n === "formaction" || n === "contenteditable" || n === "tabindex" || n === "autofocus") { el.removeAttribute(a.name); continue; }
+    const v = a.value;
+    if (local.startsWith("on") || DROP_ATTR.has(n) || DROP_ATTR.has(local)) { el.removeAttributeNode(a); continue; }
     if (n === "style") {
       // Only typographic properties survive, minus values that break paginated columns.
-      const keep = cleanStyle(a.value);
+      const keep = cleanStyle(v);
       if (keep) el.setAttribute("style", keep); else el.removeAttribute("style");
       continue;
     }
-    if (n === "id") { el.setAttribute("id", ID_PREFIX + a.value); continue; }
-    if (n === "name" && tag === "a") { if (!el.id) el.setAttribute("id", ID_PREFIX + a.value); el.removeAttribute("name"); continue; }
-    if (local === "href" && (tag === "image" || tag === "use")) {
+    if (n === "id") { el.setAttribute("id", ID_PREFIX + v); continue; }
+    if (n === "name") {
+      // <a name> / <map name> are anchors: keep them as (prefixed) ids. A name anywhere else
+      // would put the element on `document` (document.cookie, document.getElementById...).
       el.removeAttributeNode(a);
-      // Internal SVG references (<use href="#dot">) point at ids we prefix.
-      if (a.value.trim().startsWith("#")) { el.setAttribute("href", "#" + ID_PREFIX + a.value.trim().slice(1)); continue; }
-      if (opts.url) pending.push(Promise.resolve(opts.url(a.value)).then((u) => { if (u && u !== true) el.setAttribute("href", u); }));
+      if ((tag === "a" || tag === "map") && !el.hasAttribute("id")) el.setAttribute("id", ID_PREFIX + v);
+      continue;
+    }
+    if (n === "usemap") { if (v.trim().startsWith("#")) el.setAttribute("usemap", prefixRef(v)); else el.removeAttributeNode(a); continue; }
+    if (local === "href") {
+      el.removeAttributeNode(a);
+      const t = v.trim();
+      if (tag === "a") { link = t; continue; } // set after the loop, once the book's target/rel/title are gone
+      // Internal references (<use href="#dot">, gradients, text paths) point at ids we prefix.
+      if (t.startsWith("#")) { el.setAttribute("href", prefixRef(t)); continue; }
+      // Pictures inside SVG come from the book file only (never another site, never a data: document).
+      if ((tag === "image" || tag === "feimage" || tag === "use") && opts.url && !(tag === "use" && /^data:/i.test(t))) {
+        pending.push(Promise.resolve(opts.url(t)).then((u) => { if (u && u !== true) el.setAttribute("href", u); }));
+      }
       continue;
     }
     if (n === "src") {
       el.removeAttribute("src");
-      if (tag === "img" && opts.url) pending.push(Promise.resolve(opts.url(a.value)).then((u) => { if (u) { if (u !== true) el.setAttribute("src", u); } else el.replaceWith(document.createTextNode(el.getAttribute("alt") || "")); }));
-      else if (tag === "img") el.replaceWith(document.createTextNode(el.getAttribute("alt") || ""));
+      if (tag === "img" && opts.url) pending.push(Promise.resolve(opts.url(v)).then((u) => { if (u) { if (u !== true) el.setAttribute("src", u); } else el.replaceWith((el.ownerDocument || document).createTextNode(el.getAttribute("alt") || "")); }));
+      else if (tag === "img") el.replaceWith((el.ownerDocument || document).createTextNode(el.getAttribute("alt") || ""));
       continue;
     }
-    if (n === "href" && tag === "a") {
-      const v = a.value.trim();
-      if (/^\s*(javascript|data|vbscript):/i.test(v)) { el.removeAttribute("href"); continue; }
-      if (/^(https?|mailto):/i.test(v)) { el.setAttribute("target", "_blank"); el.setAttribute("rel", "noopener noreferrer"); continue; }
-      const link = opts.link ? opts.link(v) : null;
-      el.setAttribute("href", "#");
-      if (link) el.dataset.href = link; else el.removeAttribute("href");
-      continue;
-    }
-    if (n === "xlink:href" || local === "href") { if (/^\s*javascript:/i.test(a.value)) el.removeAttributeNode(a); }
+    if (/url\(/i.test(v)) { const f = fixUrlRefs(v); if (f == null) el.removeAttributeNode(a); else if (f !== v) a.value = f; continue; }
+    if (!TEXT_ATTR.test(n) && isScriptUrl(v)) { el.removeAttributeNode(a); continue; }
   }
+  if (link != null) linkHref(el, link, opts);
   if (tag === "img") { el.setAttribute("loading", "eager"); el.setAttribute("decoding", "async"); el.setAttribute("draggable", "false"); }
   if (tag === "table") el.classList.add("bk-table");
+}
+
+// <a href>: web and mail links stay, marked as external (new tab, no opener, no referrer);
+// links inside the book become data-href (the reader follows them); everything else is dropped.
+function linkHref(el, v, opts) {
+  const setData = (x) => { if (el.dataset) el.dataset.href = x; else el.setAttribute("data-href", x); };
+  if (!v || isScriptUrl(v)) return;
+  if (/^(https?|mailto):/i.test(v)) {
+    el.setAttribute("href", v);
+    el.setAttribute("target", "_blank");
+    el.setAttribute("rel", "noopener noreferrer");
+    el.setAttribute("referrerpolicy", "no-referrer");
+    if (el.classList) el.classList.add("bk-ext");
+    const host = /^mailto:/i.test(v) ? "" : hostOf(v);
+    el.setAttribute("title", host ? `Opens ${host} in a new tab` : "Opens your mail app");
+    return;
+  }
+  if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(v)) return; // other schemes, protocol-relative links
+  const link = opts.link ? opts.link(v) : null;
+  if (link) { el.setAttribute("href", "#"); setData(link); }
+}
+
+/* ------------------------------------------------------------ pictures */
+// Book pictures are shown from blob: URLs. A blob URL opened on its own (a new
+// tab, "open image") is a document of this app's origin, so it must never be
+// typed as HTML/XML/script: only raster image types are used, and SVG (which
+// can carry script) is given as a data: URL, which never gets our origin.
+const RASTER = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", jpe: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", bmp: "image/bmp", ico: "image/x-icon" };
+export const SAFE_IMAGE = /^image\/(png|jpeg|gif|webp|avif|bmp|x-icon)$/;
+export function imageType(type = "", name = "") {
+  const t = String(type).toLowerCase().split(";")[0].trim();
+  if (SAFE_IMAGE.test(t)) return t;
+  if (t === "image/jpg") return "image/jpeg";
+  if (t === "image/svg+xml" || /\.svgz?$/i.test(name)) return "image/svg+xml";
+  return RASTER[(String(name).split(/[?#]/)[0].split(".").pop() || "").toLowerCase()] || "application/octet-stream";
+}
+export function bytesToBase64(u8) {
+  let bin = "";
+  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+// Raster type from the first bytes (for covers stored with whatever type a file claimed).
+export function sniffImageType(u8) {
+  const b = (i) => u8[i];
+  if (b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4e && b(3) === 0x47) return "image/png";
+  if (b(0) === 0xff && b(1) === 0xd8) return "image/jpeg";
+  if (b(0) === 0x47 && b(1) === 0x49 && b(2) === 0x46) return "image/gif";
+  if (b(0) === 0x52 && b(1) === 0x49 && b(2) === 0x46 && b(3) === 0x46 && b(8) === 0x57 && b(9) === 0x45 && b(10) === 0x42 && b(11) === 0x50) return "image/webp";
+  if (b(0) === 0x42 && b(1) === 0x4d) return "image/bmp";
+  if (b(4) === 0x66 && b(5) === 0x74 && b(6) === 0x79 && b(7) === 0x70) return "image/avif";
+  return "";
+}
+// A URL for picture bytes: data: for SVG, otherwise a blob: URL with a raster type.
+export function pictureUrl(u8, type) {
+  if (type === "image/svg+xml") return "data:image/svg+xml;base64," + bytesToBase64(u8);
+  return URL.createObjectURL(new Blob([u8], { type: SAFE_IMAGE.test(type) ? type : sniffImageType(u8) || "application/octet-stream" }));
+}
+// Same for a stored Blob (covers): never hands out a document-typed blob URL.
+export async function safePictureUrl(blob) {
+  if (!blob) return null;
+  const u8 = new Uint8Array(await blob.arrayBuffer());
+  const t = imageType(blob.type);
+  return pictureUrl(u8, t === "image/svg+xml" ? t : sniffImageType(u8) || (SAFE_IMAGE.test(t) ? t : ""));
 }
 
 /* ---------------------------------------------------------------- EPUB */
@@ -234,9 +328,10 @@ export async function openEpub(blob) {
   if (!toc.length) spine.forEach((s, i) => toc.push({ label: s.title || `Section ${i + 1}`, href: s.href, depth: 0, synth: true }));
 
   const urls = new Map();
-  const mimeOf = (p) => { for (const it of manifest.values()) if (it.href === p) return it.type; return /\.svg$/i.test(p) ? "image/svg+xml" : /\.png$/i.test(p) ? "image/png" : /\.gif$/i.test(p) ? "image/gif" : /\.webp$/i.test(p) ? "image/webp" : "image/jpeg"; };
+  // Picture type: what the manifest says if it's a picture type, else from the file name. Never a document type.
+  const mimeOf = (p) => { for (const it of manifest.values()) if (it.href === p && /^image\//i.test(it.type)) return imageType(it.type, p); return imageType("", p); };
   const urlFor = (path) => {
-    if (!urls.has(path)) urls.set(path, zip.has(path) ? zip.blob(path, mimeOf(path)).then((b) => URL.createObjectURL(b)).catch(() => null) : Promise.resolve(null));
+    if (!urls.has(path)) urls.set(path, zip.has(path) ? zip.bytes(path).then((u8) => pictureUrl(u8, mimeOf(path))).catch(() => null) : Promise.resolve(null));
     return urls.get(path);
   };
   const indexOf = (path) => spine.findIndex((s) => s.href === path);
@@ -250,15 +345,17 @@ export async function openEpub(blob) {
       const s = spine[i];
       const d = parseXHTML(await zip.text(s.href));
       const body = d.body || first(d, "body") || d.documentElement;
-      const root = document.createElement("div");
-      root.className = "ch-root";
+      // Built and cleaned inside the parsed document (inert: nothing loads or runs there),
+      // and only then moved into the page.
+      const root = d.createElementNS(XHTML, "div");
+      root.setAttribute("class", "ch-root");
       // Text direction and language live on <html>/<body>, which aren't copied.
       const html = d.documentElement;
       const dir = (body.getAttribute && body.getAttribute("dir")) || (html && html.getAttribute && html.getAttribute("dir")) || "";
-      if (/^(rtl|ltr)$/i.test(dir)) root.dir = dir.toLowerCase(); else if (meta.rtl) root.dir = "rtl";
+      if (/^(rtl|ltr)$/i.test(dir)) root.setAttribute("dir", dir.toLowerCase()); else if (meta.rtl) root.setAttribute("dir", "rtl");
       const lang = (body.getAttribute && (body.getAttribute("xml:lang") || body.getAttribute("lang"))) || (html && html.getAttribute && (html.getAttribute("xml:lang") || html.getAttribute("lang") || html.getAttributeNS("http://www.w3.org/XML/1998/namespace", "lang"))) || "";
-      if (lang) root.lang = lang;
-      for (const n of Array.from(body.childNodes)) root.append(document.importNode(n, true));
+      if (lang) root.setAttribute("lang", lang);
+      for (const n of Array.from(body.childNodes)) root.append(n);
       await sanitize(root, {
         // Text-only (search, X-Ray, speed reader): same text, but images aren't unpacked.
         url: (v) => /^data:image\//i.test(v) ? v : /^[a-z]+:/i.test(v) ? null : text ? zip.has(resolvePath(s.href, v)) : urlFor(resolvePath(s.href, v)),
@@ -268,6 +365,7 @@ export async function openEpub(blob) {
           return path + (frag ? "#" + frag : "");
         },
       });
+      document.adoptNode(root);
       if (!s.title && !text) {
         const hd = root.querySelector("h1, h2, h3");
         const t = hd ? txt(hd).slice(0, 80) : "";
@@ -283,7 +381,7 @@ export async function openEpub(blob) {
       return index < 0 ? null : { index, frag: frag || "" };
     },
     async coverBlob() { return coverHref && zip.has(coverHref) ? zip.blob(coverHref, mimeOf(coverHref)) : null; },
-    close() { for (const p of urls.values()) p.then((u) => u && URL.revokeObjectURL(u)); urls.clear(); },
+    close() { for (const p of urls.values()) p.then((u) => u && u.startsWith("blob:") && URL.revokeObjectURL(u)); urls.clear(); },
   };
 }
 
@@ -302,9 +400,10 @@ export function memoryBook(format, meta, chapters, { cover = null, images = [] }
   return {
     format, meta, spine, toc,
     async chapter(i) {
+      // Parsed and cleaned in the template's inert document, then moved into the page.
       const tpl = document.createElement("template");
       tpl.innerHTML = chapters[i].html;
-      const root = document.createElement("div");
+      const root = tpl.content.ownerDocument.createElement("div");
       root.className = "ch-root";
       root.append(tpl.content);
       await sanitize(root, { url: (v) => (/^(data:image\/|blob:)/i.test(v) ? v : null), link: (v) => {
@@ -312,7 +411,7 @@ export function memoryBook(format, meta, chapters, { cover = null, images = [] }
         const at = holder(v.slice(1)); // footnotes often live in another chapter
         return "ch" + (at < 0 ? i : at) + v;
       } });
-      return root;
+      return document.adoptNode(root);
     },
     resolve(fromIndex, href) {
       if (/^https?:/i.test(href)) return { external: href };
@@ -499,9 +598,12 @@ function splitHtml(html) {
     return [{ title: h ? h.textContent.trim() : "", html }];
   }
   const chapters = [];
-  let cur = document.createElement("div"), title = "";
+  // The pieces are collected in the template's own (inert) document: moving book
+  // nodes into a page element would let <img onerror> and friends load and run.
+  const inert = tpl.content.ownerDocument;
+  let cur = inert.createElement("div"), title = "";
   for (const n of Array.from(box.childNodes)) {
-    if (isHead(n) && cur.textContent.trim().length > 0) { chapters.push({ title, html: cur.innerHTML }); cur = document.createElement("div"); title = ""; }
+    if (isHead(n) && cur.textContent.trim().length > 0) { chapters.push({ title, html: cur.innerHTML }); cur = inert.createElement("div"); title = ""; }
     if (!title && n.nodeType === 1) { const hh = /^h[1-6]$/i.test(n.localName) ? n : n.querySelector && n.querySelector("h1, h2, h3"); if (hh) title = hh.textContent.replace(/\s+/g, " ").trim(); }
     cur.append(n);
   }

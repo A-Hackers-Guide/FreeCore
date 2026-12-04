@@ -75,7 +75,9 @@ export async function coverUrl(book) {
   if (book.hasCover) {
     if (coverUrls.has(book.id)) return coverUrls.get(book.id);
     const b = await files.get("files", "cover:" + book.id).catch(() => null);
-    if (b) { const u = URL.createObjectURL(b); coverUrls.set(book.id, u); return u; }
+    // Stored covers carry whatever type the book claimed: hand out a picture-typed blob URL
+    // (or a data: URL for SVG), never a document that would run as this app if opened on its own.
+    if (b) { const u = await (await import("./formats.js")).safePictureUrl(b).catch(() => null); if (u) coverUrls.set(book.id, u); return u; }
   }
   return book.cover || null;
 }

@@ -67,6 +67,8 @@ export function parseClippings(text = "") {
     if (am && am[1].trim()) { title = am[1].trim(); author = am[2].trim(); }
     // "Lastname, Firstname" -> "Firstname Lastname"
     if (/^[^,;]+,\s*[^,;]+$/.test(author)) { const [l, f] = author.split(/,\s*/); author = `${f} ${l}`; }
+    // The file may come from anywhere: keep names to a sane length (they become library entries).
+    title = title.slice(0, 300); author = author.slice(0, 200);
     const kind = (KIND.find(([, re]) => re.test(info.split("|")[0])) || ["highlight"])[0];
     const locM = /(?:location|loc\.|position|emplacement|posición|posizione)\s*(\d+)(?:\s*-\s*(\d+))?/i.exec(info);
     const pageM = /(?:page|seite|página|pagina)\s*(\d+)/i.exec(info);
@@ -937,20 +939,25 @@ export function streakCalendar(stats = {}, { year, month, today = new Date(), mi
 // Book-club packet: one small file with the club plan, chosen highlights and
 // questions, passed around by hand (mail, chat, a USB stick). No server.
 export const PACKET_KIND = "freebooks-club-packet";
+// Packets come from other people: biggest file accepted, known colours only, web links only over https.
+export const PACKET_MAX = 3e6;
+const HL_COLOR = /^(yellow|green|blue|pink|purple|orange)$/;
+const arr = (x) => (Array.isArray(x) ? x : []);
 const clip = (s, n) => String(s ?? "").replace(/\u0000/g, "").slice(0, n);
 export function makeClubPacket({ club = {}, highlights = [], questions = [], note = "", by = "", date = new Date() } = {}) {
   return {
     kind: PACKET_KIND, version: 1, made: date.toISOString(),
     by: clip(by, 80), note: clip(note, 2000),
-    club: { name: clip(club.name, 120), book: { title: clip((club.book || {}).title, 300), author: clip((club.book || {}).author, 200), key: clip((club.book || {}).key, 120), url: clip((club.book || {}).url, 500) },
-      sessions: (club.sessions || []).slice(0, 60).map((s) => ({ date: clip(s.date, 10), label: clip(s.label, 200), from: s.from | 0, to: s.to | 0, q: (s.q || []).slice(0, 12).map((x) => clip(x, 500)) })) },
+    club: { name: clip(club.name, 120), book: { title: clip((club.book || {}).title, 300), author: clip((club.book || {}).author, 200), key: clip((club.book || {}).key, 120), url: /^https:\/\//i.test(String((club.book || {}).url || "")) ? clip(club.book.url, 500) : "" },
+      sessions: arr(club.sessions).slice(0, 60).map((s) => ({ date: clip(s.date, 10), label: clip(s.label, 200), from: s.from | 0, to: s.to | 0, q: arr(s.q).slice(0, 12).map((x) => clip(x, 500)) })) },
     questions: questions.map((q) => clip(q, 500).trim()).filter(Boolean).slice(0, 40),
-    highlights: highlights.slice(0, 300).map((x) => ({ text: clip(x.text, 4000), note: clip(x.note, 2000), ch: x.ch | 0, chTitle: clip(x.chTitle, 200), start: x.start | 0, end: x.end | 0, color: clip(x.color || "yellow", 12) })),
+    highlights: highlights.slice(0, 300).map((x) => ({ text: clip(x.text, 4000), note: clip(x.note, 2000), ch: x.ch | 0, chTitle: clip(x.chTitle, 200), start: x.start | 0, end: x.end | 0, color: HL_COLOR.test(x.color) ? x.color : "yellow" })),
   };
 }
 // Validates a packet read from a file: throws a readable error, returns a clean copy.
 export function parseClubPacket(text) {
   let p;
+  if (typeof text === "string" && text.length > PACKET_MAX) throw new Error("That file is too big to be a club packet.");
   try { p = typeof text === "string" ? JSON.parse(text) : text; } catch { throw new Error("That file isn't a FreeBooks club packet."); }
   if (!p || p.kind !== PACKET_KIND) throw new Error("That file isn't a FreeBooks club packet.");
   if (+p.version > 1) throw new Error("This packet was made by a newer FreeBooks. Update the app and try again.");

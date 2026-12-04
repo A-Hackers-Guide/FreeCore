@@ -890,7 +890,7 @@ function followLink(href) {
   const st = S;
   const r = st.book.resolve(st.ch, href);
   if (!r) return;
-  if (r.external) { window.open(r.external, "_blank", "noopener"); return; }
+  if (r.external) { if (/^https?:/i.test(r.external)) window.open(r.external, "_blank", "noopener,noreferrer"); return; }
   markJump();
   if (r.index === st.ch && r.frag) {
     const el = st.flow.querySelector("#" + CSS.escape(ID_PREFIX + r.frag));
