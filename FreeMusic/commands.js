@@ -5,7 +5,7 @@ import { registerCommand, toast, pickFiles, shareOrCopy, sendToMessenger } from 
 import * as P from "./player.js";
 import { isSpoken, isStream, hrefFor, store } from "./store.js";
 import { toggleLike, go, sendTrack } from "./ui.js";
-import { openEQ } from "./nowplaying.js";
+import { openEQ, saveToNotes } from "./nowplaying.js";
 import { openKaraoke, openAmbient } from "./karaoke.js";
 import { canPiP, openPiP } from "./pip.js";
 import { startRadio } from "./radiofrom.js";
@@ -93,6 +93,8 @@ for (const [id, label, href, icon, keywords] of SCREENS) add({ id: "go:" + id, l
 add({ id: "toggle", label: "Play / pause", icon: "play", key: "Space", keywords: ["resume", "stop"], run: () => P.toggle() });
 add({ id: "next", label: "Next song", icon: "next", key: "Shift+→", keywords: ["skip"], run: () => P.next() });
 add({ id: "prev", label: "Previous song", icon: "prev", key: "Shift+←", keywords: ["back"], run: () => P.prev() });
+add({ id: "to-notes", label: "Save lyrics & notes of what's playing to FreeNotes", icon: "note", keywords: ["notes", "lyrics", "save", "text"],
+  when: () => !!P.player.current && !isStream(P.player.current), run: need(() => saveToNotes(P.player.current)) });
 add({ id: "like", label: "Like / unlike what's playing", icon: "heart", key: "L", keywords: ["favourite", "love"], run: need(() => toggleLike(P.player.current)) });
 add({ id: "shuffle", label: "Shuffle on / off", icon: "shuffle", key: "S", run: () => { P.setShuffle(!P.player.shuffle); toast(P.player.shuffle ? "Shuffle on" : "Shuffle off"); } });
 add({ id: "repeat", label: "Repeat: off / all / one", icon: "repeat", key: "R", run: () => { const r = P.cycleRepeat(); toast(r === "off" ? "Repeat off" : r === "all" ? "Repeat all" : "Repeat one"); } });

@@ -3,10 +3,11 @@
 import { h, icon, iconBtn, clear, menu, dialog, fmt, rangeFill, toast, debounce, promptDialog, keepAwake, device } from "../core/core.js";
 import * as P from "./player.js";
 import { on, onWhile, store, isStream, isSpoken, snapshot, plural, hrefFor } from "./store.js";
-import { getLyrics, lyricsSearch, setLyricsChoice, asksBeforeLookup } from "./sources.js";
+import { getLyrics, lyricsSearch, setLyricsChoice, asksBeforeLookup, lyricsOnDevice } from "./sources.js";
 import { albumKey, playlists } from "./library.js";
 import { artBox, likeButton, toggleLike, trackRow, trackMenu, addToPlaylist, emptyState, errorState, sortable, refocus, chunked, btn, go, sendTrack, sendLabel } from "./ui.js";
-import { trackCard } from "./msgcard.js";
+import { trackCard, toNotesRoute, lyricsPlain } from "./msgcard.js";
+import { openIn } from "../core/core.js";
 import { canPiP, openPiP } from "./pip.js";
 import { startRadio } from "./radiofrom.js";
 import { stars } from "./ratings.js";
@@ -28,6 +29,12 @@ const SLEEP = [5, 10, 15, 30, 45, 60, 90, 120];
 const albumHref = (t) => t.kind === "local" ? "#/local-album/" + albumKey(t) : hrefFor(t);
 // Books and podcasts get a bookmark button where songs have a heart.
 const likeOrMark = (t, cls) => isSpoken(t) ? iconBtn("bookmark", "Bookmark this spot", () => bookmarkNow(), cls) : likeButton(t, cls);
+// "Lyrics & notes to FreeNotes" (core/intents.js): text only, from this device.
+export async function saveToNotes(t = P.player.current) {
+  const r = t && toNotesRoute(t, { lyrics: lyricsPlain(await lyricsOnDevice(t).catch(() => null)), note: noteFor(t.id) });
+  if (!r) { toast("Live radio and web streams can't be saved as a note."); return; }
+  openIn("notes", r);
+}
 // "More" menu shared by Now playing and the mini player.
 export function playerMenu(e) {
   const t = P.player.current;
@@ -49,6 +56,7 @@ export function playerMenu(e) {
     isSpoken(t) ? { label: P.getChapters().length ? `Chapters (${P.getChapters().length})` : "Chapters", icon: "listView", onclick: () => chaptersSheet() } : null,
     isSpoken(t) && t.transcript ? { label: "Transcript", icon: "subtitles", onclick: () => import("./transcripts.js").then((m) => m.transcriptSheet(t)) } : null,
     isSpoken(t) ? { label: P.smartSpeedInfo().on ? "Smart speed: on" : "Smart speed: off", icon: "speed", onclick: () => { const on = !P.smartSpeedInfo().on; P.setSmartSpeed(on); toast(on ? "Smart speed on: silences are skipped (works for audiobooks and downloaded episodes)." : "Smart speed off."); } } : null,
+    !isStream(t) ? { label: "Lyrics & notes to FreeNotes", icon: "note", onclick: () => saveToNotes(t) } : null,
     { label: "Sleep & focus sounds", icon: "sleep", onclick: () => go("#/sounds") },
     "-",
     { label: "Song options…", icon: "more", onclick: () => setTimeout(() => trackMenu(e, t), 0) },
@@ -462,7 +470,8 @@ function lyricsPanel() {
     }
     const own = v.source === "Embedded in the file" || v.source === "Your timing" || v.source === "LRC file next to the song";
     const foot = h("p.lyrics-foot.muted.small", `Lyrics: ${v.source || "LRCLIB"}${own ? "" : " via LRCLIB.net"} · `, h("button.linkish", { type: "button", onclick: () => manual() }, "Wrong lyrics?"),
-      " · ", h("button.linkish", { type: "button", onclick: () => openLyricsEditor(t, v).then((nv) => { if (nv) render(nv); }) }, v.synced ? "Edit timing" : "Sync these lyrics"));
+      " · ", h("button.linkish", { type: "button", onclick: () => openLyricsEditor(t, v).then((nv) => { if (nv) render(nv); }) }, v.synced ? "Edit timing" : "Sync these lyrics"),
+      " · ", h("button.linkish.np-tonotes", { type: "button", onclick: () => saveToNotes(t) }, "Save to FreeNotes"));
     if (v.synced && v.synced.length) {
       lines = v.synced;
       const wrap = h("div.lrc", { role: "list" });

@@ -11,7 +11,7 @@ import { highlightOfTheDay, dueToday, quoteCardDialog } from "./review.js";
 import { bornTodaySection, similarSection, LISTS } from "./discover.js";
 import { reviewBlock, starsText } from "./journal.js";
 import { chooseAudiobook, playAudiobook, audioPos } from "./audio.js";
-import { bookCard, sendCard, sendLabel, picking, offerCard } from "./cards.js";
+import { bookCard, sendCard, sendLabel, picking, offerCard, offerAuthor, authorActions } from "./cards.js";
 
 const searchBox = (value = "", autofocus = false) => {
   const input = h("input.input", { type: "search", name: "q", value, placeholder: "Search 70,000+ free books, authors, subjects", "aria-label": "Search books", enterkeyhint: "search", autocomplete: "off" });
@@ -275,6 +275,7 @@ export async function bookPage({ key }) {
   // A "book" card (cards.js): catalogue books, or an import that kept its catalogue id.
   const cardOf = () => bookCard({ id: key, title, author: authors[0] ? authors[0].name : "", source: rec && rec.source });
   offerCard(cardOf);
+  offerAuthor(authors[0] ? authors[0].name : "");
   const renderActions = async () => {
     const r = await getBook(key);
     actions.replaceChildren(
@@ -322,6 +323,8 @@ export async function bookPage({ key }) {
       { label: "Start a book club…", icon: "chat", onclick: async () => { if (!r) await addToLibrary(it, null); (await import("./club.js")).newClubDialog(key); } },
       { label: "Share", icon: "share", onclick: () => shareOrCopy({ title, text: `${title}${authors[0] ? " by " + authors[0].name : ""} — free in FreeBooks`, url: location.href }) },
       cardOf() ? { label: sendLabel(), icon: "chat", onclick: () => sendCard(cardOf()) } : null,
+      // Other Free apps (core/intents.js): the author's audiobooks and films; only the name is passed on.
+      ...(authors[0] ? authorActions(authors[0].name).map((a) => ({ label: `${a.id === "music:audiobooks" ? "Audiobooks by" : "Films & readings:"} ${authors[0].name} (${a.appName})`, icon: a.icon, onclick: () => a.run() })) : []),
       webUrl(it.url) ? { label: it.source === "se" ? "Open on Standard Ebooks" : it.source === "gutenberg" ? "Open on Project Gutenberg" : "Open source page", icon: "link", onclick: () => openWeb(it.url) } : null,
       r && r.downloaded ? { label: "Remove download (keep notes)", icon: "delete", onclick: async () => { await removeBook(key, { keepRecord: true }); toast("Download removed."); renderActions(); } } : null,
       r ? { label: "Remove from library", icon: "delete", danger: true, onclick: async () => { await removeBook(key); toast("Removed from your library."); renderActions(); } } : null,

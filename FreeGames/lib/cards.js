@@ -15,6 +15,7 @@
 // Every route here is one that playPage() reads back through lib/safe.js linkOpts(), and every
 // card goes through core makeCard() / validateCard(); a card that can't be made is null.
 import { makeCard, shareCard, isPicking, returnCard } from "../../core/messenger.js";
+import { actionsFor } from "../../core/intents.js";
 
 export const MAX_BEAT = 1e12;
 export const FROM_MAX = 24;
@@ -123,4 +124,15 @@ export function sendCard(card) {
   if (picking()) return returnCard(card);
   shareCard(card);
   return true;
+}
+
+/* ------------------------------------------- cross-app (core/intents.js) */
+
+// Number games → "Practise sums" in FreeArithmetic (Cross Sums: addition facts,
+// Cage Sums: times tables). Only the game id is used. null for other games.
+export function practiceAction(gameId) {
+  if (typeof gameId !== "string" || !/^[a-z0-9-]{1,40}$/.test(gameId)) return null;
+  let card;
+  try { card = makeCard({ app: "games", kind: "game", title: gameId, route: "#/game/" + gameId, data: { game: gameId } }); } catch { return null; }
+  return actionsFor(card).find((a) => a.id === "math:practice") || null;
 }

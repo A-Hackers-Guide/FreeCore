@@ -10,7 +10,7 @@ import { setVolume, sfx, music } from "./lib/audio.js";
 import { PALETTES } from "./lib/palette.js";
 import { featuredDaily as pickDaily, msToNextDay, dailyHistory } from "./lib/progress.js";
 import { linkOpts } from "./lib/safe.js";
-import { pickCard, partyCard, inviteCard, sendCard, sendLabel, picking } from "./lib/cards.js";
+import { pickCard, partyCard, inviteCard, sendCard, sendLabel, picking, practiceAction } from "./lib/cards.js";
 import { levelCard, weeklyCard, achievementsPage, historyChart, leaderboard, gameSettingsCard, profilesDialog, partyPage, partyPlay, personalBests, bestsPage } from "./pages.js";
 
 const { main } = shell({
@@ -162,7 +162,10 @@ function gamePage(id) {
           modeBtns,
           g.daily ? h("button.btn", { type: "button", onclick: () => play(g.modes?.[0]?.id || "solo", { daily: true }) },
             h("span", { html: icon("timer"), style: "display:contents" }), "Daily puzzle") : null,
-          !picking() && inviteCard(g) ? h("button.btn", { type: "button", onclick: () => sendGameCard(inviteCard(g)) }, h("span", { html: icon("chat"), style: "display:contents" }), "Invite to play") : null))),
+          !picking() && inviteCard(g) ? h("button.btn", { type: "button", onclick: () => sendGameCard(inviteCard(g)) }, h("span", { html: icon("chat"), style: "display:contents" }), "Invite to play") : null,
+          // Number games: the matching skill in FreeArithmetic (core/intents.js).
+          !picking() && practiceAction(id) ? h("button.btn.ghost.g-practice", { type: "button", title: "Opens FreeArithmetic", dataset: { action: "math:practice" }, onclick: () => practiceAction(id).run() },
+            h("span", { html: icon("calc"), style: "display:contents" }), "Practise sums in FreeArithmetic") : null))),
     h("div.g-cols",
       h("section.card", h("h2", "How to play"), helpBody(g)),
       h("div.stack",
@@ -331,6 +334,9 @@ for (const g of GAMES) {
   registerCommand({ id: "game:" + g.id, label: "Play " + g.name, hint: g.genre, icon: "gamepad", keywords: [g.cat, g.genre, "game"], run: () => { location.hash = "#/play/" + g.id; } });
   if (data.getSave(g.id)) registerCommand({ id: "continue:" + g.id, label: "Continue " + g.name, icon: "play", keywords: ["resume", "saved"], run: () => { location.hash = "#/play/" + g.id + "?resume=1"; } });
 }
+registerCommand({ id: "games:practice", label: "Practise the sums in this game (FreeArithmetic)", icon: "calc", keywords: ["maths", "math", "learn", "practice", "addition", "times tables"],
+  when: () => { const m = /^#\/(?:game|play)\/([a-z0-9-]{1,40})/.exec(location.hash); return !!(m && practiceAction(m[1])); },
+  run: () => { const m = /^#\/(?:game|play)\/([a-z0-9-]{1,40})/.exec(location.hash), a = m && practiceAction(m[1]); if (a) a.run(); } });
 registerCommand({ id: "games:daily", label: "Today's daily challenge", icon: "timer", keywords: ["daily", "streak", "puzzle of the day"], run: () => { location.hash = dailyHref(byId[featuredDaily()]); } });
 registerCommand({ id: "games:dailypage", label: "Daily challenge: streak and past puzzles", icon: "today", keywords: ["daily", "calendar", "yesterday", "streak"], run: () => { location.hash = "#/daily"; } });
 registerCommand({ id: "games:bests", label: "Personal bests", icon: "fire", keywords: ["records", "high score", "history", "best"], run: () => { location.hash = "#/bests"; } });

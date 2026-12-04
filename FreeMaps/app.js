@@ -5,7 +5,7 @@ import {
   device, haptic, gamepadMap, persistStorage, storageInfo, confirmDialog, registerCommand,
   sendToMessenger, isPicking, returnCard,
 } from "../core/core.js";
-import { placeCard, meetCard, placeFromLink } from "./msgcard.js";
+import { placeCard, meetCard, placeFromLink, placeActions } from "./msgcard.js";
 import { MapView, LAYERS, OVERLAYS } from "./map.js";
 import { mi } from "./icons.js";
 import * as api from "./api.js";
@@ -1035,6 +1035,7 @@ function renderPlace(p, state, rerender) {
   const wp = wikipediaRef(t.wikipedia);
   if (wp) facts.push(["Wikipedia", h("a", { href: wp.href, target: "_blank", rel: "noopener" }, wp.title)]);
   app.currentPlace = p; // the palette's "Send this place" command
+  const cross = placeActions(p); // FreeWeather / FreeNotes (core/intents.js)
   const more = (e) => menu(e, [
     { label: "Share", icon: "share", onclick: () => sharePlace(p) },
     { label: p.pin ? app.sendLabel("“Meet here” ") : app.sendLabel(), icon: "chat", onclick: () => app.sendCard(app.placeCard(p)) },
@@ -1044,7 +1045,8 @@ function renderPlace(p, state, rerender) {
     { label: "Measure distance from here", icon: "straighten", onclick: () => { app.measureStart = [p.lon, p.lat]; app.go("/measure"); } },
     { label: "Point me there (compass)", icon: "compass", onclick: () => app.go(`/compass?lat=${(+p.lat).toFixed(6)}&lon=${(+p.lon).toFixed(6)}&name=${enc(p.pin ? "" : p.name)}`) },
     { label: "Coordinates in other formats (UTM, MGRS…)", icon: "coords", onclick: () => app.go(`/coords?lat=${(+p.lat).toFixed(6)}&lon=${(+p.lon).toFixed(6)}`) },
-    { label: "Weather here", icon: "cloud", onclick: () => app.go(`/weather?lat=${(+p.lat).toFixed(4)}&lon=${(+p.lon).toFixed(4)}&name=${enc(p.pin ? "" : p.name)}`) },
+    ...cross.map((a) => ({ label: `${a.label} (${a.appName})`, icon: a.icon, onclick: () => a.run() })),
+    { label: "Weather on the map", icon: "cloud", onclick: () => app.go(`/weather?lat=${(+p.lat).toFixed(4)}&lon=${(+p.lon).toFixed(4)}&name=${enc(p.pin ? "" : p.name)}`) },
     { label: "How far can I get from here?", icon: "reach", onclick: () => app.go(`/reach?lat=${(+p.lat).toFixed(5)}&lon=${(+p.lon).toFixed(5)}`) },
     { label: "Transit by this place", icon: "bus", onclick: () => { app.focus(p.lon, p.lat, 16); app.go("/category/transit"); } },
     { label: "Travel guide, local time & country", icon: "guide", onclick: () => app.go(`/guide?lat=${(+p.lat).toFixed(5)}&lon=${(+p.lon).toFixed(5)}&name=${enc(p.pin ? "" : p.name)}`) },
@@ -1073,6 +1075,8 @@ function renderPlace(p, state, rerender) {
         ico("chat"), h("span", isPicking() ? (p.pin ? "Send “Meet here” to chat" : "Send to chat") : p.pin ? "Meet here" : "Send in FreeMessenger")),
       ibtn("volume", "Read this place aloud", () => speakPlace(p)),
       ibtn("more", "More actions", more)),
+    cross.length ? h("div.fm-actions.fm-crossrow", cross.map((a) => h("button.btn.sm", { type: "button", title: "Opens " + a.appName, dataset: { action: a.id }, onclick: () => a.run() },
+      ico(a.icon), h("span", a.label)))) : null,
     state.error ? errorBox(state.error, state.retry) : null,
     !p.pin && indoorWorthy({ ...t, ...(p.type && /station|mall|airport|terminal/i.test(p.type) ? { indoor: "yes" } : {}) }) ? h("div.fm-actions.fm-indoorrow",
       h("button.btn.sm", { type: "button", onclick: () => openIndoor(p) }, ico("floors"), h("span", "Floors & entrances"))) : null,
@@ -1548,6 +1552,11 @@ function registerCommands() {
   // FreeMessenger cards (in pick mode they go back to the chat that asked).
   c("send-place", () => app.sendLabel("this place "), "chat", () => app.currentPlace && app.sendCard(app.placeCard(app.currentPlace)),
     { keywords: ["messenger", "message", "chat", "share", "card"], when: () => root.dataset.view === "place" && !!app.currentPlace });
+  // Other Free apps for the open place (core/intents.js).
+  for (const [id, label, icon] of [["weather:here", "Weather here (FreeWeather)", "cloud"], ["notes:place-event", "Add this place to the calendar (FreeNotes)", "today"]]) {
+    c("x-" + id.replace(":", "-"), label, icon, () => { const a = app.currentPlace && placeActions(app.currentPlace).find((x) => x.id === id); if (a) a.run(); },
+      { keywords: ["forecast", "calendar", "event", "notes", "weather"], when: () => root.dataset.view === "place" && !!app.currentPlace });
+  }
   c("meet-here", () => (isPicking() ? "Meet at the map centre: send to chat" : "Meet at the map centre: send in FreeMessenger"), "chat",
     () => { const [lon, lat] = map.getCenter(); app.sendCard(meetCard({ lat, lon, z: cardZoom() })); }, { keywords: ["messenger", "meet here", "meeting point", "chat"] });
   c("import", "Import GPX, KML or GeoJSON…", "upload", async () => importFiles(await pickFiles({ accept: IMPORT_ACCEPT })), { keywords: ["open file"] });

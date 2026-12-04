@@ -11,6 +11,7 @@
 // tool empty.
 import { makeCard, cleanText, isPicking, returnCard, CARD_LIMITS } from "../core/messenger.js";
 import { NO_STATE, encodeState, captureState } from "./ux4.js";
+import { actionsFor } from "../core/intents.js";
 
 // NO_STATE (ux4.js) plus tools whose inputs are personal enough that they
 // shouldn't ride along in a chat card either.
@@ -71,4 +72,16 @@ export async function sendResult(el, text) {
   }
   if (card) return !!(await core.sendToMessenger({ card }));
   return text ? !!core.sendToMessenger({ text }) : false;
+}
+
+/* ------------------------------------------- cross-app (core/intents.js) */
+
+// A maths tool → "Practice this" (the matching FreeArithmetic skill), e.g.
+// Fraction calculator → adding fractions. Only the tool id is used; the
+// tool's inputs stay here. null for tools without a matching skill.
+export function practiceAction(toolId) {
+  if (typeof toolId !== "string" || !TOOL_ID.test(toolId)) return null;
+  let card;
+  try { card = makeCard({ app: "tools", kind: "tool", title: toolId, route: "#/" + toolId, data: { tool: toolId } }); } catch { return null; }
+  return actionsFor(card).find((a) => a.id === "math:practice") || null;
 }

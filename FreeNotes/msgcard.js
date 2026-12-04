@@ -142,3 +142,47 @@ export function noteCard(note) {
   const first = lines.find((l) => cleanText(l, CARD_LIMITS.subtitle) && cleanText(l, CARD_LIMITS.title) !== title) || "";
   try { return makeCard({ app: "notes", kind: "note", title, subtitle: line(first, CARD_LIMITS.subtitle), route: "#/notes" }); } catch { return null; }
 }
+
+/* ------------------------------------------- cross-app (core/intents.js) */
+
+// An event (FreeNotes' own shape, or the editor's current form) → a card for
+// core's actionsFor(): "Directions" (FreeMaps) and "Weather that day"
+// (FreeWeather). Only the title, day, time and place; never the notes.
+export function eventActionCard(e) {
+  if (!e || typeof e !== "object") return null;
+  const day = ymd(e.start);
+  if (!day) return null;
+  const t = !e.allDay && hm(e.startTime) ? "T" + e.startTime : "";
+  const where = line(e.location, LIMIT.where);
+  try {
+    return makeCard({ app: "notes", kind: "event", title: line(e.title, LIMIT.title) || "Event", route: "#/calendar/agenda?d=" + day,
+      data: { start: day + t, allDay: !t, ...(where ? { where } : {}) } });
+  } catch { return null; }
+}
+
+// The hub's Today strip (core/intents.js publishSummary): the next event that
+// hasn't ended, as "title" + "Today · 15:00" and a link to that day. `list` is
+// calendar.js instances() output ([{ ev, date, end }], sorted). Text only.
+export function nextEventSummary(list, { now = new Date(), locale } = {}) {
+  const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const today = dayKey(now), tomorrow = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+  const nowHm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const at = (d, t) => new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10), t ? +t.slice(0, 2) : 0, t ? +t.slice(3, 5) : 0).getTime();
+  for (const x of Array.isArray(list) ? list : []) {
+    const e = x && x.ev, date = x && ymd(x.date);
+    if (!e || !date || e.trashed) continue;
+    const end = ymd(x.end) || date;
+    const timed = !e.allDay && hm(e.startTime);
+    if (end < today) continue;
+    if (timed && date === today && end === today && (hm(e.endTime) || e.startTime) <= nowHm) continue;
+    const title = line(e.title, 80) || "Event";
+    let day;
+    if (date <= today) day = "Today";
+    else if (date === tomorrow) day = "Tomorrow";
+    else { try { day = new Date(at(date)).toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric" }); } catch { day = date; } }
+    const sub = [day, timed ? e.startTime : "All day"].join(" · ");
+    const until = timed && end === date ? at(date, hm(e.endTime) || e.startTime) + (hm(e.endTime) ? 0 : 3600e3) : at(end) + 864e5;
+    return [{ title, sub, route: "#/calendar/agenda?d=" + date, until }];
+  }
+  return [];
+}

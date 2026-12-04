@@ -52,7 +52,7 @@ test("unusable coordinates give no card and no place", () => {
 });
 
 test("only the Today route's query is a launch link", () => {
-  for (const h of ["#/radar?lat=1&lon=2", "#/day/1?lat=1&lon=2", "#//?lat=1&lon=2", "#/?q=London", "#/", "", "lat=1&lon=2", null, 5, "#/?" + "a".repeat(5000)]) assert.equal(parseHashLaunch(h), null, String(h).slice(0, 40));
+  for (const h of ["#/radar?lat=1&lon=2", "#/day/1?lat=1&lon=2", "#//?lat=1&lon=2", "#/?q=", "#/?name=London", "#/", "", "lat=1&lon=2", null, 5, "#/?" + "a".repeat(5000)]) assert.equal(parseHashLaunch(h), null, String(h).slice(0, 40));
   assert.ok(parseHashLaunch("#?lat=1&lon=2"));
   assert.ok(parseHashLaunch("#/?lat=1&lon=2"));
 });

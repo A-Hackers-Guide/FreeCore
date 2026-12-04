@@ -346,15 +346,40 @@ export function parseLaunch(search) {
 // The same forecast link in the address's hash: "#/?lat=..&lon=..&name=.."
 // (FreeMessenger cards, msgcard.js, can only carry a hash route). Only the
 // Today route and only coordinates (checked like parseLaunch) → { place } | null.
+// Other Free apps (core/intents.js) may add "&day=YYYY-MM-DD" (a real calendar
+// day → { place, day }, opened on that day's page when it's in the forecast),
+// or send a place name instead of coordinates, "#/?q=<name>[&day=..]"
+// (FreeNotes "Weather that day") → { search, day? }, looked up like the share
+// target's place name.
 export function parseHashLaunch(hash) {
   if (typeof hash !== "string" || hash.length > 4000) return null;
   const m = /^#\/?\?(.*)$/.exec(hash);
   if (!m) return null;
   let q;
   try { q = new URLSearchParams(m[1]); } catch { return null; }
-  if (q.get("lat") == null && q.get("lon") == null) return null;
+  const day = calDay(q.get("day"));
+  const withDay = (r) => (day ? { ...r, day } : r);
+  if (q.get("lat") == null && q.get("lon") == null) {
+    const name = text(q.get("q"), 80);
+    return name ? withDay({ search: name }) : null;
+  }
   const ll = latLon(q.get("lat"), q.get("lon"));
-  return ll ? { place: { lat: ll.lat, lon: ll.lon, name: text(q.get("name"), 120) } } : null;
+  return ll ? withDay({ place: { lat: ll.lat, lon: ll.lon, name: text(q.get("name"), 120) } }) : null;
+}
+// "YYYY-MM-DD" that is a real calendar day, else "".
+export function calDay(v) {
+  const m = typeof v === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(v) : null;
+  if (!m) return "";
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] ? v : "";
+}
+// Which forecast day (0 = today, on this device's calendar) a calendar day is,
+// or -1 when it's in the past or beyond the 16-day forecast.
+export function launchDayIndex(day, now = new Date()) {
+  const d = calDay(day);
+  if (!d) return -1;
+  const k = Math.round((Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
+  return k >= 0 && k < 16 ? k : -1;
 }
 // What's left of ?… once a launch link has been read: only FreeMessenger's
 // pick parameters (?pick=1&return=messenger&pid=…), so clearing the launch

@@ -12,6 +12,7 @@ import { ic, toggle, copyText } from "./ui.js";
 import { parseDuration, splitDuration } from "./lib/datemath.js";
 import { evaluate, formatNumber } from "./lib/expr.js";
 import { findUnit, convert as convertUnit, CATEGORIES } from "./lib/units.js";
+import { practiceAction } from "./cards.js";
 
 const go = (hash) => { location.hash = hash; };
 
@@ -279,6 +280,7 @@ async function toolPage(id, query = {}) {
   const how = h("details.howto", { open: !seenHow.includes(id) && device.form !== "watch" }, h("summary", ic("info"), "How to use"), h("p", t.how));
   if (!seenHow.includes(id)) prefs.set("seen", [...seenHow, id].slice(-200));
   const body = h("div.tool-body", h("div.loading", h("div.spinner")));
+  const practice = practiceAction(id); // FreeArithmetic skill for maths tools (core/intents.js)
   const rail = h("nav.tool-rail", { "aria-label": cat.name + " tools" }, h("div.rail-h", cat.name),
     TOOLS.filter((x) => x.cat === t.cat).map((x) => h("a" + (x.id === id ? ".on" : ""), { href: "#/" + x.id }, h("span.rail-g", x.glyph), h("span.ellipsis", x.name))));
   const page = h("div.page.tool-page", { dataset: { tool: id, cat: t.cat } },
@@ -289,6 +291,7 @@ async function toolPage(id, query = {}) {
         glyph(t, ".lg"),
         h("div.grow", h("h1", t.name), h("div.muted.small.ellipsis", t.desc)),
         star,
+        practice ? h("button.btn.ghost.sm.practice-btn", { type: "button", title: "Practise this in FreeArithmetic", dataset: { action: practice.id }, onclick: () => practice.run() }, ic("calc"), "Practice this") : null,
         t.hist ? iconBtn("history", "Saved results", () => historyDialog(t)) : null,
         iconBtn("share", "Share this tool", () => shareOrCopy({ title: t.name + " - FreeTools", text: t.desc, url: location.origin + location.pathname + "#/" + id })),
         iconBtn("more", "More", (e) => menu(e, [
@@ -359,6 +362,10 @@ router.onChange((path) => {
 for (const t of TOOLS) {
   registerCommand({ id: "tool:" + t.id, label: t.name, hint: t.desc, icon: catOf(t).icon, keywords: t.keywords.split(" ").concat(["tool", catOf(t).name.toLowerCase()]), run: () => go("#/" + t.id) });
 }
+// "Practice this" in FreeArithmetic for the maths tool on show.
+const toolOnShow = () => { const m = /^#\/([a-z][a-z0-9]{0,39})(?:\?|$)/.exec(location.hash); return m && byId[m[1]] ? m[1] : null; };
+registerCommand({ id: "tools:practice", label: "Practice this in FreeArithmetic", icon: "calc", keywords: ["learn", "practise", "skill", "maths", "school"],
+  when: () => !!(toolOnShow() && practiceAction(toolOnShow())), run: () => { const a = toolOnShow() && practiceAction(toolOnShow()); if (a) a.run(); } });
 registerCommand({ id: "tools:search", label: "Search tools", icon: "search", keywords: ["find"], run: () => focusSearch() });
 registerCommand({ id: "tools:favs", label: "Favourite tools", icon: "star", run: () => go("#/favourites") });
 registerCommand({ id: "tools:az", label: "All tools A–Z", icon: "listView", keywords: ["list", "every", "index", "browse"], run: () => go("#/all") });

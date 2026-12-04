@@ -550,6 +550,8 @@ import { LINKS, STORAGE_LINKS } from "./links.js";
 export { LINKS, STORAGE_LINKS };
 import { initMessenger } from "./messenger.js";
 export { makeCard, validateCard, cardToText, cardUrl, cardShareUrl, shareCard, messengerStatus, onMessengerStatus, unreadLabel, safeAvatar, pickMode, isPicking, returnCard, cancelPick, pageCard, requestPick, CARD_APPS, CARD_KINDS } from "./messenger.js";
+// Cross-app actions ("Weather here", "Save to FreeNotes"...) and the hub's Today summaries (core/intents.js).
+export { openIn, intentUrl, safeRoute, actionsFor, actionFor, routes, ACCEPTS, coordsOf, publishSummary, clearSummary, readSummary, SUMMARY_APPS } from "./intents.js";
 
 // Recently used Free apps (newest first), shared by the hub and the launcher.
 const RECENT_KEY = "freecore.recentApps";

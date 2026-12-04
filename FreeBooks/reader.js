@@ -16,7 +16,7 @@ import { customFonts, loadCustomFonts, importFonts, removeFont } from "./fonts.j
 import { translateDialog } from "./translate.js";
 import { xrayDialog } from "./xray.js";
 import { quoteCardDialog, highlightsCsv } from "./review.js";
-import { quoteCard, sendCard, sendLabel, picking } from "./cards.js";
+import { quoteCard, sendCard, sendLabel, picking, saveQuoteToNotes } from "./cards.js";
 import { starPicker } from "./journal.js";
 import * as AB from "./audio.js";
 import { openRsvp, closeRsvp, rsvpOpen } from "./rsvp.js";
@@ -397,6 +397,13 @@ function wire(st) {
   cmd("eink", "E-ink mode on/off", "contrast", () => ACTIONS.eink(), ["paper", "black and white"]);
   cmd("fs", "Full-screen reading", "fullscreen", () => ACTIONS.fullscreen());
   cmd("export", "Export highlights to Markdown", "download", () => exportHighlights("file"));
+  // FreeNotes (core/intents.js): the selected text, or the newest highlight on this page, as a quote; FreeNotes asks before saving.
+  cmd("save-notes", "Save the selected text or last highlight to FreeNotes", "note", () => {
+    const info = selectionInfo(), last = [...st.hl].filter((x) => x.ch === st.ch).sort((a, b) => (b.created || 0) - (a.created || 0))[0];
+    const text = info ? info.text : last ? last.text : "";
+    if (!text) { toast("Select some text or highlight something first."); return; }
+    saveQuoteToNotes(text, st.record);
+  }, ["notes", "quote", "save", "highlight"]);
   cmd("sleep", "Read-aloud sleep timer", "sleep", () => ttsPanel());
   cmd("details", "About this book", "info", () => go(bookHref(st.id)));
   cmd("xray", "X-Ray: people, places & terms", "person", () => ACTIONS.xray(), ["characters", "names", "index"]);
@@ -1535,6 +1542,7 @@ function highlightMenu(id, el) {
     { label: "Share quote", icon: "share", onclick: () => shareQuote(hl.text, hl.note) },
     { label: sendLabel(), icon: "chat", onclick: () => sendQuote(hl.text, hl.note) },
     { label: "Quote image card", icon: "photo", onclick: () => quoteCardDialog(hl.text, st.record, hl.note) },
+    { label: "Save to FreeNotes", icon: "note", onclick: () => saveQuoteToNotes(hl.text, st.record) },
     { label: "Translate", icon: "globe", onclick: () => translateDialog(hl.text, st.flow.lang) },
     { label: "Read aloud from here", icon: "volume", onclick: () => startTTS(hl.start) },
     { label: "Delete highlight", icon: "delete", danger: true, onclick: async () => { await deleteHighlight(hl.id); st.hl = st.hl.filter((x) => x.id !== hl.id); repaint(); toast("Highlight deleted."); } },

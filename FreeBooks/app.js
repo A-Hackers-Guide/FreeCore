@@ -1,7 +1,7 @@
 // FreeBooks: free classic ebooks and your own files, with a reader that's a
 // pleasure to use. Entry point: shell, routes, commands, settings, device
 // adaptations and OS integrations (file handlers, share target, drag & drop).
-import { h, shell, makeRouter, boot, shortcut, extraSettings, toast, fmt, iconBtn, menu, device, gamepadMap, registerCommand, confirmDialog, storageInfo, icon, onboarding, resetOnboarding } from "../core/core.js";
+import { h, shell, makeRouter, boot, shortcut, extraSettings, toast, fmt, iconBtn, menu, device, gamepadMap, registerCommand, confirmDialog, storageInfo, icon, onboarding, resetOnboarding, publishSummary } from "../core/core.js";
 import { homePage, searchPage, shelfPage, browsePage, authorPage, bookPage } from "./views.js";
 import { libraryPage, statsPage, notesPage, importDialog } from "./libview.js";
 // The reader (the biggest module) and the page viewer load on first use; the
@@ -31,7 +31,7 @@ import { startSelect } from "./libview.js";
 import { importFonts } from "./fonts.js";
 import { CURATED } from "./sources.js";
 import { emptyState, go, readHref } from "./ui.js";
-import { cardCommand } from "./cards.js";
+import { cardCommand, authorCommands } from "./cards.js";
 import { vocabPage, flashcards } from "./vocab.js";
 import { wikisourcePage, pasteDialog } from "./wikisource.js";
 import { importClippingsDialog } from "./clippings.js";
@@ -148,6 +148,29 @@ const applyEink = () => document.documentElement.toggleAttribute("data-eink", !!
 applyEink();
 import("./store.js").then((m) => m.on("readerPrefs", applyEink));
 
+// The hub's Today strip (core/intents.js publishSummary): the book being read
+// in this profile, its title and how far in. Text only; no highlights or notes.
+async function publishReading() {
+  try {
+    const { visible } = await import("./profiles.js");
+    const prog = await allProgress();
+    const open = Object.entries(prog || {}).filter(([, p]) => p && p.updated && (p.pct || 0) < 0.995).sort((a, b) => b[1].updated - a[1].updated);
+    const items = [];
+    for (const [id, p] of open.slice(0, 8)) {
+      const b = await getBook(id);
+      if (!b || !visible(b) || typeof b.title !== "string" || !b.title) continue;
+      items.push({ title: b.title, sub: [typeof b.author === "string" ? b.author : "", Math.floor((p.pct || 0) * 100) + "% read"].filter(Boolean).join(" · "), route: "#/read/" + encodeURIComponent(id) });
+      if (items.length) break;
+    }
+    publishSummary("books", items);
+  } catch {}
+}
+let readingTimer = 0;
+const readingSoon = () => { clearTimeout(readingTimer); readingTimer = setTimeout(publishReading, 3000); };
+import("./store.js").then((m) => { m.on("progress", readingSoon); m.on("books", readingSoon); });
+addEventListener("hashchange", readingSoon); // also after a profile switch
+setTimeout(publishReading, 1500);
+
 /* ------------------------------------------------------- commands & keys */
 const cmd = (id, label, ic, run, keywords = []) => registerCommand({ id: "books:" + id, label, icon: ic, run, keywords: ["books", ...keywords] });
 cmd("home", "Discover free books", "home", () => go("#/"), ["browse", "catalogue"]);
@@ -174,6 +197,7 @@ cmd("profiles", "Profiles (family & kids)", "person", () => profilesDialog(), ["
 cmd("fonts", "Add a reading font from this device", "textsize", () => importFonts(), ["font", "ttf", "otf", "woff"]);
 cmd("audio", "Audiobook: play / pause", "podcast", () => audioToggle(), ["librivox", "listen"]);
 registerCommand(cardCommand()); // "Send this book in FreeMessenger" / "…to chat" on a book page
+for (const c of authorCommands()) registerCommand(c); // the author in FreeMusic / FreeVideo (core/intents.js)
 registerCommand({ id: "books:audiostop", label: "Stop the audiobook", icon: "stop", run: () => stopAudio(), when: () => !!audioCurrent(), keywords: ["books", "librivox"] });
 registerCommand({ id: "books:profile-switch", input: true, label: (q) => `Switch to profile "${q}"`, run: (q) => { const p = profiles().find((x) => x.name.toLowerCase().startsWith(q.trim().toLowerCase())); if (p) switchProfile(p.id); else toast("No profile called " + q); }, when: () => profiles().length > 1, keywords: ["books"] });
 registerCommand({ id: "books:search-input", input: true, label: (q) => `Search free books for "${q}"`, run: (q) => go("#/search?q=" + encodeURIComponent(q.trim())), keywords: ["books"] });

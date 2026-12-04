@@ -10,6 +10,7 @@ import { photosPage, albumsPage, albumPage, memoriesPage, searchPage, trashPage,
 import { smartPage, hiddenPage, mapPage, lockNow } from "./smart.js";
 import { createHub, createPage, CREATE_TOOLS } from "./create.js";
 import { openViewer, startSlideshow, modes, setEditorOpener, TRANSITIONS } from "./viewer.js";
+import { mapActionFor } from "./safety.js";
 import { openEditor } from "./editor.js";
 import { emptyState, applyDensity, setDensity, densityIndex, sel, setSelection, clearSelection, selecting, selectedItems, go, pickAlbum } from "./ui.js";
 import { shareItems } from "./share.js";
@@ -208,6 +209,8 @@ cmd("print", "Print layouts: passport / ID photos, prints, contact sheet", "prin
 cmd("batch-export", "Batch export: convert, resize, watermark (ZIP)", "archive", () => { const l = selectedItems().filter((i) => i.kind === "image"); if (l.length) import("./create.js").then((m) => m.createWith("batch", l)); else go("#/create/batch"); }, { keywords: ["convert", "webp", "avif", "jpeg", "png", "resize", "zip", "watermark", "strip exif", "gps"] });
 cmd("shift-dates", "Shift date & time of selected", "history", () => { const l = selectedItems(); l.length ? shiftDatesDialog(l) : modes.viewer ? shiftDatesDialog([modes.viewer.current()]) : toast("Select photos first."); }, { keywords: ["time zone", "camera clock", "wrong date"] });
 cmd("set-location", "Set location of selected", "place", () => { const l = selectedItems(); l.length ? locationDialog(l) : modes.viewer ? locationDialog([modes.viewer.current()]) : toast("Select photos first."); }, { keywords: ["geotag", "gps", "place", "remove location"] });
+cmd("show-on-maps", "Show this photo's place on FreeMaps", "map", () => import("./viewer.js").then((m) => m.showOnMaps(modes.viewer && modes.viewer.current())),
+  { keywords: ["map", "location", "where", "gps"], when: () => !!(modes.viewer && mapActionFor(modes.viewer.current())) });
 cmd("vault", "Encrypt hidden photos", "key", () => go("#/hidden"), { keywords: ["passphrase", "encryption", "vault", "secure", "private"] });
 cmd("hidden", "Hidden photos", "lock", () => go("#/hidden"), { keywords: ["private", "locked", "secret"] });
 cmd("lock", "Lock hidden photos", "lock", () => { lockNow(); if (location.hash.startsWith("#/hidden")) router.render(); toast("Hidden is locked."); });

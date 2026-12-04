@@ -7,6 +7,7 @@
 //                                      when they don't fit in a card route (512 characters)
 //   readWorksheetQuery(q)              the receiving side: the worksheet settings in a link, validated
 import { makeCard, cleanText, isPicking, returnCard, CARD_LIMITS } from "../../core/messenger.js";
+import { actionsFor } from "../../core/intents.js";
 import { id as cleanId } from "../engine/sanitize.js";
 import { AREAS, GRADES } from "../engine/contract.js";
 
@@ -102,3 +103,20 @@ export async function sendCard(card) {
   const { sendToMessenger } = await import("../../core/core.js");
   return !!(await sendToMessenger({ card }));
 }
+
+/* ------------------------------------------- cross-app (core/intents.js) */
+
+// A maths skill → the FreeTools tool that helps with it ("Graphing calculator"
+// for slope skills) and, for addition / times-table facts, a number game in
+// FreeGames. Only the tool or game id travels; nothing about the learner.
+export function skillActions(sk) {
+  if (!sk || typeof sk !== "object" || sk.area !== "math") return [];
+  const sid = cleanId(sk.id);
+  if (!sid) return [];
+  const c = tryCard({ app: "math", kind: "practice", title: cleanText(sk.name, 80) || "Skill", route: "#/skill/" + enc(sid) + "?a=math", data: { skill: sid } });
+  return c ? actionsFor(c).filter((a) => a.id === "tools:tool" || a.id === "games:play") : [];
+}
+// The skill page on show, for the palette's "Use the tool" / "Play" commands.
+let shownSkill = null;
+export function offerSkill(sk) { shownSkill = sk && typeof location !== "undefined" ? { hash: location.hash.split("?")[0], sk } : null; }
+export const skillOnShow = () => (shownSkill && typeof location !== "undefined" && location.hash.split("?")[0] === shownSkill.hash ? shownSkill.sk : null);

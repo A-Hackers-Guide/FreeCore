@@ -7,14 +7,17 @@ import { store, UNIT_OPTS, units } from "./wx.js";
 import * as places from "./places.js";
 import * as data from "./data.js";
 import { clearCache } from "./api.js";
-import { homePage, dayPage, share, placeUrl, sendWeather, sendLabel } from "./home.js";
+import { homePage, dayPage, share, placeUrl, sendWeather, sendLabel, mapAction, planAction } from "./home.js";
 import { placesPage, chartsPage, airPage, marinePage, skiPage, climatePage, comparePage, activitiesPage, alertsPage } from "./pages.js";
 import { shareText } from "./model.js";
 import { empty, loading, go } from "./ui.js";
 import { enableNotify, notifyOn } from "./alerts.js";
 import { startNudges } from "./nudges.js";
 import { rulesPage, checkRules } from "./rules-ui.js";
-import { parseLaunch, parseHashLaunch, keepPickParams } from "./safe.js";
+import { parseLaunch, parseHashLaunch, keepPickParams, launchDayIndex } from "./safe.js";
+import { publishSummary } from "../core/core.js";
+import { T, codeLabel } from "./wx.js";
+import { dayIndex } from "./model.js";
 
 // Heavy or rarely used screens load on first visit (the maps, wind particles,
 // models, history, energy, mountain...): the first paint only needs Today.
@@ -161,6 +164,7 @@ function renderError(e) {
 let switchT = 0, lastPlaceId = null;
 async function getState(p) {
   const s = data.get(p) || await data.cachedOnly(p);
+  if (s && places.current()?.id === p.id) publishWeather(p, s);
   if (!s || Date.now() - s.t > 10 * 60e3 || s.stale || s.pending) {
     const switching = lastPlaceId && lastPlaceId !== p.id;
     clearTimeout(switchT);
@@ -332,23 +336,42 @@ async function openPoint(lat, lon) {
 // Clearing the query keeps FreeMessenger's pick parameters (keepPickParams):
 // boot() normally reads and removes them first, but pick mode must survive
 // whichever runs first.
+// From another Free app (core/intents.js) the hash may also name a day
+// ("&day=YYYY-MM-DD": that day's page when it's within the forecast) or a
+// place name to look up ("#/?q=<name>", FreeNotes' "Weather that day").
+let launchDay = "";
 async function handleLaunch() {
   const hashLaunch = parseHashLaunch(location.hash);
   const r = parseLaunch(location.search) || hashLaunch;
   let handled = false;
+  launchDay = r === hashLaunch && r?.day ? r.day : "";
   if (r?.place) handled = !!places.setTemp(r.place);
-  else if (r?.search) {
-    try { const { searchPlaces } = await import("./api.js"); const hits = await searchPlaces(r.search); if (hits[0]) handled = !!places.setTemp(hits[0]); } catch {}
-  }
+  else if (r?.search) handled = await lookUp(r.search);
   if (location.search || hashLaunch) history.replaceState(null, "", location.pathname + keepPickParams(location.search) + (hashLaunch ? "#/" : location.hash));
   return handled;
 }
+async function lookUp(name) {
+  try { const { searchPlaces } = await import("./api.js"); const hits = await searchPlaces(name); if (hits[0]) return !!places.setTemp(hits[0]); } catch {}
+  toast(`Couldn't find “${name}”. Search for it in Places.`);
+  return false;
+}
+// "#/" or that day's page ("#/day/<k>"), with a note when the day is out of reach.
+function launchRoute() {
+  const day = launchDay;
+  launchDay = "";
+  if (!day) return "#/";
+  const k = launchDayIndex(day);
+  if (k < 0) { toast("That day isn't in the 16-day forecast, so here's the forecast from today."); return "#/"; }
+  return "#/day/" + k;
+}
 // A card opened while FreeWeather is already open only changes the hash.
-addEventListener("hashchange", () => {
+addEventListener("hashchange", async () => {
   const r = parseHashLaunch(location.hash);
   if (!r) return;
   history.replaceState(null, "", location.pathname + location.search + "#/");
-  places.setTemp(r.place);
+  launchDay = r.day || "";
+  const ok = r.place ? !!places.setTemp(r.place) : await lookUp(r.search);
+  if (ok) go(launchRoute()); else launchDay = "";
 });
 
 /* ------------------------------------------------------------ commands */
@@ -402,6 +425,25 @@ registerCommand({ id: "wx:messenger", label: () => sendLabel("this forecast "), 
 registerCommand({ id: "wx:notify", label: "Weather alert notifications on/off", icon: "warning", run: async () => { if (notifyOn()) { store.set("notify", false); toast("Alert notifications off."); } else if (await enableNotify()) toast("Alert notifications on."); } });
 registerCommand({ id: "wx:play", label: "Radar / map: play / pause", icon: "play", key: "Space", run: () => radarDo((r) => r.toggle()) });
 registerCommand({ id: "wx:tour", label: "Show the FreeWeather tour", icon: "info", keywords: ["help", "onboarding", "getting started", "intro"], run: () => { if (route() !== "home" && route() !== "places") go("#/"); setTimeout(() => startTour(true), 500); } });
+// Other Free apps (core/intents.js): this place on FreeMaps; an outdoor plan in FreeNotes for the day on screen (or today).
+const shownDay = (s) => { const m = /^#\/day\/(\d+)/.exec(location.hash); return dayIndex(s.fc) + (m ? Math.min(15, +m[1]) : 0); };
+registerCommand({ id: "wx:open-map", label: "Open this place on the map (FreeMaps)", icon: "map", keywords: ["maps", "location", "where"], when: () => !!places.current(),
+  run: () => { const p = places.current(), a = p && mapAction(p); if (a) a.run(); } });
+registerCommand({ id: "wx:plan-outdoor", label: "Plan an outdoor event (FreeNotes)", icon: "today", keywords: ["calendar", "picnic", "event", "notes", "plan"],
+  when: () => { const p = places.current(); return !!(p && data.get(p)?.fc); },
+  run: () => { const p = places.current(), s = p && data.get(p), a = s && s.fc && planAction(p, s, shownDay(s)); if (a) a.run(); else toast("No forecast for this place yet."); } });
+// The hub's Today strip (core/intents.js publishSummary): the current place,
+// its temperature, sky and today's high / low. Text only.
+function publishWeather(p, s) {
+  try {
+    const c = s?.fc?.current, dl = s?.fc?.daily;
+    if (!p || !c || c.temperature_2m == null) return;
+    const d = dayIndex(s.fc);
+    const hiLo = dl && dl.temperature_2m_max?.[d] != null ? `H ${T(dl.temperature_2m_max[d])} L ${T(dl.temperature_2m_min[d])}` : "";
+    publishSummary("weather", [{ title: p.name || "Weather", sub: [T(c.temperature_2m) + " " + codeLabel(c.weather_code), hiLo].filter(Boolean).join(" · "), route: "#/" }]);
+  } catch {}
+}
+data.onData((p, s, kind) => { if (kind !== "status" && places.current()?.id === p.id) publishWeather(p, data.get(p) || s); });
 registerCommand({ id: "wx:card", label: "Share a weather card image", icon: "photo", keywords: ["picture", "screenshot", "instagram"], run: () => { const p = places.current(), s = p && data.get(p); if (s) import("./sharecard.js").then((m) => m.shareCardDialog(p, s)); } });
 registerCommand({ id: "wx:speak", label: "Read the forecast aloud", icon: "volume", keywords: ["speech", "screen reader", "accessibility", "tts"], run: () => { const p = places.current(), s = p && data.get(p); if (s) import("./a11y.js").then((m) => m.speak(m.fullSummary(p, s))); } });
 registerCommand({ id: "wx:sonify", label: "Hear the temperature graph", icon: "music", keywords: ["sonify", "audio", "blind", "accessibility"], run: () => { const p = places.current(), s = p && data.get(p); if (s) import("./a11y.js").then((m) => m.sonify(s.fc, 24)); } });
@@ -547,7 +589,7 @@ extraSettings.weather = () => {
   const launched = await handleLaunch();
   if (!places.current() && !launched && places.gpsPlace()) places.select("gps");
   router.render();
-  if (launched) go("#/");
+  if (launched) go(launchRoute());
   // Quietly refresh "my location" if the user already granted it.
   try {
     if (store.get("useGps", true) && places.gpsPlace() && navigator.permissions) {

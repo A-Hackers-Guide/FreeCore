@@ -2,7 +2,7 @@ import {
   h, icon, iconBtn, APPS, appIcon, boot, openSettings, install, canInstall, applyTheme, device, installSteps, storageInfo, persistStorage, fmt, toast,
   openPalette, backupDialog, registerCommand, shortcut, shared, LINKS, STORAGE_LINKS, recentApps, storageByApp, peekDB, plural, formatList,
   menu, dialog, showQR, clearAppData, backupApps, appOfKey, dataSaver, devicePrefs, setDevicePref, settings,
-  messengerStatus, onMessengerStatus, unreadLabel, safeAvatar,
+  messengerStatus, onMessengerStatus, unreadLabel, safeAvatar, readSummary, clearSummary,
 } from "./core/core.js";
 
 boot("hub");
@@ -13,6 +13,7 @@ const byId = Object.fromEntries(APPS.map((a) => [a.id, a]));
 const byName = Object.fromEntries(APPS.map((a) => [a.name, a]));
 const ic = (name) => h("span", { html: icon(name), style: "display:contents" });
 const safe = async (fn, fallback = null) => { try { return await fn(); } catch { return fallback; } };
+const safeSync = (fn, fallback = null) => { try { return fn(); } catch { return fallback; } };
 const readLS = (k, def = null) => { try { const v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); } catch { return def; } };
 const ymd = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const addDays = (key, n) => { const [y, m, d] = key.split("-").map(Number); return ymd(new Date(y, m - 1, d + n)); };
@@ -188,6 +189,7 @@ async function clearDialog(a) {
   if (how !== "clear") return;
   try {
     const r = await clearAppData(a.id, { offline: offline.checked });
+    clearSummary(a.id); // its Today-strip summary (fc-summary:<id>) goes too
     const done = [r.keys ? plural(r.keys, "setting") : "", r.dbs.length ? plural(r.dbs.length, "database") : "", r.caches ? "the offline copy" : ""].filter(Boolean);
     toast(done.length ? `Cleared ${formatList(done)} from ${a.name}.` : `${a.name} had nothing to clear.`);
     if (r.blocked.length) toast(`Close ${a.name}'s other tabs to finish clearing it.`, { ms: 8000 });
@@ -399,6 +401,30 @@ const readers = {
   },
 };
 
+// The Today strip: one line per app, read ONLY from the small text summaries
+// the apps publish (core/intents.js publishSummary, localStorage
+// "fc-summary:<app>"): the next calendar event, the weather for the current
+// place, and what you were watching, listening to and reading. readSummary
+// checks everything (text only, at most 3 items, each link the app's own
+// #/ route, nothing stale or from the future); anything else is skipped.
+const STRIP = [
+  ["notes", "Next", 7 * 864e5], ["weather", "Weather", 12 * 3600e3], ["video", "Watching", 14 * 864e5],
+  ["music", "Listening", 14 * 864e5], ["books", "Reading", 30 * 864e5],
+];
+export function todayStrip({ now = Date.now() } = {}) {
+  const items = [];
+  for (const [app, what, maxAge] of STRIP) {
+    const a = byId[app];
+    const s = a && readSummary(app, { now, maxAge });
+    if (!s) continue;
+    const it = s.items[0];
+    items.push(h("a.today-row.strip-item", { href: it.url, dataset: { app }, "aria-label": `${what}: ${it.title}${it.sub ? ", " + it.sub : ""} (${a.name})`,
+      style: { "--c": a.color, flex: "0 0 auto", width: "min(250px, 72vw)", margin: "0", background: "var(--panel)", border: "1px solid var(--line)", scrollSnapAlign: "start" } },
+      appIcon(a, 22), h("span.grow", h("span.s", what + (it.sub ? " · " + it.sub : "")), h("span.t", it.title))));
+  }
+  return items.length ? h("nav.today-strip", { "aria-label": "At a glance", style: { display: "flex", gap: "8px", overflowX: "auto", padding: "2px 2px 10px", scrollSnapType: "x proximity" } }, items) : null;
+}
+
 // Not a live region: Today re-renders whenever the tab comes back, which would be noisy.
 const todayWrap = h("div.today-grid");
 const todayHead = h("p.today-date");
@@ -412,6 +438,8 @@ async function renderToday() {
   todaySection.replaceChildren(h("div.section", h("h2#today-h", "Today"), h("span.small.muted.today-note", { title: "Read on this device only. Nothing is sent anywhere." }, ic("shield"), "On this device only"), toggle), todayHead);
   if (off) { todaySection.classList.add("collapsed"); return; }
   todaySection.classList.remove("collapsed");
+  const strip = safeSync(() => todayStrip());
+  if (strip) todaySection.append(strip);
   todaySection.append(todayWrap);
   if (!todayWrap.children.length) todayWrap.replaceChildren(h("div.skeleton.today-skel", { "aria-hidden": "true" }), h("div.skeleton.today-skel", { "aria-hidden": "true" }));
   todayWrap.setAttribute("aria-busy", "true");

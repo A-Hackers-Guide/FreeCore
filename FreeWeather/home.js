@@ -2,8 +2,8 @@
 // 15-minute precipitation, the 16-day list with temperature range bars and
 // detail tiles (UV, sun, moon, wind, humidity, pressure, visibility, air...).
 // Also the day detail page.
-import { h, icon, iconBtn, fmt, toast, shareOrCopy, sendToMessenger, menu, clear, isPicking, returnCard } from "../core/core.js";
-import { weatherCard } from "./msgcard.js";
+import { h, icon, iconBtn, fmt, toast, shareOrCopy, sendToMessenger, menu, clear, isPicking, returnCard, actionFor } from "../core/core.js";
+import { weatherCard, outdoorPlanCard } from "./msgcard.js";
 import * as W from "./wx.js";
 import { codeLabel, T, P, PR, D, tTime, tHour, tDay, tDayLong, tDate, moon, moonSVG, uvInfo, usAqi, euAqi, dewComfort, visLabel, dirName, BFT, beaufort } from "./wx.js";
 import { hourIndex, dayIndex, nextHours, summary, pressureTrend, daylight, dayRange, shareText, nowcast } from "./model.js";
@@ -240,7 +240,8 @@ export function homePage(place, s, { onRefresh }) {
         h("button.btn.ghost.sm", { type: "button", onclick: () => share(place, s) }, h("span", { html: icon("share"), style: "display:contents" }), "Share forecast"),
         h("button.btn.ghost.sm", { type: "button", onclick: () => import("./sharecard.js").then((m) => m.shareCardDialog(place, s)) }, h("span", { html: icon("photo"), style: "display:contents" }), "Share as image"),
         h("button.btn.ghost.sm.wx-send", { type: "button", onclick: () => sendWeather(place, s) }, h("span", { html: icon("chat"), style: "display:contents" }), isPicking() ? "Send to chat" : "Send in FreeMessenger"),
-        h("button.btn.ghost.sm", { type: "button", onclick: () => import("./export.js").then((m) => m.exportCSV(place, s)) }, h("span", { html: icon("download"), style: "display:contents" }), "Export CSV")),
+        h("button.btn.ghost.sm", { type: "button", onclick: () => import("./export.js").then((m) => m.exportCSV(place, s)) }, h("span", { html: icon("download"), style: "display:contents" }), "Export CSV"),
+        crossBtn(mapAction(place), "Open on map"), crossBtn(planAction(place, s, dayIndex(fc)), "Plan outdoor event")),
       a11yCard(place, s))));
   page.append(h("p.small.muted.credit", { html: 'Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0)' + (s.official?.length ? ' · Alerts: <a href="https://www.weather.gov" target="_blank" rel="noopener">NWS</a>' : "") }));
   return page;
@@ -279,6 +280,18 @@ export function share(place, s) {
   shareOrCopy({ title: `Weather in ${place.name}`, text: shareText(place, s.fc), url: placeUrl(place) });
 }
 
+/* ------------------------------------------------- other Free apps */
+// core/intents.js: "Open on map" (FreeMaps, the place only) and "Plan outdoor
+// event" (a FreeNotes event draft for that day at its driest, mildest daytime
+// hour; FreeNotes opens it in its editor and saves only on Save).
+export const mapAction = (place) => actionFor(weatherCard(place), "maps:show");
+export const planAction = (place, s, d) => (s && s.fc ? actionFor(outdoorPlanCard(place, s.fc, d), "notes:plan") : null);
+function crossBtn(act, label) {
+  if (!act) return null;
+  return h("button.btn.ghost.sm.wx-cross", { type: "button", title: `Opens ${act.appName}`, dataset: { action: act.id }, onclick: () => act.run() },
+    h("span", { html: icon(act.icon), style: "display:contents" }), label || act.label);
+}
+
 /* ------------------------------------------------------------ day detail */
 export function dayPage(place, s, k) {
   if (!s) return loading();
@@ -297,6 +310,7 @@ export function dayPage(place, s, k) {
   const night = sd.kind === "normal" ? [[start, sd.rise], [sd.set, end]].map(([a, b]) => [a, b, "rgba(90,100,140,.10)"]) : sd.kind === "night" ? [[start, end, "rgba(90,100,140,.10)"]] : [];
   const page = h("div.page.wx-day",
     h("div.page-head", h("a.icon-btn", { href: "#/", title: "Back", html: icon("back") }), h("h1", k === 0 ? "Today" : tDayLong(start, tz)), prev, next),
+    h("div.row.wrap.wx-cross-row", crossBtn(planAction(place, s, d), "Plan outdoor event"), crossBtn(mapAction(place), "Open on map")),
     placeLine(place),
     h("section.card.day-sum", wxIcon(dl.weather_code[d], true, "xl"),
       h("div", h("h2", codeLabel(dl.weather_code[d])), h("p.big", `${T(dl.temperature_2m_max[d])} / ${T(dl.temperature_2m_min[d])}`),

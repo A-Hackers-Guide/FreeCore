@@ -8,6 +8,7 @@ import { highlightsMarkdown } from "./logic.js";
 import { myBooks, multiProfile, currentProfile, profilesDialog } from "./profiles.js";
 import { challengesSection, wrapDialog, starsText } from "./journal.js";
 import { exportCsv, quoteCardDialog } from "./review.js";
+import { saveQuoteToNotes } from "./cards.js";
 import { heatmapCard, paceLine, forecastCard, forecastFor, mixCard, achievementsCard } from "./insights.js";
 import { extractTags, highlightsHtml, bookHaystack, filterBooks, libraryCounts, stackSeries } from "./logic.js";
 import { virtualGrid, VIRTUAL_MIN } from "./virtual.js";
@@ -379,7 +380,8 @@ export async function notesPage() {
           iconBtn("download", "Export Markdown", () => downloadBlob(new Blob([highlightsMarkdown(b, items)], { type: "text/markdown" }), `${b.title.replace(/[^\w\- ]+/g, "").slice(0, 60)} - highlights.md`))),
         h("div.nb-list", items.map((x) => h("a.nb-item", { href: b.downloaded ? (x.ch < 0 ? `#/read/${encodeURIComponent(id)}?q=${encodeURIComponent(x.text.replace(/\s+/g, " ").slice(0, 40))}` : `#/read/${encodeURIComponent(id)}?ch=${x.ch}&off=${x.start}`) : bookHref(id) },
           h("span.swatch.c-" + x.color), h("span.grow", h("span.qt", x.text.length > 300 ? x.text.slice(0, 300) + "…" : x.text), x.note ? h("span.nt", x.note) : null, h("span.small.muted", x.chTitle || "")),
-          h("button.icon-btn.nb-card", { type: "button", "aria-label": "Quote card", title: "Quote card", html: icon("photo"), onclick: (e) => { e.preventDefault(); e.stopPropagation(); quoteCardDialog(x.text, b, x.note); } })))));
+          h("button.icon-btn.nb-card", { type: "button", "aria-label": "Quote card", title: "Quote card", html: icon("photo"), onclick: (e) => { e.preventDefault(); e.stopPropagation(); quoteCardDialog(x.text, b, x.note); } }),
+          h("button.icon-btn.nb-tonotes", { type: "button", "aria-label": "Save to FreeNotes", title: "Save to FreeNotes", html: icon("note"), onclick: (e) => { e.preventDefault(); e.stopPropagation(); saveQuoteToNotes(x.text, b); } })))));
     }));
   };
   q.addEventListener("input", render);

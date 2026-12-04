@@ -10,6 +10,7 @@
 // text (core cleanText), and the name in the route is shortened or simplified
 // until the route passes core's strict route check.
 import { makeCard, cleanRoute, cleanText, CARD_LIMITS } from "../core/messenger.js";
+import { actionsFor } from "../core/intents.js";
 import { text, latLon, osmRef, parseAtPath, zoomLevel } from "./safe.js";
 
 const enc = encodeURIComponent;
@@ -85,4 +86,25 @@ export function readPlaceRoute(route) {
   let at;
   try { at = decodeURIComponent(m[1]); } catch { at = m[1]; }
   return placeFromLink(at, Object.fromEntries(new URLSearchParams(qs || "")));
+}
+
+/* ------------------------------------------- cross-app (core/intents.js) */
+
+// What other Free apps offer for a place sheet: "Weather here" (FreeWeather's
+// forecast for the spot) and "Add to calendar as location" (a FreeNotes event
+// draft with the place as its location; FreeNotes saves it only on Save).
+// Only the name, address and coordinates leave FreeMaps, in the link.
+export const PLACE_ACTIONS = ["weather:here", "notes:place-event"];
+export function placeActions(p) {
+  if (!p || typeof p !== "object") return [];
+  const ll = latLon(p.lat, p.lon);
+  if (!ll) return [];
+  const name = p.pin ? text(p.title, 120) || text(p.address, 120) : text(p.name, 120);
+  let card;
+  try {
+    card = makeCard({ app: "maps", kind: "place", title: cleanText(name, CARD_LIMITS.title) || `${ll.lat.toFixed(5)}, ${ll.lon.toFixed(5)}`,
+      subtitle: p.pin ? "" : text(p.address, 400), route: "#/", data: { lat: +at6(ll.lat), lon: +at6(ll.lon) } });
+  } catch { return []; }
+  const acts = actionsFor(card);
+  return PLACE_ACTIONS.map((id) => acts.find((a) => a.id === id)).filter(Boolean);
 }

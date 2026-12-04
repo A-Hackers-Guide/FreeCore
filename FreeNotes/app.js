@@ -9,7 +9,9 @@ import { h, shell, makeRouter, boot, shortcut, extraSettings, registerCommand, t
 import { state, prefs, load, on, newNote, saveNote, wipeAll, newTask } from "./store.js";
 import { notesPage, notesView, notesMounted } from "./notes.js";
 import { tasksPage, openTask, VIEWS, deleteListDialog } from "./tasks.js";
-import { calendarPage, editEvent, openInvite } from "./calendar.js";
+import { calendarPage, editEvent, openInvite, openDraft, publishNextEvent } from "./calendar.js";
+import { readNoteImport, noteImportBody } from "../core/intents.js";
+import { ALL_APPS as ALL_FREE_APPS } from "../core/core.js";
 import { searchPage, watchPage, openDaily, startReminders, askNotifications, carryOverNow, rolloverSettings } from "./views.js";
 import { comfortDialog, applyComfort } from "./comfort.js";
 import { runCodeAllowed, setRunCode } from "./runner.js";
@@ -154,7 +156,9 @@ router
   .add("/tasks/tag/:name", (p) => tasksPage({ view: "tag", name: p.name }))
   .add("/tasks/:view", (p) => tasksPage(p))
   // #/calendar?add=<invite> (a FreeMessenger event card): asks before saving anything.
-  .add("/calendar", (p, q) => { if (q.add) openInvite(q.add); return calendarPage({}, q); })
+  .add("/calendar", (p, q) => { if (q.add) openInvite(q.add); else if (q.new) openDraft(q.new); return calendarPage({}, q); })
+  // #/import?d=<text> ("Save to FreeNotes" from another Free app, core/intents.js): asks before saving.
+  .add("/import", (p, q) => { openImport(q.d); return notesPage({}, {}); })
   .add("/calendar/:mode", (p, q) => calendarPage(p, q))
   .add("/journal", (p, q) => journalPage({}, q))
   .add("/journal/:date", (p) => journalPage(p, {}))
@@ -197,6 +201,9 @@ load().then(async () => {
   }
   router.render();
   await handleShared();
+  publishNextEvent();
+  on("events", debounceNext); on("remote", debounceNext);
+  addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") publishNextEvent(); });
   startReminders();
   loadSubs();
   if (!prefs.get("welcomed", false) && state.notes.size === 0) welcome();
@@ -233,6 +240,31 @@ async function handleShared() {
   if (action === "note") newNoteNow();
   if (action === "task") { go("#/tasks/today"); setTimeout(() => document.getElementById("quick-add")?.focus(), 200); }
 }
+// "Save to FreeNotes" from another Free app (a FreeBooks highlight, a song's
+// lyrics...): the text is shown as text and only saved after "Save note".
+// Imported text is quoted (noteImportBody) and can't pull in remote images.
+let importShown = "";
+async function openImport(code) {
+  if (!code || code === importShown) return;
+  importShown = code;
+  await whenUnlocked(); // never over the app-lock screen
+  const imp = readNoteImport(code);
+  location.replace("#/notes");
+  importShown = "";
+  if (!imp) { toast("This link to save a note is damaged or incomplete."); return; }
+  const from = (ALL_FREE_APPS.find((a) => a.id === imp.from) || {}).name || "another app";
+  const body = h("div.stack.import-view",
+    h("p.small.muted", `From ${from}. Nothing is saved unless you tap Save note.`),
+    imp.title ? h("h3", imp.title) : null,
+    h("blockquote.import-text", { style: { whiteSpace: "pre-wrap", maxHeight: "40vh", overflow: "auto", margin: "0" } }, imp.text),
+    imp.source ? h("p.small.muted", "— " + imp.source) : null);
+  const ok = await confirmDialog("Save to FreeNotes?", body, "Save note");
+  if (!ok) return;
+  const n = newNote({ title: imp.title || (imp.kind === "quote" ? "Quote" + (imp.source ? " · " + imp.source : "") : "Saved text").slice(0, 120), body: noteImportBody(imp), manualTags: ["saved"], mark: null });
+  await saveNote(n);
+  go("#/note/" + n.id);
+  toast("Saved as a new note.");
+}
 if ("launchQueue" in window) {
   window.launchQueue.setConsumer(async (params) => {
     if (!params.files || !params.files.length) return;
@@ -244,6 +276,9 @@ if ("launchQueue" in window) {
     if (r.last) go("#/note/" + r.last.id); else if (files.some((f) => /\.ics$/i.test(f.name))) go("#/calendar");
   });
 }
+
+let nextTimer = 0;
+function debounceNext() { clearTimeout(nextTimer); nextTimer = setTimeout(publishNextEvent, 800); }
 
 /* -------------------------------------------------------------- commands */
 const cmd = (id, label, icon, run, extra = {}) => registerCommand({ id: "notes:" + id, label, icon, run, ...extra });

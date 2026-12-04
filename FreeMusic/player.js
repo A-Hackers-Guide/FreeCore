@@ -27,7 +27,7 @@
 // changes fade over a few milliseconds, and a limiter + clipper sit before the
 // master gain so the volume limit holds whatever EQ, ReplayGain,
 // normalisation or effects add.
-import { toast, clamp, shuffleArray, uid, throttle } from "../core/core.js";
+import { toast, clamp, shuffleArray, uid, throttle, publishSummary } from "../core/core.js";
 import { dbToGain, rmsDb, smartSpeedStep } from "./audiomath.js";
 import { store, emit, history, isStream, isSpoken, pageIsHttps, prefs, snapshot, positions, podPrefs, liked } from "./store.js";
 import { isDownloaded, offlineURL } from "./offline.js";
@@ -820,6 +820,16 @@ function save() {
   const t = current();
   pendingPos = cur && cur.getAttribute("src") && t && !isStream(t) && cur._qid === t.qid ? times().time : pendingPos;
   store.set("session", { queue: queue.map((q) => ({ ...snapshot(q), qid: q.qid })), index, pos: t && !isStream(t) ? pendingPos : 0, orig, fade: queueFade });
+  publishListening(t);
+}
+// The hub's Today strip (core/intents.js publishSummary): what's playing or
+// was last played, as title + artist (or "Live radio"). Text only.
+function publishListening(t) {
+  try {
+    if (!t || typeof t.title !== "string" || !t.title) return;
+    const kind = t.kind === "radio" || t.kind === "url" ? "Live radio" : t.kind === "podcast" ? "Podcast" : t.kind === "book" ? "Audiobook" : "";
+    publishSummary("music", [{ title: t.title, sub: [typeof t.artist === "string" ? t.artist : "", kind].filter(Boolean).join(" · "), route: "#/now" }]);
+  } catch {}
 }
 addEventListener("pagehide", () => { save(); savePos(true); flushListen(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") save(); });

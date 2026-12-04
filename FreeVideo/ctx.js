@@ -1,6 +1,6 @@
 // Shared app state for FreeVideo pages: stores, profiles, the media server
 // connection, cached source calls and helpers.
-import { makeStore, uid, shareOrCopy } from "../core/core.js";
+import { makeStore, uid, shareOrCopy, publishSummary, fmt } from "../core/core.js";
 import { staleCached } from "./resilience.js";
 import { makeState, scopedStore, MAIN_PROFILE } from "./state.js";
 import { Jellyfin } from "./sources/jellyfin.js";
@@ -46,7 +46,24 @@ export const pinHash = (pin) => { let h = 5381; for (const c of String(pin)) h =
 // S: the current profile's state. Mutated in place on profile switch so every
 // module that imported it sees the new profile.
 export const S = {};
-function bindProfile() { Object.assign(S, makeState(scopedStore(store, profiles.current().id))); }
+function bindProfile() {
+  Object.assign(S, makeState(scopedStore(store, profiles.current().id)));
+  // Every saved position also refreshes the hub's Today summary (debounced).
+  const save = S.resume.save, remove = S.resume.remove;
+  S.resume.save = (...a) => { const r = save(...a); watchingSoon(); return r; };
+  S.resume.remove = (...a) => { const r = remove(...a); watchingSoon(); return r; };
+  watchingSoon();
+}
+// The hub's Today strip (core/intents.js publishSummary): the newest
+// unfinished video of the current profile, as title + position. Text only.
+let watchTimer = 0;
+function watchingSoon() { clearTimeout(watchTimer); watchTimer = setTimeout(publishWatching, 4000); }
+export function publishWatching() {
+  try {
+    const x = S.resume.list().find((e) => e && typeof e.title === "string" && e.title && typeof e.href === "string" && e.href.startsWith("#/") && e.pos > 0);
+    publishSummary("video", x ? [{ title: x.title, sub: x.dur ? `${fmt.time(x.pos)} of ${fmt.time(x.dur)}` : fmt.time(x.pos) + " in", route: x.href }] : []);
+  } catch {}
+}
 bindProfile();
 export const prefs = S.prefs;
 export const isKids = () => !!profiles.current().kids;

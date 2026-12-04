@@ -12,8 +12,8 @@ import { parseQuickAdd } from "./nlp.js";
 import { subEvents, manageSubscriptions, showSubEvent } from "./subs.js";
 import { freeSlots, slotText } from "./track.js";
 import { tzOccurrence, detachOccurrence } from "./ics.js";
-import { isPicking, returnCard, sendToMessenger, registerCommand, confirmDialog } from "../core/core.js";
-import { eventCard, readInvite, inviteToEvent, whenText } from "./msgcard.js";
+import { isPicking, returnCard, sendToMessenger, registerCommand, confirmDialog, actionsFor, publishSummary } from "../core/core.js";
+import { eventCard, readInvite, inviteToEvent, whenText, eventActionCard, nextEventSummary } from "./msgcard.js";
 import { appLockOn, isAppLocked, whenUnlocked } from "./applock.js";
 
 /* ------------------------------------------------- FreeMessenger invites */
@@ -56,6 +56,36 @@ export async function openInvite(code) {
   await saveEvent(e);
   toast(`Added “${e.title}” · ${relDay(e.start)}${e.startTime && !e.allDay ? " " + fmtTime(e.startTime) : ""}`);
   leave(e.start);
+}
+
+// #/calendar?new=<invite>: an event another Free app prepared (FreeMaps "Add to
+// calendar as location", FreeWeather "Plan outdoor event", core/intents.js).
+// Same fields and checks as an invite (readInvite); it opens in the event
+// editor and is saved only if the user taps Save.
+let draftShown = "";
+export async function openDraft(code) {
+  if (code === draftShown) return;
+  draftShown = code;
+  await whenUnlocked();
+  const inv = readInvite(code);
+  location.replace("#/calendar" + (inv ? "/agenda?d=" + inv.start.slice(0, 10) : ""));
+  draftShown = "";
+  if (!inv) { toast("This event link is damaged or incomplete."); return; }
+  const ev = inviteToEvent(inv);
+  if (!ev) return;
+  await editEvent(newEvent({ ...ev, startTime: ev.startTime || "09:00", endTime: ev.endTime || "10:00" }));
+}
+
+// Other Free apps for an event with a place: "Directions" (FreeMaps) and
+// "Weather that day" (FreeWeather, only within its 16-day forecast).
+export const eventActions = (e) => actionsFor(eventActionCard(e)).filter((a) => a.id === "maps:directions" || a.id === "weather:day");
+
+// The hub's Today strip: the next event (title, day and time only), never
+// with the app lock on. Published on load and whenever events change.
+export function publishNextEvent() {
+  if (appLockOn()) { publishSummary("notes", []); return; }
+  const today = todayYmd();
+  try { publishSummary("notes", nextEventSummary(instances(today, addDays(today, 30)))); } catch {}
 }
 
 const HOUR = 48; // px per hour in week/day views
@@ -503,14 +533,28 @@ export async function editEvent(e, occurrence, rdate) {
   const formEvent = () => ({ title: title.value.trim() || e.title, start: sd.value, end: ed.value || sd.value, allDay: allDay.checked, startTime: st.value, endTime: et.value, location: loc.value.trim() });
   const inviteRow = canSend() ? h("div.row.wrap.invite-row", btn("chat", isPicking() ? "Send invite to chat" : "Send invite", () => sendInvite(formEvent(), occurrence), "ghost sm"),
     h("span.small.muted", "Sends the title, time and place, not your notes.")) : null;
-  const body = h("div.stack.event-form", title, h("label.row", h("span.switch", allDay, h("i")), "All day"), times, moveRow, inviteRow,
+  // Directions / weather for the place, from what the form shows now (opens the other app; nothing is saved here).
+  const goRow = h("div.row.wrap.event-go");
+  const paintGo = () => {
+    const acts = loc.value.trim() ? eventActions(formEvent()) : [];
+    goRow.hidden = !acts.length;
+    goRow.replaceChildren(...acts.map((a) => btn(a.icon, a.label, () => { closeEditor(); a.run(); }, "ghost sm")));
+  };
+  loc.addEventListener("change", paintGo); sd.addEventListener("change", paintGo);
+  let closeEditor = () => {};
+  const body = h("div.stack.event-form", title, h("label.row", h("span.switch", allDay, h("i")), "All day"), times, moveRow, inviteRow, goRow,
     h("div.grid2", f("Repeat", h("div.stack", rep, ruleInfo)), f("Reminder", remind), f("Category", h("div", cat, dl)), f("Location", loc)),
     f("Colour", colors), f("Notes", notes),
     occurrence && e.recur ? h("p.small.muted", `This is the ${fmtDate(occurrence)} occurrence of a repeating event. Changes apply to the whole series.`) : null);
+  paintGo();
+  const offGo = [["maps:directions", "Directions to this event's place (FreeMaps)", "directions"], ["weather:day", "Weather that day at this event's place (FreeWeather)", "cloud"]].map(([id, label, icon]) =>
+    registerCommand({ id: "notes:" + id, label, icon, keywords: ["event", "location", "place"], when: () => body.isConnected && eventActions(formEvent()).some((a) => a.id === id),
+      run: () => { const a = eventActions(formEvent()).find((x) => x.id === id); if (a) { closeEditor(); a.run(); } } }));
   const offCmd = canSend() ? registerCommand({ id: "notes:send-invite", label: () => sendLabel("invite "), icon: "chat", keywords: ["messenger", "invite", "event", "share", "chat"], when: () => body.isConnected, run: () => sendInvite(formEvent(), occurrence) }) : () => {};
   const v = await dialog({ title: isNew ? "New event" : "Edit event", body, wide: true, actions: [
-    isNew ? null : { label: "Delete", value: "delete", danger: true }, { label: "Cancel", value: null }, { label: "Save", value: "save", primary: true }].filter(Boolean) });
-  offCmd();
+    isNew ? null : { label: "Delete", value: "delete", danger: true }, { label: "Cancel", value: null }, { label: "Save", value: "save", primary: true }].filter(Boolean),
+    onOpen: (_box, close) => { closeEditor = () => close(null); } });
+  offCmd(); offGo.forEach((f) => f());
   if (v === "delete") {
     if (e.recur && occurrence) {
       const which = await dialog({ title: "Delete repeating event", body: "Delete only this occurrence, or every occurrence?", actions: [{ label: "Cancel", value: null }, { label: "All", value: "all", danger: true }, { label: "Only this one", value: "one", primary: true }] });

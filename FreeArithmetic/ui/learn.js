@@ -16,7 +16,7 @@ import { simsForSkill } from "../engine/extras.js";
 import { lessonExtras } from "./explore.js";
 import { learnFirstCard } from "./motivate.js";
 import { unitLessonFor } from "../engine/curriculum.js";
-import { parseBeat } from "./cards.js";
+import { parseBeat, skillActions, offerSkill } from "./cards.js";
 
 const notFound = (root) => root.replaceChildren(emptyState("🔍", "Skill not found", "It may have moved. Try searching for it.", h("a.btn.primary", { href: "#/search" }, "Search skills")));
 function crumbs(sk) {
@@ -41,9 +41,13 @@ export async function practicePage(root, params, q) {
   const sims = simsForSkill(SIMS, sk, lessonFor(sk), 2);
   // ?beat=N from a friend's "Beat my score" card (ui/cards.js): validated and clamped.
   const beat = parseBeat(q.beat);
+  const cross = skillActions(sk);
+  offerSkill(sk);
   root.replaceChildren(h("div.skill-page", { style: { "--ac": areaById(sk.area).color } }, crumbs(sk),
     beat != null ? h("p.beat-banner", { role: "status" }, "🏁 Your friend scored ", h("b", String(beat)), ", can you beat it?") : null, host,
-    sims.length ? h("div.sim-strip", h("span.small.muted", "Try the lab: "), sims.map((s) => h("a.chip", { href: "#/sim/" + s.id }, s.icon + " " + s.title))) : null));
+    sims.length ? h("div.sim-strip", h("span.small.muted", "Try the lab: "), sims.map((s) => h("a.chip", { href: "#/sim/" + s.id }, s.icon + " " + s.title))) : null,
+    // Other Free apps (core/intents.js): the matching FreeTools tool, a FreeGames number game.
+    cross.length ? h("div.sim-strip.fa-cross", h("span.small.muted", "Also try: "), cross.map((a) => h("button.chip", { type: "button", title: "Opens " + a.appName, dataset: { action: a.id }, onclick: () => a.run() }, `${a.label} · ${a.appName}`))) : null));
   let sess = null;
   const start = () => {
     sess = runSession(host, {

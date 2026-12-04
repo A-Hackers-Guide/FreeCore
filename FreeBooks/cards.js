@@ -9,6 +9,7 @@
 // open those. A book imported from a file ("local:…") has none unless its
 // record says which catalogue it came from; its quotes go as plain text.
 import { makeCard, cleanText, isPicking, returnCard } from "../core/messenger.js";
+import { routes, openIn, actionsFor } from "../core/intents.js";
 
 // The same shapes sources.js itemByKey() opens and safe.js normSource() keeps.
 const KEY_RE = /^(?:g[1-9]\d{0,8}|se:[a-z0-9][\w./-]{0,199}|ia:[\w.-]{1,120})$/i;
@@ -89,4 +90,36 @@ export function cardCommand() {
     when: () => !!currentCard(),
     run: () => sendCard(currentCard()),
   };
+}
+
+/* ------------------------------------------- cross-app (core/intents.js) */
+
+// "Save to FreeNotes": the highlighted text (not the private note on it) and
+// the book's title and author, as a FreeNotes import route. FreeNotes shows it
+// and saves nothing until the user taps "Save note".
+export function saveQuoteRoute(text, rec) {
+  const t = typeof text === "string" ? text : "";
+  if (!t.trim()) return null;
+  const r = rec && typeof rec === "object" ? rec : {};
+  return routes.notesImport({ kind: "quote", text: t, source: [str(r.title), byline(r)].filter(Boolean).join(" · "), from: "books" });
+}
+export function saveQuoteToNotes(text, rec) { const r = saveQuoteRoute(text, rec); return r ? openIn("notes", r) : null; }
+// An author on a book page → "Audiobooks" (FreeMusic's LibriVox search) and
+// "Films & readings" (FreeVideo search). Only the author's name travels.
+export function authorActions(name) {
+  const n = cleanText(typeof name === "string" ? name : "", 120);
+  if (!n) return [];
+  return actionsFor({ v: 1, app: "books", kind: "author", title: n, route: "#/search", data: { author: n } })
+    .filter((a) => a.id === "music:audiobooks" || a.id === "video:search");
+}
+// Palette commands for the author on the book page on show (views.js offerAuthor).
+let shownAuthor = null;
+export function offerAuthor(name) { shownAuthor = typeof location !== "undefined" && name ? { hash: location.hash.split("?")[0], name } : null; }
+const authorNow = () => (shownAuthor && typeof location !== "undefined" && location.hash.split("?")[0] === shownAuthor.hash ? shownAuthor.name : "");
+export function authorCommands() {
+  return [["music:audiobooks", "Audiobooks by this author (FreeMusic)", "music"], ["video:search", "Films & readings of this author (FreeVideo)", "movie"]].map(([id, label, icon]) => ({
+    id: "books:x-" + id.replace(":", "-"), label, icon, keywords: ["author", "listen", "watch", "librivox", "film"],
+    when: () => !!authorNow() && authorActions(authorNow()).some((a) => a.id === id),
+    run: () => { const a = authorActions(authorNow()).find((x) => x.id === id); if (a) a.run(); },
+  }));
 }

@@ -286,6 +286,16 @@ export async function getLyrics(t, { force, online } = {}) {
   db.put("lyrics", key, { t: Date.now(), v }).catch(() => {});
   return v;
 }
+// Lyrics already on this device (the saved copy, or the file's own), never
+// looked up online. -> the lyrics object or null.
+export async function lyricsOnDevice(t) {
+  if (!t || t.kind === "radio" || t.kind === "url") return null;
+  const hit = await db.get("lyrics", norm(t.artist) + "|" + norm(t.title)).catch(() => null);
+  if (hit && hit.v) return hit.v;
+  let embedded = t.lyrics || "";
+  if (!embedded && t.kind === "local") embedded = ((await db.get("tracks", t.id).catch(() => null)) || {}).lyrics || "";
+  return embedded ? { synced: null, plain: embedded } : null;
+}
 export async function lyricsSearch(q) {
   if (!q.trim()) return [];
   const r = await fetchJSON("https://lrclib.net/api/search?" + new URLSearchParams({ q }), { timeout: 12000, retries: 0 });

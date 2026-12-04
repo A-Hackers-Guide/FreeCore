@@ -1,7 +1,8 @@
 // Full-screen viewer: swipe / arrows / remote / gamepad, pinch & double-tap
 // zoom, pan, info panel (EXIF, map, albums, tags), video playback, and the
 // slideshow (transitions, Ken Burns, optional music from a local file).
-import { h, icon, iconBtn, clear, toast, fmt, menu, confirmDialog, promptDialog, keepAwake, device, pickFiles, haptic, clamp, shuffleArray, plural } from "../core/core.js";
+import { h, icon, iconBtn, clear, toast, fmt, menu, confirmDialog, promptDialog, keepAwake, device, pickFiles, haptic, clamp, shuffleArray, plural, openIn } from "../core/core.js";
+import { mapActionFor } from "./safety.js";
 import { TRANSITION_CHOICES, pickTransition, nextTrack } from "./slides.js";
 import { files, store, prefs, emit, on } from "./store.js";
 import { lib, thumbURL, fullURL, getEdit, setFav, trash, restore, setTags, setTaken, rename, albumsOf, addToAlbum, removeFromAlbum, updateAlbum, saveEdit, clearEdit, placeKey, setRating, setFlag, setHidden } from "./library.js";
@@ -274,6 +275,7 @@ export function openViewer(list, index = 0, opts = {}) {
       it.kind === "image" && getEdit(it.id) ? { label: "Revert to original", icon: "history", onclick: async () => { if (await confirmDialog("Revert to original?", "Removes every edit on this photo. The original was never changed.", "Revert")) clearEdit(it.id); } } : null,
       "-",
       { label: "Rename", icon: "edit", onclick: async () => { const n = await promptDialog("Rename", { value: it.name }); if (n) rename(it.id, n); } },
+      mapActionFor(it) ? { label: "Show on FreeMaps", icon: "map", onclick: () => showOnMaps(it) } : null,
       { label: it.gps ? "Change location…" : "Set location…", icon: "place", onclick: () => import("./insights.js").then((m) => m.locationDialog([it])) },
       { label: "Shift date & time…", icon: "history", onclick: () => import("./insights.js").then((m) => m.shiftDatesDialog([it])) },
       it.kind === "image" ? { label: "Print (ID photo, prints)…", icon: "print", onclick: () => { close(); setTimeout(() => import("./create.js").then((m) => m.createWith("print", [it])), 150); } } : null,
@@ -316,10 +318,12 @@ export function openViewer(list, index = 0, opts = {}) {
     if (details.length) rows.push(h("div.small.muted.v-details", details.join(" · ")));
     if (it.gps) {
       const { lat, lon } = it.gps;
+      // FreeMaps gets the coordinates only, and never for vault or hidden photos (safety.js mapActionFor).
+      const onMap = mapActionFor(it);
       rows.push(row("place", `${lat.toFixed(5)}, ${lon.toFixed(5)}`, it.gps.alt != null ? `Altitude ${Math.round(it.gps.alt)} m` : "",
-        h("a.icon-btn.sm", { href: mapsLink(lat, lon), target: "_blank", rel: "noopener", title: "Open in FreeMaps", "aria-label": "Open in FreeMaps", html: icon("map") })));
-      rows.push(prefs.mapPreviews ? staticMap(lat, lon) : h("button.btn.ghost.sm", { type: "button", onclick: (ev) => ev.currentTarget.replaceWith(staticMap(lat, lon)) }, "Show map"));
-      rows.push(h("div.row.wrap", h("a.btn.ghost.sm", { href: mapsLink(lat, lon), target: "_blank", rel: "noopener" }, "Open in FreeMaps"), h("a.btn.ghost.sm", { href: "#/album/" + encodeURIComponent("smart:place:" + placeKey(it.gps)) , onclick: () => close(true) }, "Photos nearby")));
+        onMap ? iconBtn("map", "Show on FreeMaps", () => showOnMaps(it), "sm") : null));
+      rows.push(prefs.mapPreviews ? staticMap(lat, lon, 13, onMap ? () => showOnMaps(it) : null) : h("button.btn.ghost.sm", { type: "button", onclick: (ev) => ev.currentTarget.replaceWith(staticMap(lat, lon, 13, onMap ? () => showOnMaps(it) : null)) }, "Show map"));
+      rows.push(h("div.row.wrap", onMap ? h("button.btn.ghost.sm.v-tomaps", { type: "button", onclick: () => showOnMaps(it) }, "Show on FreeMaps") : null, h("a.btn.ghost.sm", { href: "#/album/" + encodeURIComponent("smart:place:" + placeKey(it.gps)) , onclick: () => close(true) }, "Photos nearby")));
     }
     if (it.src === "fs" && it.path) rows.push(row("folder", it.path, (lib.dirs.find((d) => d.id === it.folder) || {}).name || "Linked folder"));
     const albums = albumsOf(it.id);
@@ -363,18 +367,30 @@ export function openViewer(list, index = 0, opts = {}) {
   return api;
 }
 
+// "Show on FreeMaps": in a new tab (the library stays open here), coordinates
+// only. With "Map previews" off the user has said no map requests for photo
+// places, so FreeMaps (which loads map images for the spot) is opened only
+// after asking.
+export async function showOnMaps(it) {
+  const a = mapActionFor(it);
+  if (!a) { toast(it && (it.enc || it.hidden) ? "Locations of hidden and vault photos stay in FreePhotos." : "This photo has no location."); return; }
+  if (!prefs.mapPreviews && !(await confirmDialog("Show on FreeMaps?", "FreeMaps loads map images around this spot from the map server. Only the coordinates go to FreeMaps, never the photo.", "Show on FreeMaps"))) return;
+  openIn("maps", a.route, { newTab: true });
+}
 export function mapsLink(lat, lon) {
   // Coordinates only, in the #fragment (never sent to a server); no file name in the URL or history.
   return `/FreeCore/FreeMaps/#/@${(+lat).toFixed(6)},${(+lon).toFixed(6)},16z?q=Photo%20location`;
 }
 
 // A small static map from OpenStreetMap tiles with a pin. Only loads when shown.
-export function staticMap(lat, lon, zoom = 13) {
+export function staticMap(lat, lon, zoom = 13, onOpen = null) {
   const n = 2 ** zoom;
   const xt = ((lon + 180) / 360) * n;
   const yt = ((1 - Math.log(Math.tan((lat * Math.PI) / 180) + 1 / Math.cos((lat * Math.PI) / 180)) / Math.PI) / 2) * n;
   const W = 320, H = 170;
-  const box = h("a.v-map", { href: mapsLink(lat, lon), target: "_blank", rel: "noopener", "aria-label": "Open this place in FreeMaps", style: { width: "100%", height: H + "px" } });
+  // A button to FreeMaps when allowed (onOpen), else just a picture (vault / hidden photos).
+  const box = onOpen ? h("button.v-map", { type: "button", onclick: onOpen, "aria-label": "Show this place on FreeMaps", style: { width: "100%", height: H + "px", padding: "0", border: "0", display: "block" } })
+    : h("div.v-map", { role: "img", "aria-label": "Map of where this photo was taken", style: { width: "100%", height: H + "px" } });
   const inner = h("div.v-map-inner");
   const tx = Math.floor(xt), ty = Math.floor(yt);
   const fx = (xt - tx) * 256, fy = (yt - ty) * 256;

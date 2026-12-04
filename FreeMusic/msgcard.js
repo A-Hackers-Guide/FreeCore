@@ -11,6 +11,7 @@
 //                 songs as fit go in; the result says how many.
 //   readMusicRoute  what FreeMusic's router makes of a card's route (tests).
 import { makeCard, cleanText, CARD_LIMITS } from "../core/messenger.js";
+import { routes } from "../core/intents.js";
 import { text } from "./safety.js";
 import { shareRef, packShare } from "./formats.js";
 
@@ -103,4 +104,25 @@ export function readMusicRoute(route) {
   if ((m = /^\/podcast\/([^/]+)\/?$/.exec(path))) return { page: "podcast", id: dec(m[1]) };
   if (/^\/shared\/?$/.test(path)) return { page: "shared", d: q.d || "" };
   return null;
+}
+
+/* ------------------------------------------- cross-app (core/intents.js) */
+
+// "Lyrics & notes to FreeNotes": what's playing as text only (title, artist,
+// album, your own note on the song and the lyrics already on this device;
+// nothing is looked up for it). FreeNotes shows it and saves nothing until the
+// user taps "Save note". null for live radio and web streams.
+export function lyricsPlain(v) {
+  if (!v || typeof v !== "object") return "";
+  if (typeof v.plain === "string" && v.plain.trim()) return v.plain;
+  if (Array.isArray(v.synced)) return v.synced.map((l) => (l && typeof l.text === "string" ? l.text : "")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return "";
+}
+export function toNotesRoute(t, { lyrics = "", note = "" } = {}) {
+  if (!t || typeof t !== "object" || t.kind === "radio" || t.kind === "url") return null;
+  const title = text(t.title, 200);
+  if (!title) return null;
+  const head = join(t.artist, t.album);
+  const parts = [head, note ? "My note: " + String(note).trim() : "", typeof lyrics === "string" && lyrics.trim() ? lyrics.trim() : ""].filter(Boolean);
+  return routes.notesImport({ kind: "lyrics", title: [title, text(t.artist, 120)].filter(Boolean).join(" · "), text: parts.join("\n\n") || title, source: "", from: "music" });
 }

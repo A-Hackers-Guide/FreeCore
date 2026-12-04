@@ -7,6 +7,7 @@ import { searchSkills, loadAll, loadArea, isLoaded } from "./engine/curriculum.j
 import { playerLevel } from "./engine/mastery.js";
 import { loading, skillHref } from "./ui/common.js";
 import { onboarding, pickProfileScreen } from "./ui/profiles.js";
+import { skillActions, skillOnShow } from "./ui/cards.js";
 
 const NAV = [
   { href: "#/", label: "Learn", short: "Learn", icon: "home", tab: true },
@@ -207,6 +208,13 @@ registerCommand({ id: "fa:learner:switch", icon: "person", label: "Switch learne
     if (pick === "+new") { location.hash = "#/profiles?new=1"; return; }
     if (pick && pick !== cur) { await store.switchProfile(pick); toast("Switched to " + store.me().name); router.render(); }
   } });
+// Other Free apps for the skill on show (core/intents.js, ui/cards.js skillActions).
+for (const [id, label, ic] of [["tools:tool", "Open the matching tool in FreeTools", "build"], ["games:play", "Play a matching number game in FreeGames", "gamepad"]]) {
+  registerCommand({ id: "fa:x-" + id.replace(":", "-"), icon: ic, keywords: ["tool", "calculator", "game", "graph", "freetools", "freegames"],
+    label: () => { const a = skillOnShow() && skillActions(skillOnShow()).find((x) => x.id === id); return a ? `${a.label} (${a.appName})` : label; },
+    when: () => !!(skillOnShow() && skillActions(skillOnShow()).some((x) => x.id === id)),
+    run: () => { const a = skillOnShow() && skillActions(skillOnShow()).find((x) => x.id === id); if (a) a.run(); } });
+}
 registerCommand({ id: "fa:solve", input: true, icon: "calc", label: (q) => `Solve "${q}" step by step`, run: (q) => { location.hash = `#/helper?text=${encodeURIComponent(q)}`; } });
 
 /* ------------------------------------------------------------------ start */

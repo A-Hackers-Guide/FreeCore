@@ -291,6 +291,47 @@ Note: the hub's `sw.js` precaches `core/messenger.js`; `core/sw-lib.js`'s `CORE`
 list should include `../core/messenger.js` too so apps saved offline from the hub
 (never opened online) have it.
 
+## Cross-app actions (core/intents.js)
+
+Apps hand each other work with links, never shared data. `core/intents.js` is
+pure (no DOM at import) and re-exported from `core.js`.
+
+- `ACCEPTS` is the static registry of what each app accepts, keyed by app id:
+  `{ id, label, icon, kinds, route(card) }`. Kinds are the messenger card kinds
+  (`place`, `event`, `weather`, `photo`, `quote`, `text`, `lyrics`, `song`, `book`,
+  `author`, `tool`, `game`, `practice`).
+- `actionsFor(card, { from, now })` → `[{ id, app, appName, label, icon, route, url, run() }]`,
+  for a card in the messenger format (`validateCard`), never the card's own app.
+  `actionFor(card, id)` picks one. Example: a FreeMaps place gives
+  `weather:here` and `notes:place-event`.
+- `openIn(appId, route, { newTab })` / `intentUrl(appId, route)`: the app's own path
+  plus a checked `#/` route (`safeRoute`: the card route rules; longer routes only
+  as a checked head plus a base64url payload, at most 8192 characters). Unknown
+  apps, the hub and FreeMessenger give `null`, so nothing can leave the site.
+- `routes.*` build each receiving app's route (FreeWeather `#/?lat=&lon=&name=&day=`
+  and `#/?q=`, FreeMaps `#/@lat,lon,zz?q=` / `#/search?q=` / `#/directions?to=`,
+  FreeNotes `#/calendar?add=` / `#/calendar?new=` / `#/import?d=`, FreeMusic
+  `#/books?q=` / `#/search?q=`, FreeVideo `#/search?q=`, FreeArithmetic
+  `#/skill/<id>?a=math`, FreeTools `#/<tool>`, FreeGames `#/game/<id>`).
+- FreeNotes never saves what another app sends without the user: `?add=` asks
+  first, `?new=` opens the event editor (saved only on Save), `#/import?d=` shows
+  the text and saves only on "Save note". Imported text is plain text (capped,
+  control and invisible characters removed) and becomes a Markdown quote that
+  can't load images.
+
+### Summaries for the hub
+
+`publishSummary(app, [{ title, sub?, route, until? }])` writes
+`localStorage["fc-summary:<app>"] = { v: 1, at, items }` (at most 3 items, text
+only, each route the app's own `#/` route); an empty list removes it.
+`readSummary(app, { maxAge })` returns `null` for anything malformed, stale, from
+the future or from an app not in `SUMMARY_APPS` (notes, weather, video, music,
+books). Never publish private content: no note bodies, no vault data, nothing
+while an app is locked (FreeNotes clears its summary when its app lock is on).
+
+Note: `core.js` imports `intents.js`, so `core/sw-lib.js`'s `CORE` list and the
+hub's `sw.js` need `core/intents.js` for offline use.
+
 ## Security
 
 Everything an app stores can come back from somewhere else: a restored backup
@@ -373,8 +414,8 @@ form-action 'self'; manifest-src 'self'
 | FreeVideo | yes | `'self' https: http:` | `https: http:` | `'self' data: blob: https: http:` | `http:` only for the user's own media server (Jellyfin/Emby) and pasted stream links, which may be plain `http://` on a LAN: a CSP can't say "LAN only", so it's all `http:` or none. Over HTTPS browsers block those as mixed content anyway (except `http://localhost`); it matters when FreeVideo itself is opened over `http://`. The trade-off (no CSP limit on plain-http hosts) is noted in `index.html`. `worker-src 'self' blob:` for hls.js's blob worker; `frame-src 'none'` |
 | FreeBooks | yes | `'self' https:` | `https:` | `'self' data: blob: https:` | catalogues/OPDS servers are user-chosen hosts; `frame-src blob:` only, for the PDF viewer (the browser's viewer in a blob iframe works under `object-src 'none'`); EPUBs are sanitized into the page, no frames; `font-src 'self' data: blob:` for EPUB fonts; no workers (`worker-src 'self'` for the service worker) |
 | FreeTools | yes | `'self' https://open.er-api.com https://api.frankfurter.dev` | `https:` | `'self' data: blob:` | only the currency rates are fetched; `img-src https:` for remote images in the Markdown preview. `worker-src 'self' blob:` (the regex explainer's blob worker; `lib/offthread-worker.js` is same-origin). The HTML playground is a static `playground.html` (`frame-src 'self'`) in `sandbox="allow-scripts allow-modals"` (no `allow-same-origin`) with its own policy: inline script and eval allowed (the user's code), no network (`connect-src 'none'`, images/media only `data:`/`blob:`); code arrives by `postMessage`, loops are guarded, and code from a shared link waits for Run. The document preview/print `srcdoc` frames keep their own CSP and inherit the page's |
-| FreeWeather | no | | | | see below |
-| FreeArithmetic | no | | | | see below |
+| FreeWeather | yes | `'self' https://*.open-meteo.com https://api.weather.gov https://nominatim.openstreetmap.org https://api.rainviewer.com https://tilecache.rainviewer.com https://services.swpc.noaa.gov https://www.gdacs.org` | `https://tile.openstreetmap.org https://tilecache.rainviewer.com https://gibs.earthdata.nasa.gov` | `'none'` | a host list, not `https:`: every service is a fixed, hard-coded host (nothing user-chosen), so a list costs nothing. `*.open-meteo.com` covers its forecast, air-quality, marine, archive, ensemble, previous-runs, seasonal, flood, geocoding and elevation APIs; `tilecache.rainviewer.com` is in both lists because the rain-next-hour nowcast `fetch()`es radar tiles to read their pixels. Sound (sonify) is Web Audio and read-aloud is speech synthesis, neither governed by CSP; no workers |
+| FreeArithmetic | yes | `'self'` | none | `'none'` | nothing is fetched; all sound is Web Audio, sims draw on canvas/WebGL. Voice answers and read-aloud use the Web Speech API, which the browser runs itself, outside CSP (checked: no violation when recognition starts) |
 
 Notes for the apps that don't ship one yet (or where it's still being added):
 
