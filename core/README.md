@@ -44,6 +44,17 @@ Run `node tools/make-icons.mjs` to generate its PNG icons.
 | `shortcut(combo, desc, fn, { when })` → `off()` | Keyboard shortcuts, listed in the `?` help. `when()` gates it (key left alone when false); returns an unregister function. Ignored while a dialog is open. |
 | `shareOrCopy`, `downloadBlob`, `pickFiles`, `keepAwake`, `lazyImg`, `hashColor`, `rangeFill`, `debounce`, `throttle`, `shuffleArray`, `uid`, `clamp` | Small helpers. |
 | `APPS`, `openSwitcher(here)`, `appIcon(app)` | The suite registry and app switcher. |
+| `device` | Live description of what we're running on: `platform`, `browser`, `form` (phone/tablet/desktop/tv/vr/watch), `size`, `input` (touch/mouse/pen/keys/gamepad), `display` (browser/standalone/...), `orient`, `lowEnd`, `fold`, plus `standalone`, `touch`, `tenFoot`, `apple`, `mobile`, `label()`. Listen for `fc:device` on `window` for changes. |
+| `devicePrefs()`, `setDevicePref(key, v)` | User overrides: `form`, `textScale`, `motion`, `data`, `haptics` (shared by the whole suite, edited in Settings → This device). |
+| `install(app)`, `installSteps(name)`, `canInstall()` | Install like a native app: native prompt where the browser has one, otherwise exact steps for this device (iPhone/iPad Safari + others, Android Chrome/Samsung/Firefox, Mac Safari "Add to Dock", Windows/Linux/ChromeOS Chrome/Edge, Meta Quest, TVs). `boot()` also shows a polite install banner on the 2nd visit, adds iOS meta tags and generates iOS launch screens. |
+| `haptic(kind)` | `tap/select/success/warn/error` vibration on touch devices (user can turn off). |
+| `setBadge(n)` | Number on the installed app's icon. |
+| `persistStorage()`, `storageInfo()` | Ask the browser not to evict offline data; `{ used, quota, persisted }`. |
+| `gamepadMap[i] = fn`, `enableSpatialNav()`, `spatialMove(dir)` | Remote / controller navigation (on automatically for TV, VR and gamepads): arrows/D-pad move focus spatially, Enter/A activates, Back/Escape/B goes back. Map extra gamepad buttons (2 X, 3 Y, 4 LB, 5 RB, 6 LT, 7 RT, 9 Menu) to app actions. Add `data-nav="off"` to an element that wants raw arrow keys (a map canvas), or `data-nav="capture"` on a view while it should own the arrows (a video player). |
+
+### Device attributes on `<html>`
+
+`data-platform`, `data-form`, `data-size`, `data-input`, `data-display`, `data-browser`, `data-orient`, and flags `data-lowend`, `data-fold`, `data-reducemotion`. Style with them, e.g. `:root[data-form="tv"] .my-row { … }`. `--text-scale` holds the current text scale (TV 1.35×, VR 1.2×, × the user's setting). Class `.install-only` hides an element inside installed apps and on TVs.
 
 ## CSS components (core/core.css)
 

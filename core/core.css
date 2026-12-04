@@ -53,7 +53,7 @@
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body {
-  font: 15px/1.45 var(--font);
+  font: calc(15px * var(--text-scale, 1))/1.45 var(--font);
   background: var(--bg);
   color: var(--text);
   -webkit-font-smoothing: antialiased;
@@ -241,3 +241,107 @@ a.item { text-decoration: none; }
 }
 @media (max-width: 760px) { :root { --tabbar-h: 58px; } }
 .danger-text { color: var(--danger) !important; }
+
+/* =====================================================================
+   Device adaptation (attributes set by core/device.js on <html>)
+   ===================================================================== */
+
+/* Text scale applies to the main type sizes; controls grow with it. */
+:root { --text-scale: 1; --tap: 40px; }
+h1 { font-size: calc(26px * var(--text-scale)); } h2 { font-size: calc(20px * var(--text-scale)); } h3 { font-size: calc(16px * var(--text-scale)); }
+.small { font-size: calc(13px * var(--text-scale)); }
+.item .sub, .tile .sub { font-size: calc(13px * var(--text-scale)); }
+.tile .title, .chip, .btn.sm { font-size: calc(14px * var(--text-scale)); }
+.btn { min-height: calc(var(--tap) * var(--text-scale)); }
+.icon-btn { width: calc(var(--tap) * var(--text-scale)); height: calc(var(--tap) * var(--text-scale)); }
+.icon-btn.lg { width: calc(56px * var(--text-scale)); height: calc(56px * var(--text-scale)); }
+
+/* Touch: bigger targets, no hover-only reveals, no accidental text selection on controls. */
+:root[data-input="touch"] { --tap: 46px; }
+:root[data-input="touch"] .item { min-height: 60px; }
+:root[data-input="touch"] .chip { min-height: 38px; }
+:root[data-input="touch"] .tile .art .over { opacity: 1; transform: none; }
+:root[data-input="touch"] button, :root[data-input="touch"] .tile, :root[data-input="touch"] .chip { -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+:root[data-input="touch"] input[type="range"].range::-webkit-slider-thumb { width: 20px; height: 20px; margin-top: -8px; }
+:root[data-input="touch"] input[type="range"].range { height: 32px; }
+
+/* Keyboard / remote / gamepad: a focus ring you can see from the sofa. */
+:root[data-input="keys"] :focus-visible, :root[data-input="gamepad"] :focus,
+:root[data-form="tv"] :focus { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
+:root[data-input="gamepad"] .tile:focus .art, :root[data-form="tv"] .tile:focus .art { transform: scale(1.05); box-shadow: 0 0 0 4px var(--accent), var(--shadow); transition: transform .15s; }
+:root[data-input="gamepad"] .tile:focus .art .over, :root[data-form="tv"] .tile:focus .art .over { opacity: 1; transform: none; }
+
+/* TV (10-foot UI): overscan-safe margins, larger tiles, no hover chrome. */
+:root[data-form="tv"] { --tap: 52px; --nav-w: 290px; --tile: 230px; }
+:root[data-form="tv"] .shell { padding: 2.5vh 3vw; height: 100vh; }
+:root[data-form="tv"] .shell > .nav { border-radius: var(--radius-lg); }
+:root[data-form="tv"] .nav a, :root[data-form="tv"] .nav button.nav-item { padding: 14px 16px; font-size: 1.05em; }
+:root[data-form="tv"] .page { max-width: none; padding: 24px 36px 60px; }
+:root[data-form="tv"] .grid { gap: 24px; }
+:root[data-form="tv"] .shelf { grid-auto-columns: var(--tile); gap: 22px; padding: 10px 6px 14px; }
+:root[data-form="tv"] .install-only { display: none !important; }
+
+/* VR headsets: big comfortable targets, extra spacing (pointer rays are imprecise). */
+:root[data-form="vr"] { --tap: 54px; --tile: 210px; }
+:root[data-form="vr"] .item { min-height: 66px; }
+:root[data-form="vr"] .list > .item + .item { border-top-width: 2px; }
+
+/* Watch-size screens: only essentials. */
+:root[data-form="watch"] .shell > .nav, :root[data-form="watch"] .topbar .brand { display: none; }
+:root[data-form="watch"] .page { padding: 8px; }
+:root[data-form="watch"] .tabbar a { font-size: 0; }
+
+/* Big desktop monitors: use the space. */
+:root[data-size="large"]:not([data-form="tv"]) .page { max-width: 1680px; }
+:root[data-size="large"]:not([data-form="tv"]) { --tile: 200px; }
+
+/* Tablets in portrait get the phone layout's tab bar below 760px already;
+   in landscape they get the side nav, but a slimmer one. */
+:root[data-form="tablet"][data-orient="landscape"] { --nav-w: 210px; }
+
+/* Foldables spanning two screens: keep content off the hinge. */
+:root[data-fold] .page { padding-left: max(24px, env(viewport-segment-left 1 0, 0px)); }
+
+/* Installed apps */
+:root[data-display="standalone"] .install-only, :root[data-display="fullscreen"] .install-only,
+:root[data-display="window-controls-overlay"] .install-only { display: none !important; }
+/* iOS home-screen apps draw under the status bar (black-translucent). */
+:root[data-display="standalone"][data-platform="ios"] .topbar,
+:root[data-display="standalone"][data-platform="ipados"] .shell > .nav { padding-top: env(safe-area-inset-top); }
+:root[data-display="standalone"][data-platform="ios"] .topbar { height: calc(var(--bar-h) + env(safe-area-inset-top)); }
+/* Landscape phones: respect the notch on the sides. */
+:root[data-orient="landscape"] .shell { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+
+/* Desktop window-controls-overlay: a draggable title strip next to the OS buttons. */
+.titlebar { display: none; }
+:root[data-display="window-controls-overlay"] .titlebar {
+  display: flex; align-items: center; gap: 8px; position: fixed; z-index: 800;
+  left: env(titlebar-area-x, 0); top: env(titlebar-area-y, 0); width: env(titlebar-area-width, 100%); height: env(titlebar-area-height, 33px);
+  padding: 0 12px; font-size: 13px; font-weight: 700; background: var(--panel); border-bottom: 1px solid var(--line);
+  -webkit-app-region: drag; app-region: drag; }
+:root[data-display="window-controls-overlay"] .titlebar .logo { width: 18px; height: 18px; border-radius: 5px; background: var(--accent); display: grid; place-items: center; }
+:root[data-display="window-controls-overlay"] .titlebar .logo svg { width: 12px; height: 12px; fill: #fff; }
+:root[data-display="window-controls-overlay"] .shell { padding-top: env(titlebar-area-height, 33px); }
+
+/* Slow devices / data saver: drop expensive effects. */
+:root[data-lowend] *, :root[data-lowend] *::before, :root[data-lowend] *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+:root[data-lowend] .card, :root[data-lowend] .dialog, :root[data-lowend] .menu { box-shadow: none; }
+:root[data-reducemotion] *, :root[data-reducemotion] *::before, :root[data-reducemotion] *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+
+/* Install guide + banner */
+.install-steps { margin: 0; padding-left: 22px; display: grid; gap: 10px; font-size: 1.02em; }
+.install-steps li::marker { color: var(--accent); font-weight: 800; }
+.install-perks { margin: 0; padding: 12px 14px 12px 32px; background: var(--panel-2); border-radius: 12px; display: grid; gap: 4px; font-size: 14px; }
+.install-banner { position: fixed; z-index: 890; left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 20px));
+  bottom: calc(12px + var(--player-h) + var(--safe-b) + var(--tabbar-h, 0px)); display: flex; align-items: center; gap: 12px;
+  padding: 10px 10px 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); animation: up .25s; }
+.app-icon.sm { width: 40px; height: 40px; border-radius: 11px; flex: none; }
+.app-icon.sm svg { width: 24px; height: 24px; }
+details.device-settings { border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; }
+details.device-settings > summary { display: flex; align-items: center; gap: 10px; padding: 12px 0; cursor: pointer; font-weight: 600; list-style: none; }
+details.device-settings > summary svg { width: 20px; height: 20px; fill: currentColor; flex: none; }
+details.device-settings[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+details.device-settings > .stack { padding-bottom: 12px; }
+
+@media print { .shell > .nav, .topbar, .tabbar, .dock, .toasts, .install-banner, .titlebar { display: none !important; } .shell { display: block; } }
+@media (max-width: 760px) { h1 { font-size: calc(22px * var(--text-scale)); } }

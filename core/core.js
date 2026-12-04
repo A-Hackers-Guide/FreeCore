@@ -421,18 +421,16 @@ export function openSwitcher(here) {
 
 /* ---------------------------------------------------------------- app PWA */
 
-let deferredInstall = null;
-addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferredInstall = e; document.dispatchEvent(new Event("fc:installable")); });
-export const canInstall = () => !!deferredInstall;
-export async function install() {
-  if (!deferredInstall) {
-    dialog({ title: "Install this app", body: "Use your browser's menu and choose \"Install app\" or \"Add to Home Screen\". On iPhone: Share → Add to Home Screen." });
-    return;
-  }
-  deferredInstall.prompt();
-  await deferredInstall.userChoice.catch(() => {});
-  deferredInstall = null;
-}
+// Device detection/adaptation, install support and remote/gamepad navigation
+// live in their own modules; core re-exports them so apps import one file.
+import { device, devicePrefs, setDevicePref, haptic, setBadge, persistStorage, storageInfo } from "./device.js";
+import { installGuide, installBanner, installSteps, canPrompt, iosSplash, appleMeta } from "./install.js";
+import { gamepadMap, enableSpatialNav, move as spatialMove } from "./spatial.js";
+export { device, devicePrefs, setDevicePref, haptic, setBadge, persistStorage, storageInfo, installSteps, gamepadMap, enableSpatialNav, spatialMove };
+export const canInstall = () => canPrompt();
+const ui = () => ({ dialog, h, toast, icon });
+const metaOf = (app) => APPS.find((a) => a.id === app) || APPS.find((a) => a.id === document.documentElement.dataset.app) || APPS[0];
+export async function install(app) { return installGuide(metaOf(app), ui()); }
 
 export function registerSW(url = "sw.js") {
   if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
@@ -546,7 +544,9 @@ export function shell({ app, nav, footer = [], topActions = [] }) {
   const topbar = h("header.topbar", brand(), topActions, iconBtn("apps", "Free apps", () => openSwitcher(app)), iconBtn("settings", "Settings", () => openSettings(app)));
   const tabbar = h("nav.tabbar", { "aria-label": "Tabs" }, nav.filter((n) => n.tab).map((n) =>
     h("a", { href: n.href, dataset: { route: n.href.slice(1) } }, h("span", { html: icon(n.icon), style: "display:contents" }), n.short || n.label)));
-  const root = h("div.shell", topbar, sideNav, main, dock, tabbar);
+  // Installed desktop apps with "window controls overlay": our own draggable title bar.
+  const titlebar = h("div.titlebar", { "aria-hidden": "true" }, h("span.logo", { html: icon(meta.icon) }), meta.name);
+  const root = h("div.shell", titlebar, topbar, sideNav, main, dock, tabbar);
   document.body.append(root);
   const mark = () => {
     const path = (location.hash.slice(1) || "/").split("?")[0];
@@ -574,17 +574,52 @@ export function openSettings(app) {
     h("label.field", h("span", "Theme (all Free apps)"), sel("theme", [["auto", "Match device"], ["light", "Light"], ["dark", "Dark"], ["black", "Black (OLED)"]])),
     h("label.field", h("span", "Units"), sel("units", [["metric", "Metric (km, °C)"], ["imperial", "Imperial (mi, °F)"]])),
     extraSettings[app] ? extraSettings[app]() : null,
+    deviceSettings(),
     h("div.row.wrap",
-      h("button.btn.ghost.sm", { type: "button", onclick: () => install() }, h("span", { html: icon("install"), style: "display:contents" }), "Install " + meta.name),
+      device.standalone ? h("span.badge", "Installed on this device") :
+        h("button.btn.ghost.sm", { type: "button", onclick: () => install(app) }, h("span", { html: icon("install"), style: "display:contents" }), "Install " + meta.name),
       keys.length ? h("button.btn.ghost.sm", { type: "button", onclick: shortcutsHelp }, h("span", { html: icon("keyboard"), style: "display:contents" }), "Shortcuts") : null),
     h("p.muted.small", `${meta.name} is part of FreeCore — free, open source (MIT), no ads, no accounts, no tracking. Everything you save stays on this device.`));
   dialog({ title: "Settings", body });
+}
+
+// "This device" section of Settings: what we detected + overrides. Shared by
+// every Free app (stored once for the whole suite).
+function deviceSettings() {
+  const p = devicePrefs();
+  const sel = (key, opts) => {
+    const s = h("select.input", { onchange: () => { setDevicePref(key, s.value); info.textContent = device.label(); } }, opts.map(([v, l]) => h("option", { value: v, selected: String(p[key]) === v }, l)));
+    return s;
+  };
+  const info = h("span", device.label());
+  const scale = h("input.range", { type: "range", min: "0.85", max: "1.6", step: "0.05", value: String(p.textScale || 1), "aria-label": "Text size",
+    oninput: () => { setDevicePref("textScale", Number(scale.value)); rangeFill(scale); pct.textContent = Math.round(scale.value * 100) + "%"; } });
+  const pct = h("span.small.muted", Math.round((p.textScale || 1) * 100) + "%");
+  setTimeout(() => rangeFill(scale));
+  const hap = h("input", { type: "checkbox", checked: p.haptics !== false, onchange: () => setDevicePref("haptics", hap.checked) });
+  return h("details.device-settings", { open: false },
+    h("summary", h("span", { html: icon("devices"), style: "display:contents" }), h("span.grow", "This device"), h("span.small.muted.ellipsis", device.label())),
+    h("div.stack",
+      h("p.small.muted", "Detected: ", info, ". Every Free app adapts its layout, controls and effects to it. Change anything that doesn't fit."),
+      h("label.field", h("span", "Layout"), sel("form", [["auto", "Automatic (" + device.detectedForm + ")"], ["phone", "Phone"], ["tablet", "Tablet"], ["desktop", "Computer"], ["tv", "TV: big text, remote control"], ["vr", "VR headset: large targets"]])),
+      h("label.field", h("span", "Text size"), h("div.row", scale, pct)),
+      h("label.field", h("span", "Animations"), sel("motion", [["auto", "Automatic"], ["full", "Full"], ["reduce", "Reduced"]])),
+      h("label.field", h("span", "Data and effects"), sel("data", [["auto", "Automatic" + (device.lowEnd ? " (saving)" : "")], ["full", "Full quality"], ["saver", "Data saver: lighter images, no effects"]])),
+      device.touch ? h("label.row", h("span.grow", "Vibrate on taps"), h("span.switch", hap, h("i"))) : null,
+      h("p.small.muted", "Controller or TV remote: arrows / D-pad move, OK / A chooses, Back / B goes back.")));
 }
 
 // Call once per app after building the shell.
 export function boot(app) {
   applyTheme();
   registerSW();
+  const meta = metaOf(app);
+  appleMeta(meta);
+  iosSplash(meta);
+  installBanner(meta, ui());
+  document.addEventListener("fc:installed", () => toast(`${meta.name} is installed. Open it from your ${device.mobile ? "Home Screen" : device.apple ? "Dock" : "apps"} any time.`));
+  // First launch as an installed app: keep offline data safe from eviction.
+  if (device.standalone) persistStorage();
   shortcut("?", "Show keyboard shortcuts", shortcutsHelp);
   addEventListener("offline", () => toast("You're offline. Saved things still work."));
   addEventListener("online", () => toast("Back online."));
