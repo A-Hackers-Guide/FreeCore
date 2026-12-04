@@ -15,6 +15,9 @@ const issueList = (issues, okText = "No problems found.") => {
   return h("div.r4-issues", issues.slice().sort((a, b) => (order[a.level] ?? 2) - (order[b.level] ?? 2) || (a.line || 0) - (b.line || 0)).map((i) =>
     h("div.r4-issue." + (i.level || "info"), h("span.r4-lvl", { error: "Error", warn: "Warning", info: "Tip", ok: "OK" }[i.level] || "Tip"), i.line ? h("span.r4-line", `line ${i.line}`) : null, h("span", i.msg))));
 };
+// Plain-text version of an issue list, for the "Copy report" buttons.
+const reportText = (issues) => issues.map((i) => `${{ error: "Error", warn: "Warning", info: "Tip", ok: "OK" }[i.level] || "Tip"}${i.line ? ` (line ${i.line})` : ""}: ${i.msg}`).join("\n");
+const copyReport = (get) => copyBtn(() => reportText(get()) || "No problems found.", "Copy report");
 const counts = (issues) => {
   const e = issues.filter((i) => i.level === "error").length, w = issues.filter((i) => i.level === "warn").length, t = issues.filter((i) => i.level === "info").length;
   return h("p.small.muted", `${e} error${e === 1 ? "" : "s"} · ${w} warning${w === 1 ? "" : "s"} · ${t} tip${t === 1 ? "" : "s"}`);
@@ -86,15 +89,18 @@ export function k8slint(ctx) {
   let mode = ctx.pref("mode", "auto");
   const src = textarea({ rows: 14, spellcheck: "false", class: "mono", "aria-label": "YAML", value: ctx.pref("src", COMPOSE_SAMPLE) });
   const out = h("div.stack");
+  let last = [];
   const run = () => {
     ctx.setPref("src", src.value);
+    last = [];
     if (!src.value.trim()) { out.replaceChildren(emptyNote("Paste a docker-compose.yml or Kubernetes manifest.")); return; }
     const r = D.lintYamlDocs(src.value, mode);
+    last = r.issues;
     out.replaceChildren(h("p.small", `Checked as ${r.mode === "k8s" ? "Kubernetes" : "Docker Compose"} · ${r.docs.length} document${r.docs.length === 1 ? "" : "s"}`), counts(r.issues), issueList(r.issues));
   };
   src.addEventListener("input", debounce(run, 250));
   run();
-  return h("div.stack", seg([["auto", "Detect"], ["compose", "Compose"], ["k8s", "Kubernetes"]], mode, (v) => { mode = v; ctx.setPref("mode", v); run(); }, "Kind"), src, out,
+  return h("div.stack", seg([["auto", "Detect"], ["compose", "Compose"], ["k8s", "Kubernetes"]], mode, (v) => { mode = v; ctx.setPref("mode", v); run(); }, "Kind"), src, out, copyReport(() => last),
     h("p.small.muted", "Checks common mistakes (latest tags, plain-text secrets, missing limits and probes, removed APIs, tabs, duplicate keys). It reads the file only; nothing is run."));
 }
 
@@ -112,10 +118,16 @@ CMD npm start
 export function dockerlint(ctx) {
   const src = textarea({ rows: 14, spellcheck: "false", class: "mono", "aria-label": "Dockerfile", value: ctx.pref("src", DOCKER_SAMPLE) });
   const out = h("div.stack");
-  const run = () => { ctx.setPref("src", src.value); const r = D.lintDockerfile(src.value); out.replaceChildren(counts(r), issueList(r)); };
+  let last = [];
+  const run = () => {
+    ctx.setPref("src", src.value);
+    if (!src.value.trim()) { last = []; out.replaceChildren(emptyNote("Paste a Dockerfile to check it.")); return; }
+    const r = (last = D.lintDockerfile(src.value));
+    out.replaceChildren(counts(r), issueList(r));
+  };
   src.addEventListener("input", debounce(run, 250));
   run();
-  return h("div.stack", src, out);
+  return h("div.stack", src, out, copyReport(() => last));
 }
 
 /* ================================================================= curl */
@@ -196,7 +208,7 @@ export function redirects(ctx) {
   src.addEventListener("input", debounce(run, 150));
   run();
   return h("div.stack", src, h("p.small.muted", "One rule per line: from, to, and optionally 301 (default, permanent), 302/307 (temporary), 308 or 410 (gone)."),
-    seg([["nginx", "nginx"], ["apache", "Apache .htaccess"], ["netlify", "Netlify / Cloudflare _redirects"], ["caddy", "Caddy"], ["vercel", "vercel.json"], ["html", "HTML meta"]], target, (v) => { target = v; ctx.setPref("to", v); run(); }, "Output"),
+    seg([["nginx", "nginx"], ["apache", "Apache .htaccess"], ["netlify", "_redirects file (static hosts)"], ["caddy", "Caddy"], ["vercel", "JSON redirects array"], ["html", "HTML meta"]], target, (v) => { target = v; ctx.setPref("to", v); run(); }, "Output"),
     err, out, copyBtn(() => out.textContent, "Copy", "primary"));
 }
 
@@ -291,10 +303,16 @@ const HTML_SAMPLE = `<html>
 export function htmla11y(ctx) {
   const src = textarea({ rows: 14, spellcheck: "false", class: "mono", "aria-label": "HTML", value: ctx.pref("src", HTML_SAMPLE) });
   const out = h("div.stack");
-  const run = () => { ctx.setPref("src", src.value); const r = A.lintHTML(src.value); out.replaceChildren(counts(r), issueList(r)); };
+  let last = [];
+  const run = () => {
+    ctx.setPref("src", src.value);
+    if (!src.value.trim()) { last = []; out.replaceChildren(emptyNote("Paste some HTML to check it.")); return; }
+    const r = (last = A.lintHTML(src.value));
+    out.replaceChildren(counts(r), issueList(r));
+  };
   src.addEventListener("input", debounce(run, 250));
   run();
-  return h("div.stack", src, out, h("p.small.muted", "A quick static check of the markup (labels, alt, headings, links, buttons, zoom, focus). It can't test real screen-reader output or keyboard behaviour; test those by hand too."));
+  return h("div.stack", src, out, copyReport(() => last), h("p.small.muted", "A quick static check of the markup (labels, alt, headings, links, buttons, zoom, focus). It can't test real screen-reader output or keyboard behaviour; test those by hand too."));
 }
 
 export function plainlang(ctx) {
@@ -313,8 +331,8 @@ export function plainlang(ctx) {
       ...hits.filter((x) => x.kind === "passive").map((x) => h("div.r4-issue.warn", h("span.r4-lvl", "Passive"), h("span", `“${x.text}”: ${x.suggestion}`))),
       ...hits.filter((x) => x.kind === "long").map((x) => h("div.r4-issue.warn", h("span.r4-lvl", "Long"), h("span", x.suggestion))),
     ] : [h("div.r4-issue.ok", h("span.r4-lvl", "OK"), h("span", "Nice and plain."))]));
-    const nw = (t.match(/[A-Za-z0-9']+/g) || []).length, ns = t.split(/(?<=[.!?])\s+/).filter((s) => s.trim()).length || 1;
-    stats.textContent = `${nw} words · ${ns} sentence${ns === 1 ? "" : "s"} · ${fmtN(nw / ns, { max: 1 })} words per sentence (aim for 15–20)`;
+    const nw = (t.match(/[A-Za-z0-9']+/g) || []).length, ns = t.split(/(?<=[.!?])\s+/).filter((s) => s.trim()).length;
+    stats.textContent = ns ? `${nw} words · ${ns} sentence${ns === 1 ? "" : "s"} · ${fmtN(nw / ns, { max: 1 })} words per sentence (aim for 15–20)` : "Paste some text to check it.";
   };
   src.addEventListener("input", debounce(run, 200));
   run();

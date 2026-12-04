@@ -74,8 +74,26 @@ export const ZONE_ALIASES = {
   mumbai: "Asia/Kolkata", bangalore: "Asia/Kolkata", bengaluru: "Asia/Kolkata", hyderabad: "Asia/Kolkata", chennai: "Asia/Kolkata",
   "ho chi minh": "Asia/Ho_Chi_Minh", saigon: "Asia/Ho_Chi_Minh", "hanoi": "Asia/Bangkok", munich: "Europe/Berlin", frankfurt: "Europe/Berlin",
   barcelona: "Europe/Madrid", milan: "Europe/Rome", geneva: "Europe/Zurich", "tel aviv": "Asia/Jerusalem", "abu dhabi": "Asia/Dubai",
+  kathmandu: "Asia/Kathmandu", nepal: "Asia/Kathmandu", kolkata: "Asia/Kolkata", calcutta: "Asia/Kolkata", kyiv: "Europe/Kyiv", kiev: "Europe/Kyiv", yangon: "Asia/Yangon",
+  adelaide: "Australia/Adelaide", darwin: "Australia/Darwin", "st johns": "America/St_Johns", newfoundland: "America/St_Johns", tehran: "Asia/Tehran", iran: "Asia/Tehran", kabul: "Asia/Kabul",
   "cape town": "Africa/Johannesburg", melbourne: "Australia/Melbourne", brisbane: "Australia/Brisbane", "rio de janeiro": "America/Sao_Paulo",
 };
+// Browsers still list some zones under their old names (Asia/Calcutta, Europe/Kiev...).
+export const LEGACY_ZONES = { "Asia/Calcutta": "Asia/Kolkata", "Asia/Katmandu": "Asia/Kathmandu", "Asia/Saigon": "Asia/Ho_Chi_Minh", "Asia/Rangoon": "Asia/Yangon",
+  "Europe/Kiev": "Europe/Kyiv", "America/Godthab": "America/Nuuk", "Africa/Asmera": "Africa/Asmara", "Atlantic/Faeroe": "Atlantic/Faroe", "Pacific/Truk": "Pacific/Chuuk",
+  "Pacific/Ponape": "Pacific/Pohnpei", "Pacific/Enderbury": "Pacific/Kanton", "America/Buenos_Aires": "America/Argentina/Buenos_Aires", "Asia/Dacca": "Asia/Dhaka", "Asia/Thimbu": "Asia/Thimphu",
+  "Asia/Ulan_Bator": "Asia/Ulaanbaatar", "Asia/Ujung_Pandang": "Asia/Makassar", "America/Indianapolis": "America/Indiana/Indianapolis", "America/Louisville": "America/Kentucky/Louisville" };
+const zoneOk = (tz) => { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; } };
+export const modernZone = (tz) => (LEGACY_ZONES[tz] && zoneOk(LEGACY_ZONES[tz]) ? LEGACY_ZONES[tz] : tz);
+const FALLBACK_ZONES = ["UTC", "Europe/London", "Europe/Paris", "Europe/Berlin", "Europe/Moscow", "Africa/Cairo", "Africa/Lagos", "Africa/Johannesburg", "Asia/Dubai", "Asia/Kolkata", "Asia/Kathmandu", "Asia/Shanghai", "Asia/Tokyo", "Asia/Singapore", "Australia/Adelaide", "Australia/Sydney", "Pacific/Auckland", "America/St_Johns", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Sao_Paulo", "America/Mexico_City", "America/Toronto"];
+// Every zone this browser knows, with modern names, UTC first.
+export function allZones() {
+  let z;
+  try { z = Intl.supportedValuesOf("timeZone"); } catch { return FALLBACK_ZONES.slice(); }
+  z = [...new Set(z.map(modernZone))].filter((x) => x !== "UTC").sort();
+  return ["UTC", ...z];
+}
+export const localZone = () => { try { return modernZone(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"); } catch { return "UTC"; } };
 export const cityOf = (tz) => (tz === "UTC" ? "UTC" : tz.split("/").pop().replace(/_/g, " "));
 export const regionOf = (tz) => (tz.includes("/") ? tz.split("/").slice(0, -1).join(" / ").replace(/_/g, " ") : "");
 const fold = (s) => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -98,7 +116,7 @@ export function searchZones(q, zones) {
 /* ---------------------------------------------------------------- weeks */
 // d: UTC-midnight ms (or Date / "YYYY-MM-DD").
 export function toDay(d) {
-  if (typeof d === "string") { const [y, m, dd] = d.split("-").map(Number); return Date.UTC(y, m - 1, dd); }
+  if (typeof d === "string") { const [y, m, dd] = d.split("-").map(Number); const t = new Date(Date.UTC(2000, 0, 1)); t.setUTCFullYear(y, m - 1, dd); return t.getTime(); }
   if (d instanceof Date) return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
   return Math.floor(d / DAY) * DAY;
 }
@@ -169,7 +187,7 @@ export function hiitPlan(cfg) {
 
 /* ------------------------------------------------------------- misc */
 export const TEMPOS = [[24, "Larghissimo"], [40, "Grave"], [60, "Largo"], [66, "Larghetto"], [76, "Adagio"], [92, "Andante"], [108, "Andantino"], [120, "Moderato"], [156, "Allegro"], [176, "Vivace"], [200, "Presto"], [Infinity, "Prestissimo"]];
-export const tempoName = (bpm) => TEMPOS.find(([max]) => bpm < max)[1];
+export const tempoName = (bpm) => (Number.isFinite(bpm) ? TEMPOS.find(([max]) => bpm < max)[1] : "");
 // Average BPM from tap times (ms); ignores taps more than 2 s apart.
 export function tapBpm(taps) {
   const t = taps.slice(-6), gaps = [];

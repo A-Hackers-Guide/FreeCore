@@ -6,8 +6,8 @@ import { sunTimes, sunPosition, moonInfo, CITIES } from "../lib/sun.js";
 import { btn, field, input, num, select, seg, toggle, range, kv, kvList, copyText, copyBtn, card, emptyNote, errorBox, playSound, audio, ic, table } from "../ui.js";
 
 const pad2 = (n) => String(n).padStart(2, "0");
-const localTZ = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; } };
-const allZones = () => { try { const z = Intl.supportedValuesOf("timeZone"); return z.includes("UTC") ? z : ["UTC", ...z]; } catch { return ["UTC", "Europe/London", "Europe/Paris", "Europe/Berlin", "Europe/Moscow", "Asia/Dubai", "Asia/Kolkata", "Asia/Shanghai", "Asia/Tokyo", "Australia/Sydney", "Pacific/Auckland", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Sao_Paulo"]; } };
+const localTZ = C.localZone;
+const allZones = C.allZones;
 const iconB = (name, label, onclick, cls = "") => h("button.icon-btn.sm" + (cls ? "." + cls : ""), { type: "button", "aria-label": label, title: label, html: icon(name), onclick });
 const fmtT = (ms, tz, opts = {}) => new Date(ms).toLocaleTimeString([], { timeZone: tz, hour: "numeric", minute: "2-digit", ...opts });
 const fmtD = (ms, tz, opts = {}) => new Date(ms).toLocaleDateString([], { timeZone: tz, weekday: "short", day: "numeric", month: "short", ...opts });
@@ -476,7 +476,7 @@ export async function tally(ctx) {
   let sel = Math.min(ctx.pref("sel", 0), items.length - 1);
   const save = () => { ctx.saved.set("tally", items); ctx.setPref("sel", sel); };
   const list = h("div.ckx-tallies"), total = h("div.small.muted");
-  const bump = (it, d) => { it.count = Math.round((it.count + d * (it.step || 1)) * 1000) / 1000; haptic(d > 0 ? "tap" : "select"); if (it.target && it.count === it.target) { haptic("success"); playSound("chime"); toast(`${it.name}: target reached!`); } save(); render(); };
+  const bump = (it, d) => { const prev = it.count; it.count = Math.round((it.count + d * (it.step || 1)) * 1000) / 1000; if (!Number.isFinite(it.count) || Math.abs(it.count) > 1e15) it.count = prev; haptic(d > 0 ? "tap" : "select"); if (it.target && d > 0 && prev < it.target && it.count >= it.target) { haptic("success"); playSound("chime"); toast(`${it.name}: target reached!`); } save(); render(); };
   function render() {
     list.replaceChildren(...items.map((it, k) => {
       const pct = it.target ? Math.min(100, (it.count / it.target) * 100) : 0;
@@ -492,8 +492,8 @@ export async function tally(ctx) {
           h("button.btn.ckx-tminus", { type: "button", "aria-label": `${it.name} minus ${it.step}`, onclick: () => bump(it, -1) }, "−"),
           h("button.btn.primary.ckx-tplus", { type: "button", "aria-label": `${it.name} plus ${it.step}`, onclick: () => bump(it, 1) }, "+")),
         h("div.row.wrap.small.ckx-topts",
-          h("label", "Step ", input({ value: String(it.step), inputmode: "decimal", class: "input ckx-tin", "aria-label": "Step", onchange: (e) => { const v = parseFloat(e.target.value); if (v > 0) { it.step = v; save(); } render(); } })),
-          h("label", "Target ", input({ value: it.target ? String(it.target) : "", placeholder: "none", inputmode: "decimal", class: "input ckx-tin", "aria-label": "Target", onchange: (e) => { const v = parseFloat(e.target.value); it.target = v > 0 ? v : 0; save(); render(); } })),
+          h("label", "Step ", input({ value: String(it.step), inputmode: "decimal", class: "input ckx-tin", "aria-label": "Step", onchange: (e) => { const v = parseFloat(e.target.value); if (v > 0 && v <= 1e9) { it.step = v; save(); } render(); } })),
+          h("label", "Target ", input({ value: it.target ? String(it.target) : "", placeholder: "none", inputmode: "decimal", class: "input ckx-tin", "aria-label": "Target", onchange: (e) => { const v = parseFloat(e.target.value); it.target = v > 0 && v <= 1e15 ? v : 0; save(); render(); } })),
           h("button.linkish", { type: "button", onclick: async () => { if (await confirmDialog(`Reset "${it.name}" to 0?`, "", "Reset", true)) { it.count = 0; save(); render(); } } }, "Reset")));
     }));
     total.textContent = items.length > 1 ? `Total across counters: ${Math.round(items.reduce((a, x) => a + x.count, 0) * 1000) / 1000}` : "";

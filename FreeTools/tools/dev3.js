@@ -219,6 +219,7 @@ export function typescale(ctx) {
     tbl.replaceChildren(table([["Step", "px", "rem"], ...sc.map((s) => [String(s.step), D.fmtCss(s.px), D.fmtCss(s.rem)])]));
     cssOut.value = ":root {\n" + sc.map((s) => `  --step-${s.step < 0 ? "n" + -s.step : s.step}: ${D.fmtCss(s.rem)}rem;`).join("\n") + "\n}\n";
     try {
+      if (!(P("minB") > 0 && P("maxB") > 0 && P("minR") > 1 && P("maxR") > 1)) throw new Error("Small and large screens each need a base size and a ratio above 1.");
       const a = D.typeScale(P("minB"), P("minR"), down, up, root), b = D.typeScale(P("maxB"), P("maxR"), down, up, root);
       fluidOut.value = ":root {\n" + a.map((s, i) => `  --step-${s.step < 0 ? "n" + -s.step : s.step}: ${D.fluidClamp(s.px, b[i].px, P("minW"), P("maxW"), root)};`).join("\n") + "\n}\n";
       err.show("");
@@ -260,7 +261,7 @@ export function metatags(ctx) {
   run();
   return h("div.stack.narrow",
     field("Title", I.title, count(I.title, 60)), field("Description", desc, count(desc, 160)),
-    h("div.grid2", field("Page URL", I.url), field("Share image URL (1200×630)", I.image), field("Image description (alt)", I.imageAlt), field("Site name", I.siteName), field("Type", typeSel), field("Twitter / X handle", I.twitter), field("Theme colour", I.themeColor), field("Author", I.author), field("Locale", I.locale)),
+    h("div.grid2", field("Page URL", I.url), field("Share image URL (1200×630)", I.image), field("Image description (alt)", I.imageAlt), field("Site name", I.siteName), field("Type", typeSel), field("Social handle (@name)", I.twitter), field("Theme colour", I.themeColor), field("Author", I.author), field("Locale", I.locale)),
     noidx,
     card(h("h3", "Preview"), h("div.small.muted", "Search result"), serp, h("div.small.muted", "Shared link"), social, h("p.small.muted", "The image isn't loaded here, so nothing goes online.")),
     card(h("h3", "HTML for your <head>"), out, copyBtn(() => out.value, "Copy HTML", "primary")));
@@ -346,7 +347,7 @@ export async function totp(ctx) {
   let temp = null;
   const listEl = h("div.d3-otps"), err = errorBox();
   const secret = input({ class: "input mono", placeholder: "JBSWY3DPEHPK3PXP  or  otpauth://totp/…", "aria-label": "Secret or otpauth link", autocomplete: "off" });
-  const issuer = input({ placeholder: "e.g. GitHub", "aria-label": "Service" }), account = input({ placeholder: "e.g. you@example.com", "aria-label": "Account" });
+  const issuer = input({ placeholder: "e.g. My email", "aria-label": "Service" }), account = input({ placeholder: "e.g. you@example.com", "aria-label": "Account" });
   let algorithm = "SHA1";
   const digits = select([[6, "6 digits"], [7, "7 digits"], [8, "8 digits"]], 6, null, { "aria-label": "Digits" });
   const period = select([[30, "30 seconds"], [60, "60 seconds"], [15, "15 seconds"]], 30, null, { "aria-label": "Period" });

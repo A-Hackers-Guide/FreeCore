@@ -25,11 +25,14 @@ function parseField(s, f) {
     };
     let lo = f.min, hi = f.max;
     if (m[1] !== "*") { const [a, b] = m[1].split("-"); lo = val(a); hi = b != null ? val(b) : m[2] ? f.max : lo; }
+    if (lo > hi) throw new Error(`The range ${m[1]} in the ${f.name} field goes backwards`);
     const step = m[2] ? Number(m[2]) : 1;
     if (!step) throw new Error("Step can't be 0");
     for (let v = lo; v <= hi; v += step) set.add(f.name === "day of week" && v === 7 ? 0 : v);
   }
-  return { set, last, any: s === "*" || s === "?" };
+  // Like classic cron, a field starting with * (including */n) counts as "unrestricted"
+  // for the day-of-month OR day-of-week rule.
+  return { set, last, any: s[0] === "*" || s === "?" };
 }
 
 export function parseCron(expr) {
@@ -70,7 +73,8 @@ export function explainCron(expr) {
   const dowD = describeField(dow, FIELDS[4], fields[4].set, "day");
   const monD = describeField(mon, FIELDS[3], fields[3].set, "month");
   const dayName = (v) => (Array.isArray(v) ? (/^\w+-\w+$/.test(dow) ? `${DAY_NAMES[v[0]]} through ${DAY_NAMES[v[v.length - 1]]}` : list(v.map((d) => DAY_NAMES[d]))) : v);
-  if (domD && dowD) out.push(`on day ${Array.isArray(domD) ? list(domD.map(String)) : domD} of the month or on ${dayName(dowD)}`);
+  if (domD && dowD && (fields[2].any || fields[4].any)) out.push(`${Array.isArray(domD) ? `on day ${list(domD.map(String))} of the month` : domD} if it's ${dayName(dowD)}`);
+  else if (domD && dowD) out.push(`on day ${Array.isArray(domD) ? list(domD.map(String)) : domD} of the month or on ${dayName(dowD)}`);
   else if (domD) out.push(Array.isArray(domD) ? `on day ${list(domD.map(String))} of the month` : `on ${domD}`);
   else if (dowD) out.push("on " + dayName(dowD));
   if (monD) out.push(Array.isArray(monD) ? "in " + list(monD.map((m) => MONTH_NAMES[m - 1])) : monD);
@@ -96,7 +100,9 @@ export function nextRuns(expr, n = 5, from = new Date()) {
     return domOk && dowOk;
   };
   let guard = 0;
-  while (res.length < n && guard++ < 600000) {
+  // Any valid schedule repeats within 28 years (the calendar cycle), so stop looking after 30.
+  const endYear = t.getFullYear() + 30;
+  while (res.length < n && guard++ < 600000 && t.getFullYear() <= endYear) {
     if (!Mo.set.has(t.getMonth() + 1)) { t.setMonth(t.getMonth() + 1, 1); t.setHours(0, 0); continue; }
     if (!dayOk(t)) { t.setDate(t.getDate() + 1); t.setHours(0, 0); continue; }
     if (!H.set.has(t.getHours())) { t.setHours(t.getHours() + 1, 0); continue; }

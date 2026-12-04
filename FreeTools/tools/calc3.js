@@ -29,7 +29,7 @@ const persist = (ctx, key, els) => {
 };
 const onInput = (els, fn) => { for (const e of els) { e.addEventListener("input", fn); e.addEventListener("change", fn); } };
 const bigText = (b) => { const s = b.toString(); return s.length > 60 ? `${s.slice(0, 24)}…${s.slice(-12)} (${s.length} digits)` : s.replace(/\B(?=(\d{3})+(?!\d))/g, ","); };
-const bigBox = (label, b) => h("div.c3-big", h("div.kv-l", label), h("div.c3-big-v.mono", { role: "button", tabindex: "0", title: "Copy all digits", onclick: () => copyText(b.toString()), onkeydown: (e) => { if (e.key === "Enter") copyText(b.toString()); } }, bigText(b)));
+const bigBox = (label, b) => typeof b === "string" ? h("div.c3-big", h("div.kv-l", label), h("div.c3-big-v.mono", b)) : h("div.c3-big", h("div.kv-l", label), h("div.c3-big-v.mono", { role: "button", tabindex: "0", title: "Copy all digits", onclick: () => copyText(b.toString()), onkeydown: (e) => { if (e.key === "Enter") copyText(b.toString()); } }, bigText(b)));
 const themeColors = () => { const cs = getComputedStyle(document.body); return { text: cs.color || "#222", bg: cs.backgroundColor }; };
 
 /* ============================================================ significant figures */
@@ -93,7 +93,7 @@ export function ratio(ctx) {
   const calcS = () => {
     ctx.setPref("simp", sIn.value);
     const parts = sIn.value.split(/\s*(?::|\/|,|x|×|\s)\s*/i).filter(Boolean).map((t) => val(t));
-    if (parts.length < 2 || parts.some((x) => !Number.isFinite(x) || x < 0)) { sOut.replaceChildren(emptyNote("Type two or more numbers separated by colons.")); return; }
+    if (parts.length < 2 || parts.some((x) => !Number.isFinite(x) || x < 0) || parts.every((x) => x === 0)) { sOut.replaceChildren(emptyNote("Type two or more numbers separated by colons.")); return; }
     const s = M.simplifyRatio(parts);
     const min = Math.min(...parts.filter((x) => x > 0));
     const name = parts.length === 2 ? M.aspectName(parts[0], parts[1]) : null;
@@ -101,7 +101,7 @@ export function ratio(ctx) {
     sOut.replaceChildren(kvList([kv("Simplest form", s.join(" : "), { big: true }),
       kv("As 1 : n", parts.map((x) => plain(x / min, 6)).join(" : ")),
       parts.length === 2 ? kv("Decimal", plain(parts[0] / parts[1], 8)) : null,
-      kv("Shares of the total", parts.map((x) => fmtN((x / tot) * 100, { max: 2 }) + "%").join(" · ")),
+      tot > 0 ? kv("Shares of the total", parts.map((x) => fmtN((x / tot) * 100, { max: 2 }) + "%").join(" · ")) : null,
       name ? kv("Aspect ratio", name) : null].filter(Boolean)));
   };
   sIn.addEventListener("input", calcS);
@@ -116,7 +116,7 @@ export function ratio(ctx) {
   const calcA = () => {
     save3();
     const W = val(ar.w), H = val(ar.h);
-    if (!(W > 0 && H > 0)) { arOut.replaceChildren(emptyNote("Enter the original width and height.")); return; }
+    if (!(W > 0 && H > 0 && W < 1e15 && H < 1e15)) { arOut.replaceChildren(emptyNote("Enter the original width and height.")); return; }
     const r = M.aspectResize(W, H, last === "nw" ? { width: val(ar.nw) } : { height: val(ar.nh) });
     const s = M.simplifyRatio([W, H]);
     arOut.replaceChildren(kvList([r && Number.isFinite(r.width) && Number.isFinite(r.height) ? kv("New size", `${plain(r.width, 8)} × ${plain(r.height, 8)}`, { big: true }) : null,
@@ -220,12 +220,13 @@ export function combinatorics(ctx) {
     const N = val(n), R = val(r);
     if (!Number.isInteger(N) || !Number.isInteger(R) || N < 0 || R < 0) { cOut.replaceChildren(emptyNote("n and r must be whole numbers ≥ 0.")); return; }
     if (N > 20000) { cOut.replaceChildren(emptyNote("Keep n at 20000 or less.")); return; }
+    if (R > 1e9) { cOut.replaceChildren(emptyNote("Keep r at a billion or less.")); return; }
     const nc = M.nCrBig(N, R);
     cOut.replaceChildren(
       bigBox(`Combinations C(${N}, ${R}): order doesn't matter`, nc),
       bigBox(`Permutations P(${N}, ${R}): order matters`, M.nPrBig(N, R)),
       bigBox("Combinations with repetition", M.comboRep(N, R)),
-      bigBox(`Permutations with repetition (${N}^${R})`, R > 50000 ? 0n : M.permRep(N, R)),
+      bigBox(`Permutations with repetition (${N}^${R})`, R > 20000 && N > 1 ? `Too big to show (about 10^${fmtN(Math.round(R * Math.log10(N)))})` : M.permRep(N, R)),
       bigBox(`${N}!`, M.factBig(N)),
       nc > 0n ? h("p.small.muted", `Chance of one particular combination: 1 in ${bigText(nc)}${nc < 10n ** 15n ? ` (${(1 / Number(nc)).toExponential(3)})` : ""}.`) : null);
   };
@@ -376,7 +377,7 @@ export function calculus(ctx) {
     const A = val(ia), B = val(ib);
     let I = NaN;
     if (Number.isFinite(A) && Number.isFinite(B)) { I = M.integrate(F, A, B); }
-    iOut.replaceChildren(kvList([kv(`∫ from ${ia.value} to ${ib.value} of f(x) dx`, Number.isFinite(I) ? plain(I, 10) : "Doesn't converge or is undefined here", { big: true })]));
+    iOut.replaceChildren(kvList([kv(`∫ from ${ia.value} to ${ib.value} of f(x) dx`, Number.isFinite(I) ? plain(I, 10) : "No finite value here (it may not converge)", { big: true })]));
     const lt = la.value.trim().toLowerCase();
     const L = /^[+]?(inf|infinity|∞)$/.test(lt) ? Infinity : /^-(inf|infinity|∞)$/.test(lt) ? -Infinity : val(la);
     if (lt && !Number.isNaN(L)) {
@@ -460,11 +461,11 @@ export function bitwise(ctx) {
     const A = M.parseIntBig(a.value), B = M.parseIntBig(b.value || "0");
     if (A === null || B === null) { err.show("Use whole numbers: decimal, 0x hex, 0b binary or 0o octal."); out.replaceChildren(); grid.replaceChildren(); return; }
     err.show("");
-    const r = M.bitOps(A, B, w, Math.round(val(sh)) || 0);
+    const shift = Math.round(val(sh)), s = Number.isFinite(shift) ? Math.max(-4096, Math.min(4096, shift)) : 0; // a huge shift just clears every bit
+    const r = M.bitOps(A, B, w, s);
     const ua = M.toUnsigned(A, w);
     grid.replaceChildren(...M.toBin(A, w).split("").map((bit, i) => h("button.c3-bit" + (bit === "1" ? ".on" : ""), { type: "button", title: `Bit ${w - 1 - i}`, "aria-label": `Bit ${w - 1 - i} is ${bit}`, onclick: () => { a.value = "0b" + M.toBin(ua ^ (1n << BigInt(w - 1 - i)), w).replace(/^0+(?=.)/, ""); calc(); } }, h("span", bit), h("small", String(w - 1 - i)))));
     const row = (name, v) => [name, M.toUnsigned(v, w).toString(), M.toSigned(v, w).toString(), "0x" + M.toHexW(v, w), M.toBin(v, w).replace(/(.{4})(?=.)/g, "$1 ")];
-    const s = Math.round(val(sh)) || 0;
     out.replaceChildren(table([["", "Unsigned", "Signed", "Hex", "Binary"],
       row("A", A), row("B", B), row("A AND B", r.and), row("A OR B", r.or), row("A XOR B", r.xor), row("NOT A", r.notA), row("A NAND B", r.nand), row("A NOR B", r.nor),
       row(`A << ${s}`, r.shl), row(`A >> ${s} (arithmetic)`, r.shr), row(`A >>> ${s} (logical)`, r.ushr), row(`A rotate left ${s}`, r.rotl)], { cls: "mono c3-bittbl" }),

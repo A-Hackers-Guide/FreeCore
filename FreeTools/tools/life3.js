@@ -245,13 +245,14 @@ export function homecalc(ctx) {
     if (job === "paint") {
       if (!(hh > 0)) { res.replaceChildren(emptyNote("Enter the wall height.")); return; }
       const r = L.paintNeeded({ length: l, width: w, height: hh, doors: P(f.doors) || 0, windows: P(f.wins) || 0, coats: V(f.coats) || 1, coverage: V(f.cov), ceiling, imperial: imp, tin: V(f.tin) });
-      rows = [kv("Paint needed", `${fmtN(r.amount, { max: 2 })} ${u.liq}`, { big: true }), kv("Tins to buy", `${r.tins} × ${fmtN(V(f.tin))} ${u.liq}`, { big: true }),
+      if (!Number.isFinite(r.amount)) { res.replaceChildren(emptyNote("Enter the paint's coverage (from the tin).")); return; }
+      rows = [kv("Paint needed", `${fmtN(r.amount, { max: 2 })} ${u.liq}`, { big: true }), r.tins != null ? kv("Tins to buy", `${r.tins} × ${fmtN(V(f.tin))} ${u.liq}`, { big: true }) : null,
         kv("Wall area (less doors & windows)", `${fmtN(r.walls, { max: 1 })} ${u.area}`), ceiling ? kv("Ceiling", `${fmtN(area, { max: 1 })} ${u.area}`) : null].filter(Boolean);
-      text = `Paint: ${fmtN(r.amount, { max: 2 })} ${u.liq} (${r.tins} tins) for ${fmtN(r.area, { max: 1 })} ${u.area}, ${V(f.coats)} coats`;
+      text = `Paint: ${fmtN(r.amount, { max: 2 })} ${u.liq}${r.tins != null ? ` (${r.tins} tins)` : ""} for ${fmtN(r.area, { max: 1 })} ${u.area}, ${V(f.coats)} coats`;
     } else if (job === "tiles") {
       const toLen = imp ? 1 / 12 : 1 / 100;
       const r = L.tilesNeeded({ area, tileW: P(f.tw) * toLen, tileH: P(f.th) * toLen, waste: P(f.waste) || 0, perBox: P(f.box) || 0 });
-      if (!Number.isFinite(r.tiles)) { res.replaceChildren(emptyNote("Enter the tile size.")); return; }
+      if (!Number.isFinite(r.tiles) || !(P(f.tw) > 0 && P(f.th) > 0)) { res.replaceChildren(emptyNote("Enter the tile size.")); return; }
       rows = [kv("Tiles needed", fmtN(r.tiles), { big: true }), r.boxes ? kv("Boxes", fmtN(r.boxes), { big: true }) : null, kv("Floor/wall area", `${fmtN(area, { max: 2 })} ${u.area}`), kv("Area incl. waste", `${fmtN(r.withWaste, { max: 2 })} ${u.area}`)].filter(Boolean);
       text = `Tiles: ${r.tiles}${r.boxes ? ` (${r.boxes} boxes)` : ""} for ${fmtN(area, { max: 2 })} ${u.area}`;
     } else if (job === "flooring") {
@@ -450,8 +451,8 @@ export async function budget(ctx) {
     res);
 }
 
-/* ============================================================== splitwise */
-export async function splitwise(ctx) {
+/* ========================================================= group expenses */
+export async function groupsplit(ctx) {
   const store = await savedList(ctx, "group", () => ({ people: [], expenses: [] }));
   const g = store.value;
   const peopleBox = h("div.chips.wrap-chips"), expBox = h("div.stack"), res = h("div.stack"), addBox = h("div.stack");
@@ -478,6 +479,7 @@ export async function splitwise(ctx) {
       h("div.row", btn("add", "Add expense", () => {
         const c = L.toCents(parseNum(amt.value));
         if (!(c > 0)) return toast("Enter an amount.");
+        if (c > 1e13) return toast("That amount is too large.");
         if (!among.size) return toast("Pick who shared it.");
         g.expenses.unshift({ d: desc.value.trim().slice(0, 60) || "Expense", cents: c, payer, among: [...among], at: Date.now() });
         desc.value = ""; amt.value = ""; among = new Set(g.people); haptic("success"); renderAll();

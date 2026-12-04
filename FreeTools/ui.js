@@ -4,8 +4,9 @@ import { h, icon, toast, sendToMessenger, downloadBlob, pickFiles, haptic, range
 import { formatNumber } from "./lib/expr.js";
 
 export const ic = (n) => h("span.ic", { html: icon(n), "aria-hidden": "true" });
-export function btn(iconName, label, onclick, cls = "") {
-  return h("button.btn" + (cls ? "." + cls.split(" ").join(".") : ""), { type: "button", onclick }, iconName ? ic(iconName) : null, label);
+// `attrs` (optional) adds e.g. { "aria-label": "Download page 3" } for buttons whose text is short.
+export function btn(iconName, label, onclick, cls = "", attrs = {}) {
+  return h("button.btn" + (cls ? "." + cls.split(" ").filter(Boolean).join(".") : ""), { type: "button", onclick, ...attrs }, iconName ? ic(iconName) : null, label);
 }
 export function field(label, control, hint) {
   return h("label.field", h("span", label), control, hint ? h("small.muted", hint) : null);
@@ -82,7 +83,9 @@ export const kvList = (rows) => h("div.kvs", rows);
 
 // Numbers: locale grouping with up to `sig` significant digits.
 export function fmtN(x, { sig = 10, min = 0, max } = {}) {
-  if (typeof x !== "number" || !Number.isFinite(x)) return formatNumber(x);
+  // Not-a-number and infinite results never reach the screen as "NaN" / "∞".
+  // Not-a-number and infinite results never reach the screen as "NaN" or "∞".
+  if (typeof x !== "number" || !Number.isFinite(x)) return "—";
   if (Math.abs(x) >= 1e15 || (x !== 0 && Math.abs(x) < 1e-6)) return formatNumber(x, sig);
   const opts = max != null ? { minimumFractionDigits: min, maximumFractionDigits: max } : { maximumSignificantDigits: sig };
   return new Intl.NumberFormat(undefined, opts).format(x);
@@ -188,8 +191,16 @@ export async function loadImage(file) {
     return new Promise((res, rej) => { const img = new Image(); img.onload = () => res(img); img.onerror = () => rej(new Error("Can't read this image")); img.src = URL.createObjectURL(file); });
   }
 }
-export const canvasToBlob = (canvas, type = "image/png", q) => new Promise((res) => canvas.toBlob(res, type, q));
-export function makeCanvas(w, hh) { const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(hh)); return c; }
+// Rejects with a readable message when the browser can't encode the canvas (too big, unsupported type).
+export const canvasToBlob = (canvas, type = "image/png", q) => new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error("This picture is too big, or this browser can't save that format."))), type, q));
+// Browsers refuse canvases over 16384 px a side or about 268 M px: scale down to fit, keeping the shape.
+export const MAX_SIDE = 16384, MAX_AREA = 16384 * 4096;
+export function fitSize(w, hh) {
+  w = Number.isFinite(w) && w > 0 ? w : 1; hh = Number.isFinite(hh) && hh > 0 ? hh : 1;
+  const k = Math.min(1, MAX_SIDE / w, MAX_SIDE / hh, Math.sqrt(MAX_AREA / (w * hh)));
+  return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(hh * k)), scaled: k < 1 };
+}
+export function makeCanvas(w, hh) { const f = fitSize(w, hh); const c = document.createElement("canvas"); c.width = f.w; c.height = f.h; return c; }
 // A small table: rows of cells (strings/nodes); first row is the header.
 export function table(rows, { cls = "" } = {}) {
   const [head, ...body] = rows;

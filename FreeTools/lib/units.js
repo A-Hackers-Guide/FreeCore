@@ -103,12 +103,29 @@ export function convertAll(v, cat, from) {
   const base = toBase(Number(v), cat, from);
   return Object.entries(CATEGORIES[cat].units).map(([id, u]) => ({ id, name: u.name, sym: u.sym, value: fromBase(base, cat, id) }));
 }
-// Find a unit id by a typed symbol or name ("km", "kilometre", "°f").
+// Find a unit id by a typed symbol or name ("km", "kilometres", "°f", "feet", "ms").
+// Exact (case-sensitive) symbols win first, so "ms" is milliseconds, "mm" millimetres,
+// "MB" megabytes and "Mbit" megabits; then case-insensitive names, then plurals and
+// US spellings ("meters", "liters").
+const ALIASES = { feet: "foot", inches: "inch", metres: "metre", meters: "metre", meter: "metre", liter: "litre", liters: "litre", litres: "litre",
+  kilometer: "kilometre", kilometers: "kilometre", centimeter: "centimetre", centimeters: "centimetre", millimeter: "millimetre", millimeters: "millimetre",
+  milliliter: "millilitre", milliliters: "millilitre", pounds: "pound", lbs: "lb", kilos: "kg", kilo: "kg", secs: "s", sec: "s", seconds: "second", mins: "min",
+  minutes: "minute", hours: "hour", hrs: "h", hr: "h", days: "day", weeks: "week", years: "year", celsius: "c", fahrenheit: "f", kelvin: "k",
+  "°c": "c", "°f": "f", "ºc": "c", "ºf": "f", mph: "mph", kmh: "kph", "km/h": "kph", kph: "kph", gallons: "us gallon", gallon: "us gallon", gal: "us gallon",
+  ounces: "ounce", tons: "tonne", tonnes: "tonne", acres: "acre", hectares: "hectare", miles: "mile", yards: "yard", grams: "gram", kilograms: "kilogram",
+  cups: "cup (us)", teaspoons: "teaspoon (us)", tablespoons: "tablespoon (us)", degrees: "degree", radians: "radian" };
 export function findUnit(text) {
-  const t = String(text).trim().toLowerCase().replace(/s$/, "");
-  for (const [cat, c] of Object.entries(CATEGORIES)) {
-    for (const [id, u] of Object.entries(c.units)) {
-      if (id.toLowerCase() === t || u.sym.toLowerCase() === t || u.name.toLowerCase() === t || u.name.toLowerCase().replace(/ \(.*\)/, "") === t) return { cat, id };
+  const raw = String(text ?? "").trim();
+  if (!raw) return null;
+  const entries = Object.entries(CATEGORIES).flatMap(([cat, c]) => Object.entries(c.units).map(([id, u]) => ({ cat, id, u })));
+  // 1. exact id or symbol, case-sensitive
+  for (const e of entries) if (e.id === raw || e.u.sym === raw) return { cat: e.cat, id: e.id };
+  const lower = raw.toLowerCase();
+  const tries = [lower, ALIASES[lower], lower.replace(/es$/, ""), lower.replace(/s$/, "")].filter(Boolean);
+  for (const t of tries) {
+    for (const e of entries) {
+      const name = e.u.name.toLowerCase();
+      if (e.id.toLowerCase() === t || e.u.sym.toLowerCase() === t || name === t || name.replace(/ \(.*\)/, "") === t) return { cat: e.cat, id: e.id };
     }
   }
   return null;

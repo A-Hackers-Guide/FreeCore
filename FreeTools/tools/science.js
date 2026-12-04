@@ -10,7 +10,8 @@ import { evaluate, compile, formatNumber } from "../lib/expr.js";
 import { toFraction } from "../lib/numbers.js";
 import { btn, field, input, num, textarea, select, seg, toggle, kv, kvList, fmtN, copyText, copyBtn, shareRow, errorBox, card, emptyNote, ic, table } from "../ui.js";
 
-const fN = (x, d = 10) => formatNumber(typeof x === "number" ? (Math.abs(x) < 1e-12 ? 0 : x) : x, d);
+// Non-finite results (0/0, √ of a negative) show as a dash rather than "Not a number".
+const fN = (x, d = 10) => (typeof x === "number" && !Number.isFinite(x) ? "—" : formatNumber(typeof x === "number" ? (Math.abs(x) < 1e-12 ? 0 : x) : x, d));
 // Read a number typed as "1/3", "2pi", "-4.5", "1e-3".
 function readNum(s, def = NaN) {
   const t = String(s ?? "").trim();
@@ -197,11 +198,14 @@ export function solver(ctx) {
         if (!s.linear) { const span = Math.max(2, ...s.roots.map((x) => Math.abs(x.re - s.vertex[0]) * 1.6), Math.sqrt(Math.abs(s.vertex[1] / a)) * 1.5); out.append(miniPlot((x) => (a * x + b) * x + c, s.vertex[0] - span, s.vertex[0] + span, s.roots.filter((x) => x.im === 0).map((x) => x.re))); }
       } else if (mode === "cubic") {
         const a = r("ca"), b = r("cb"), c = r("cc"), d = r("cd"), roots = S.cubic(a, b, c, d);
-        last = roots.map((x, i) => `x${i + 1} = ${cplx(x)}`).join(", ");
-        out.append(kvList(roots.map((x, i) => kv(`x${i + 1}`, cplx(x), { mono: true }))));
-        const re = roots.filter((x) => x.im === 0).map((x) => x.re);
-        const lo = Math.min(...re, -1), hi = Math.max(...re, 1), sp = (hi - lo) * 0.4 + 1;
-        out.append(miniPlot((x) => ((a * x + b) * x + c) * x + d, lo - sp, hi + sp, re));
+        if (!roots.length) { last = a === 0 && b === 0 && c === 0 && d === 0 ? "every x" : "no solution"; out.append(kv("Solution", last === "every x" ? "Every x works (0 = 0)" : `No solution (${fN(d)} = 0 is never true)`, { big: true })); }
+        else last = roots.map((x, i) => `x${i + 1} = ${cplx(x)}`).join(", ");
+        if (roots.length) {
+          out.append(kvList(roots.map((x, i) => kv(`x${i + 1}`, cplx(x), { mono: true }))));
+          const re = roots.filter((x) => x.im === 0).map((x) => x.re);
+          const lo = Math.min(...re, -1), hi = Math.max(...re, 1), sp = (hi - lo) * 0.4 + 1;
+          out.append(miniPlot((x) => ((a * x + b) * x + c) * x + d, lo - sp, hi + sp, re));
+        }
       } else if (mode === "system") {
         const rows = v.sys.map((row) => row.map((x) => { const y = readNum(x); if (!Number.isFinite(y)) throw new Error(`"${x}" isn't a number.`); return y; }));
         const s = S.system(rows);
@@ -471,7 +475,9 @@ function solveBlock(title, vars, solve, note) {
     try {
       const all = solve(known);
       const miss = vars.find(([k]) => !(k in known));
-      out.replaceChildren(h("strong", `${miss[1]} = ${fmtSI(all[miss[0]], miss[2])}`), h("span.muted", `  (${fN(all[miss[0]], 8)} ${miss[2]})`));
+      const v = all[miss[0]];
+      if (!Number.isFinite(v)) throw new Error(`${miss[1]} can't be worked out from these values (check for zeros or negative numbers under a square root).`);
+      out.replaceChildren(h("strong", `${miss[1]} = ${fmtSI(v, miss[2])}`), h("span.muted", `  (${fN(v, 8)} ${miss[2]})`), copyBtn(() => `${fN(v, 10)} ${miss[2]}`, "Copy"));
     } catch (e) { err.textContent = e.message; err.hidden = false; }
   };
   return card(h("h3", title), h("div.scx-vars", vars.map(([k, l, u]) => field(`${l}${u ? " (" + u + ")" : ""}`, (ins[k] = input({ class: "input num", inputmode: "decimal", "aria-label": l, oninput: run }))))),

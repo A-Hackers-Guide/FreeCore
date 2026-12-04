@@ -1,7 +1,8 @@
 // Time tools: world clock & meeting planner, date calculator, age, countdowns,
-// stopwatch, timers, Pomodoro and alarms.
+// stopwatch, timers, the focus timer and alarms.
 import { h, toast, haptic, device, keepAwake, confirmDialog, icon, downloadBlob } from "../../core/core.js";
 import * as D from "../lib/datemath.js";
+import { allZones as calZones, localZone } from "../lib/cal.js";
 import * as S from "../services.js";
 import { btn, field, input, num, select, seg, toggle, kv, kvList, fmtN, copyText, shareRow, card, emptyNote, errorBox, playSound, SOUNDS, audio, ic, textarea } from "../ui.js";
 
@@ -18,11 +19,10 @@ function zoneOffset(tz, date = new Date()) {
   } catch { return 0; }
 }
 const cityOf = (tz) => tz === "UTC" ? "UTC" : tz.split("/").pop().replace(/_/g, " ");
-const ZONES_FALLBACK = ["UTC", "Europe/London", "Europe/Paris", "Europe/Berlin", "Europe/Moscow", "Africa/Cairo", "Africa/Lagos", "Africa/Johannesburg", "Asia/Dubai", "Asia/Kolkata", "Asia/Shanghai", "Asia/Tokyo", "Asia/Singapore", "Australia/Sydney", "Pacific/Auckland", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Sao_Paulo", "America/Mexico_City", "America/Toronto"];
-const allZones = () => { try { return Intl.supportedValuesOf("timeZone"); } catch { return ZONES_FALLBACK; } };
+const allZones = calZones;
 const offStr = (m) => (m === 0 ? "same time" : `${m > 0 ? "+" : "−"}${Math.floor(Math.abs(m) / 60)}${Math.abs(m) % 60 ? ":" + pad2(Math.abs(m) % 60) : ""} h`);
 export async function worldclock(ctx) {
-  const here = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const here = localZone();
   let zones = await ctx.saved.get("zones", [here, "UTC", "America/New_York", "Europe/London", "Asia/Tokyo"].filter((z, i, a) => a.indexOf(z) === i));
   const save = () => ctx.saved.set("zones", zones);
   const list = h("div.clocks");
@@ -163,7 +163,7 @@ export function datecalc(ctx) {
 }
 
 /* ================================================================ age */
-const ZODIAC = [["Capricorn", 120], ["Aquarius", 219], ["Pisces", 320], ["Aries", 420], ["Taurus", 521], ["Gemini", 621], ["Cancer", 722], ["Leo", 823], ["Virgo", 923], ["Libra", 1023], ["Scorpio", 1122], ["Sagittarius", 1222], ["Capricorn", 1232]];
+const ZODIAC = [["Capricorn", 120], ["Aquarius", 219], ["Pisces", 321], ["Aries", 420], ["Taurus", 521], ["Gemini", 621], ["Cancer", 723], ["Leo", 823], ["Virgo", 923], ["Libra", 1023], ["Scorpio", 1122], ["Sagittarius", 1222], ["Capricorn", 1232]];
 const CHINESE = ["Monkey", "Rooster", "Dog", "Pig", "Rat", "Ox", "Tiger", "Rabbit", "Dragon", "Snake", "Horse", "Goat"];
 export function age(ctx) {
   const birth = input({ type: "date", value: ctx.pref("birth", ""), "aria-label": "Date of birth", max: localISO() });
@@ -209,7 +209,7 @@ export async function countdown(ctx) {
     }));
   };
   const add = () => {
-    if (!when.value) return;
+    if (!when.value || !Number.isFinite(new Date(when.value).getTime())) { toast("Pick a date and time."); return; }
     items.push({ id: Date.now().toString(36), name: name.value.trim() || "Event", at: when.value });
     save(); name.value = ""; render(); haptic("success");
   };
@@ -218,6 +218,7 @@ export async function countdown(ctx) {
   return h("div.stack", list, card(h("h3", "Add a countdown"), h("div.grid2", field("Name", name), field("When", when)), btn("add", "Add countdown", add, "primary")));
 }
 function cdDigits(ms) {
+  if (!Number.isFinite(ms)) return h("div.cd-digits", h("div.small.muted", "That date can't be read."));
   const d = D.splitDuration(ms);
   const u = (v, l) => h("div.cd-u", h("div.cd-v", String(v)), h("div.cd-l", l));
   return h("div.cd-digits" + (d.neg ? ".neg" : ""), d.neg ? h("div.small.muted", "ago") : null, u(d.days, "days"), u(pad2(d.hours), "hours"), u(pad2(d.minutes), "min"), u(pad2(d.seconds), "sec"));
@@ -282,6 +283,7 @@ export function timers(ctx) {
   const add = (ms, nm) => {
     ms = ms ?? D.parseDuration(dur.value);
     if (!(ms > 0)) { err.show("Type a length like 5 (minutes), 1:30 or 1h 20m."); return; }
+    if (ms > 100 * 86400000) { err.show("Timers can be up to 100 days long."); return; }
     err.show("");
     ctx.setPref("last", dur.value);
     S.addTimer({ name: nm || name.value.trim() || D.clock(ms), dur: ms, sound });
@@ -377,7 +379,7 @@ export function alarm(ctx) {
     const a = S.state.alarms[S.state.alarms.length - 1], nx = S.nextAlarmTime(a);
     if (nx) toast(`Alarm set for ${inText(nx)}.`);
   };
-  const inText = (d) => { const ms = d - Date.now(), hh = Math.floor(ms / 3600000), mm = Math.round((ms % 3600000) / 60000); return `${hh ? hh + " h " : ""}${mm} min from now`; };
+  const inText = (d) => { const tm = Math.max(0, Math.round((d - Date.now()) / 60000)), hh = Math.floor(tm / 60), mm = tm % 60; return `${hh ? hh + " h " : ""}${mm} min from now`; };
   function render() {
     const A = S.state.alarms.slice().sort((a, b) => a.time.localeCompare(b.time));
     if (!A.length) { list.replaceChildren(emptyNote("No alarms set.")); return; }
@@ -385,7 +387,7 @@ export function alarm(ctx) {
       const nx = a.on ? (a.snoozeUntil ? new Date(a.snoozeUntil) : S.nextAlarmTime(a)) : null;
       return h("div.alarm-row.card" + (a.on ? "" : ".off"),
         h("div.grow", h("div.alarm-t.mono", a.time), h("div.small.muted", [a.label, a.days?.length ? a.days.map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(" ") : "Once", nx ? (a.snoozeUntil ? "snoozed · " : "") + inText(nx) : "off"].filter(Boolean).join(" · "))),
-        toggle("", a.on, (v) => { a.on = v; a.snoozeUntil = null; S.saveAlarms(); render(); }),
+        (() => { const tg = toggle("", a.on, (v) => { a.on = v; a.snoozeUntil = null; S.saveAlarms(); render(); }); tg.input.setAttribute("aria-label", `Alarm ${a.time} on`); return tg; })(),
         h("button.icon-btn", { type: "button", "aria-label": "Delete alarm", html: '<svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>', onclick: () => { S.state.alarms = S.state.alarms.filter((x) => x !== a); S.saveAlarms(); render(); } }));
     }));
   }

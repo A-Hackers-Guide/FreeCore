@@ -362,5 +362,5 @@ export function dltime(ctx) {
   return h("div.stack.narrow",
     seg([["time", "How long will it take?"], ["speed", "Speed needed"]], mode, (x) => { mode = x; ctx.setPref("mode", x); render(); }, "Mode"),
     form, res,
-    h("p.small.muted", "Internet speeds are quoted in megabits (Mbps); file sizes in megabytes. 1 byte = 8 bits. KB/MB/GB are decimal (1000), KiB/MiB/GiB binary (1024), which is what Windows shows as \"GB\"."));
+    h("p.small.muted", "Internet speeds are quoted in megabits (Mbps); file sizes in megabytes. 1 byte = 8 bits. KB/MB/GB are decimal (1000), KiB/MiB/GiB binary (1024), which some computers show as \"GB\"."));
 }

@@ -24,8 +24,9 @@ const ago = (t) => { const s = (Date.now() - t) / 1000; return s < 60 ? "just no
 function levelMeter(stream, bar, ctx) {
   const c = audio();
   if (!c) return { stop() {} };
-  const src = c.createMediaStreamSource(stream), an = c.createAnalyser();
-  an.fftSize = 1024; src.connect(an);
+  let src, an;
+  try { src = c.createMediaStreamSource(stream); an = c.createAnalyser(); an.fftSize = 1024; src.connect(an); }
+  catch { return { stop() {} }; }
   const buf = new Float32Array(an.fftSize);
   let on = true, raf = 0, peakHold = 0;
   const loop = () => {
@@ -221,7 +222,7 @@ export async function eyedropper(ctx) {
     lg.strokeStyle = "#fff"; lg.lineWidth = 2; lg.strokeRect(60, 60, 12, 12); lg.strokeStyle = "#000"; lg.lineWidth = 1; lg.strokeRect(59, 59, 14, 14);
     loupe.hidden = false;
     const flip = p.cy < 150;
-    loupe.style.left = Math.max(0, p.cx - 66) + "px"; loupe.style.top = (flip ? p.cy + 30 : p.cy - 162) + "px";
+    loupe.style.left = Math.max(0, Math.min((cv.clientWidth || 0) - 138, p.cx - 66)) + "px"; loupe.style.top = (flip ? p.cy + 30 : p.cy - 162) + "px";
   };
   cv.addEventListener("pointermove", (e) => { if (!g) return; const p = at(e); drawLoupe(p); });
   cv.addEventListener("pointerdown", (e) => { if (!g) return; try { cv.setPointerCapture(e.pointerId); } catch {}; drawLoupe(at(e)); });
@@ -231,7 +232,7 @@ export async function eyedropper(ctx) {
   show(); renderHist();
   return h("div.stack.narrow",
     native ? btn("place", "Pick a colour from the screen", pickScreen, "primary lg-btn")
-      : card(h("p", "Picking from anywhere on the screen needs the EyeDropper feature (Chrome, Edge and Opera on computers). You can still pick colours from a picture or screenshot below.")),
+      : card(h("p", "Picking from anywhere on the screen needs the EyeDropper feature (available in some desktop browsers). You can still pick colours from a picture or screenshot below.")),
     h("div.hwx-pickrow", swatch, h("div.grow.stack", rows,
       h("div.row.wrap", btn("check", "Open in Colour tool", () => { if (cur) ctx.open("color", { text: C.toHex(cur) }); else toast("Pick a colour first."); }, "ghost sm")))),
     h("h3", "Pick from a picture"),
@@ -331,7 +332,7 @@ export function camtest(ctx) {
     if (!aStream) return;
     if (rec && rec.state === "recording") return;
     const chunks = [];
-    rec = new MediaRecorder(aStream);
+    try { rec = new MediaRecorder(aStream); } catch { rec = null; aErr.show("This browser couldn't start recording."); return; }
     rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     rec.onstop = () => {
       if (recUrl) URL.revokeObjectURL(recUrl);
@@ -339,7 +340,7 @@ export function camtest(ctx) {
       player.src = recUrl; player.hidden = false; player.play().catch(() => {});
       recBtn.disabled = false; recBtn.replaceChildren(ic("record"), "Record 5 seconds");
     };
-    rec.start();
+    try { rec.start(); } catch { rec = null; aErr.show("This browser couldn't start recording."); return; }
     recBtn.disabled = true;
     let left = 5;
     recBtn.replaceChildren(ic("record"), `Recording… ${left}`);
@@ -370,7 +371,7 @@ export function camtest(ctx) {
 /* ================================================================ MIDI tester */
 export function midi(ctx) {
   if (!navigator.requestMIDIAccess) return h("div.stack.narrow", card(h("h3", "This browser can't use MIDI devices"),
-    h("p", "Web MIDI works in Chrome, Edge, Opera and Firefox (which asks permission first). Safari and iPhone/iPad browsers don't support it yet."),
+    h("p", "Web MIDI works in most desktop browsers and on many phones (some ask permission first). A few browsers, including all browsers on some tablets and phones, don't support it yet."),
     h("p.muted.small", "Connect a USB or Bluetooth MIDI keyboard, then open this tool in a supported browser.")));
   let access = null, hideNoise = true, paused = false, playSound = ctx.pref("sound", true);
   const active = new Map(); // note → velocity
@@ -666,6 +667,7 @@ export function audiotrim(ctx) {
     if (!buf) return;
     stop();
     const c = audio(), p = processed();
+    if (!c) return toast("This browser can't play audio.");
     if (!p[0].length) return toast("The selection is empty.");
     const b = c.createBuffer(p.length, p[0].length, buf.sampleRate);
     p.forEach((d, i) => b.getChannelData(i).set(d));
@@ -749,7 +751,7 @@ export function audiotrim(ctx) {
 
 /* ============================================================= voice recorder */
 export function recorder(ctx) {
-  if (!hasMedia() || typeof MediaRecorder === "undefined") return h("div.stack.narrow", card(h("h3", "This browser can't record audio"), h("p", "Recording needs microphone access and MediaRecorder, available in current Chrome, Edge, Firefox and Safari over https.")));
+  if (!hasMedia() || typeof MediaRecorder === "undefined") return h("div.stack.narrow", card(h("h3", "This browser can't record audio"), h("p", "Recording needs microphone access and MediaRecorder, available in all current major browsers over https.")));
   let stream = null, rec = null, meter = null, chunks = [], t0 = 0, acc = 0, n = 0;
   const items = [];
   const micSel = h("select.input", { "aria-label": "Microphone" });
@@ -771,9 +773,10 @@ export function recorder(ctx) {
       stream = await navigator.mediaDevices.getUserMedia({ audio: micSel.value ? { deviceId: { exact: micSel.value } } : true });
     } catch (e) { err.show(mediaErr(e, "Microphone")); return; }
     fillMics();
+    try { rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); }
+    catch { try { rec = new MediaRecorder(stream); } catch { rec = null; release(); err.show("This browser couldn't start recording."); return; } }
     meter = levelMeter(stream, bar);
     chunks = []; acc = 0; t0 = Date.now();
-    rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     rec.onstop = () => {
       const type = rec.mimeType || mime || "audio/webm";
@@ -781,7 +784,7 @@ export function recorder(ctx) {
       const it = { id: uid(), name: `Recording ${++n}`, blob, url: URL.createObjectURL(blob), dur: elapsed() / 1000, at: new Date(), saved: false };
       t0 = 0; items.unshift(it); release(); render(); setUI("idle"); haptic("success");
     };
-    rec.start(1000);
+    try { rec.start(1000); } catch { rec.onstop = null; rec = null; release(); t0 = 0; err.show("This browser couldn't start recording."); return; }
     setUI("rec");
   };
   const pause = () => {

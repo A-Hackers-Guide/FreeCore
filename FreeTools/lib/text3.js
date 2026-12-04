@@ -320,6 +320,10 @@ export function inspectChar(ch) {
     invisible: isInvisible(cp), oddSpace: ODD_SPACE.test(ch),
   };
 }
+// Count invisible / unusual-space characters in any amount of text without inspecting each one.
+const INVIS_RE = /[\p{Cf}\p{Cc}\p{Zl}\p{Zp}   -   　ᅟᅠㅤﾠ᠎͏­︀-️]/gu;
+export function countInvisible(text) { let n = 0; for (const m of String(text).matchAll(INVIS_RE)) if (m[0] !== "\t" && m[0] !== "\n" && m[0] !== "\r") n++; return n; }
+export function countCodePoints(text) { let n = 0; for (const _ of String(text)) n++; return n; }
 export const inspect = (text, max = Infinity) => { const out = []; for (const ch of String(text)) { if (out.length >= max) break; out.push(inspectChar(ch)); } return out; };
 // Remove invisible characters; odd spaces become normal spaces. Emoji joiners (ZWJ, VS16) next to pictographs are kept.
 export function cleanInvisible(text, { keepEmoji = true } = {}) {
@@ -362,17 +366,19 @@ export function markdownToRows(t) {
   return [cells(L[0]), ...L.slice(2).map(cells)];
 }
 const wlen = (s) => [...String(s)].length;
+// Math.max(...list) overflows the call stack on very long lists (100k+ rows).
+export const maxOf = (list, start = -Infinity) => { let m = start; for (const x of list) if (x > m) m = x; return m; };
 const pad = (s, w, a) => { const d = w - wlen(s); if (d <= 0) return s; if (a === "right") return " ".repeat(d) + s; if (a === "center") return " ".repeat(d >> 1) + s + " ".repeat(d - (d >> 1)); return s + " ".repeat(d); };
 const htmlEsc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 // style: markdown | ascii | box | html | wiki | latex | csv | tsv
 export function renderTable(rows, { style = "markdown", align = "left", header = true } = {}) {
   if (!rows.length) return "";
-  const n = Math.max(...rows.map((r) => r.length));
+  const n = maxOf(rows.map((r) => r.length), 0);
   const R = rows.map((r) => Array.from({ length: n }, (_, i) => String(r[i] ?? "").replace(/\n/g, " ")));
-  const W = Array.from({ length: n }, (_, i) => Math.max(style === "markdown" ? 3 : 1, ...R.map((r) => wlen(r[i]))));
+  const W = Array.from({ length: n }, (_, i) => maxOf(R.map((r) => wlen(r[i])), style === "markdown" ? 3 : 1));
   if (style === "markdown") {
     const esc = R.map((r) => r.map((c) => c.replace(/\|/g, "\\|")));
-    const W2 = Array.from({ length: n }, (_, i) => Math.max(3, ...esc.map((r) => wlen(r[i]))));
+    const W2 = Array.from({ length: n }, (_, i) => maxOf(esc.map((r) => wlen(r[i])), 3));
     const line = (r) => "| " + r.map((c, i) => pad(c, W2[i], align)).join(" | ") + " |";
     const sep = "| " + W2.map((w) => (align === "center" ? ":" + "-".repeat(w - 2) + ":" : align === "right" ? "-".repeat(w - 1) + ":" : "-".repeat(w))).join(" | ") + " |";
     const head = header ? esc[0] : W2.map(() => "");
@@ -442,7 +448,8 @@ export function parseHTML(html) {
   const re = /<!--[\s\S]*?-->|<!doctype[^>]*>|<\/\s*([a-zA-Z][\w-]*)\s*>|<([a-zA-Z][\w-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>|([^<]+)|</gi;
   let m;
   const top = () => stack[stack.length - 1];
-  while ((m = re.exec(String(html)))) {
+  const src = String(html);
+  while ((m = re.exec(src))) {
     if (m[1]) { // close tag
       const t = m[1].toLowerCase();
       const i = stack.map((n) => n.tag).lastIndexOf(t);
@@ -450,9 +457,10 @@ export function parseHTML(html) {
     } else if (m[2]) {
       const t = m[2].toLowerCase();
       if (SKIP.has(t) && !/\/\s*$/.test(m[3])) { // skip until its closing tag
-        const end = new RegExp(`</\\s*${t}\\s*>`, "i");
-        const rest = String(html).slice(re.lastIndex), e = end.exec(rest);
-        re.lastIndex += e ? e.index + e[0].length : rest.length;
+        const end = new RegExp(`</\\s*${t}\\s*>`, "gi");
+        end.lastIndex = re.lastIndex;
+        const e = end.exec(src);
+        re.lastIndex = e ? e.index + e[0].length : src.length;
         continue;
       }
       const closeUpTo = (targets, barriers) => { for (let i = stack.length - 1; i > 0; i--) { if (barriers.includes(stack[i].tag)) return; if (targets.includes(stack[i].tag)) { stack.length = i; return; } } };

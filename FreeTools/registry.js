@@ -58,7 +58,7 @@ export const TOOLS = [
     "Start, Lap and Stop. Keyboard: Space starts/stops, L records a lap, R resets. It keeps running if you switch tools or reload.", { tv: true, watch: true }),
   T("timers", "time", "time", "⏲", "Timers", "Several named timers with sounds.", "timer countdown kitchen alarm egg minutes",
     "Add a timer (type 5, 1:30 or 1h 20m), name it and start. They keep running in the background of FreeTools and ring with a sound. The screen stays awake while one runs.", { tv: true, watch: true }),
-  T("pomodoro", "time", "time", "🍅", "Pomodoro", "Focus sessions and breaks.", "pomodoro focus work break productivity tomato",
+  T("pomodoro", "time", "time", "🍅", "Focus timer", "Timed focus sessions with short and long breaks.", "pomodoro focus timer work break productivity tomato study session concentrate 25 minutes",
     "Start a focus session; FreeTools rings for a short break, and a long break every fourth round. Lengths are adjustable.", { tv: true }),
   T("alarm", "time", "time", "⏰", "Alarm", "An alarm clock while FreeTools is open.", "alarm clock wake up ring",
     "Set a time and a sound. Keep FreeTools open (it keeps the screen awake); browsers can't ring when the app is closed.", { tv: true }),
@@ -103,7 +103,7 @@ export const TOOLS = [
   T("qr", "dev", "dev", "▦", "QR code generator", "Text, links, Wi-Fi and contact cards; PNG or SVG.", "qr code generator barcode wifi vcard contact link",
     "Choose what to encode and fill it in. Download as PNG or SVG, or share it. Made on your device; nothing is uploaded."),
   T("scan", "dev", "dev", "⌖", "QR & barcode scanner", "Scan with the camera or from a picture.", "qr scanner barcode scan reader camera",
-    "Point your camera at a code, or pick a photo of one. Needs a browser with built-in barcode detection (Chrome on Android, ChromeOS, macOS)."),
+    "Point your camera at a code, or pick a photo of one. Needs a browser with built-in barcode detection (many phone and desktop browsers have it; the tool tells you if yours doesn't)."),
 
   /* ------------------------------------------------------------------- files */
   T("image", "files", "files", "🖼", "Image converter", "Convert, resize and compress images in batches.", "image convert resize compress jpg jpeg png webp photo shrink batch",
@@ -133,7 +133,7 @@ export const TOOLS = [
   T("level", "device", "device", "◎", "Spirit level", "Bubble level using the motion sensors.", "level bubble spirit inclinometer angle tilt",
     "Lay the phone flat or on its edge. Tap Calibrate on a surface you know is level."),
   T("compass", "device", "device", "🧭", "Compass", "Magnetic compass heading.", "compass north heading direction bearing",
-    "Hold the phone flat, away from metal. On iPhone tap Start to allow motion access."),
+    "Hold the phone flat, away from metal. On some phones you tap Start first to allow motion access."),
   T("screentest", "device", "device", "▣", "Screen tester", "Dead pixels, colours, gradients and uniformity.", "screen test dead pixel stuck monitor display colors backlight bleed",
     "Goes full screen. Tap / click / press arrows or OK to cycle colours; Esc to leave.", { tv: true }),
   T("keyboard", "device", "device", "⌨", "Keyboard tester", "See every key press, code and modifier.", "keyboard test keys keycode key code",
@@ -147,7 +147,7 @@ export const TOOLS = [
   T("deviceinfo", "device", "device", "ℹ", "Device info", "Screen, browser, hardware and supported features.", "device info screen resolution browser user agent hardware features",
     "Useful when asking for help: copy the summary."),
   T("dictation", "device", "device", "🎤", "Dictation", "Speech to text.", "speech to text dictation voice typing transcribe microphone",
-    "Tap the microphone and speak. Needs a browser with speech recognition (Chrome, Edge, Safari); some send audio to their own speech service."),
+    "Tap the microphone and speak. Needs a browser with speech recognition; some browsers send the audio to their own speech service."),
   T("speak", "device", "device", "🔊", "Text to speech", "Read text aloud with your device's voices.", "text to speech read aloud tts voice",
     "Type or paste text, choose a voice and speed, and press Speak."),
   T("noise", "device", "device", "≋", "White noise", "White, pink and brown noise, made on the device.", "white noise pink brown sleep focus sound",
@@ -174,7 +174,7 @@ export const TOOLS = [
   T("redact", "media", "media", "▩", "Blur & pixelate", "Hide faces, number plates or text in a picture.", "blur pixelate redact censor hide face license plate privacy black box anonymize mosaic",
     "Open or paste a picture, choose Pixelate, Blur or Black box, then drag over each area to hide. Undo with the button or Ctrl+Z. Use Black box for passwords and numbers."),
   T("favicon", "media", "media", "★", "Favicon generator", "Website icons in every size, favicon.ico and the HTML to use them.", "favicon ico icon website apple touch icon manifest png generator emoji logo pwa",
-    "Type a letter or emoji, or use your own image. Pick colours and a shape, then download the ZIP: favicon.ico, PNGs from 16 to 512 px, the Apple touch icon and a manifest. Copy the HTML into your page."),
+    "Type a letter or emoji, or use your own image. Pick colours and a shape, then download the ZIP: favicon.ico, PNGs from 16 to 512 px, the home-screen touch icon and a manifest. Copy the HTML into your page."),
   T("meme", "media", "media", "😂", "Meme & caption maker", "Classic top/bottom text or a caption bar on any picture.", "meme caption text image funny impact top bottom generator",
     "Open or paste a picture (or start blank), type the top and bottom text and adjust the size. Caption bar puts the text above or below the picture instead. Save or share."),
   T("beautify", "media", "media", "▢", "Screenshot beautifier", "Put screenshots on a gradient with padding, rounded corners and a shadow.", "screenshot beautify mockup background gradient shadow padding window frame pretty social image",
@@ -191,7 +191,7 @@ export const TOOLS = [
     "Open a video and move to the moment you want (step one frame with the buttons or , and . keys). Grab this frame saves it full size. Grab every N seconds collects many; download them as a ZIP or a contact sheet."),
 
   /* -------------------------------------------------- code (tools/code.js) */
-  T("recipe", "dev", "code", "⛓", "Recipe chain", "Chain encode, decode, cipher, hash, compress and text steps, CyberChef-style.", "recipe chain cyberchef pipeline operations base64 hex url rot13 caesar vigenere atbash gzip deflate sort dedupe regex json yaml csv xml hash sha md5 decode encode",
+  T("recipe", "dev", "code", "⛓", "Recipe chain", "Chain encode, decode, cipher, hash, compress and text steps, one after another.", "recipe chain pipeline workflow operations base64 hex url rot13 caesar vigenere atbash gzip deflate sort dedupe regex json yaml csv xml hash sha md5 decode encode",
     "Paste text, then add steps: each one works on the output of the step before. Reorder, switch off or remove steps; open “Output after this step” to see what happens in the middle. Save recipes you use often (they stay on this device), or copy one as text to share."),
   T("yaml", "dev", "code", "Y⇄{", "YAML ⇄ JSON", "Convert YAML to JSON and back, with clear error messages.", "yaml yml json convert config kubernetes docker compose",
     "Pick a direction and paste your data. Errors show the line number. Several YAML documents (---) become a JSON array."),
@@ -218,7 +218,7 @@ export const TOOLS = [
   T("httpref", "dev", "web", "404", "HTTP status & MIME lookup", "What every HTTP status code, MIME type and header means.", "http status code error 404 500 mime type content-type extension headers cors security reference",
     "Search by number, word or file extension (like .webp). Switch between status codes, MIME types and headers. Tap a row to copy it."),
   T("useragent", "dev", "web", "UA", "User-agent parser", "Browser, OS and device from a user-agent string.", "user agent ua parser browser detect os device bot crawler client hints",
-    "It starts with this browser's user agent; paste any other one to read it. Client hints (in Chromium browsers) tell Windows 11 from 10. Nothing is sent anywhere."),
+    "It starts with this browser's user agent; paste any other one to read it. Client hints (in browsers that send them) give the exact OS version. Nothing is sent anywhere."),
   T("subnet", "dev", "web", "/24", "IP subnet calculator", "IPv4 and IPv6 CIDR: network, hosts, masks and splits.", "ip subnet cidr calculator netmask mask wildcard broadcast ipv4 ipv6 network hosts range",
     "Type an address with a prefix, like 192.168.1.10/24 or 2001:db8::1/64 (a mask like 255.255.255.0 works too). Check whether an address is in the range, or split it into smaller subnets."),
   T("chmod", "dev", "web", "rwx", "chmod calculator", "Unix file permissions: octal ⇄ rwx ⇄ command.", "chmod permissions unix linux octal 755 644 rwx setuid sticky file mode",
@@ -229,7 +229,7 @@ export const TOOLS = [
     "Pick a base colour and a harmony, or shuffle random palettes and lock the colours you like (Space shuffles). Every colour shows HEX, RGB, HSL, CMYK, LAB and LCH; the grid checks text contrast for every pair."),
   T("regexlib", "dev", "web", "/^$/", "Regex library", "Ready-made regular expressions for emails, dates, IPs and more.", "regex library patterns common email url phone date ip uuid postcode regular expression",
     "Pick a pattern to see what it matches, try it on your own text and copy it, or open it in the Regex tester."),
-  T("dateformats", "dev", "web", "📆", "Date format converter", "ISO, RFC, Unix, Excel, FILETIME, ticks and more.", "date format convert iso 8601 rfc 2822 3339 unix epoch excel serial julian filetime ldap ticks webkit gps week",
+  T("dateformats", "dev", "web", "📆", "Date format converter", "ISO, RFC, Unix, spreadsheet serials, FILETIME, ticks and more.", "date format convert iso 8601 rfc 2822 3339 unix epoch spreadsheet serial julian filetime ldap ticks webkit gps week",
     "Paste a date or a number; the type is detected automatically (or choose it). Every format updates at once; tap a line to copy it."),
   T("barcode", "dev", "web", "▮▯▮", "Barcode generator", "Code 128, EAN-13, UPC-A, EAN-8, Code 39, ITF-14.", "barcode generator code128 ean13 ean upc upca ean8 code39 itf14 gtin check digit svg png",
     "Choose a type and type the value. For EAN/UPC/ITF-14 you can leave off the check digit and it's added. Download SVG or PNG, or make many at once as a ZIP."),
@@ -304,7 +304,7 @@ export const TOOLS = [
   T("snippets", "device", "hardware", "✂", "Text snippets", "Saved bits of text to copy in one tap, with fill-in blanks.", "snippets text expander templates canned replies boilerplate copy signature",
     "Add a snippet, then tap it to copy it and paste it anywhere. Placeholders like {date}, {time} or {ask:Name} are filled in when you copy. Give a snippet a shortcut word, type it in the search box and press Enter."),
   T("eyedropper", "device", "hardware", "💧", "Screen colour picker", "Pick a colour from anywhere on the screen or from a picture.", "eyedropper colour color picker screen pixel hex sample",
-    "Press Pick a colour from the screen and click anywhere (Chrome and Edge on computers). On other devices open a picture or screenshot and tap it; the magnifier helps you hit the right pixel. Tap a value to copy it."),
+    "Press Pick a colour from the screen and click anywhere (supported by some desktop browsers). On other devices open a picture or screenshot and tap it; the magnifier helps you hit the right pixel. Tap a value to copy it."),
   T("camtest", "device", "hardware", "📷", "Camera & mic tester", "Check your webcam and microphone, or use the camera as a mirror.", "camera webcam microphone mic test mirror selfie resolution video check",
     "Start the camera to see the picture, its real resolution and frame rate. Use Full-screen mirror as a mirror. Start the microphone to see its level, and record 5 seconds to hear yourself."),
   T("midi", "device", "hardware", "🎹", "MIDI tester", "See every message from a MIDI keyboard or controller.", "midi keyboard controller test piano notes cc velocity synth",
@@ -344,13 +344,13 @@ export const TOOLS = [
   T("chart", "math", "calc3", "▟", "Chart maker", "Turn a list of numbers into a bar, line or pie chart; save as PNG or SVG.", "chart graph bar line pie donut maker plot data visualise svg png infographic",
     "Paste label, value lines (or a table with several series). Pick bar, line, pie or donut, set a title and colours, then download the chart as PNG or SVG."),
   /* ---- fun & time (tools/play.js, lib/play.js) */
-  T("mathquiz", "math", "play", "7×8", "Mental maths trainer", "Timed quizzes on times tables and arithmetic, with best scores.", "mental maths math quiz practice times tables arithmetic trainer kids game speed drill",
+  T("mathquiz", "learn", "play", "7×8", "Mental maths trainer", "Timed quizzes on times tables and arithmetic, with best scores.", "mental maths math quiz practice times tables arithmetic trainer kids game speed drill",
     "Pick the operations, difficulty and length, then answer as many as you can. Type the answer (or use the on-screen keys) and press Enter. Your best scores are kept on this device.", { tv: true }),
-  T("team", "math", "play", "👥", "Team generator", "Split a list of names into fair random teams.", "team generator random teams captain captains groups split names pairs classroom sports picker",
+  T("team", "life", "play", "👥", "Team generator", "Split a list of names into fair random teams.", "team generator random teams captain captains groups split names pairs classroom sports picker",
     "Type names, one per line. Choose the number of teams or people per team and press Make teams. Mark captains to put one in each team. Uses your device's secure random generator.", { tv: true }),
-  T("tournament", "math", "play", "🏆", "Tournament & round robin", "Round-robin fixtures and knockout brackets.", "tournament bracket round robin league fixtures schedule knockout elimination draw matches",
+  T("tournament", "life", "play", "🏆", "Tournament & round robin", "Round-robin fixtures and knockout brackets.", "tournament bracket round robin league fixtures schedule knockout elimination draw matches",
     "Enter the players or teams. Round robin lists every round so each plays everyone once. Knockout draws a bracket; tap a name to send them through to the next round."),
-  T("scoreboard", "time", "play", "12", "Scoreboard", "Keep score for games with big, remote-friendly numbers.", "scoreboard score keeper game points players board game cards tv counter",
+  T("scoreboard", "life", "play", "12", "Scoreboard", "Keep score for games with big, remote-friendly numbers.", "scoreboard score keeper game points players board game cards tv counter",
     "Add players or teams, then tap + and − (or use the arrow keys / remote) to keep score. Set a target score to see the winner. The game is kept on this device.", { tv: true }),
   T("duration", "time", "play", "Σh", "Time duration calculator", "Add and subtract hours, minutes and seconds; time between clock times.", "time duration add hours minutes seconds sum total decimal hours hh:mm:ss video length calculator",
     "Type durations like 1:30:00, 45m or 2h 15m, one per line (start a line with - to subtract). See the total in h:m:s and decimal hours. Between: two clock times give the time between them."),
@@ -380,7 +380,7 @@ export const TOOLS = [
   T("textclean", "text", "text3", "🧹", "Clean up text", "Fix spacing, line breaks, smart quotes, accents and stray HTML.", "clean text remove line breaks extra spaces smart quotes straight accents diacritics strip html tags tidy paste fix",
     "Paste messy text (from a PDF or email, for example) and tick the fixes you want: join broken lines, collapse spaces, straighten quotes, remove accents or HTML tags, and more."),
   /* ---- developer (tools/dev3.js, lib/dev3.js) */
-  T("jsonts", "dev", "dev3", "T{}", "JSON to code types", "Generate TypeScript, Go, Python, C#, Rust or Kotlin types from JSON.", "json to typescript interface type go struct python dataclass pydantic c# class rust serde kotlin generator quicktype",
+  T("jsonts", "dev", "dev3", "T{}", "JSON to code types", "Generate TypeScript, Go, Python, C#, Rust or Kotlin types from JSON.", "json to typescript interface type go struct python dataclass pydantic c# class rust serde kotlin generator schema model class",
     "Paste a JSON sample and pick a language. Nested objects become their own types, arrays and optional fields are detected, and names follow each language's style."),
   T("urlparse", "dev", "dev3", "?&", "URL parser & builder", "Split a URL into parts and edit its query parameters.", "url parser query string parameters builder decode encode protocol host path hash utm",
     "Paste a URL to see its protocol, host, port, path, query and hash. Edit, add or remove query parameters in the table and copy the rebuilt URL."),
@@ -392,7 +392,7 @@ export const TOOLS = [
     "Drag the two handles (or type the numbers) to shape the curve. Press Play to compare it with a linear move. Pick a preset to start, then copy the CSS."),
   T("typescale", "dev", "dev3", "Tt", "Type scale & fluid sizes", "Modular font-size scales and CSS clamp() for fluid type.", "type scale typography modular scale font size ratio golden clamp fluid responsive css rem vw",
     "Choose a base size and a ratio to see a scale of heading sizes. Fluid: give min and max sizes and screen widths to get a clamp() that grows smoothly. Copy as CSS variables."),
-  T("metatags", "dev", "dev3", "og", "Meta & social tags", "Write SEO, Open Graph and Twitter card tags with a preview.", "meta tags open graph og twitter card seo head html social preview generator description",
+  T("metatags", "dev", "dev3", "og", "Meta & social tags", "Write SEO, Open Graph and social card tags with a preview.", "meta tags open graph og twitter card seo head html social preview generator description",
     "Fill in the title, description, image and URL. Copy the HTML for your page's head. The preview shows roughly how a link looks in search results and when shared."),
   T("mockdata", "dev", "dev3", "🎲", "Mock data generator", "Fake names, emails, addresses and numbers as JSON, CSV or SQL.", "mock data fake test data generator json csv sql names emails addresses random dummy seed",
     "Add fields and pick their type, choose how many rows, and export as JSON, CSV or SQL inserts. The same seed always gives the same data. All made up on this device."),
@@ -424,7 +424,7 @@ export const TOOLS = [
   T("foldersize", "files", "files3", "🗂", "Folder size explorer", "See what takes up space in a folder.", "folder size disk usage space analyser biggest files directory tree treemap",
     "Choose a folder. You see sub-folders by size, the biggest files and space by file type. Tap a folder to look inside."),
   T("textenc", "files", "files3", "UTF", "Text encoding & line endings", "Open text in any encoding and save it as UTF-8; fix line endings.", "text encoding utf-8 convert windows-1252 latin1 shift-jis big5 mojibake line endings crlf lf bom charset",
-    "Open a text file. If letters look wrong, pick another encoding until it reads correctly. Choose line endings (Windows CRLF or LF) and BOM, then save as UTF-8."),
+    "Open a text file. If letters look wrong, pick another encoding until it reads correctly. Choose line endings (CRLF or LF) and BOM, then save as UTF-8."),
   T("filesplit", "files", "files3", "⫽", "File splitter & joiner", "Split a big file into parts, or join parts back together.", "file split join splitter chunks parts merge 001 large file email size limit",
     "Split: open a file and choose the part size; parts are named .001, .002… Join: open all the parts and they are put back together in name order, with a checksum to confirm."),
   /* ---- images (tools/image3.js, lib/image3.js) */
@@ -436,7 +436,7 @@ export const TOOLS = [
     "Open a picture (or pick a colour) and choose a type of colour-vision deficiency, or show all side by side. Useful for checking charts and designs."),
   T("collage", "media", "image3", "▚", "Collage maker", "Arrange several photos in a grid or layout.", "collage photo grid layout combine images montage picture frame",
     "Add 2-9 photos and pick a layout. Tap a cell to swap its photo, drag in it to move the crop. Set the gap, corner rounding and background, then save."),
-  T("imgsplit", "media", "image3", "⊟", "Image splitter", "Cut a picture into a grid of tiles, e.g. for an Instagram carousel.", "image splitter grid tiles split cut slice instagram carousel panorama puzzle",
+  T("imgsplit", "media", "image3", "⊟", "Image splitter", "Cut a picture into a grid of tiles, e.g. for a swipeable photo carousel.", "image splitter grid tiles split cut slice carousel social post panorama puzzle",
     "Open a picture and choose rows and columns (or a carousel of square slides). Download the tiles one by one or as a ZIP."),
   T("watermark", "media", "image3", "©", "Watermark photos", "Add text or a logo watermark to one or many pictures.", "watermark photo image copyright logo text stamp batch protect",
     "Add pictures, then type the watermark text or choose a logo. Set position, size, opacity and tiling. Download each picture, or all as a ZIP."),
@@ -476,7 +476,7 @@ export const TOOLS = [
     "Enter any two of cost, price, margin and markup to get the others. Break-even: fixed costs, price and cost per unit give the units you need to sell."),
   T("budget", "life", "life3", "📒", "Budget planner", "Monthly income and spending by category, with the 50/30/20 guide.", "budget planner monthly income expenses spending categories 50 30 20 rule savings money plan",
     "Enter your monthly income and add spending lines in needs, wants and savings. See what's left over and how you compare with the 50/30/20 guide. Kept on this device."),
-  T("splitwise", "life", "life3", "⇆", "Group expenses", "Who owes whom after a trip or a shared house.", "split expenses group trip who owes whom settle up share costs friends roommates splitwise iou",
+  T("groupsplit", "life", "life3", "⇆", "Group expenses", "Who owes whom after a trip or a shared house.", "split expenses group trip who owes whom settle up share costs friends roommates iou housemates holiday kitty owe",
     "Add the people, then each expense: who paid and who shared it. The settle-up list shows the fewest payments that make everyone even. Saved on this device."),
   T("habits", "life", "life3", "✔", "Habit tracker", "Tick off daily habits and watch your streaks grow.", "habit tracker daily streak goals routine checklist calendar motivation",
     "Add habits, then tick each day you do them. The grid shows the last weeks and your current and best streaks. Everything stays on this device."),
@@ -606,7 +606,7 @@ export const TOOLS = [
     "Answer the questions; matching licences show what people can do, must do and can't do. Summaries are not legal advice."),
   T("k8slint", "dev", "dev4", "☸", "Compose & Kubernetes checker", "Lint docker-compose.yml and Kubernetes YAML for common mistakes.", "docker compose kubernetes k8s yaml lint validate manifest deployment probes limits latest tag",
     "Paste YAML. It detects Compose or Kubernetes and flags tabs, duplicate keys, :latest images, plain-text secrets, missing limits and probes and removed API versions."),
-  T("dockerlint", "dev", "dev4", "🐳", "Dockerfile checker", "Best-practice checks for Dockerfiles.", "dockerfile lint hadolint docker best practice image layer cache security",
+  T("dockerlint", "dev", "dev4", "🐳", "Dockerfile checker", "Best-practice checks for Dockerfiles.", "dockerfile lint docker container best practice image layer cache security",
     "Paste a Dockerfile. Problems like unpinned base images, apt-get without cleanup, ADD vs COPY, secrets in ENV and running as root are listed with line numbers."),
   T("curl", "dev", "dev4", "⤳", "curl converter", "Convert curl commands to fetch, Python requests or tidy curl.", "curl convert fetch javascript python requests http request command",
     "Paste a curl command (multi-line is fine). Pick the output. Nothing is sent."),
@@ -616,29 +616,128 @@ export const TOOLS = [
     "Choose a type, add a scope and description; the message is formatted and checked. Paste an existing message to check it."),
   T("asciitable", "dev", "dev4", "A", "ASCII table", "All 128 ASCII codes in decimal, hex, octal and binary.", "ascii table character codes hex binary octal control characters chart",
     "Search by character, code or name; filter printable or control characters."),
-  T("redirects", "dev", "dev4", "↪", "Redirect rules", "Turn a list of redirects into nginx, Apache, Netlify, Caddy or Vercel config.", "redirect 301 302 nginx apache htaccess netlify caddy vercel rewrite migration",
+  T("redirects", "dev", "dev4", "↪", "Redirect rules", "Turn a list of redirects into nginx, Apache, Caddy, static-host or JSON config.", "redirect 301 302 nginx apache htaccess caddy static host _redirects json rewrite migration",
     "List one redirect per line: from, to and an optional code. Pick the server to get the config."),
   T("contrastfix", "dev", "dev4", "◑", "Contrast fixer", "Find the nearest colours that pass WCAG contrast.", "contrast fix wcag aa aaa accessible colour color ratio accessibility suggestion",
     "Enter text and background colours. If the pair fails, it suggests the closest passing text or background colour, keeping the hue."),
   T("htmla11y", "dev", "dev4", "♿", "HTML accessibility check", "Quick accessibility lint for HTML snippets.", "html accessibility a11y lint wcag alt labels headings aria audit",
     "Paste HTML. Missing alt text and labels, empty links and buttons, skipped headings, blocked zoom and similar problems are listed."),
+  /* ------------------------------------------------------------- round 5 */
+  T("loancompare", "math", "q5", "⌂⌂", "Loan comparison & APR", "Compare loans side by side, with fees turned into a true APR.", "loan comparison compare mortgages offers apr true apr annual percentage rate fees arrangement origination points total cost borrowing cheapest refinance",
+    "Fill in each offer's amount, rate, length and up-front fees. The table shows the monthly payment, total interest and fees, and the APR with fees included, so the cheapest loan stands out."),
+  T("weightedavg", "math", "q5", "x̄w", "Weighted average & percent error", "Weighted mean, percent error, percent difference and percent change.", "weighted average weighted mean grades marks percent error percentage error percent difference percent change experiment lab accuracy",
+    "Weighted average: one value and its weight per line, like 85 x 20. Or pick percent error, difference or change and fill in the two values."),
+  T("speeddist", "time", "q5", "⇢", "Speed, distance & time", "Work out travel time, average speed or distance.", "speed distance time travel time journey eta arrival average speed how long drive trip km/h mph knots",
+    "Choose what to find, then fill in the other two. Time can be 1:30, 1:30:15, 90m or 1h 20m. When you find the time it also shows when you'd arrive if you left now."),
+  T("ics", "time", "q5", "📆+", "Calendar event maker", "Make an .ics event file with a reminder that any calendar can open.", "ics icalendar calendar event invite appointment meeting reminder file add to calendar vcalendar schedule",
+    "Fill in the title, date and time (or tick All day), location, notes, a reminder and how it repeats. Download the .ics file and open it, or send it to others. Nothing is uploaded."),
+  T("speedread", "text", "q5", "⚡", "Speed reader", "Read text one word at a time at the speed you choose.", "speed reading reader rsvp words per minute wpm fast reading focus one word at a time",
+    "Paste text and press Play (or Space). Each word appears in the same place with one letter highlighted for your eyes to land on. Raise the speed as it gets comfortable.", { tv: true }),
+  T("pwcheck", "dev", "q5", "🔒?", "Password strength checker", "How strong a password is and how to make it stronger.", "password strength checker test how strong secure weak entropy crack time security",
+    "Type a password. It's checked on this device only, never saved or sent, and the box is cleared when you leave. Common passwords, sequences and dates make it weaker."),
+  T("jsonpath", "dev", "q5", "$..", "JSON path query", "Pick values out of JSON with a path like $.items[*].name.", "json path jsonpath query select filter extract values find key nested api response",
+    "Paste JSON and type a path. $ is the whole document, ..name searches at any depth, [*] means every item and [?(@.price < 20)] filters. Copy the matching values or their paths."),
+  T("bitrate", "media", "q5", "Mb/s", "Video & audio bitrate", "File size from bitrate and length, the bitrate for a target size, or recording time.", "bitrate video audio file size calculator kbps mbps encode target size recording time storage stream duration",
+    "Pick what to work out. Bitrates are in kbps (1000 kbps = 1 Mbps). For a target size, a little room is kept for the file's container."),
+  T("printsize", "media", "q5", "DPI", "Print size & DPI", "How big a picture prints, and the pixels a print needs.", "print size dpi ppi resolution photo print poster megapixels pixels inches cm quality enlarge",
+    "Enter the picture's pixels and a DPI to get the print size and a table of common print sizes, or enter a print size to see the pixels it needs. 300 DPI is photo quality."),
+  T("feelslike", "learn", "q5", "🌡", "Feels-like temperature", "Heat index, wind chill, dew point and humidity comfort.", "feels like temperature heat index wind chill dew point humidity apparent temperature weather comfort humid",
+    "Enter the temperature, humidity and wind. Cold and windy uses wind chill, hot uses the heat index; the dew point shows how muggy it feels."),
 ];
 
 export const byId = Object.fromEntries(TOOLS.map((t) => [t.id, t]));
+// Old ids that were renamed: links, favourites and recent lists keep working.
+export const OLD_IDS = { splitwise: "groupsplit" };
+for (const [o, n] of Object.entries(OLD_IDS)) Object.defineProperty(byId, o, { value: byId[n], enumerable: false });
 export const catOf = (t) => CATS.find((c) => c.id === t.cat);
 
-// Search score: name matches beat keyword matches; all words must match.
+// Extra search words people use for a tool (merged into its keywords).
+const MORE_KEYWORDS = {
+  units: "celsius fahrenheit kelvin kg kilograms lbs pounds ounces grams miles km kilometres kilometers feet foot inches cm metres meters yards litres liters gallons mph bytes kb mb gb tb acres hectares",
+  currency: "dollars euros pounds sterling yen rupees usd eur gbp",
+  calculator: "square root squared power exponent brackets",
+  calburn: "kcal exercise workout burn",
+  nutrition: "kcal",
+  image: "heic jpg jpeg png webp avif convert format photo picture resize",
+  case: "uppercase lowercase capitalize capitalise capitals all caps",
+  ruler: "tape measure measuring length cm inches",
+  network: "speed test internet bandwidth latency ping connection",
+  fraction: "fractions",
+  exif: "gps photo location metadata remove strip",
+  color: "hex rgb hsl cmyk convert colour color code",
+  electronics: "ohms ohm law resistor voltage current",
+  ph: "ph acid base alkaline",
+  noise: "rain sounds brown pink noise sleep sounds fan ocean",
+  ppi: "pixels per inch dpi screen size diagonal",
+  sketch: "draw drawing paint app doodle whiteboard canvas",
+  pdfinfo: "pdf password encrypted metadata properties",
+  tonegen: "frequency hz sine signal",
+  speak: "read aloud tts voice",
+  dictation: "voice typing speech to text",
+  pomodoro: "study timer",
+};
+for (const [id, k] of Object.entries(MORE_KEYWORDS)) if (byId[id]) byId[id].keywords += " " + k;
+
+// Words that don't narrow a search ("pdf to text", "bmi calculator", "free tool").
+const SOFT = new Set(["to", "or", "vs", "a", "an", "the", "of", "for", "my", "and", "in", "on", "from", "with", "into", "how", "app", "online", "free", "tool", "tools", "calculator", "calc", "converter", "generator", "maker", "checker"]);
+// Same meaning, different word: a query word also matches any of these.
+const SYNONYMS = {
+  color: ["colour"], colour: ["color"], grey: ["gray"], gray: ["grey"], tire: ["tyre"], tyre: ["tire"], center: ["centre"], centre: ["center"],
+  license: ["licence"], licence: ["license"], analyze: ["analyse"], analyse: ["analyze"], optimize: ["optimise"], optimise: ["optimize"],
+  photo: ["image", "picture"], picture: ["image", "photo"], image: ["photo", "picture"], pic: ["image", "photo"], jpg: ["jpeg", "image"], png: ["image"],
+  merge: ["combine", "join"], combine: ["merge", "join"], join: ["merge", "combine"], shrink: ["compress", "smaller"], reduce: ["compress"], smaller: ["compress"],
+  mic: ["microphone"], microphone: ["mic"], webcam: ["camera"], cam: ["camera"], torch: ["flashlight"], flashlight: ["torch"],
+  maths: ["math"], math: ["maths"], sum: ["add", "total"], average: ["mean"], mean: ["average"], money: ["currency", "cost"],
+  car: ["fuel", "vehicle"], gas: ["fuel", "gas"], petrol: ["fuel"], wage: ["salary", "hourly"], pay: ["salary", "payment"],
+  todo: ["task", "checklist"], tasks: ["task", "todo"], note: ["notes", "snippet"], clock: ["time"], kg: ["kilograms"], lbs: ["pounds"],
+  encrypt: ["cipher", "encode"], decrypt: ["cipher", "decode"], secret: ["cipher", "password"],
+};
+const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Best score of one query word against a tool (0 = no match).
+function wordScore(w, t, name, hay) {
+  let best = 0;
+  const alts = [w, ...(SYNONYMS[w] || [])];
+  if (w.length > 3 && /s$/.test(w)) alts.push(w.replace(/(es|s)$/, ""), w.slice(0, -1));
+  for (const [k, a] of alts.entries()) {
+    const pen = !k ? 1 : k <= (SYNONYMS[w] || []).length ? 0.4 : 0.8; // synonyms count much less than the word itself, singulars a little less
+    let s = 0;
+    if (t.id === a) s = 40;
+    else if (a.length <= 2) s = new RegExp("\\b" + esc(a) + "\\b").test(hay) ? (new RegExp("\\b" + esc(a) + "\\b").test(name) ? 25 : 8) : 0; // "ph", "qr": whole words only
+    else if (hay.includes(a)) s = name.startsWith(a) ? 30 : name.includes(a) ? 20 : new RegExp("\\b" + esc(a) + "\\b").test(hay) ? 12 : new RegExp("\\b" + esc(a)).test(hay) ? 10 : 2;
+    best = Math.max(best, s * pen);
+    if (!k && best) break; // the word itself matched: synonyms and singulars are only a fallback
+  }
+  return best;
+}
+// One typo (insert, delete, change or swap) in a word of 5+ letters.
+function near1(a, b) {
+  if (Math.abs(a.length - b.length) > 1 || a === b) return a === b;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+  return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+}
+// Search score: name matches beat keyword matches; every word that narrows must match
+// (synonyms and singular forms count); soft words only add to the score. With no
+// result, one typo per long word is forgiven.
 export function searchTools(q, list = TOOLS) {
-  const words = q.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").split(/\s+/).filter(Boolean);
-  if (!words.length) return list;
-  return list.map((t) => {
-    const name = t.name.toLowerCase(), hay = `${name} ${t.desc.toLowerCase()} ${t.keywords}`;
+  const all = String(q || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019']/g, "").split(/[\s,/]+/).filter(Boolean);
+  if (!all.length) return list;
+  let words = all.filter((w) => !SOFT.has(w));
+  const soft = all.filter((w) => SOFT.has(w));
+  if (!words.length) { words = all; soft.length = 0; }
+  const run = (fuzzy) => list.map((t) => {
+    const name = t.name.toLowerCase(), hay = `${name} ${t.desc.toLowerCase()} ${t.keywords.toLowerCase()} ${t.id}`;
     let s = 0;
     for (const w of words) {
-      const i = hay.indexOf(w);
-      if (i < 0) return null;
-      s += name.startsWith(w) ? 30 : name.includes(w) ? 20 : new RegExp("\\b" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).test(hay) ? 10 : 4;
+      let v = wordScore(w, t, name, hay);
+      if (!v && fuzzy && w.length >= 5 && hay.split(/[^a-z0-9]+/).some((x) => x.length >= 4 && near1(w, x))) v = 3;
+      if (!v) return null;
+      s += v;
     }
+    for (const w of soft) s += wordScore(w, t, name, hay) ? 2 : 0;
     return { t, s };
   }).filter(Boolean).sort((a, b) => b.s - a.s).map((x) => x.t);
+  const r = run(false);
+  return r.length ? r : run(true);
 }

@@ -1,5 +1,5 @@
 // Background services that keep running whichever tool is on screen:
-// timers, the Pomodoro cycle and alarms. State is saved in IndexedDB with
+// timers, the focus-timer cycle and alarms. State is saved in IndexedDB with
 // absolute end times, so a reload (or a tab put to sleep) never loses time.
 import { h, keepAwake, setBadge, dialog, closeTopDialog, haptic } from "../core/core.js";
 import { saved, prefs } from "./data.js";

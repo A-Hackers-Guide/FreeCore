@@ -26,16 +26,20 @@ export function trace(A) { const n = square(A, "Trace"); let s = 0; for (let i =
 export function det(A) {
   const n = square(A, "The determinant");
   const M = copy(A);
+  // Pivot tolerance relative to the matrix's size, so a matrix of tiny (1e-12) entries isn't called singular.
+  const big = Math.max(0, ...A.flat().map(Math.abs));
+  if (!big) return 0;
+  const tol = EPS * big;
   let d = 1;
   for (let c = 0; c < n; c++) {
     let p = c;
     for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
-    if (Math.abs(M[p][c]) < EPS) return 0;
+    if (Math.abs(M[p][c]) < tol) return 0;
     if (p !== c) { [M[p], M[c]] = [M[c], M[p]]; d = -d; }
     d *= M[c][c];
     for (let r = c + 1; r < n; r++) { const f = M[r][c] / M[c][c]; for (let k = c; k < n; k++) M[r][k] -= f * M[c][k]; }
   }
-  return clean(d);
+  return Math.abs(d) < 1e-300 ? d : Math.abs(d) < 1e-6 ? d : clean(d);
 }
 
 // Reduced row echelon form, with optional step log.

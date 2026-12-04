@@ -418,6 +418,8 @@ export function punnett(p1, p2) {
 export const divider = (Vin, R1, R2) => ({ Vout: (Vin * R2) / (R1 + R2), I: Vin / (R1 + R2) });
 // Pick R2 for a target ratio from E-series values (closest).
 export function ledResistor(Vs, Vf, I, n = 1) {
+  if (![Vs, Vf, I, n].every(Number.isFinite)) throw new Error("Enter the supply voltage, LED voltage and current as numbers.");
+  if (!(I > 0)) throw new Error("The current must be above 0 (e.g. 20m for 20 mA).");
   const drop = Vs - Vf * n;
   if (drop <= 0) throw new Error("The supply must be higher than the LED voltage(s).");
   const R = drop / I;

@@ -9,6 +9,7 @@
 export function encodeWAV(channels, sampleRate, { bits = 16 } = {}) {
   if (!channels.length) throw new Error("No audio channels");
   if (![8, 16, 24, 32].includes(bits)) throw new Error("Unsupported bit depth " + bits);
+  if (!(Number.isInteger(sampleRate) && sampleRate > 0)) throw new Error("Invalid sample rate");
   const nch = channels.length, frames = channels[0].length;
   const bps = bits / 8, block = nch * bps, dataBytes = frames * block;
   const float = bits === 32;
@@ -35,14 +36,18 @@ export function encodeWAV(channels, sampleRate, { bits = 16 } = {}) {
 }
 
 export function readWAVHeader(bytes) {
+  if (!bytes || bytes.length < 12) throw new Error("Not a WAV file");
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const tag = (o) => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
   if (tag(0) !== "RIFF" || tag(8) !== "WAVE") throw new Error("Not a WAV file");
   let p = 12, fmt = null;
   while (p + 8 <= bytes.length) {
     const id = tag(p), size = dv.getUint32(p + 4, true);
-    if (id === "fmt ") fmt = { format: dv.getUint16(p + 8, true), channels: dv.getUint16(p + 10, true), sampleRate: dv.getUint32(p + 12, true), bits: dv.getUint16(p + 22, true) };
-    if (id === "data" && fmt) return { ...fmt, dataOffset: p + 8, dataBytes: size, frames: size / (fmt.channels * fmt.bits / 8) };
+    if (id === "fmt " && p + 24 <= bytes.length) fmt = { format: dv.getUint16(p + 8, true), channels: dv.getUint16(p + 10, true), sampleRate: dv.getUint32(p + 12, true), bits: dv.getUint16(p + 22, true) };
+    if (id === "data" && fmt) {
+      const dataBytes = Math.min(size, bytes.length - (p + 8)), block = fmt.channels * fmt.bits / 8;
+      return { ...fmt, dataOffset: p + 8, dataBytes, frames: block > 0 ? Math.floor(dataBytes / block) : 0 };
+    }
     p += 8 + size + (size & 1);
   }
   throw new Error("WAV has no data chunk");
@@ -50,6 +55,10 @@ export function readWAVHeader(bytes) {
 
 // Trim, fade, gain/normalise and mix down. start/end in seconds; fades in seconds; gain in dB.
 export function processAudio(channels, rate, { start = 0, end = Infinity, fadeIn = 0, fadeOut = 0, gain = 0, normalize = false, mono = false } = {}) {
+  if (!channels || !channels.length || !(rate > 0)) return [new Float32Array(0)];
+  const num = (x, d) => (Number.isFinite(x) ? x : d);
+  start = Math.max(0, num(start, 0)); end = end === Infinity ? Infinity : num(end, Infinity);
+  fadeIn = Math.max(0, num(fadeIn, 0)); fadeOut = Math.max(0, num(fadeOut, 0)); gain = num(gain, 0);
   const len = channels[0].length;
   const a = Math.max(0, Math.min(len, Math.round(start * rate))), b = Math.max(a, Math.min(len, Math.round(Math.min(end, len / rate) * rate)));
   let out = channels.map((ch) => ch.slice(a, b));

@@ -96,7 +96,7 @@ export function halflife(ctx) {
       err.show("");
       const u = unit.value === "min" ? "min" : unit.value;
       out.replaceChildren(kvList([kv("Starting amount N₀", g(r.N0)), kv("Amount left N", g(r.N), { big: v(N) == null }), kv("Time elapsed", `${g(r.t)} ${u}`, { big: v(t) == null }), kv("Half-life", `${g(r.T)} ${u}`, { big: v(T) == null }),
-        kv("Fraction left", `${fmtN(r.fraction * 100, { sig: 4 })}% (${g(r.t / r.T, 4)} half-lives)`), kv("Decay constant λ", `${g(r.lambda)} per ${u}`), kv("Mean lifetime τ", `${g(r.mean)} ${u}`)]),
+        kv("Fraction left", `${g(r.fraction * 100, 4)}% (${g(r.t / r.T, 4)} half-lives)`), kv("Decay constant λ", `${g(r.lambda)} per ${u}`), kv("Mean lifetime τ", `${g(r.mean)} ${u}`)]),
         h("div.r4-bars", Array.from({ length: 7 }, (_, k) => h("div.r4-bar", h("span", { style: { height: Math.pow(0.5, k) * 100 + "%" } }), h("small", k ? `${k}×` : "start"), h("small.muted", fmtN(Math.pow(0.5, k) * 100, { max: 1 }) + "%")))));
     } catch (e) { err.show(e.message); out.replaceChildren(); }
   };
@@ -262,8 +262,8 @@ export function optics(ctx) {
   prefs(ctx, { f, dO, hO });
   const out = h("div.stack"), err = errorBox();
   const run = () => {
-    let F = Math.abs(Number(f.value)); const D = Number(dO.value), Ho = Number(hO.value) || 1;
-    if (!(F > 0 && D > 0)) { err.show("Enter a focal length and object distance above 0."); out.replaceChildren(); return; }
+    let F = Math.abs(Number(f.value)); const D = Number(dO.value), Ho = Number.isFinite(Number(hO.value)) && Math.abs(Number(hO.value)) < 1e12 ? Number(hO.value) || 1 : 1;
+    if (!(F > 0 && D > 0 && F < 1e12 && D < 1e12)) { err.show("Enter a focal length and object distance above 0 (and below a trillion)."); out.replaceChildren(); return; }
     err.show("");
     if (kind === "concave-lens" || kind === "convex-mirror") F = -F;
     const r = S.thinLens({ f: F, dO: D });
@@ -301,7 +301,7 @@ export function decibel(ctx) {
     const out = h("div.stack");
     if (mode === "add") {
       const t = input({ value: ctx.pref("levels", "80, 80, 75"), "aria-label": "Levels in dB" });
-      const run = () => { ctx.setPref("levels", t.value); const L = t.value.split(/[\s,;]+/).map(Number).filter(Number.isFinite); out.replaceChildren(L.length ? kvList([kv("Combined level", `${g(S.addLevels(L), 4)} dB`, { big: true }), kv("Loudest single source", `${Math.max(...L)} dB`)]) : emptyNote("Type some levels.")); };
+      const run = () => { ctx.setPref("levels", t.value); const L = t.value.split(/[\s,;]+/).filter(Boolean).map(Number).filter(Number.isFinite).slice(0, 10000); out.replaceChildren(L.length ? kvList([kv("Combined level", `${g(S.addLevels(L), 4)} dB`, { big: true }), kv("Loudest single source", `${g(L.reduce((m, x) => Math.max(m, x), -Infinity), 6)} dB`)]) : emptyNote("Type some levels.")); };
       live([t], run);
       box.replaceChildren(field("Sound levels to add (dB)", t, "Two equal sources add 3 dB, not double the number."), out);
     } else if (mode === "ratio") {
@@ -379,7 +379,7 @@ export function electronics(ctx) {
         try { const r = S.ledResistor(val(vs), val(vf), val(i), Number(n.value) || 1); err.show("");
           const e24 = [10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30, 33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91];
           let next = null; for (let dec = 0.1; dec <= 1e6 && !next; dec *= 10) for (const e of e24) if (e * dec >= r.R - 1e-9) { next = e * dec; break; }
-          out.replaceChildren(kvList([kv("Resistor", formatSI(r.R, "Ω"), { big: true }), kv("Next standard value up (E24)", formatSI(next, "Ω")), kv("Resistor power", `${formatSI(r.P, "W")} (use a ${r.P > 0.2 ? "½ W or bigger" : "¼ W"} resistor)`)]));
+          out.replaceChildren(kvList([kv("Resistor", formatSI(r.R, "Ω"), { big: true }), next ? kv("Next standard value up (E24)", formatSI(next, "Ω")) : null, kv("Resistor power", `${formatSI(r.P, "W")} (use a ${r.P > 0.2 ? "½ W or bigger" : "¼ W"} resistor)`)].filter(Boolean)));
         } catch (e) { err.show(e.message); out.replaceChildren(); } };
       live([vs, vf, i, n], run);
       box.replaceChildren(h("div.grid2", field("Supply (V)", vs), field("LED voltage (red ≈2, blue/white ≈3)", vf), field("Current (20m = 20 mA)", i), field("LEDs in series", n)), err, out);

@@ -57,8 +57,10 @@ export function lzwEncode(minSize, idx) {
 }
 
 /* --------------------------------------------------------------- decoder */
-export function decodeGIF(input) {
+// maxPixels: total decoded pixels (width × height × frames) before giving up with a clear message.
+export function decodeGIF(input, { maxPixels = 250e6 } = {}) {
   const b = input instanceof Uint8Array ? input : new Uint8Array(input);
+  if (b.length < 13) throw new Error("That isn't a GIF file (or it's empty).");
   const sig = String.fromCharCode(...b.subarray(0, 6));
   if (sig !== "GIF87a" && sig !== "GIF89a") throw new Error("That isn't a GIF file.");
   const u16 = (p) => b[p] | (b[p + 1] << 8);
@@ -128,6 +130,7 @@ export function decodeGIF(input) {
           canvas[o] = c[0]; canvas[o + 1] = c[1]; canvas[o + 2] = c[2]; canvas[o + 3] = 255;
         }
       }
+      if ((frames.length + 1) * width * height > maxPixels) throw new Error("This GIF is too large to open in the browser (too many frames at this size).");
       frames.push({ rgba: canvas.slice(), delay: g.delay, disposal: g.disposal, transparent: g.transparent, x, y, w, h: hh });
       prevDisposal = g.disposal; prevRect = { x, y, w, h: hh };
       gce = null;

@@ -196,6 +196,15 @@ export function tilePositions(W, H, w, h, gap) {
 // Count pixels whose largest channel difference exceeds `threshold`. If `out`
 // is given (RGBA, same size) it gets a highlight image: changed pixels red,
 // unchanged ones a faded grey copy of a.
+// Canvas size browsers can actually allocate and encode: shrink (keeping the shape)
+// so neither side passes maxSide and the area stays under maxArea.
+export const MAX_CANVAS_SIDE = 16384, MAX_CANVAS_AREA = 8192 * 8192;
+export function fitCanvasSize(w, h, { maxSide = MAX_CANVAS_SIDE, maxArea = MAX_CANVAS_AREA } = {}) {
+  w = Number(w); h = Number(h);
+  if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) return { w: 1, h: 1, scale: 0, capped: true };
+  const s = Math.min(1, maxSide / w, maxSide / h, Math.sqrt(maxArea / (w * h)));
+  return { w: Math.max(1, Math.floor(w * s)), h: Math.max(1, Math.floor(h * s)), scale: s, capped: s < 1 };
+}
 export function diffPixels(a, b, threshold = 16, out = null) {
   let count = 0;
   const n = Math.min(a.length, b.length);

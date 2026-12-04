@@ -5,7 +5,15 @@ import { PDFDoc, buildPDF, imagesToPDF, parseRanges, PAGE_SIZES } from "../lib/p
 import { readExif, stripMetadata, describeTag, detectType, SENSITIVE } from "../lib/exif.js";
 import { md5Stream } from "../lib/md5.js";
 import { parseCSV, toCSV, csvToJSON, jsonToCSV, detectDelimiter } from "../lib/text.js";
-import { btn, field, input, num, textarea, select, seg, toggle, range, kv, kvList, fmtN, copyText, copyBtn, errorBox, card, emptyNote, ic, readBytes, dropZone, downloadAll, baseName } from "../ui.js";
+import { btn as rawBtn, field, input, num, textarea, select, seg, toggle, range, kv, kvList, fmtN, copyText, copyBtn, errorBox, card, emptyNote, ic, readBytes, dropZone as rawDrop, downloadAll, baseName } from "../ui.js";
+import { friendlyError } from "../lib/files3.js";
+import { fitCanvasSize } from "../lib/image3.js";
+// Buttons and drop zones report failures (a damaged file, a picture too big for this
+// browser) in plain words instead of failing silently.
+const oops = (e) => { console.warn(e); toast(friendlyError(e)); };
+const guard = (fn) => (typeof fn !== "function" ? fn : function (...a) { try { const r = fn.apply(this, a); if (r && typeof r.then === "function") r.then(null, oops); return r; } catch (e) { oops(e); } });
+const btn = (i, label, fn, cls, aria) => { const b = rawBtn(i, label, guard(fn), cls); if (!label && aria) { b.setAttribute("aria-label", aria); b.title = aria; } return b; };
+const dropZone = (o) => rawDrop({ ...o, onFiles: guard(o.onFiles) });
 
 const icoBtn = (path, label, onclick, cls = "") => h("button.icon-btn.sm" + (cls ? "." + cls : ""), { type: "button", "aria-label": label, title: label, onclick, html: `<svg viewBox="0 0 24 24"><path d="${path}"/></svg>` });
 const P_X = "M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z";
@@ -21,7 +29,7 @@ async function loadImage(file) {
   }
 }
 const canEncode = (() => { const cache = {}; return (type) => { if (type in cache) return cache[type]; const c = document.createElement("canvas"); c.width = c.height = 1; return (cache[type] = c.toDataURL(type).startsWith("data:" + type)); }; })();
-const toBlob = (canvas, type, q) => new Promise((res) => canvas.toBlob(res, type, q));
+const toBlob = (canvas, type, q) => new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error("This picture is too big for this browser to save, or the format isn't supported. Try a smaller size."))), type, q));
 
 /* ======================================================= image converter */
 export function image(ctx) {
@@ -37,9 +45,9 @@ export function image(ctx) {
       field("Format", select(formats, o.format, (v) => { o.format = v; save(); renderOpts(); })),
       o.format === "image/png" ? null : (() => { const ql = h("span", `Quality: ${o.quality}%`); return h("label.field", ql, range(10, 100, 1, o.quality, (v) => { o.quality = v; save(); ql.textContent = `Quality: ${v}%`; }, "Quality")); })()),
     field("Resize", select([["none", "Keep size"], ["fit", "Fit inside a box"], ["pct", "Scale by percent"], ["width", "Set width (keep shape)"]], o.resize, (v) => { o.resize = v; save(); renderOpts(); })),
-    o.resize === "fit" ? h("div.grid2", field("Max width (px)", num({ value: o.maxW, oninput: (e) => { o.maxW = parseInt(e.target.value) || 0; save(); } })), field("Max height (px)", num({ value: o.maxH, oninput: (e) => { o.maxH = parseInt(e.target.value) || 0; save(); } }))) :
-      o.resize === "pct" ? field("Percent", num({ value: o.pct, oninput: (e) => { o.pct = parseFloat(e.target.value) || 100; save(); } })) :
-        o.resize === "width" ? field("Width (px)", num({ value: o.maxW, oninput: (e) => { o.maxW = parseInt(e.target.value) || 0; save(); } })) : null,
+    o.resize === "fit" ? h("div.grid2", field("Max width (px)", num({ value: o.maxW, oninput: (e) => { o.maxW = Math.max(0, parseInt(e.target.value) || 0); save(); } })), field("Max height (px)", num({ value: o.maxH, oninput: (e) => { o.maxH = Math.max(0, parseInt(e.target.value) || 0); save(); } }))) :
+      o.resize === "pct" ? field("Percent", num({ value: o.pct, oninput: (e) => { const v = parseFloat(e.target.value); o.pct = v > 0 ? Math.min(1000, v) : 100; save(); } })) :
+        o.resize === "width" ? field("Width (px)", num({ value: o.maxW, oninput: (e) => { o.maxW = Math.max(0, parseInt(e.target.value) || 0); save(); } })) : null,
     o.format === "image/jpeg" ? field("Background for transparent areas", h("input.color-in", { type: "color", value: o.bg, oninput: (e) => { o.bg = e.target.value; save(); } })) : null);
   renderOpts();
   const addFiles = async (files) => {
@@ -57,7 +65,7 @@ export function image(ctx) {
       h("div.thumb", h("img", { src: it.outUrl || it.url, alt: "" })),
       h("div.meta", h("div.title", it.out ? it.outName : it.file.name),
         h("div.sub", it.err || (it.out ? `${it.ow}×${it.oh} · ${fmt.bytes(it.file.size)} → ${fmt.bytes(it.out.size)} (${it.out.size < it.file.size ? "−" + Math.round((1 - it.out.size / it.file.size) * 100) + "%" : "+" + Math.round((it.out.size / it.file.size - 1) * 100) + "%"})` : `${it.w}×${it.h} · ${fmt.bytes(it.file.size)}`))),
-      it.out ? btn("download", "", () => downloadBlob(it.out, it.outName), "ghost sm") : null,
+      it.out ? btn("download", "", () => downloadBlob(it.out, it.outName), "ghost sm", "Download " + it.outName) : null,
       icoBtn(P_X, "Remove", () => { URL.revokeObjectURL(it.url); items.splice(i, 1); render(); }))));
     list.hidden = !items.length;
     const done = items.filter((i) => i.out);
@@ -74,7 +82,9 @@ export function image(ctx) {
         if (o.resize === "fit" && (o.maxW || o.maxH)) { const s = Math.min(1, (o.maxW || Infinity) / w, (o.maxH || Infinity) / hh); w *= s; hh *= s; }
         else if (o.resize === "pct") { w *= o.pct / 100; hh *= o.pct / 100; }
         else if (o.resize === "width" && o.maxW) { hh *= o.maxW / w; w = o.maxW; }
-        w = Math.max(1, Math.round(w)); hh = Math.max(1, Math.round(hh));
+        // Browsers can't make canvases past ~16k px a side or ~67M px: shrink to fit, keeping the shape.
+        const fit = fitCanvasSize(Math.max(1, Math.round(w)), Math.max(1, Math.round(hh)));
+        w = fit.w; hh = fit.h;
         const type = o.format === "keep" ? (canEncode(it.file.type) ? it.file.type : "image/png") : o.format;
         const c = document.createElement("canvas"); c.width = w; c.height = hh;
         const g = c.getContext("2d");
@@ -280,10 +290,9 @@ export function filehash(ctx) {
   const expected = input({ placeholder: "Paste the expected checksum (optional)", class: "input mono", "aria-label": "Expected checksum" });
   const list = h("div.stack");
   const verdicts = [];
-  const check = () => {
-    const e = expected.value.trim().toLowerCase().replace(/^[a-z0-9-]+[:=]\s*/, "").replace(/\s+.*$/, "");
-    for (const v of verdicts) v(e);
-  };
+  // Accepts "abc123", "SHA256: abc123", "abc123  file.iso" and upper case.
+  const want = () => expected.value.trim().toLowerCase().replace(/^[a-z0-9-]+[:=]\s*/, "").replace(/\s+.*$/, "");
+  const check = () => { const e = want(); for (const v of verdicts) v(e); };
   expected.oninput = check;
   const add = async (files) => {
     for (const f of files) {
@@ -294,13 +303,16 @@ export function filehash(ctx) {
       list.prepend(c);
       const md = md5Stream();
       let done = 0;
-      const reader = f.stream().getReader();
-      for (;;) { const { done: d, value } = await reader.read(); if (d) break; md.update(value); done += value.length; prog.value = f.size ? (done / f.size) * 0.5 : 0.5; }
-      const res = { MD5: md.digest() };
-      if (f.size < 1.8e9) {
-        const buf = await f.arrayBuffer();
-        for (const a of ["SHA-1", "SHA-256", "SHA-384", "SHA-512"]) { try { res[a] = [...new Uint8Array(await crypto.subtle.digest(a, buf))].map((b) => b.toString(16).padStart(2, "0")).join(""); } catch { res[a] = "(needs https)"; } prog.value += 0.125; }
-      } else res["SHA-256"] = "(file too large for SHA in the browser)";
+      const res = {};
+      try {
+        const reader = f.stream().getReader();
+        for (;;) { const { done: d, value } = await reader.read(); if (d) break; md.update(value); done += value.length; prog.value = f.size ? (done / f.size) * 0.5 : 0.5; }
+        res.MD5 = md.digest();
+        if (f.size < 1.8e9) {
+          const buf = await f.arrayBuffer();
+          for (const a of ["SHA-1", "SHA-256", "SHA-384", "SHA-512"]) { try { res[a] = [...new Uint8Array(await crypto.subtle.digest(a, buf))].map((b) => b.toString(16).padStart(2, "0")).join(""); } catch { res[a] = "(needs https)"; } prog.value += 0.125; }
+        } else res["SHA-256"] = "(file too large for SHA in the browser)";
+      } catch (e) { prog.remove(); verdict.replaceChildren(h("div.err", "Couldn't read this file: " + friendlyError(e))); continue; }
       prog.remove();
       rows.replaceChildren(...Object.entries(res).map(([k, v]) => kv(k, v, { mono: true })));
       const v = (e) => {
@@ -308,7 +320,7 @@ export function filehash(ctx) {
         const hit = Object.entries(res).find(([, x]) => x === e);
         verdict.replaceChildren(hit ? h("p.good", `✓ Matches the ${hit[0]} checksum. The file is intact.`) : h("div.err", "✗ No match. The file may be damaged, changed or a different version."));
       };
-      verdicts.push(v); v(expected.value.trim().toLowerCase());
+      verdicts.push(v); v(want());
       haptic("success");
     }
   };
@@ -325,6 +337,9 @@ export function csv(ctx) {
   const info = h("div.small.muted");
   const err = errorBox();
   const load = (text) => {
+    // A UTF-8 byte order mark (spreadsheet exports) would end up in the first header.
+    text = String(text || "").replace(/^\uFEFF/, "");
+    if (!text.trim()) { rows = []; err.show(""); sortCol = -1; render(); return; }
     try { rows = parseCSV(text); err.show(rows.length ? "" : "No rows found."); } catch (e) { err.show(e.message); rows = []; }
     sortCol = -1; limit = 500; render();
   };
@@ -368,11 +383,13 @@ export function csvjson(ctx) {
   const err = errorBox();
   const run = () => {
     ctx.setPref("src", src.value.length < 100000 ? src.value : ""); ctx.setPref("dir", dir);
+    const text = src.value.replace(/^\uFEFF/, "");
+    if (!text.trim()) { out.value = ""; err.show(""); return; }
     try {
-      if (dir === "c2j") out.value = JSON.stringify(csvToJSON(src.value, { header, types, delim: delim === "auto" ? detectDelimiter(src.value) : delim === "tab" ? "\t" : delim }), null, 2);
-      else out.value = jsonToCSV(src.value, delim === "auto" ? "," : delim === "tab" ? "\t" : delim);
+      if (dir === "c2j") out.value = JSON.stringify(csvToJSON(text, { header, types, delim: delim === "auto" ? detectDelimiter(text) : delim === "tab" ? "\t" : delim }), null, 2);
+      else out.value = jsonToCSV(text, delim === "auto" ? "," : delim === "tab" ? "\t" : delim);
       err.show("");
-    } catch (e) { err.show(e.message); }
+    } catch (e) { out.value = ""; err.show(e instanceof SyntaxError ? "That isn't valid JSON: " + e.message : e.message); }
   };
   src.oninput = debounce(run, 200);
   run();

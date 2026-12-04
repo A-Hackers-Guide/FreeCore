@@ -311,6 +311,7 @@ class Parser {
 
 export function parseYAMLAll(text) {
   const raw = String(text ?? "").replace(/^﻿/, "").replace(/\r\n?/g, "\n").split("\n");
+  if (raw.length > 1 && raw[raw.length - 1] === "") raw.pop(); // a final newline ends the last line, it isn't an extra empty one (matters for |+ blocks)
   const docs = [];
   let cur = [], base = 0, explicit = false, inDoc = false;
   const flush = () => {

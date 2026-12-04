@@ -351,7 +351,8 @@ export class PDFWriter {
 export const pdfString = (s) => {
   if (/^[\x20-\x7e]*$/.test(s)) return new Str(enc.encode(s));
   const b = [0xfe, 0xff];
-  for (const ch of s) { const c = ch.charCodeAt(0); b.push(c >> 8, c & 255); }
+  // UTF-16BE code units (characters outside the BMP become surrogate pairs).
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); b.push(c >> 8, c & 255); }
   return new Str(new Uint8Array(b));
 };
 
@@ -492,7 +493,9 @@ export function imagesToPDF(images, { page = "fit", margin = 0, orientation = "a
 // Parse a page list like "1-3, 5, 8-" (1-based, inclusive) into 0-based indexes.
 export function parseRanges(text, count) {
   const out = [];
-  for (const part of String(text).split(/[,;\s]+/).filter(Boolean)) {
+  // "1 - 3" and "1–3" (en dash) mean the same as "1-3".
+  const norm = String(text).replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s*-\s*/g, "-");
+  for (const part of norm.split(/[,;\s]+/).filter(Boolean)) {
     const m = /^(\d*)\s*-\s*(\d*)$/.exec(part);
     if (m) {
       const a = m[1] ? +m[1] : 1, b = m[2] ? +m[2] : count;

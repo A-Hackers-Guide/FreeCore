@@ -1,6 +1,6 @@
 // Text tools: word counter, case converter, find & replace, diff, lorem ipsum, Markdown.
 import { h, toast, downloadBlob, debounce } from "../../core/core.js";
-import { countText, topWords, CASES, diff as diffLines, lorem as loremGen, markdown as md, escHTML } from "../lib/text.js";
+import { countText, topWords, CASES, diff as diffLines, lorem as loremGen, markdown as md, escHTML, findRegex, replaceAllText } from "../lib/text.js";
 import { btn, field, input, num, textarea, select, seg, toggle, kv, fmtN, copyText, copyBtn, shareRow, errorBox, card } from "../ui.js";
 
 const fromInput = (ctx, key, def = "") => (ctx.input && ctx.input.text != null ? ctx.input.text : ctx.pref(key, def));
@@ -18,13 +18,15 @@ export function counter(ctx) {
     stats.replaceChildren(...[["Words", c.words], ["Characters", c.chars], ["Without spaces", c.noSpaces], ["Sentences", c.sentences], ["Paragraphs", c.paragraphs], ["Lines", c.lines], ["Reading time", mins(c.readingMin)], ["Speaking time", mins(c.speakingMin)], ["Bytes (UTF-8)", c.bytes]]
       .map(([l, v]) => h("div.count-c", h("div.count-v", typeof v === "number" ? fmtN(v) : v), h("div.count-l", l))));
     top.replaceChildren(...topWords(ta.value, 12).map(([w, n]) => h("span.chip", `${w} · ${n}`)));
-    const fits = [["Tweet / X post", 280], ["SMS", 160], ["Meta description", 160], ["Instagram caption", 2200]].map(([n, l]) => `${n}: ${c.chars}/${l}${c.chars > l ? " ✗" : " ✓"}`);
+    const fits = [["Short social post", 280], ["SMS", 160], ["Meta description", 160], ["Long photo caption", 2200]].map(([n, l]) => `${n}: ${c.chars}/${l}${c.chars > l ? " ✗" : " ✓"}`);
     limits.textContent = fits.join(" · ");
   };
   ta.oninput = debounce(calc, 60);
   calc();
   return h("div.stack", ta, stats, limits, h("h3", "Most used words"), top,
-    h("div.row.wrap", copyBtn(() => ta.value, "Copy text"), btn("delete", "Clear", () => { ta.value = ""; calc(); ta.focus(); }, "ghost sm")));
+    h("div.row.wrap", copyBtn(() => ta.value, "Copy text"),
+      copyBtn(() => [...stats.querySelectorAll(".count-c")].map((c) => `${c.querySelector(".count-l").textContent}: ${c.querySelector(".count-v").textContent}`).join("\n"), "Copy counts"),
+      btn("delete", "Clear", () => { ta.value = ""; calc(); ta.focus(); }, "ghost sm")));
 }
 
 /* =========================================================== case converter */
@@ -49,12 +51,7 @@ export function replace(ctx) {
   const preview = h("div.preview.mono");
   const info = h("div.small.muted");
   const err = errorBox();
-  const build = () => {
-    if (!find.value) return null;
-    let src = regex ? find.value : find.value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (whole) src = `\\b${src}\\b`;
-    return new RegExp(src, "g" + (icase ? "i" : "") + "u");
-  };
+  const build = () => findRegex(find.value, { regex, icase, whole });
   const calc = () => {
     ctx.setPref("find", find.value); ctx.setPref("rep", rep.value); ctx.setPref("regex", regex); ctx.setPref("icase", icase);
     let re;
@@ -74,11 +71,10 @@ export function replace(ctx) {
     info.textContent = `${n} match${n === 1 ? "" : "es"}`;
   };
   const doReplace = () => {
-    let re; try { re = build(); } catch { return; }
-    if (!re) return;
-    const before = ta.value;
-    ta.value = before.replace(re, regex ? rep.value : () => rep.value);
-    toast(ta.value === before ? "Nothing to replace" : "Replaced", { ms: 1500 });
+    let r; try { r = replaceAllText(ta.value, find.value, rep.value, { regex, icase, whole }); } catch { return; }
+    if (!find.value) return;
+    ta.value = r.text;
+    toast(r.count ? `Replaced ${r.count} match${r.count === 1 ? "" : "es"}` : "Nothing to replace", { ms: 1500 });
     calc();
   };
   for (const i of [ta, find, rep]) i.oninput = calc;
@@ -94,16 +90,22 @@ export function replace(ctx) {
 export function diff(ctx) {
   const a = textarea({ rows: 10, value: ctx.pref("a", "The quick brown fox\njumps over\nthe lazy dog."), "aria-label": "Original text" });
   const b = textarea({ rows: 10, value: ctx.pref("b", "The quick red fox\njumps over\nthe lazy dog!\nThe end."), "aria-label": "Changed text" });
-  let mode = "line", ic = false, iw = false;
+  let mode = "line", ic = false, iw = false, last = [];
   const out = h("div.diff-out.mono");
+  // Line mode copies as "+ added / - removed / unchanged" lines; word and character mode as [-old-]{+new+}.
+  const diffText = () => mode === "line" ? last.map((e) => (e.op === "=" ? "  " : e.op + " ") + e.text).join("\n")
+    : last.map((e) => (e.op === "=" ? e.text : e.op === "+" ? `{+${e.text}+}` : `[-${e.text}-]`)).join("");
   const sum = h("div.small.muted");
   const calc = () => {
     ctx.setPref("a", a.value.length < 100000 ? a.value : ""); ctx.setPref("b", b.value.length < 100000 ? b.value : "");
-    const d = diffLines(a.value, b.value, { mode, ignoreCase: ic, ignoreSpace: iw });
+    const d = (last = diffLines(a.value, b.value, { mode, ignoreCase: ic, ignoreSpace: iw }));
     const add = d.filter((x) => x.op === "+").length, del = d.filter((x) => x.op === "-").length;
     sum.textContent = add || del ? `${add} added · ${del} removed (${mode === "line" ? "lines" : mode === "word" ? "words" : "characters"})` : "The texts are identical.";
-    if (mode === "line") out.replaceChildren(...d.map((e) => h("div.dl." + ({ "+": "add", "-": "del", "=": "eq" })[e.op], h("span.dm", e.op === "=" ? " " : e.op), e.text || " ")));
-    else out.replaceChildren(h("div.dw", ...d.map((e) => (e.op === "=" ? document.createTextNode(e.text) : h(e.op === "+" ? "ins" : "del", e.text)))));
+    // Drawing more rows than this freezes phones; "Copy differences" still has everything.
+    const MAXROWS = mode === "line" ? 5000 : 20000;
+    if (d.length > MAXROWS) sum.textContent += ` · showing the first ${fmtN(MAXROWS)} of ${fmtN(d.length)} pieces`;
+    if (mode === "line") out.replaceChildren(...d.slice(0, MAXROWS).map((e) => h("div.dl." + ({ "+": "add", "-": "del", "=": "eq" })[e.op], h("span.dm", e.op === "=" ? " " : e.op), e.text || " ")));
+    else out.replaceChildren(h("div.dw", ...d.slice(0, MAXROWS).map((e) => (e.op === "=" ? document.createTextNode(e.text) : h(e.op === "+" ? "ins" : "del", e.text)))));
   };
   a.oninput = b.oninput = debounce(calc, 150);
   calc();
@@ -111,7 +113,7 @@ export function diff(ctx) {
     h("div.grid2", field("Original", a), field("Changed", b)),
     h("div.row.wrap", seg([["line", "Lines"], ["word", "Words"], ["char", "Characters"]], mode, (m) => { mode = m; calc(); }, "Compare by"),
       toggle("Ignore case", ic, (v) => { ic = v; calc(); }), toggle("Ignore spaces", iw, (v) => { iw = v; calc(); }),
-      btn("sort", "Swap", () => { [a.value, b.value] = [b.value, a.value]; calc(); }, "ghost sm")),
+      btn("sort", "Swap", () => { [a.value, b.value] = [b.value, a.value]; calc(); }, "ghost sm"), copyBtn(diffText, "Copy differences")),
     sum, out);
 }
 

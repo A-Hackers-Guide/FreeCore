@@ -2,11 +2,20 @@
 // generator, meme maker, screenshot beautifier, colour palette, ASCII art,
 // GIF frame splitter, video → GIF and video frame grabber. All on this device.
 import { h, toast, downloadBlob, fmt, haptic, debounce } from "../../core/core.js";
-import { btn, field, input, num, textarea, select, seg, toggle, range, kv, kvList, fmtN, copyText, copyBtn, errorBox, card, emptyNote, ic, readBytes, dropZone, downloadAll, baseName, loadImage, canvasToBlob, makeCanvas } from "../ui.js";
+import { btn as rawBtn, field, input, num, textarea, select, seg, toggle, range, kv, kvList, fmtN, copyText, copyBtn, errorBox, card, emptyNote, ic, readBytes, dropZone as rawDrop, downloadAll, baseName, loadImage, canvasToBlob as rawToBlob, makeCanvas } from "../ui.js";
 import { makeZip } from "../lib/zip.js";
 import { makeICO } from "../lib/ico.js";
 import { medianCut, mapToPalette, hex as hexOf } from "../lib/quantize.js";
 import { decodeGIF, encodeGIF } from "../lib/gif.js";
+import { friendlyError } from "../lib/files3.js";
+import { fitCanvasSize } from "../lib/image3.js";
+// Buttons and drop zones report failures (a damaged file, a picture too big for this
+// browser) in plain words instead of failing silently.
+const oops = (e) => { console.warn(e); toast(friendlyError(e)); };
+const guard = (fn) => (typeof fn !== "function" ? fn : function (...a) { try { const r = fn.apply(this, a); if (r && typeof r.then === "function") r.then(null, oops); return r; } catch (e) { oops(e); } });
+const btn = (i, label, fn, cls, aria) => { const b = rawBtn(i, label, guard(fn), cls); if (!label && aria) { b.setAttribute("aria-label", aria); b.title = aria; } return b; };
+const dropZone = (o) => rawDrop({ ...o, onFiles: guard(o.onFiles) });
+const canvasToBlob = async (c, type, q) => { const b = await rawToBlob(c, type, q); if (!b) throw new Error("This picture is too big for this browser to save, or the format isn't supported. Try a smaller size."); return b; };
 
 /* ---------------------------------------------------------------- helpers */
 const canEncode = (() => { const cache = {}; return (type) => { if (type in cache) return cache[type]; const c = document.createElement("canvas"); c.width = c.height = 1; return (cache[type] = c.toDataURL(type).startsWith("data:" + type)); }; })();
@@ -64,8 +73,8 @@ function loadVideo(video, url) {
     video.src = url; video.load();
   });
 }
-const tstamp = (s) => { const m = Math.floor(s / 60), r = s - m * 60; return `${String(m).padStart(2, "0")}m${r.toFixed(3).padStart(6, "0")}s`; };
-const tlabel = (s) => { const m = Math.floor(s / 60), r = s - m * 60; return `${m}:${r.toFixed(2).padStart(5, "0")}`; };
+const tstamp = (s) => { if (!Number.isFinite(s)) s = 0; const m = Math.floor(s / 60), r = s - m * 60; return `${String(m).padStart(2, "0")}m${r.toFixed(3).padStart(6, "0")}s`; };
+const tlabel = (s) => { if (!Number.isFinite(s)) return "—"; const m = Math.floor(s / 60), r = s - m * 60; return `${m}:${r.toFixed(2).padStart(5, "0")}`; };
 const fmtSel = (value, onchange, withPng = true) => select([...(withPng ? [["image/png", "PNG"]] : []), ["image/jpeg", "JPEG"], ...(canEncode("image/webp") ? [["image/webp", "WebP"]] : [])], value, onchange, { "aria-label": "Format", style: "max-width:120px" });
 function roundRect(g, x, y, w, hh, r) {
   r = Math.max(0, Math.min(r, w / 2, hh / 2));
@@ -91,7 +100,7 @@ export function imgcompress(ctx) {
   let zoom = false;
   ctx.cleanup(() => items.forEach((it) => { URL.revokeObjectURL(it.url); it.outUrl && URL.revokeObjectURL(it.outUrl); closeBmp(it.bmp); }));
 
-  const dims = (it) => { let w = it.w, hh = it.h; if (o.maxDim && Math.max(w, hh) > o.maxDim) { const s = o.maxDim / Math.max(w, hh); w = Math.round(w * s); hh = Math.round(hh * s); } return [w, hh]; };
+  const dims = (it) => { let w = it.w, hh = it.h; if (o.maxDim && Math.max(w, hh) > o.maxDim) { const s = o.maxDim / Math.max(w, hh); w = Math.round(w * s); hh = Math.round(hh * s); } const f = fitCanvasSize(w, hh); return [f.w, f.h]; };
   const encode = async (it, w, hh, q) => {
     const c = makeCanvas(w, hh), g = c.getContext("2d");
     if (o.format === "image/jpeg") { g.fillStyle = "#fff"; g.fillRect(0, 0, w, hh); }
@@ -146,7 +155,7 @@ export function imgcompress(ctx) {
     list.replaceChildren(...items.map((it, i) => h("div.item" + (i === selIdx ? ".mdx-sel" : ""), { role: "button", tabindex: "0", onclick: (e) => { if (e.target.closest("button")) return; selIdx = i; preview(); renderList(); } },
       h("div.thumb", h("img", { src: it.url, alt: "" })),
       h("div.meta", h("div.title", it.file.name), h("div.sub", it.out ? `${fmt.bytes(it.file.size)} → ${fmt.bytes(it.out.size)} (${it.out.size <= it.file.size ? "−" : "+"}${Math.abs(Math.round((1 - it.out.size / it.file.size) * 100))}%)` : `${it.w}×${it.h} · ${fmt.bytes(it.file.size)}`)),
-      it.out ? btn("download", "", () => downloadBlob(it.out, it.outName), "ghost sm") : null,
+      it.out ? btn("download", "", () => downloadBlob(it.out, it.outName), "ghost sm", "Download " + it.outName) : null,
       h("button.icon-btn.sm", { type: "button", "aria-label": "Remove " + it.file.name, html: '<svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>',
         onclick: () => { URL.revokeObjectURL(it.url); closeBmp(it.bmp); items.splice(i, 1); if (selIdx >= items.length) selIdx = items.length - 1; preview(); renderList(); } }))));
     list.hidden = items.length < 2; actions.hidden = !items.length; opts.hidden = !items.length;
@@ -635,7 +644,7 @@ export function gifsplit(ctx) {
   };
   const sheet = async (strip) => {
     const n = gif.frames.length, cols = strip ? n : Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
-    if (cols * gif.width > 16384 || rows * gif.height > 16384) { toast("Too big for one sheet; use the grid layout or fewer frames."); return; }
+    if (fitCanvasSize(cols * gif.width, rows * gif.height).capped) { toast("Too big for one sheet; use the grid layout or fewer frames."); return; }
     const c = makeCanvas(cols * gif.width, rows * gif.height), g = c.getContext("2d");
     for (let i = 0; i < n; i++) g.drawImage(frameCanvas(i), (i % cols) * gif.width, Math.floor(i / cols) * gif.height);
     downloadBlob(await canvasToBlob(c, "image/png"), `${name}-sprites-${cols}x${rows}.png`);
@@ -649,8 +658,8 @@ export function gifsplit(ctx) {
     zipBtn.lastChild.textContent = "All frames (ZIP)"; zipBtn.disabled = false; haptic("success");
   };
   const zipBtn = btn("download", "All frames (ZIP)", () => zipAll(), "primary");
-  body.append(info, h("div.mdx-stage", player), h("div.row.wrap", playBtn, btn("back", "", () => { playing = false; playBtn.replaceChildren(ic("play"), "Play"); show((cur - 1 + gif.frames.length) % gif.frames.length); }, "ghost sm"),
-    btn("chevron", "", () => { playing = false; playBtn.replaceChildren(ic("play"), "Play"); show((cur + 1) % gif.frames.length); }, "ghost sm"), frameLbl),
+  body.append(info, h("div.mdx-stage", player), h("div.row.wrap", playBtn, btn("back", "", () => { playing = false; playBtn.replaceChildren(ic("play"), "Play"); show((cur - 1 + gif.frames.length) % gif.frames.length); }, "ghost sm", "Previous frame"),
+    btn("chevron", "", () => { playing = false; playBtn.replaceChildren(ic("play"), "Play"); show((cur + 1) % gif.frames.length); }, "ghost sm", "Next frame"), frameLbl),
     h("div.row.wrap", zipBtn, btn("grid", "Sprite sheet", () => sheet(false), "ghost"), btn("listView", "Film strip", () => sheet(true), "ghost")),
     h("h3", "Frames"), h("p.small.muted", "Tap a frame to download it as PNG."), grid);
   if (ctx.input?.files) open(ctx.input.files.filter((f) => /gif/i.test(f.type) || /\.gif$/i.test(f.name)));
@@ -787,13 +796,17 @@ export function framegrab(ctx) {
   };
   const sheet = async () => {
     if (!grabs.length) return;
-    const cols = Math.min(o.cols, grabs.length), tw = 320, th = Math.round(tw * grabs[0].h / grabs[0].w), gap = 8, lab = 22;
-    const rows = Math.ceil(grabs.length / cols);
+    const cols = Math.min(o.cols, grabs.length), tw = 320, th = Math.max(1, Math.round(tw * grabs[0].h / (grabs[0].w || 1))), gap = 8, lab = 22;
+    // One sheet must stay under the browser's canvas limit (16384 px high).
+    const maxRows = Math.max(1, Math.floor((16384 - 38) / (th + lab + gap)));
+    const list = grabs.slice(0, cols * maxRows);
+    if (list.length < grabs.length) toast(`Only the first ${list.length} frames fit on one sheet.`);
+    const rows = Math.ceil(list.length / cols);
     const c = makeCanvas(cols * (tw + gap) + gap, rows * (th + lab + gap) + gap + 30), g = c.getContext("2d");
     g.fillStyle = "#111"; g.fillRect(0, 0, c.width, c.height);
     g.fillStyle = "#fff"; g.font = "600 16px system-ui, sans-serif"; g.textBaseline = "middle"; g.fillText(`${name} · ${tlabel(video.duration || 0)}`, gap, 18);
     g.font = "13px ui-monospace, Consolas, monospace";
-    for (const [i, gr] of grabs.entries()) {
+    for (const [i, gr] of list.entries()) {
       const b = await loadImage(gr.blob), x = gap + (i % cols) * (tw + gap), y = 30 + gap + Math.floor(i / cols) * (th + lab + gap);
       g.drawImage(b, x, y, tw, th); closeBmp(b);
       g.fillStyle = "#ddd"; g.fillText(tlabel(gr.t), x, y + th + lab / 2 + 1);

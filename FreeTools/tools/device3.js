@@ -17,9 +17,8 @@ function fitCanvas(ctx, canvas, onSize) {
     const w = Math.max(1, Math.round(r.width * dpr)), hh = Math.max(1, Math.round(r.height * dpr));
     if (canvas.width !== w || canvas.height !== hh) { canvas.width = w; canvas.height = hh; onSize && onSize(w, hh, dpr); }
   };
-  const ro = new ResizeObserver(fit);
-  ro.observe(canvas);
-  ctx.cleanup(() => ro.disconnect());
+  if (typeof ResizeObserver === "function") { const ro = new ResizeObserver(fit); ro.observe(canvas); ctx.cleanup(() => ro.disconnect()); }
+  else ctx.on(window, "resize", fit);
   requestAnimationFrame(fit);
   return fit;
 }
@@ -302,9 +301,8 @@ export function gps(ctx) {
     accEl = kv("Accuracy", "—"), bestEl = kv("Best accuracy so far", "—"), altEl = kv("Altitude", "—"), spdEl = kv("Speed", "—"),
     hdgEl = kv("Heading", "—"), timeEl = kv("Last fix", "—", { copy: false }), nEl = kv("Fixes received", "0", { copy: false });
   let watch = null, last = null, best = Infinity, n = 0;
-  const dist = (m) => (imperial() ? `±${fmtN(m * 3.28084, { max: 0 })} ft` : `±${fmtN(m, { max: m < 10 ? 1 : 0 })} m`);
-  const height = (m) => (imperial() ? `${fmtN(m * 3.28084, { max: 0 })} ft` : `${fmtN(m, { max: 1 })} m`);
-  const POINTS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
+  const dist = (m) => !Number.isFinite(m) ? "—" : (imperial() ? `±${fmtN(m * 3.28084, { max: 0 })} ft` : `±${fmtN(m, { max: m < 10 ? 1 : 0 })} m`);
+  const height = (m) => !Number.isFinite(m) ? "—" : (imperial() ? `${fmtN(m * 3.28084, { max: 0 })} ft` : `${fmtN(m, { max: 1 })} m`);
   const ok = (p) => {
     const c = p.coords; n++; last = c;
     err.show("");
@@ -315,7 +313,7 @@ export function gps(ctx) {
     if (c.accuracy < best) { best = c.accuracy; bestEl.set(dist(best)); }
     altEl.set(c.altitude == null ? "Not reported" : height(c.altitude) + (c.altitudeAccuracy != null ? ` (${dist(c.altitudeAccuracy)})` : ""));
     spdEl.set(c.speed == null || Number.isNaN(c.speed) ? "Not reported (moving needed)" : imperial() ? `${fmtN(c.speed * 2.23694, { max: 1 })} mph` : `${fmtN(c.speed * 3.6, { max: 1 })} km/h`);
-    hdgEl.set(c.heading == null || Number.isNaN(c.heading) ? "Not reported (moving needed)" : `${Math.round(c.heading)}° ${POINTS[Math.round(c.heading / 22.5) % 16]}`);
+    hdgEl.set(c.heading == null || Number.isNaN(c.heading) ? "Not reported (moving needed)" : `${Math.round(D.normHeading(c.heading)) % 360}° ${D.cardinal16(c.heading)}`);
     timeEl.set(new Date(p.timestamp).toLocaleTimeString());
     nEl.set(String(n));
   };
@@ -365,6 +363,7 @@ export function ppi(ctx) {
     if (unit === "cm") diag /= 2.54;
     if (!(W > 0 && H > 0 && diag > 0)) { res.replaceChildren(emptyNote("Enter the resolution and the diagonal size.")); return; }
     const r = D.screenPPI(W, H, diag), ar = D.aspectRatio(W, H);
+    if (!r || !ar) { res.replaceChildren(emptyNote("Those numbers are out of range. Use a resolution up to 1,000,000 pixels and a real screen size.")); return; }
     const len = (inch) => `${fmtN(inch, { max: 2 })} in · ${fmtN(inch * 2.54, { max: 1 })} cm`;
     const far = (inch) => (inch > 60 ? `${fmtN(inch / 12, { max: 1 })} ft · ${fmtN(inch * 0.0254, { max: 2 })} m` : `${fmtN(inch, { max: 1 })} in · ${fmtN(inch * 2.54, { max: 0 })} cm`);
     res.replaceChildren(kvList([

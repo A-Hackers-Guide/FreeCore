@@ -87,7 +87,8 @@ export function pregnancy(ctx) {
     mode === "lmp" ? field("Usual cycle length (days)", cycle) : mode === "ivf" ? field("Embryo age at transfer", select([[3, "Day 3"], [5, "Day 5 (blastocyst)"]], embryo, (x) => { embryo = Number(x); ctx.setPref("embryo", embryo); calc(); })) : h("span")));
   const calc = () => {
     ctx.setPref("date", date.value); ctx.setPref("cycle", cycle.value); ctx.setPref("mode", mode);
-    const t = parseDate(date.value);
+    let t = NaN;
+    try { t = parseDate(date.value); } catch {}
     if (!Number.isFinite(t)) { res.replaceChildren(emptyNote("Pick a date.")); return; }
     const cyc = Math.min(45, Math.max(20, Math.round(P(cycle)) || 28));
     const due = mode === "lmp" ? L.dueFromLMP(t, cyc) : mode === "conception" ? L.dueFromConception(t) : L.dueFromIVF(t, embryo);
@@ -210,7 +211,8 @@ export function salary(ctx) {
   const res = h("div.stack"), rres = h("div.kvs");
   const calc = () => {
     f.save(); ctx.setPref("period", period);
-    const opts = { hoursPerDay: P(f.hpd) || 8, daysPerWeek: P(f.dpw) || 5, weeksPerYear: P(f.wpy) || 52 };
+    const pos = (x, d, max) => (x > 0 && x <= max ? x : d);
+    const opts = { hoursPerDay: pos(P(f.hpd), 8, 24), daysPerWeek: pos(P(f.dpw), 5, 7), weeksPerYear: pos(P(f.wpy), 52, 53) };
     const a = P(f.amt);
     if (!(a > 0)) { res.replaceChildren(emptyNote("Enter your pay.")); } else {
       const c = L.convertPay(a, period, opts);
@@ -296,6 +298,7 @@ export function savings(ctx) {
       const [y, m] = by.value.split("-").map(Number), now = new Date();
       months = (y - now.getFullYear()) * 12 + (m - 1 - now.getMonth());
       if (!(months > 0)) { res.replaceChildren(emptyNote("Pick a month in the future.")); return; }
+      if (months > 1200) { res.replaceChildren(emptyNote("Pick a month within the next 100 years.")); return; }
       monthly = L.monthlyNeeded(goal, start, r, months);
     } else {
       monthly = P(f.dep) || 0; months = L.monthsToGoal(goal, start, monthly, r);
@@ -327,8 +330,9 @@ export function retirement(ctx) {
     f.save(); ctx.setPref("wmode", wmode);
     const age = P(f.age), ret = P(f.ret);
     if (!(age > 0 && ret > age)) { res.replaceChildren(emptyNote("Enter your age and a later retirement age.")); return; }
-    const r = L.retirement({ age, retireAge: ret, savings: P(f.sav) || 0, monthly: P(f.mon) || 0, raisePct: P(f.raise) || 0, returnPre: P(f.pre) || 0, returnPost: P(f.post) || 0, inflation: P(f.inf) || 0, withdrawPct: P(f.wr) || 4, income: wmode === "income" ? P(f.inc) || 0 : 0, endAge: Math.max(ret + 1, P(f.end) || 95) });
-    const lasts = Number.isFinite(r.lastsYears) ? `until about age ${fmtN(ret + r.lastsYears, { max: 0 })} (${fmtN(r.lastsYears, { max: 1 })} years)` : `past age ${fmtN(Math.max(ret + 1, P(f.end) || 95))}`;
+    if (ret > 120) { res.replaceChildren(emptyNote("Use a retirement age of 120 or less.")); return; }
+    const r = L.retirement({ age, retireAge: ret, savings: P(f.sav) || 0, monthly: P(f.mon) || 0, raisePct: P(f.raise) || 0, returnPre: P(f.pre) || 0, returnPost: P(f.post) || 0, inflation: P(f.inf) || 0, withdrawPct: P(f.wr) || 4, income: wmode === "income" ? P(f.inc) || 0 : 0, endAge: Math.min(150, Math.max(ret + 1, P(f.end) || 95)) });
+    const lasts = Number.isFinite(r.lastsYears) ? `until about age ${fmtN(ret + r.lastsYears, { max: 0 })} (${fmtN(r.lastsYears, { max: 1 })} years)` : `past age ${fmtN(Math.min(150, Math.max(ret + 1, P(f.end) || 95)))}`;
     res.replaceChildren(
       kvList([kv(`Savings at ${ret}`, money(r.atRetire), { big: true }), kv("In today's money", money(r.realAtRetire)),
         kv(`Income at ${fmtN(P(f.wr) || 4)}% withdrawal`, `${money(r.sustainableMonthly)}/month (${money(r.sustainableReal)} today)`),
@@ -352,7 +356,7 @@ export function inflation(ctx) {
   const calc = () => {
     f.save();
     const a = P(f.amt), r = P(f.rate), y = Math.min(200, P(f.years));
-    if (!(a > 0 && Number.isFinite(r) && y >= 0)) { res.replaceChildren(emptyNote("Enter an amount, a rate and a number of years.")); return; }
+    if (!(a > 0 && Number.isFinite(r) && r > -100 && y >= 0)) { res.replaceChildren(emptyNote("Enter an amount, a rate above −100% and a number of years.")); return; }
     const fut = L.inflateFuture(a, r, y), pp = L.purchasingPower(r, y), dbl = r > 0 ? L.doublingYears(r) : null;
     const step = y > 40 ? 5 : 1, rows = [];
     for (let i = 0; i <= y; i += step) rows.push([String(i), money(L.inflateFuture(a, r, i)), money(a * L.purchasingPower(r, i))]);
@@ -384,7 +388,7 @@ export async function gpa(ctx) {
     input({ value: c.name, placeholder: "Course", "aria-label": `Course ${i + 1}`, oninput: (e) => { c.name = e.target.value; calc(); } }),
     num({ value: c.credits, placeholder: "Credits", "aria-label": `Credits ${i + 1}`, oninput: (e) => { c.credits = e.target.value; calc(); } }),
     input({ value: c.grade, placeholder: "A- or 91", list: "lfx-letters", "aria-label": `Grade ${i + 1}`, oninput: (e) => { c.grade = e.target.value.trim(); calc(); } }),
-    select([["regular", "Regular"], ["honors", "Honors +0.5"], ["ap", "AP/IB +1"]], c.level || "regular", (x) => { c.level = x; calc(); }, { "aria-label": `Level ${i + 1}` }),
+    select([["regular", "Regular"], ["honors", "Honors +0.5"], ["ap", "Advanced / college-level +1"]], c.level || "regular", (x) => { c.level = x; calc(); }, { "aria-label": `Level ${i + 1}` }),
     xBtn(`Remove course ${i + 1}`, () => { courses.splice(i, 1); renderRows(); calc(); }))));
   let cur = null;
   const calc = () => {
@@ -508,7 +512,8 @@ export function scaler(ctx) {
   const run = () => {
     ["src", "factor", "from", "to"].forEach((k) => ctx.setPref(k, ({ src, factor, from, to })[k].value)); ctx.setPref("mode", mode); ctx.setPref("metric", metric);
     const k = mode === "servings" ? P(to) / P(from) : P(factor);
-    if (!(k > 0)) { out.value = ""; info.textContent = "Enter a scale."; return; }
+    if (!(k > 0) || !Number.isFinite(k)) { out.value = ""; info.textContent = "Enter a scale."; return; }
+    if (k > 1000) { out.value = ""; info.textContent = "Scale by at most ×1000."; return; }
     info.textContent = `Scale ×${fmtN(k, { max: 3 })}`;
     out.value = L.scaleRecipe(src.value, k, { metric });
   };
@@ -535,6 +540,7 @@ export function cooking(ctx) {
     ctx.setPref("s", s); ctx.setPref("amt", amt.value);
     const v = L.cookConvert(P(amt), s.from, s.to, s.ing);
     res.textContent = Number.isFinite(v) ? `${amt.value} ${unitName(s.from)} = ${fmtN(v, { max: v < 10 ? 2 : 1 })} ${unitName(s.to)}` : "Enter an amount.";
+    if (!L.DENSITY[s.ing]) s.ing = "water";
     const g = L.DENSITY[s.ing][1];
     quick.replaceChildren(kv(`1 cup (US) of ${L.DENSITY[s.ing][0].toLowerCase()}`, `${fmtN(g)} g`), kv("1 tablespoon", `${fmtN(g / 16, { max: 1 })} g`), kv("1 teaspoon", `${fmtN(g / 48, { max: 1 })} g`), kv("100 g", `${fmtN(100 / g, { max: 2 })} cups`));
   };
@@ -544,7 +550,7 @@ export function cooking(ctx) {
   const panRes = h("div.kvs");
   const panSide = (k) => { const w1 = num({ value: pv[k + "1"], "aria-label": `Pan ${k} size`, oninput: (e) => { pv[k + "1"] = e.target.value; panCalc(); } }), w2 = num({ value: pv[k + "2"], placeholder: "length", "aria-label": `Pan ${k} length`, oninput: (e) => { pv[k + "2"] = e.target.value; panCalc(); } });
     const box = h("div.row");
-    const draw = () => { box.replaceChildren(select([["round", "Round"], ["square", "Square"], ["rect", "Rectangle"]], pv[k], (x) => { pv[k] = x; draw(); panCalc(); }, { style: "max-width:130px" }), w1, pv[k] === "rect" ? w2 : null); };
+    const draw = () => { box.replaceChildren(select([["round", "Round"], ["square", "Square"], ["rect", "Rectangle"]], pv[k], (x) => { pv[k] = x; draw(); panCalc(); }, { style: "max-width:130px", "aria-label": `Pan ${k === "a" ? "in the recipe" : "you have"}: shape` }), w1, pv[k] === "rect" ? w2 : null); };
     draw(); return box; };
   const panCalc = () => {
     ctx.setPref("pan", pv);

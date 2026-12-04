@@ -235,11 +235,14 @@ export function regex(ctx) {
     repOut.textContent = rep.value ? t.replace(new RegExp(pat.value, flags.value), rep.value) : "";
     repOut.hidden = !rep.value;
   };
+  const safeRe = () => { try { const f = flags.value.includes("g") ? flags.value : flags.value + "g"; return pat.value ? new RegExp(pat.value, f) : /(?!)/g; } catch { return /(?!)/g; } };
   for (const i of [pat, flags, text, rep]) i.oninput = run;
   run();
   return h("div.stack",
     h("div.row.regex-row", h("span.mono.muted", "/"), pat, h("span.mono.muted", "/"), flags),
-    err, field("Test text", text), info, view, matches, rep, repOut,
+    err, field("Test text", text), info, view, matches,
+    h("div.row.wrap", copyBtn(() => [...text.value.matchAll(safeRe())].slice(0, 1000).map((m) => m[0]).join("\n"), "Copy matches"), copyBtn(() => repOut.textContent, "Copy replaced text")),
+    field("Replace with", rep), repOut,
     h("details.card", h("summary", "Cheat sheet"), h("div.cheat.mono.small", ...[[".", "any character"], ["\\d \\w \\s", "digit, word char, space"], ["\\D \\W \\S", "not digit / word / space"], ["[abc] [^abc]", "one of / none of"], ["a* a+ a?", "0+, 1+, 0 or 1"], ["a{2,5}", "2 to 5 times"], ["^ $", "start / end (m: of line)"], ["\\b", "word boundary"], ["(x) (?:x)", "group / non-capturing"], ["(?<name>x)", "named group"], ["x|y", "x or y"], ["(?=x) (?!x)", "followed / not followed by"], ["flags", "g all · i ignore case · m multiline · s dot matches newline · u unicode"]].map(([a, b]) => h("div", h("b", a), " ", b)))));
 }
 
@@ -251,7 +254,7 @@ export function color(ctx) {
   const swatch = h("div.swatch-big");
   const rows = h("div.kvs"), pal = h("div.palette");
   const fg = input({ value: ctx.pref("fg", "#ffffff"), class: "input mono", "aria-label": "Text colour" }), bg = input({ value: ctx.pref("bg", "#5b6b7f"), class: "input mono", "aria-label": "Background colour" });
-  const fgP = h("input.color-in", { type: "color" }), bgP = h("input.color-in", { type: "color" });
+  const fgP = h("input.color-in", { type: "color", "aria-label": "Pick the text colour" }), bgP = h("input.color-in", { type: "color", "aria-label": "Pick the background colour" });
   const ratio = h("div.ratio"), badges = h("div.row.wrap"), sample = h("div.contrast-sample", h("div.cs-big", "Large text 24px"), h("div", "Normal body text should be easy to read."));
   const set = (c, from) => {
     cur = c; ctx.setPref("c", C.toHex(c));
@@ -327,12 +330,14 @@ export function cron(ctx) {
       out.textContent = explainCron(inp.value); err.show("");
       const p = parseCron(inp.value);
       fields.replaceChildren(...["Minute", "Hour", "Day", "Month", "Weekday"].map((l, i) => h("div.cf", h("div.mono.cf-v", p.parts[i]), h("div.small.muted", l))));
-      runs.replaceChildren(...nextRuns(inp.value, 8).map((d) => h("div.item", h("div.meta", h("div.title", d.toLocaleString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })), h("div.sub", relTime(d))))));
+      const next = nextRuns(inp.value, 8);
+      if (!next.length) { runs.replaceChildren(emptyNote("This never runs: no date matches every field (for example 30 February).")); return; }
+      runs.replaceChildren(...next.map((d) => h("div.item", h("div.meta", h("div.title", d.toLocaleString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })), h("div.sub", relTime(d))))));
     } catch (e) { err.show(e.message); out.textContent = ""; runs.replaceChildren(); }
   };
   inp.oninput = run; run();
   const presets = [["Every minute", "* * * * *"], ["Every 5 minutes", "*/5 * * * *"], ["Hourly", "0 * * * *"], ["Daily at midnight", "0 0 * * *"], ["Weekdays 9:00", "0 9 * * 1-5"], ["Sundays 3:30", "30 3 * * 0"], ["1st of month", "0 0 1 * *"], ["Last day of month", "0 18 L * *"], ["Every quarter", "0 0 1 */3 *"]];
-  return h("div.stack", inp, err, out, fields,
+  return h("div.stack", inp, err, out, h("div.row.wrap", copyBtn(() => inp.value, "Copy expression"), copyBtn(() => out.textContent, "Copy explanation")), fields,
     h("div.chips.wrap-chips", presets.map(([l, e]) => h("button.chip", { type: "button", onclick: () => { inp.value = e; run(); } }, l))),
     h("h3", "Next runs (your time)"), runs, cronBuilder(inp, run));
 }
@@ -378,14 +383,14 @@ export function timestamp(ctx) {
   const out = h("div.kvs"), err = errorBox();
   const tzs = (() => { try { return Intl.supportedValuesOf("timeZone"); } catch { return ["UTC"]; } })();
   let tz = ctx.pref("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
+  try { new Intl.DateTimeFormat(undefined, { timeZone: tz }); } catch { tz = "UTC"; } // a saved zone this browser doesn't know
   const dt = input({ type: "datetime-local", step: "1", "aria-label": "Date and time" });
   const dtOut = h("div.kvs");
   const show = () => {
     ctx.setPref("ts", inp.value);
     const s = inp.value.trim();
-    let ms;
-    if (/^-?\d+(\.\d+)?$/.test(s)) { const n = Number(s); ms = Math.abs(n) >= 1e14 ? n / 1000 : Math.abs(n) >= 1e11 ? n : n * 1000; }
-    else ms = Date.parse(s);
+    // Seconds, milliseconds or microseconds are told apart by size (see parseTimestamp).
+    const ms = T.parseTimestamp(s);
     if (!Number.isFinite(ms)) { err.show("Type a Unix time (seconds or milliseconds) or a date like 2026-12-31T12:00Z."); out.replaceChildren(); return; }
     err.show("");
     const d = new Date(ms);
@@ -396,8 +401,8 @@ export function timestamp(ctx) {
       kv("Seconds", String(Math.floor(ms / 1000)), { mono: true }), kv("Milliseconds", String(Math.round(ms)), { mono: true }), kv("Relative", relTime(d)));
   };
   const fromDate = () => {
-    if (!dt.value) return;
-    const ms = new Date(dt.value).getTime();
+    const ms = dt.value ? new Date(dt.value).getTime() : NaN;
+    if (!Number.isFinite(ms)) { dtOut.replaceChildren(); return; }
     dtOut.replaceChildren(kv("Unix seconds", String(Math.floor(ms / 1000)), { mono: true }), kv("Milliseconds", String(ms), { mono: true }), kv("ISO 8601 (UTC)", new Date(ms).toISOString(), { mono: true }));
   };
   inp.oninput = show; dt.oninput = fromDate;
@@ -443,7 +448,7 @@ export function qr(ctx) {
     payload = build();
     if (!payload) { code = null; canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height); info.textContent = "Fill in the fields to make a code."; err.show(""); return; }
     try { code = encodeQR(payload, { ecl: st.ecl }); err.show(""); }
-    catch (e) { code = null; err.show(e.message); return; }
+    catch (e) { code = null; err.show(e.message); canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height); info.textContent = ""; return; }
     draw(canvas, 8);
     info.textContent = `Version ${code.version} · ${code.size}×${code.size} modules · error correction ${code.ecl} · ${new TextEncoder().encode(payload).length} bytes`;
   }
@@ -522,7 +527,7 @@ export async function scan(ctx) {
   };
   if (!detector) {
     return h("div.stack.narrow", h("div.card", h("h3", "This browser can't read barcodes yet"),
-      h("p", "Scanning uses the browser's built-in barcode detector, available in Chrome on Android, ChromeOS and macOS, and in Edge on some devices. Desktop Windows/Linux Chrome, Firefox and Safari don't have it yet."),
+      h("p", "Scanning uses the browser's built-in barcode detector. Only some browsers have it so far, mostly on phones, tablets and laptops with built-in cameras; many desktop browsers don't yet."),
       h("p.muted.small", "Tip: most phone cameras scan QR codes directly in the camera app. To make a code, use the QR code generator."),
       h("a.btn.primary", { href: "#/qr" }, "Open QR code generator")));
   }

@@ -3,7 +3,7 @@
 // page frame and its lifecycle, command palette entries, OS integrations
 // (share target, file handlers, shortcuts) and device adaptations.
 import { h, shell, makeRouter, boot, shortcut, registerCommand, extraSettings, toast, iconBtn, device, gamepadMap, $, haptic, shareOrCopy, confirmDialog, icon, dialog, closeTopDialog, menu, debounce } from "../core/core.js";
-import { CATS, TOOLS, byId, catOf, searchTools } from "./registry.js";
+import { CATS, TOOLS, byId, catOf, searchTools, OLD_IDS } from "./registry.js";
 import { initData, favs, isFav, toggleFav, moveFav, recent, touchRecent, clearRecent, onData, prefs, history, saved, pins, isPinned, togglePin, movePin, inputHistory } from "./data.js";
 import { NO_STATE, captureState, applyState, sameState, summarize, encodeState, decodeState } from "./ux4.js";
 import { initServices, state as svc, addTimer } from "./services.js";
@@ -210,6 +210,7 @@ function printTool(t, page) {
 }
 
 async function toolPage(id, query = {}) {
+  if (OLD_IDS[id]) { id = OLD_IDS[id]; window.history.replaceState(null, "", location.pathname + location.search + "#/" + id); }
   const t = byId[id];
   if (!t) return null;
   touchRecent(id);
@@ -408,6 +409,21 @@ if ("launchQueue" in window) {
     else openTool("filehash", { files });
   });
 }
+
+/* ------------------------------------------------- unexpected tool errors */
+// A tool that fails inside a click handler or a promise says so in plain words
+// instead of failing silently (the details still go to the console).
+let lastErrToast = 0;
+function toolError(err) {
+  if (document.documentElement.dataset.route !== "tool") return;
+  const msg = String((err && (err.message || err.reason)) || err || "");
+  if (!msg || /ResizeObserver|service ?worker|AbortError|NotAllowedError|The user aborted|Load failed|Failed to fetch/i.test(msg)) return;
+  if (Date.now() - lastErrToast < 4000) return;
+  lastErrToast = Date.now();
+  toast("Something went wrong: " + msg.slice(0, 140), { id: "tool-error", ms: 5000 });
+}
+window.addEventListener("unhandledrejection", (e) => toolError(e.reason));
+window.addEventListener("error", (e) => { if (e.error) toolError(e.error); });
 
 /* ------------------------------------------------------------------ start */
 await initData();

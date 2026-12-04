@@ -23,7 +23,7 @@ export function meetingcost(ctx) {
     const n = num({ value: String(r.n), "aria-label": "People", inputmode: "numeric", oninput: () => { r.n = pn(n); save(); tick(); } });
     const rate = num({ value: String(r.rate), "aria-label": "Pay", oninput: () => { r.rate = pn(rate); save(); tick(); } });
     return h("div.r4-mcrow", n, h("span.muted", "people at"), rate, select([["hour", "per hour"], ["year", "per year"]], r.per, (v) => { r.per = v; save(); tick(); }, { "aria-label": "Pay period" }),
-      rows.length > 1 ? btn("close", "", () => { rows.splice(i, 1); save(); renderRows(); tick(); }, "ghost sm") : null);
+      rows.length > 1 ? (() => { const b = btn("close", "", () => { rows.splice(i, 1); save(); renderRows(); tick(); }, "ghost sm"); b.setAttribute("aria-label", "Remove this group"); return b; })() : null);
   }), btn("add", "Add a group", () => { rows.push({ n: 1, rate: 30, per: "hour" }); save(); renderRows(); }, "ghost sm"));
   const elapsed = () => acc + (running ? Date.now() - started : 0);
   const tick = () => { const ms = elapsed(), c = F.meetingCost(perHour(), ms); big.textContent = money(c); timeEl.textContent = clock(ms); rateEl.textContent = `${money(perHour())} per hour · ${money(perHour() / 60)} per minute`; };
@@ -52,10 +52,10 @@ export function agenda(ctx) {
   const start = input({ type: "time", value: ctx.pref("start", "09:30"), "aria-label": "Start time" });
   const plan = h("div"), live = h("div.r4-agenda-live");
   let runIdx = -1, itemStart = 0, overAcc = 0;
-  const parse = () => ta.value.split(/\r?\n/).map((l) => /^\s*(\d+(?:\.\d+)?)\s*(?:m|min|mins|minutes)?\s*[-–:.]?\s*(.*)$/.exec(l)).filter(Boolean).map((m) => ({ min: Number(m[1]), title: m[2] || "Item" }));
+  const parse = () => ta.value.split(/\r?\n/).map((l) => /^\s*(\d+(?:\.\d+)?)\s*(?:m|min|mins|minutes)?\s*[-–:.]?\s*(.*)$/.exec(l)).filter(Boolean).map((m) => ({ min: Math.min(Number(m[1]) || 0, 1440), title: m[2] || "Item" })); // at most a day per item
   const render = () => {
     ctx.setPref("items", ta.value); ctx.setPref("start", start.value);
-    const [hh, mm] = (start.value || "09:00").split(":").map(Number), p = F.agendaPlan(parse(), hh * 60 + mm);
+    const [hh, mm] = (/^[0-9]{1,2}:[0-9]{2}/.test(start.value) ? start.value : "09:00").split(":").map(Number), p = F.agendaPlan(parse(), hh * 60 + mm);
     plan.replaceChildren(p.rows.length ? table([["Time", "Item", "Min"], ...p.rows.map((r, i) => [`${F.hhmm(r.start)}–${F.hhmm(r.end)}`, h("span" + (i === runIdx ? ".r4-best" : ""), r.title), String(r.min)]), ["", h("strong", `Ends ${F.hhmm(p.end)}`), h("strong", String(p.total))]]) : emptyNote("Add items like “10 Project update”."));
   };
   let liveFor = -2, dEl = null, barEl = null, behindEl = null;
@@ -86,7 +86,7 @@ export function agenda(ctx) {
   ta.addEventListener("input", debounce(render, 150)); start.addEventListener("input", render);
   render();
   return h("div.stack", h("div.grid2", field("Items: minutes then title, one per line", ta), field("Start time", start)), plan,
-    h("div.row.wrap", btn("play", "Run the meeting", () => { runIdx = 0; liveFor = -2; overAcc = 0; itemStart = Date.now(); render(); tick(); }, "primary"), copyBtn(() => { const [hh, mm] = start.value.split(":").map(Number); return F.agendaPlan(parse(), hh * 60 + mm).rows.map((r) => `${F.hhmm(r.start)}  ${r.title} (${r.min} min)`).join("\n"); }, "Copy agenda")), live);
+    h("div.row.wrap", btn("play", "Run the meeting", () => { runIdx = 0; liveFor = -2; overAcc = 0; itemStart = Date.now(); render(); tick(); }, "primary"), copyBtn(() => { const [hh, mm] = (start.value || "09:00").split(":").map(Number); return F.agendaPlan(parse(), hh * 60 + mm).rows.map((r) => `${F.hhmm(r.start)}  ${r.title} (${r.min} min)`).join("\n"); }, "Copy agenda")), live);
 }
 
 /* ============================================================ teleprompter */
@@ -161,7 +161,7 @@ export function proscons(ctx) {
     return card(h("h3", label), ...items.map((it, i) => h("div.r4-pcrow",
       h("input.input", { value: it.text, "aria-label": label + " item", oninput: (e) => { it.text = e.target.value; save(); } }),
       select([[1, "1 minor"], [2, "2"], [3, "3"], [4, "4"], [5, "5 major"]], it.weight, (v) => { it.weight = Number(v); save(); calc(); }, { "aria-label": "Weight" }),
-      btn("close", "", () => { items.splice(i, 1); save(); render(); }, "ghost sm"))),
+      (() => { const b = btn("close", "", () => { items.splice(i, 1); save(); render(); }, "ghost sm"); b.setAttribute("aria-label", "Remove " + label.toLowerCase().replace(/s$/, "") + " " + (i + 1)); return b; })())),
       btn("add", "Add", () => { items.push({ text: "", weight: 3 }); save(); render(); setTimeout(() => { const all = lists.querySelectorAll(".r4-pcrow input"); all[all.length - 1]?.focus(); }); }, "ghost sm"));
   };
   const calc = () => {
@@ -256,6 +256,7 @@ export function overpay(ctx) {
   const run = () => {
     const p = pn(P), r = pn(rate), n = Math.round(pn(yrs) * 12);
     if (!(p > 0 && n > 0)) { out.replaceChildren(emptyNote("Enter the balance, rate and years left.")); return; }
+    if (n > 600 || p > 1e12 || !(r >= 0 && r < 100)) { out.replaceChildren(emptyNote("Use up to 50 years, a rate from 0 to 100% and a realistic balance.")); return; }
     const L = lumps.value.split(/\r?\n/).map((l) => l.trim().split(/[\s,]+/)).filter((x) => x.length >= 2).map(([m, a]) => ({ month: parseInt(m, 10), amount: parseNum(a) })).filter((x) => x.month > 0 && x.amount > 0);
     const base = F.amortize(p, r, n), over = F.amortize(p, r, n, { extra: pn(extra), lumps: L, mode });
     const saved = base.interest - over.interest, months = base.months - over.months;
@@ -283,7 +284,7 @@ export function carbon(ctx) {
   let diet = ctx.pref("diet", "average"), green = ctx.pref("green", false);
   const out = h("div.stack");
   const run = () => {
-    const r = F.footprint({ ...Object.fromEntries(Object.entries(f).map(([k, el]) => [k, pn(el)])), diet, greenPower: green });
+    const r = F.footprint({ ...Object.fromEntries(Object.entries(f).map(([k, el]) => [k, Math.max(0, pn(el))])), diet, greenPower: green });
     const parts = [["Car & transport", r.travel], ["Flights", r.flights], ["Home energy", r.home], ["Food", r.food]], max = Math.max(...parts.map((p) => p[1]), 1);
     out.replaceChildren(kv("Estimated yearly footprint", `${fmtN(r.tonnes, { max: 1 })} tonnes CO₂e`, { big: true }),
       h("div.bars", parts.map(([n, v]) => h("div.bar-row", h("div", n), h("div.bar", h("span", { style: { width: (v / max) * 100 + "%" } })), h("div.bar-v", `${fmtN(v / 1000, { max: 2 })} t`)))),
@@ -309,7 +310,7 @@ export function rentbuy(ctx) {
   const out = h("div.stack");
   const run = () => {
     const p = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, pn(el)]));
-    if (!(p.price > 0 && p.horizon >= 1 && p.years > 0 && p.down < p.price)) { out.replaceChildren(emptyNote("Check the price, deposit and years.")); return; }
+    if (!(p.price > 0 && p.horizon >= 1 && p.years > 0 && p.years <= 50 && p.down >= 0 && p.down < p.price && p.rate >= 0 && p.rate < 100)) { out.replaceChildren(emptyNote("Check the price, deposit and years.")); return; }
     p.horizon = Math.min(40, Math.round(p.horizon));
     const r = F.rentVsBuy(p);
     out.replaceChildren(h("div.r4-verdict" + (r.better === "buy" ? ".ok" : ""), r.better === "buy" ? `Buying comes out ahead after ${p.horizon} years` : `Renting and investing comes out ahead after ${p.horizon} years`),

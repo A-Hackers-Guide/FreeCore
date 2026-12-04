@@ -170,16 +170,19 @@ export const supNum = (e) => String(e).split("").map((c) => SUP[+c]).join("");
 const gcdN = (a, b) => { a = Math.abs(a); b = Math.abs(b); while (b) [a, b] = [b, a % b]; return a; };
 // 150 → "5π/6", 180 → "π", 0 → "0", 37 → "37π/180".
 export function radFraction(deg) {
-  deg = ((Math.round(deg) % 360) + 360) % 360;
-  if (deg === 0) return "0";
-  const g = gcdN(deg, 180), num = deg / g, den = 180 / g;
+  if (!Number.isFinite(deg)) return "—";
+  // Work in hundredths of a degree so 37.5° → 5π/24 rather than being rounded to 38°.
+  const c = ((Math.round(deg * 100) % 36000) + 36000) % 36000;
+  if (c === 0) return "0";
+  const g = gcdN(c, 18000), num = c / g, den = 18000 / g;
   return (num === 1 ? "" : num) + "π" + (den === 1 ? "" : "/" + den);
 }
 const SIN_Q1 = { 0: "0", 15: "(√6 − √2)/4", 30: "1/2", 45: "√2/2", 60: "√3/2", 75: "(√6 + √2)/4", 90: "1" };
 const TAN_Q1 = { 0: "0", 15: "2 − √3", 30: "√3/3", 45: "1", 60: "√3", 75: "2 + √3", 90: "undefined" };
 // Exact sin, cos, tan for multiples of 15°, else null.
 export function exactTrig(deg) {
-  deg = ((Math.round(deg) % 360) + 360) % 360;
+  if (!Number.isInteger(deg)) return null; // 29.6° is not 30°
+  deg = ((deg % 360) + 360) % 360;
   if (deg % 15) return null;
   const ref = deg <= 90 ? deg : deg <= 180 ? 180 - deg : deg <= 270 ? deg - 180 : 360 - deg;
   const q = deg < 90 ? 1 : deg < 180 ? 2 : deg < 270 ? 3 : 4;

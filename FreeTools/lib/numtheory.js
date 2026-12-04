@@ -107,12 +107,20 @@ export function primesBetween(lo, hi, cap = 10000) {
   if (hi > Number.MAX_SAFE_INTEGER) throw new Error("Range too large.");
   const out = [];
   if (hi < lo) return { primes: out, more: false };
-  const root = Math.floor(Math.sqrt(hi));
-  const small = new Uint8Array(root + 1), base = [];
-  for (let i = 2; i <= root; i++) if (!small[i]) { base.push(i); for (let j = i * i; j <= root; j += i) small[j] = 1; }
+  // Base primes are sieved only as far as the segments reached so far need (√ of the
+  // segment end), so "primes from 2 to 10^15" stops after the first few thousand
+  // without first sieving up to 3·10^7.
+  let root = 0, base = [];
+  const grow = (need) => {
+    if (need <= root) return;
+    root = Math.max(need, Math.min(Math.floor(Math.sqrt(hi)), root * 2));
+    const small = new Uint8Array(root + 1); base = [];
+    for (let i = 2; i <= root; i++) if (!small[i]) { base.push(i); for (let j = i * i; j <= root; j += i) small[j] = 1; }
+  };
   const SEG = 1 << 16;
   for (let s = lo; s <= hi; s += SEG) {
     const e = Math.min(hi, s + SEG - 1), mark = new Uint8Array(e - s + 1);
+    grow(Math.floor(Math.sqrt(e)));
     for (const p of base) { let st = Math.max(p * p, Math.ceil(s / p) * p); for (let j = st; j <= e; j += p) mark[j - s] = 1; }
     for (let i = 0; i < mark.length; i++) if (!mark[i]) { out.push(s + i); if (out.length >= cap) return { primes: out, more: s + i < hi }; }
   }

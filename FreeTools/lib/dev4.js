@@ -302,12 +302,20 @@ export function shellSplit(cmd) {
   let cur = "", q = null, any = false;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
-    if (q) {
+    if (q === "$") {
+      // $'...' (ANSI-C quoting): backslash escapes are interpreted.
+      if (c === "'") q = null;
+      else if (c === "\\" && i + 1 < s.length) {
+        const n = s[++i], simple = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", f: "\f", v: "\v", "0": "\0" };
+        if (n === "x" && /^[0-9a-f]{1,2}/i.test(s.slice(i + 1))) { const hx = /^[0-9a-f]{1,2}/i.exec(s.slice(i + 1))[0]; cur += String.fromCharCode(parseInt(hx, 16)); i += hx.length; }
+        else cur += simple[n] ?? n;
+      } else cur += c;
+    } else if (q) {
       if (c === q) q = null;
       else if (c === "\\" && q === '"' && i + 1 < s.length && '"\\$`'.includes(s[i + 1])) cur += s[++i];
       else cur += c;
     } else if (c === "'" || c === '"') { q = c; any = true; }
-    else if (c === "$" && s[i + 1] === "'") { q = "'"; any = true; i++; }
+    else if (c === "$" && s[i + 1] === "'") { q = "$"; any = true; i++; }
     else if (c === "\\" && i + 1 < s.length) cur += s[++i];
     else if (/\s/.test(c)) { if (cur || any) out.push(cur); cur = ""; any = false; }
     else cur += c;
@@ -498,7 +506,7 @@ export function redirectConfig(rules, target) {
     case "netlify": return rules.map((r) => `${r.from}  ${r.to}  ${r.code}`).join("\n");
     case "caddy": return rules.map((r) => (r.code === 410 ? `respond ${r.from} 410` : `redir ${r.from} ${r.to} ${r.code}`)).join("\n");
     case "vercel": return JSON.stringify({ redirects: rules.filter((r) => r.code !== 410).map((r) => ({ source: r.from, destination: r.to, permanent: r.code === 301 || r.code === 308 })) }, null, 2);
-    case "html": return rules.map((r) => `<!-- ${r.from} -->\n<meta http-equiv="refresh" content="0; url=${r.to}">\n<link rel="canonical" href="${r.to}">`).join("\n\n");
+    case "html": return rules.map((r) => r.code === 410 ? `<!-- ${r.from}: gone (410) can't be done with a meta tag; delete the page or set it on the server -->` : `<!-- ${r.from} -->\n<meta http-equiv="refresh" content="0; url=${r.to}">\n<link rel="canonical" href="${r.to}">`).join("\n\n");
   }
   throw new Error("Unknown target");
 }

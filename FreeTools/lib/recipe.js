@@ -67,7 +67,7 @@ export const OPS = {
   htmlenc: { name: "HTML entities encode", cat: "Encode", args: [["Encode all non-ASCII", "bool", false]], run: (s, [all]) => T.htmlEncode(s, all) },
   htmldec: { name: "HTML entities decode", cat: "Encode", run: (s) => T.htmlDecode(s) },
   uniesc: { name: "Unicode escape (\\u)", cat: "Encode", run: (s) => s.split("").map((u) => { const c = u.charCodeAt(0); return c > 126 || c < 32 ? "\\u" + c.toString(16).padStart(4, "0") : u; }).join("") },
-  uniunesc: { name: "Unicode unescape", cat: "Encode", run: (s) => s.replace(/\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/gi, (m, a, b, c) => String.fromCodePoint(parseInt(a || b || c, 16))) },
+  uniunesc: { name: "Unicode unescape", cat: "Encode", run: (s) => s.replace(/\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/gi, (m, a, b, c) => { const cp = parseInt(a || b || c, 16); return cp <= 0x10ffff ? String.fromCodePoint(cp) : m; }) },
   rot13: { name: "ROT13", cat: "Cipher", run: (s) => T.rot13(s) },
   rot47: { name: "ROT47", cat: "Cipher", run: rot47 },
   caesar: { name: "Caesar shift", cat: "Cipher", args: [["Shift", "number", 3]], run: (s, [n]) => caesar(s, Number(n) || 0) },

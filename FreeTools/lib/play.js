@@ -160,7 +160,7 @@ export function parseClockTime(s) {
   if (!m) return NaN;
   let hh = +m[1]; const mm = m[2] ? +m[2] : 0, ss = m[3] ? +m[3] : 0;
   if (m[4]) { if (hh < 1 || hh > 12) return NaN; if (m[4][0] === "p" && hh < 12) hh += 12; if (m[4][0] === "a" && hh === 12) hh = 0; }
-  if (hh > 24 || mm > 59 || ss > 59) return NaN;
+  if (hh > 24 || mm > 59 || ss > 59 || (hh === 24 && (mm || ss))) return NaN;
   return hh * 60 + mm + ss / 60;
 }
 // Minutes from a to b, wrapping past midnight.

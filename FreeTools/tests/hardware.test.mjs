@@ -75,5 +75,5 @@ test("typing stats", () => {
   const s = typingStats("the cat sat", "the cot sat", 60000);
   assert.equal(s.correct, 10); assert.equal(s.typed, 11);
   assert.equal(s.wpm, 2); assert.equal(s.raw, 2.2); assert.equal(s.accuracy, 91);
-  assert.deepEqual(typingStats("", "abc", 0), { typed: 0, correct: 0, errors: 0, wpm: 0, raw: 0, accuracy: 100 });
+  assert.deepEqual(typingStats("", "abc", 0), { typed: 0, correct: 0, errors: 0, wpm: 0, raw: 0, net: 0, accuracy: 100 });
 });

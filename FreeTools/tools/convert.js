@@ -38,12 +38,18 @@ export function units(ctx) {
     const U = CATEGORIES[cat].units;
     if (!Number.isFinite(v)) { result.textContent = "—"; all.replaceChildren(); return; }
     const r = convert(v, cat, from, to);
+    // 0 L/100 km has no mpg equivalent, -500 K isn't a temperature: say so instead of ∞ / NaN.
+    if (!Number.isFinite(r) || (cat === "temperature" && convert(v, cat, from, "k") < -1e-9)) {
+      result.dataset.v = ""; result.textContent = "—";
+      formula.textContent = cat === "temperature" ? "That's colder than absolute zero (0 K)." : "No equivalent for this value.";
+      all.replaceChildren(); return;
+    }
     const txt = fmtN(r, { sig: 10 });
     result.dataset.v = txt;
     result.replaceChildren(h("span.cr-n", txt), h("span.cr-u", " " + U[to].sym));
     const one = convert(1, cat, from, to);
     formula.textContent = U[from].to || U[to].to ? `${fmtN(v)} ${U[from].sym} = ${txt} ${U[to].sym}` : `1 ${U[from].sym} = ${fmtN(one, { sig: 10 })} ${U[to].sym}`;
-    all.replaceChildren(...convertAll(v, cat, from).filter((x) => x.id !== from).map((x) => kv(x.name, `${fmtN(x.value, { sig: 8 })} ${x.sym}`)));
+    all.replaceChildren(...convertAll(v, cat, from).filter((x) => x.id !== from).map((x) => kv(x.name, Number.isFinite(x.value) ? `${fmtN(x.value, { sig: 8 })} ${x.sym}` : "—")));
   }
   value.oninput = calc;
   const cats = seg(Object.entries(CATEGORIES).map(([id, c]) => [id, c.name]), cat, (c) => { cat = c; ctx.setPref("cat", c); build(); }, "Category");
@@ -104,7 +110,7 @@ export async function currency(ctx) {
     if (!data) return;
     const v = readValue(amount.value);
     const R = data.rates;
-    if (!R[from] || !R[to] || !Number.isFinite(v)) { result.textContent = "—"; return; }
+    if (!R[from] || !R[to] || !Number.isFinite(v)) { result.textContent = "—"; result.dataset.v = ""; return; }
     const r = (v / R[from]) * R[to];
     result.dataset.v = r.toFixed(r < 1 ? 6 : 2);
     result.replaceChildren(h("span.cr-n", fmtCur(r, to)));

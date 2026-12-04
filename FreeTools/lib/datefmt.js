@@ -10,6 +10,9 @@ export const EPOCHS = {
 export const GPS_LEAP = 18; // GPS is ahead of UTC by 18 s (since 2017)
 
 const pad = (n, l = 2) => String(Math.trunc(Math.abs(n))).padStart(l, "0");
+// ISO 8601 years: 4 digits for 0000-9999, otherwise signed and 6 digits.
+const yr = (y) => (y >= 0 && y <= 9999 ? pad(y, 4) : (y < 0 ? "-" : "+") + pad(y, 6));
+const MAX_MS = 8.64e15; // the range of a JavaScript Date
 export function zoneOffset(tz, ms) {
   if (!tz || tz === "UTC") return 0;
   try {
@@ -31,7 +34,7 @@ export function isoWeekDate(y, m, d) {
 }
 export const dayOfYear = (y, m, d) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 86400000) + 1;
 
-// Excel serials (wall time as UTC). 1900 system keeps Lotus' fake 29 Feb 1900 (serial 60).
+// Spreadsheet serials (wall time as UTC). The 1900 system keeps the historic fake 29 Feb 1900 (serial 60).
 export function toExcel(ms, system = 1900) {
   const days = ms / 86400000;
   if (system === 1904) return days + 24107; // 1904-01-01 is 24107 days before 1970
@@ -54,6 +57,7 @@ export const fromWebkit = (t) => Number(BigInt(t) / 1000n - EPOCHS.filetime);
 export function toGPS(ms) { const s = (ms - EPOCHS.gps) / 1000 + GPS_LEAP; return { week: Math.floor(s / 604800), seconds: +(s - Math.floor(s / 604800) * 604800).toFixed(3), total: s }; }
 
 export function formatAll(ms, tz = "UTC") {
+  if (!(Math.abs(ms) <= MAX_MS)) throw new Error("That moment is outside the range dates can show (about 271,821 BC to AD 275,760).");
   const off = zoneOffset(tz, ms), w = wall(ms, off), u = wall(ms, 0);
   const frac = w.ms ? "." + pad(w.ms, 3) : "";
   const iw = isoWeekDate(w.y, w.mo, w.d), doy = dayOfYear(w.y, w.mo, w.d);
@@ -61,34 +65,35 @@ export function formatAll(ms, tz = "UTC") {
   const g = toGPS(ms);
   return [
     ["iso", "ISO 8601 (UTC)", new Date(ms).toISOString()],
-    ["isoz", "ISO 8601 (with offset)", `${w.y}-${pad(w.mo)}-${pad(w.d)}T${pad(w.h)}:${pad(w.mi)}:${pad(w.s)}${frac}${offStr(off)}`],
-    ["rfc3339", "RFC 3339", `${w.y}-${pad(w.mo)}-${pad(w.d)} ${pad(w.h)}:${pad(w.mi)}:${pad(w.s)}${frac}${off === 0 ? "Z" : offStr(off)}`],
+    ["isoz", "ISO 8601 (with offset)", `${yr(w.y)}-${pad(w.mo)}-${pad(w.d)}T${pad(w.h)}:${pad(w.mi)}:${pad(w.s)}${frac}${offStr(off)}`],
+    ["rfc3339", "RFC 3339", `${yr(w.y)}-${pad(w.mo)}-${pad(w.d)} ${pad(w.h)}:${pad(w.mi)}:${pad(w.s)}${frac}${off === 0 ? "Z" : offStr(off)}`],
     ["rfc2822", "RFC 2822 (email)", `${DOW[w.dow]}, ${pad(w.d)} ${MON[w.mo - 1]} ${w.y} ${pad(w.h)}:${pad(w.mi)}:${pad(w.s)} ${offStr(off, false)}`],
     ["http", "HTTP date", `${DOW[u.dow]}, ${pad(u.d)} ${MON[u.mo - 1]} ${u.y} ${pad(u.h)}:${pad(u.mi)}:${pad(u.s)} GMT`],
     ["unix", "Unix seconds", String(Math.floor(ms / 1000))],
     ["unixms", "Unix milliseconds", String(bigMs)],
     ["unixus", "Unix microseconds", String(bigMs * 1000n)],
     ["unixns", "Unix nanoseconds", String(bigMs * 1000000n)],
-    ["excel", "Excel / Sheets serial (1900)", String(+toExcel(ms + off * 60000).toFixed(8))],
-    ["excel1904", "Excel serial (1904, old Mac)", String(+toExcel(ms + off * 60000, 1904).toFixed(8))],
+    ["excel", "Spreadsheet serial (1900 system)", String(+toExcel(ms + off * 60000).toFixed(8))],
+    ["excel1904", "Spreadsheet serial (1904 system)", String(+toExcel(ms + off * 60000, 1904).toFixed(8))],
     ["jd", "Julian Day", String(+toJulian(ms).toFixed(6))],
     ["mjd", "Modified Julian Day", String(+(toJulian(ms) - 2400000.5).toFixed(6))],
-    ["filetime", "Windows FILETIME", String(toFiletime(ms))],
+    ["filetime", "FILETIME (100 ns since 1601)", String(toFiletime(ms))],
     ["ldap", "LDAP / Active Directory", String(toFiletime(ms))],
-    ["ticks", ".NET ticks", String(toTicks(ms))],
-    ["webkit", "Chrome / WebKit time (µs since 1601)", String(toWebkit(ms))],
-    ["cocoa", "Apple Cocoa / Core Data (s since 2001)", String(+((ms - EPOCHS.cocoa) / 1000).toFixed(3))],
+    ["ticks", "Ticks (100 ns since year 1)", String(toTicks(ms))],
+    ["webkit", "WebKit time (µs since 1601)", String(toWebkit(ms))],
+    ["cocoa", "Cocoa reference date (s since 2001)", String(+((ms - EPOCHS.cocoa) / 1000).toFixed(3))],
     ["gps", "GPS week & seconds", `week ${g.week}, ${g.seconds} s`],
-    ["isoweek", "ISO week date", `${iw.year}-W${pad(iw.week)}-${iw.day}`],
-    ["ordinal", "Ordinal date", `${w.y}-${pad(doy, 3)}`],
+    ["isoweek", "ISO week date", `${yr(iw.year)}-W${pad(iw.week)}-${iw.day}`],
+    ["ordinal", "Ordinal date", `${yr(w.y)}-${pad(doy, 3)}`],
     ["doy", "Day of year", `${doy} of ${(w.y % 4 === 0 && w.y % 100 !== 0) || w.y % 400 === 0 ? 366 : 365}`],
   ];
 }
 
 export const INPUT_KINDS = [["auto", "Auto-detect"], ["date", "Date text (ISO, RFC…)"], ["unix", "Unix seconds"], ["unixms", "Unix ms"], ["unixus", "Unix µs"], ["unixns", "Unix ns"],
-  ["excel", "Excel serial (1900)"], ["excel1904", "Excel serial (1904)"], ["jd", "Julian Day"], ["mjd", "Modified Julian Day"], ["filetime", "FILETIME / LDAP"], ["ticks", ".NET ticks"],
-  ["webkit", "Chrome/WebKit µs"], ["cocoa", "Cocoa seconds"], ["gps", "GPS seconds"]];
+  ["excel", "Spreadsheet serial (1900)"], ["excel1904", "Spreadsheet serial (1904)"], ["jd", "Julian Day"], ["mjd", "Modified Julian Day"], ["filetime", "FILETIME / LDAP"], ["ticks", "Ticks (100 ns since year 1)"],
+  ["webkit", "WebKit µs"], ["cocoa", "Cocoa seconds"], ["gps", "GPS seconds"]];
 
+const inRange = (r) => { if (!(Math.abs(r.ms) <= MAX_MS)) throw new Error("That number is outside the range dates can show (about 271,821 BC to AD 275,760)."); return r; };
 // Returns { ms, kind } or throws.
 export function parseAny(input, kind = "auto") {
   const s = String(input).trim();
@@ -104,7 +109,7 @@ export function parseAny(input, kind = "auto") {
   };
   if (kind !== "auto" && kind !== "date") {
     if (!isNum) throw new Error("That format needs a number.");
-    return { ms: byKind[kind](), kind };
+    return inRange({ ms: byKind[kind](), kind });
   }
   if (isNum && kind === "auto") {
     const a = Math.abs(num);
@@ -118,19 +123,25 @@ export function parseAny(input, kind = "auto") {
     else if (a >= 1.1e17 && a < 1.8e17) k = "filetime";
     else if (a >= 5e17 && a < 7e17) k = "ticks";
     else k = "unixns";
-    return { ms: byKind[k](), kind: k };
+    return inRange({ ms: byKind[k](), kind: k });
   }
   let m = /^(\d{4})-?W(\d{2})-?([1-7])?$/i.exec(s);
   if (m) {
     const y = +m[1], wk = +m[2], d = +(m[3] || 1);
+    const weeks = isoWeekDate(y, 12, 28).week; // 28 December is always in the year's last ISO week
+    if (wk < 1 || wk > weeks) throw new Error(`${y} has weeks 01 to ${weeks}.`);
     const jan4 = Date.UTC(y, 0, 4), dow = (new Date(jan4).getUTCDay() + 6) % 7;
     return { ms: jan4 - dow * 86400000 + ((wk - 1) * 7 + d - 1) * 86400000, kind: "isoweek" };
   }
   m = /^(\d{4})-(\d{3})$/.exec(s);
-  if (m) return { ms: Date.UTC(+m[1], 0, 1) + (+m[2] - 1) * 86400000, kind: "ordinal" };
+  if (m) {
+    const y = +m[1], days = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 365;
+    if (+m[2] < 1 || +m[2] > days) throw new Error(`${y} has days 001 to ${days}.`);
+    return { ms: Date.UTC(y, 0, 1) + (+m[2] - 1) * 86400000, kind: "ordinal" };
+  }
   m = /^\/Date\((-?\d+)([+-]\d{4})?\)\/$/.exec(s);
   if (m) return { ms: +m[1], kind: "dotnetjson" };
   const t = Date.parse(s.replace(/ UTC$/i, "Z"));
-  if (!Number.isFinite(t)) throw new Error("Couldn't read that. Try 2026-12-31T23:59:00Z, a Unix time, an Excel serial or 2026-W53-4.");
+  if (!Number.isFinite(t)) throw new Error("Couldn't read that. Try 2026-12-31T23:59:00Z, a Unix time, a spreadsheet serial or 2026-W53-4.");
   return { ms: t, kind: "date" };
 }

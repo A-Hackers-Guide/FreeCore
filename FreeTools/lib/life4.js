@@ -218,7 +218,8 @@ export function footprint({ petrolKm = 0, dieselKm = 0, hybridKm = 0, evKm = 0, 
 
 /* ========================================================== rent vs buy */
 export function rentVsBuy({ price, down, rate, years = 25, horizon = 10, taxPct = 1, maintPct = 1, insurance = 0, growth = 3, buyCostPct = 3, sellCostPct = 5, rent, rentGrowth = 3, invest = 5 }) {
-  const loan = price - down, months = years * 12, pay = payment(loan, rate, months);
+  horizon = Math.min(100, Math.max(1, Math.round(Number(horizon) || 1)));
+  const loan = price - down, months = Math.max(1, Math.round(years * 12)), pay = payment(loan, rate, months);
   let bal = loan, value = price, r = rent, pot = down + price * (buyCostPct / 100); // renter invests what the buyer spent upfront
   let buyerSpent = down + price * (buyCostPct / 100), renterSpent = 0;
   const yearly = [];

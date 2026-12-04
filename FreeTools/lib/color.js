@@ -1,8 +1,17 @@
 // Colour conversions (sRGB, HSL, HSV, OKLCH) and WCAG contrast.
 export const clamp01 = (x) => Math.min(1, Math.max(0, x));
 
+// Returns null for anything that isn't a complete, finite colour (never NaN channels).
 export function parseColor(s) {
-  s = String(s).trim().toLowerCase();
+  let c;
+  try { c = parseColorRaw(s); } catch { return null; } // e.g. "rgb(1, 2)" with a missing channel
+  if (!c || ![c.r, c.g, c.b, c.a].every(Number.isFinite)) return null;
+  const ch = (x) => Math.min(255, Math.max(0, Math.round(x)));
+  return { r: ch(c.r), g: ch(c.g), b: ch(c.b), a: clamp01(c.a) };
+}
+function parseColorRaw(s) {
+  s = String(s ?? "").trim().toLowerCase();
+  if (s.length > 200) return null;
   let m;
   if ((m = /^#?([0-9a-f]{3,8})$/.exec(s))) {
     let h = m[1];
@@ -25,7 +34,7 @@ export function parseColor(s) {
     const L = p[0].endsWith("%") ? parseFloat(p[0]) / 100 : parseFloat(p[0]);
     return { ...oklchToRgb(L, parseFloat(p[1]), parseFloat(p[2])), a: p[3] != null ? alpha(p[3]) : 1 };
   }
-  return NAMED[s] ? parseColor(NAMED[s]) : null;
+  return NAMED[s] ? parseColorRaw(NAMED[s]) : null;
 }
 const alpha = (x) => (x.endsWith("%") ? parseFloat(x) / 100 : parseFloat(x));
 const NAMED = { black: "#000000", white: "#ffffff", red: "#ff0000", green: "#008000", blue: "#0000ff", yellow: "#ffff00", orange: "#ffa500", purple: "#800080",
@@ -33,7 +42,8 @@ const NAMED = { black: "#000000", white: "#ffffff", red: "#ff0000", green: "#008
   olive: "#808000", silver: "#c0c0c0", brown: "#a52a2a", gold: "#ffd700", indigo: "#4b0082", violet: "#ee82ee", coral: "#ff7f50", salmon: "#fa8072", tomato: "#ff6347",
   rebeccapurple: "#663399", transparent: "#00000000" };
 
-export const toHex = ({ r, g, b, a = 1 }) => "#" + [r, g, b].map((x) => Math.round(x).toString(16).padStart(2, "0")).join("") + (a < 1 ? Math.round(a * 255).toString(16).padStart(2, "0") : "");
+const byte = (x) => Math.min(255, Math.max(0, Math.round(Number(x) || 0)));
+export const toHex = ({ r, g, b, a = 1 }) => "#" + [r, g, b].map((x) => byte(x).toString(16).padStart(2, "0")).join("") + (a < 1 ? byte(a * 255).toString(16).padStart(2, "0") : "");
 
 export function rgbToHsl({ r, g, b }) {
   r /= 255; g /= 255; b /= 255;

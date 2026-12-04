@@ -18,7 +18,8 @@ export function stats(xs) {
   const ss = xs.reduce((a, x) => a + (x - mean) ** 2, 0);
   const counts = new Map();
   for (const x of xs) counts.set(x, (counts.get(x) || 0) + 1);
-  const top = Math.max(...counts.values());
+  let top = 0;
+  for (const c of counts.values()) if (c > top) top = c; // (no spread: huge lists overflow the stack)
   const mode = top > 1 ? [...counts].filter(([, c]) => c === top).map(([v]) => v).sort((a, b) => a - b) : [];
   const q1 = quantile(s, 0.25), q3 = quantile(s, 0.75);
   const geo = s[0] > 0 ? Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / n) : NaN;
@@ -101,6 +102,7 @@ export class Frac {
   div(o) { return new Frac(this.n * o.d, this.d * o.n); }
   pow(k) {
     if (k.d !== 1n) throw new Error("Only whole-number powers");
+    if (k.n > 10000n || k.n < -10000n) throw new Error("Powers up to 10000 only");
     let e = k.n, r = new Frac(1n), b = this;
     if (e < 0n) { b = new Frac(this.d, this.n); e = -e; }
     while (e > 0n) { if (e & 1n) r = r.mul(b); b = b.mul(b); e >>= 1n; }
@@ -112,7 +114,14 @@ export class Frac {
     const neg = this.n < 0n, a = neg ? -this.n : this.n, w = a / this.d, r = a % this.d;
     return (neg ? "-" : "") + (w ? `${w} ${r}/${this.d}` : `${r}/${this.d}`);
   }
-  valueOf() { return Number(this.n) / Number(this.d); }
+  valueOf() {
+    const v = Number(this.n) / Number(this.d);
+    if (!Number.isNaN(v)) return v;
+    // Both huge (Infinity / Infinity): scale them down by the same power of ten first.
+    const len = (b) => (b < 0n ? -b : b).toString().length;
+    const k = 10n ** BigInt(Math.max(0, len(this.d) - 300));
+    return Number(this.n / k) / Number(this.d / k);
+  }
 }
 // Evaluate "1 1/2 + 3/4 * (2 - 1/3)" exactly. Mixed numbers: "1 1/2".
 export function evalFraction(src) {

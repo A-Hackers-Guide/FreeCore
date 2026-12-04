@@ -93,7 +93,7 @@ export function readZip(bytes) {
   const out = [];
   const utf = new TextDecoder("utf-8"), cp437 = new TextDecoder("latin1");
   for (let i = 0; i < count; i++) {
-    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error("The ZIP's file list is damaged.");
+    if (p + 46 > b.length || dv.getUint32(p, true) !== 0x02014b50) throw new Error("The ZIP's file list is damaged.");
     const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true);
     const time = dv.getUint16(p + 12, true), date = dv.getUint16(p + 14, true), crc = dv.getUint32(p + 16, true);
     const csize = dv.getUint32(p + 20, true), size = dv.getUint32(p + 24, true);
@@ -111,8 +111,9 @@ export async function entryData(bytes, entry) {
   const b = toBytes(bytes), dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   if (entry.encrypted) throw new Error(`${entry.name} is password-protected.`);
   const p = entry.local;
-  if (dv.getUint32(p, true) !== 0x04034b50) throw new Error(`${entry.name}: damaged entry.`);
+  if (p + 30 > b.length || dv.getUint32(p, true) !== 0x04034b50) throw new Error(`${entry.name}: damaged entry.`);
   const start = p + 30 + dv.getUint16(p + 26, true) + dv.getUint16(p + 28, true);
+  if (start + entry.csize > b.length) throw new Error(`${entry.name} is damaged (the archive is cut short).`);
   const raw = b.subarray(start, start + entry.csize);
   let data;
   if (entry.method === 0) data = raw.slice();

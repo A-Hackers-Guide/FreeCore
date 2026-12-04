@@ -3,7 +3,7 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freetools",
-  version: 4,
+  version: 5,
   shell: ["./", "index.html", "style.css", "app.js", "registry.js", "data.js", "ui.js", "services.js", "ux4.js",
     "tools/clock.js", "tools/code.js", "tools/convert.js", "tools/dev.js", "tools/device.js", "tools/files.js",
     "tools/hardware.js", "tools/life.js", "tools/math.js", "tools/media.js", "tools/pdf2.js", "tools/science.js",
@@ -11,6 +11,7 @@ freecoreSW({
     "tools/calc3.js", "tools/play.js", "tools/text3.js", "tools/dev3.js", "tools/files3.js", "tools/image3.js", "tools/audio3.js", "tools/life3.js", "tools/device3.js",
     "lib/calc3.js", "lib/play.js", "lib/text3.js", "lib/dev3.js", "lib/pdf3.js", "lib/files3.js", "lib/image3.js", "lib/audio3.js", "lib/life3.js", "lib/device3.js",
     "styles/calc3.css", "styles/play.css", "styles/text3.css", "styles/dev3.css", "styles/files3.css", "styles/image3.css", "styles/audio3.css", "styles/life3.css", "styles/device3.css",
+    "tools/q5.js", "lib/q5.js", "styles/q5.css",
     "tools/learn4.js", "tools/sci4.js", "tools/lang4.js", "tools/life4.js", "tools/make4.js", "tools/dev4.js",
     "lib/learn4.js", "lib/sci4.js", "lib/wordlist4.js", "lib/lang4.js", "lib/life4.js", "lib/make4.js", "lib/dev4.js", "lib/a11y4.js", "styles/r4.css",
     "lib/barcode.js", "lib/base.js", "lib/cal.js", "lib/codefmt.js", "lib/color.js", "lib/cron.js",

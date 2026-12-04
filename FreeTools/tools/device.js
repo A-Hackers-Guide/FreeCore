@@ -3,8 +3,27 @@
 // dictation, text-to-speech and white noise.
 import { h, toast, device, keepAwake, haptic, fmt, online } from "../../core/core.js";
 import { btn, field, input, num, textarea, select, seg, toggle, range, kv, kvList, fmtN, copyText, copyBtn, shareRow, errorBox, card, emptyNote, ic, audio } from "../ui.js";
+import { detectPitch, freqToNote, rmsDb } from "../lib/audio3.js";
+import { cardinal16, headingFrom, tilt, fmtBatteryTime, pxPerMmFromCard, CARD_MM } from "../lib/device3.js";
 
-const micErr = (e) => (e && e.name === "NotAllowedError" ? "Microphone permission was denied. Allow it in the browser's site settings." : "Couldn't open the microphone.");
+const micErr = (e) => (e && e.name === "NotAllowedError" ? "Microphone permission was denied. Allow it in the browser's site settings."
+  : e && e.name === "NotFoundError" ? "No microphone was found on this device."
+  : e && e.name === "NotReadableError" ? "The microphone is busy in another app."
+  : e && e.name === "NoMic" ? "This browser doesn't give web pages microphone access (it needs a secure https page)."
+  : e && e.name === "NoAudio" ? "This browser can't process sound (Web Audio isn't available)."
+  : "Couldn't open the microphone.");
+// Opens the microphone and an analyser; on any failure releases what it opened and throws a named error.
+async function openMic(fftSize = 2048) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error("no mic"), { name: "NoMic" });
+  const c = audio();
+  if (!c) throw Object.assign(new Error("no audio"), { name: "NoAudio" });
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  try {
+    const src = c.createMediaStreamSource(stream), an = c.createAnalyser();
+    an.fftSize = fftSize; src.connect(an);
+    return { stream, src, an };
+  } catch (e) { stream.getTracks().forEach((t) => t.stop()); throw Object.assign(new Error("no audio"), { name: "NoAudio" }); }
+}
 
 /* ============================================================== flashlight */
 export function flashlight(ctx) {
@@ -57,10 +76,10 @@ export function soundmeter(ctx) {
   const hist = [];
   const describe = (db) => db < 30 ? "Very quiet (whisper)" : db < 45 ? "Quiet (library)" : db < 60 ? "Moderate (conversation)" : db < 75 ? "Loud (busy street)" : db < 90 ? "Very loud (lawn mower)" : db < 105 ? "Harmful over time (concert)" : "Dangerous";
   const loop = () => {
+    if (!an) return;
     const buf = new Float32Array(an.fftSize);
     an.getFloatTimeDomainData(buf);
-    let rms = 0; for (const x of buf) rms += x * x; rms = Math.sqrt(rms / buf.length);
-    const dbfs = 20 * Math.log10(Math.max(rms, 1e-8)), db = Math.max(0, dbfs + offset);
+    const db = Math.max(0, rmsDb(buf) + offset);
     min = Math.min(min, db); max = Math.max(max, db); sum += db; n++;
     val.textContent = db.toFixed(0) + " dB"; label.textContent = describe(db);
     bar.firstChild.style.width = Math.min(100, (db / 120) * 100) + "%"; bar.dataset.level = db < 70 ? "ok" : db < 90 ? "warn" : "bad";
@@ -73,52 +92,34 @@ export function soundmeter(ctx) {
   const start = async () => {
     if (stream) return stop();
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-      const c = audio(); src = c.createMediaStreamSource(stream); an = c.createAnalyser(); an.fftSize = 2048; src.connect(an);
+      ({ stream, src, an } = await openMic(2048));
       min = Infinity; max = -Infinity; sum = 0; n = 0;
       startBtn.replaceChildren(ic("stop"), "Stop"); loop();
-    } catch (e) { toast(micErr(e)); stream = null; }
+    } catch (e) { toast(micErr(e)); stream = null; src = null; an = null; }
   };
-  const stop = () => { cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; try { src && src.disconnect(); } catch {} startBtn.replaceChildren(ic("mic"), "Start"); };
+  const stop = () => { cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; try { src && src.disconnect(); } catch {} src = null; an = null; startBtn.replaceChildren(ic("mic"), "Start"); };
   const startBtn = btn("mic", "Start", start, "primary lg-btn");
   ctx.cleanup(stop);
-  return h("div.stack.narrow.db", val, label, bar, stats, canvas, startBtn,
+  return h("div.stack.narrow.db", val, label, bar, stats, canvas, h("div.row.wrap", startBtn, copyBtn(() => (n ? `${val.textContent} (${label.textContent}) · ${stats.textContent}` : ""), "Copy reading")),
     h("details.card", h("summary", "Calibrate"), h("p.small.muted", "Phone and laptop microphones differ. If you know the real level of a sound (from a proper meter), adjust until they match."),
       field("Offset", range(60, 130, 1, offset, (v) => { offset = v; ctx.setPref("offset", v); }, "Calibration offset"))),
     h("p.small.muted", "Approximate readings, not for safety or legal measurements."));
 }
 
 /* ================================================================ tuner */
-const NOTES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
-function autoCorrelate(buf, rate) {
-  let rms = 0; for (const x of buf) rms += x * x;
-  if (Math.sqrt(rms / buf.length) < 0.01) return -1;
-  let r1 = 0, r2 = buf.length - 1;
-  const th = 0.2;
-  for (let i = 0; i < buf.length / 2; i++) if (Math.abs(buf[i]) < th) { r1 = i; break; }
-  for (let i = 1; i < buf.length / 2; i++) if (Math.abs(buf[buf.length - i]) < th) { r2 = buf.length - i; break; }
-  const b = buf.slice(r1, r2), n = b.length, c = new Float32Array(n);
-  for (let i = 0; i < n; i++) for (let j = 0; j < n - i; j++) c[i] += b[j] * b[j + i];
-  let d = 0; while (d < n - 1 && c[d] > c[d + 1]) d++;
-  let maxv = -1, maxp = -1;
-  for (let i = d; i < n; i++) if (c[i] > maxv) { maxv = c[i]; maxp = i; }
-  let T0 = maxp;
-  if (T0 <= 0) return -1;
-  const x1 = c[T0 - 1], x2 = c[T0], x3 = c[T0 + 1] ?? x2, a = (x1 + x3 - 2 * x2) / 2, bb = (x3 - x1) / 2;
-  if (a) T0 -= bb / (2 * a);
-  return rate / T0;
-}
 export function tuner(ctx) {
   let stream = null, raf = 0, an = null, src = null, a4 = ctx.pref("a4", 440);
   const note = h("div.tuner-note", "—"), freq = h("div.small.muted.mono", ""), cents = h("div.tuner-cents", "");
   const needle = h("div.tuner-needle");
   const loop = () => {
+    if (!an) return;
     const buf = new Float32Array(an.fftSize);
     an.getFloatTimeDomainData(buf);
-    const f = autoCorrelate(buf, an.context.sampleRate);
-    if (f > 30 && f < 4200) {
-      const n = 12 * Math.log2(f / a4) + 69, r = Math.round(n), c = Math.round((n - r) * 100);
-      note.textContent = NOTES[((r % 12) + 12) % 12] + (Math.floor(r / 12) - 1);
+    const f = detectPitch(buf, an.context.sampleRate);
+    const nt = f > 30 && f < 4200 ? freqToNote(f, a4) : null;
+    if (nt) {
+      const c = nt.cents;
+      note.textContent = nt.label;
       freq.textContent = f.toFixed(1) + " Hz";
       cents.textContent = (c > 0 ? "+" : "") + c + " cents";
       needle.style.transform = `rotate(${Math.max(-50, Math.min(50, c)) * 0.9}deg)`;
@@ -129,18 +130,17 @@ export function tuner(ctx) {
   const start = async () => {
     if (stream) return stop();
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-      const c = audio(); src = c.createMediaStreamSource(stream); an = c.createAnalyser(); an.fftSize = 2048; src.connect(an);
+      ({ stream, src, an } = await openMic(2048));
       startBtn.replaceChildren(ic("stop"), "Stop"); loop();
-    } catch (e) { toast(micErr(e)); stream = null; }
+    } catch (e) { toast(micErr(e)); stream = null; src = null; an = null; }
   };
-  const stop = () => { cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; try { src && src.disconnect(); } catch {} startBtn.replaceChildren(ic("mic"), "Start"); };
+  const stop = () => { cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; try { src && src.disconnect(); } catch {} src = null; an = null; startBtn.replaceChildren(ic("mic"), "Start"); };
   const startBtn = btn("mic", "Start", start, "primary lg-btn");
   ctx.cleanup(stop);
-  const ref = (f, l) => btn("volume", l, () => { const c = audio(); const o = c.createOscillator(), g = c.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0.0001, c.currentTime); g.gain.exponentialRampToValueAtTime(0.3, c.currentTime + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 2); o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 2.1); }, "ghost sm");
+  const ref = (f, l) => btn("volume", l, () => { const c = audio(); if (!c) return toast(micErr({ name: "NoAudio" })); const o = c.createOscillator(), g = c.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0.0001, c.currentTime); g.gain.exponentialRampToValueAtTime(0.3, c.currentTime + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 2); o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 2.1); }, "ghost sm");
   const gtr = [["E2", 82.41], ["A2", 110], ["D3", 146.83], ["G3", 196], ["B3", 246.94], ["E4", 329.63]];
   return h("div.stack.narrow.tuner",
-    h("div.tuner-dial", h("div.tuner-scale"), needle), note, cents, freq, startBtn,
+    h("div.tuner-dial", h("div.tuner-scale"), needle), note, cents, freq, h("div.row.wrap", startBtn, copyBtn(() => (freq.textContent ? `${note.textContent} ${cents.textContent} · ${freq.textContent}` : ""), "Copy reading")),
     h("h3", "Reference tones (guitar)"), h("div.row.wrap", gtr.map(([n, f]) => ref(f * (a4 / 440), n))),
     field(`A4 = ${a4} Hz`, range(415, 466, 1, a4, (v) => { a4 = v; ctx.setPref("a4", v); }, "A4 reference")),
     h("a.btn.ghost", { href: "../FreeMusic/" }, ic("music"), "Open FreeMusic"));
@@ -165,19 +165,28 @@ export function ruler(ctx) {
     }
     readout.textContent = calibrated() ? `Calibrated: ${pxPerMm.toFixed(3)} px per mm.` : "Not calibrated yet: lengths are a guess. Calibrate with a bank card below.";
   };
-  // Calibration: resize a card outline to match an ID-1 card (85.60 mm wide).
-  let cardPx = 85.6 * pxPerMm;
-  const cardBox = h("div.cal-card", { style: { width: cardPx + "px", height: cardPx * (53.98 / 85.6) + "px" } }, "Bank card");
-  const slider = range(150, 900, 0.5, cardPx, (v) => { cardPx = v; cardBox.style.width = v + "px"; cardBox.style.height = v * (53.98 / 85.6) + "px"; }, "Card width");
+  // Calibration: resize a card outline to match an ID-1 card (85.60 × 53.98 mm). On a narrow
+  // phone the long edge is wider than the screen, so match the short edge (the card held upright).
+  let edge = ctx.pref("edge", window.innerWidth < 520 ? "short" : "long");
+  let cardPx = CARD_MM[edge] * pxPerMm;
+  const cardBox = h("div.cal-card", { style: { maxWidth: "none", boxSizing: "border-box", flex: "none" } }, "Bank card");
+  const sizeCard = () => {
+    // The matched edge is drawn horizontally; the other edge follows the card's proportions.
+    const other = edge === "long" ? cardPx * (CARD_MM.short / CARD_MM.long) : cardPx * (CARD_MM.long / CARD_MM.short);
+    cardBox.style.width = cardPx + "px"; cardBox.style.height = other + "px";
+  };
+  const slider = range(100, 900, 0.5, cardPx, (v) => { cardPx = v; sizeCard(); }, "Card edge width in pixels");
+  const edgeSeg = seg([["long", "Long edge"], ["short", "Short edge (phones)"]], edge, (v) => { cardPx = CARD_MM[v] * (cardPx / CARD_MM[edge]); edge = v; ctx.setPref("edge", v); slider.value = String(cardPx); slider.dispatchEvent(new Event("input")); }, "Card edge to match");
+  sizeCard();
   if ("ResizeObserver" in window) { const ro = new ResizeObserver(draw); ro.observe(tape); ctx.cleanup(() => ro.disconnect()); }
   setTimeout(draw);
   return h("div.stack",
     seg([["cm", "Centimetres"], ["in", "Inches"]], unit, (u) => { unit = u; ctx.setPref("unit", u); draw(); }, "Unit"),
     tape, readout,
     h("details.card", { open: !calibrated() }, h("summary", "Calibrate with a card"),
-      h("p.small.muted", "Hold any bank, ID or loyalty card (standard size) against the screen and drag the slider until the box matches its width exactly."),
-      cardBox, slider,
-      btn("check", "Save calibration", () => { pxPerMm = cardPx / 85.6; ctx.setPref("pxPerMm", pxPerMm); draw(); toast("Ruler calibrated."); }, "primary")));
+      h("p.small.muted", "Hold any bank, ID or loyalty card (standard size) against the screen and drag the slider until the box's width matches the card edge exactly. On a phone, hold the card upright and match its short edge."),
+      edgeSeg, h("div.cal-wrap", { style: { overflowX: "auto", maxWidth: "100%" } }, cardBox), slider,
+      btn("check", "Save calibration", () => { pxPerMm = pxPerMmFromCard(cardPx, edge); ctx.setPref("pxPerMm", pxPerMm); draw(); toast("Ruler calibrated."); }, "primary")));
 }
 
 /* ============================================================ spirit level */
@@ -194,11 +203,9 @@ export function level(ctx) {
   const onOri = (e) => {
     if (e.beta == null) return;
     last = e;
-    const b = e.beta - cal.b, g = e.gamma - cal.g;
-    const flat = Math.abs(e.beta) < 45;
+    const { b, g, flat, angle: ang } = tilt(e.beta, e.gamma, cal);
     const x = Math.max(-1, Math.min(1, g / 20)), y = Math.max(-1, Math.min(1, b / 20));
     bubble.style.transform = `translate(${-x * 42}%, ${-y * 42}%)`;
-    const ang = flat ? Math.hypot(b, g) : g;
     read.textContent = Math.abs(ang).toFixed(1) + "°";
     vial.dataset.ok = Math.abs(ang) < 0.5 ? "1" : "0";
     sub.textContent = flat ? `Front-back ${b.toFixed(1)}° · left-right ${g.toFixed(1)}°` : `On its edge: ${g.toFixed(1)}°`;
@@ -224,16 +231,12 @@ export function compass(ctx) {
   const dial = h("div.compass", rose, h("div.compass-pointer"));
   const read = h("div.digits.compass-read", "—"), sub = h("div.small.muted", "Hold your phone flat, away from metal and magnets.");
   let got = false;
-  const card = (deg) => ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"][Math.round(deg / 22.5) % 16];
   const show = (heading) => {
     got = true;
     rose.style.transform = `rotate(${-heading}deg)`;
-    read.textContent = `${Math.round(heading)}° ${card(heading)}`;
+    read.textContent = `${Math.round(heading) % 360}° ${cardinal16(heading)}`;
   };
-  const onOri = (e) => {
-    if (e.webkitCompassHeading != null) show(e.webkitCompassHeading);
-    else if (e.absolute && e.alpha != null) show((360 - e.alpha) % 360);
-  };
+  const onOri = (e) => { const hd = headingFrom(e); if (Number.isFinite(hd)) show(hd); };
   const start = async () => {
     if (!(await motionPermission())) { toast("Motion access was denied."); return; }
     if ("ondeviceorientationabsolute" in window) ctx.on(window, "deviceorientationabsolute", onOri);
@@ -281,7 +284,7 @@ const KB = [
   ["Tab:Tab:1.5", "KeyQ:Q", "KeyW:W", "KeyE:E", "KeyR:R", "KeyT:T", "KeyY:Y", "KeyU:U", "KeyI:I", "KeyO:O", "KeyP:P", "BracketLeft:[", "BracketRight:]", "Backslash:\\:1.5"],
   ["CapsLock:Caps:1.8", "KeyA:A", "KeyS:S", "KeyD:D", "KeyF:F", "KeyG:G", "KeyH:H", "KeyJ:J", "KeyK:K", "KeyL:L", "Semicolon:;", "Quote:'", "Enter:Enter:2.2"],
   ["ShiftLeft:Shift:2.3", "KeyZ:Z", "KeyX:X", "KeyC:C", "KeyV:V", "KeyB:B", "KeyN:N", "KeyM:M", "Comma:,", "Period:.", "Slash:/", "ShiftRight:Shift:2.7"],
-  ["ControlLeft:Ctrl:1.5", "MetaLeft:Win/⌘:1.3", "AltLeft:Alt:1.3", "Space:Space:6", "AltRight:Alt:1.3", "MetaRight:⌘:1.3", "ContextMenu:Menu:1.3", "ControlRight:Ctrl:1.5"],
+  ["ControlLeft:Ctrl:1.5", "MetaLeft:Meta:1.3", "AltLeft:Alt:1.3", "Space:Space:6", "AltRight:Alt:1.3", "MetaRight:⌘:1.3", "ContextMenu:Menu:1.3", "ControlRight:Ctrl:1.5"],
   ["ArrowLeft:←", "ArrowUp:↑", "ArrowDown:↓", "ArrowRight:→", "Insert:Ins", "Delete:Del", "Home:Home", "End:End", "PageUp:PgUp", "PageDown:PgDn"],
 ];
 export function keyboard(ctx) {
@@ -291,8 +294,12 @@ export function keyboard(ctx) {
   const log = h("div.list.kb-log");
   const tested = new Set();
   const count = h("div.small.muted");
+  let lastEsc = 0;
   const onDown = (e) => {
     if (e.key === "Escape" && document.querySelector(".backdrop")) return;
+    // TV remotes' Back and a second Escape within a second leave the tool as usual.
+    if (e.key === "GoBack" || e.key === "BrowserBack") return;
+    if (e.key === "Escape") { const now = Date.now(); if (now - lastEsc < 1000) return; lastEsc = now; }
     e.preventDefault(); e.stopPropagation();
     const el = keys.get(e.code);
     if (el) { el.classList.add("down", "done"); }
@@ -305,7 +312,7 @@ export function keyboard(ctx) {
   ctx.on(window, "keydown", onDown, true);
   ctx.on(window, "keyup", onUp, true);
   return h("div.stack", last, board, count, h("div.row.wrap", btn("replay10", "Reset", () => { tested.clear(); keys.forEach((k) => k.classList.remove("done", "down")); log.replaceChildren(); count.textContent = ""; }, "ghost sm")),
-    h("p.small.muted", "While this tool is open, keys don't trigger shortcuts. Some keys (like the Windows key or Fn) may be captured by the system. Leave with the back button."), log);
+    h("p.small.muted", "While this tool is open, keys don't trigger shortcuts. Some keys (like the system key or Fn) may be captured by the system. Press Esc twice (or Back on a remote) to leave."), log);
 }
 
 /* =========================================================== gamepad tester */
@@ -353,7 +360,7 @@ export function network(ctx) {
       c && c.downlink ? kv("Estimated download", `${c.downlink} Mbit/s`) : null,
       c && c.rtt != null ? kv("Estimated round trip", `${c.rtt} ms`) : null,
       c && c.saveData != null ? kv("Data saver", c.saveData ? "On" : "Off") : null,
-      !c ? h("p.small.muted", "This browser doesn't share connection details (Firefox and Safari keep them private).") : null);
+      !c ? h("p.small.muted", "This browser doesn't share connection details (many keep them private).") : null);
   };
   const ping = async () => {
     lat.replaceChildren(h("div.small.muted", "Measuring…"));
@@ -374,12 +381,14 @@ export function network(ctx) {
 
 /* ================================================================ battery */
 export async function battery(ctx) {
-  if (!navigator.getBattery) return h("div.empty", h("h3", "Battery info isn't available"), h("p", "Only Chromium-based browsers (Chrome, Edge, Samsung Internet…) share battery details. Firefox and Safari keep them private."));
-  const b = await navigator.getBattery();
+  if (!navigator.getBattery) return h("div.empty", h("h3", "Battery info isn't available"), h("p", "Only some browsers share battery details; others keep them private."));
+  let b;
+  try { b = await navigator.getBattery(); } catch { b = null; }
+  if (!b) return h("div.empty", h("h3", "Battery info isn't available"), h("p", "This browser blocked access to battery details on this page."));
   const fill = h("div.bat-fill"), pct = h("div.digits.bat-pct"), rows = h("div.kvs");
-  const dur = (s) => (s === Infinity || !s ? "—" : fmt.duration(s));
+  const dur = fmtBatteryTime;
   const render = () => {
-    const p = Math.round(b.level * 100);
+    const p = Math.max(0, Math.min(100, Math.round((Number.isFinite(b.level) ? b.level : 1) * 100)));
     fill.style.width = p + "%"; fill.dataset.low = p <= 20 ? "1" : "0"; pct.textContent = p + "%";
     rows.replaceChildren(kv("Charging", b.charging ? "Yes ⚡" : "No"), kv(b.charging ? "Time until full" : "Time remaining", dur(b.charging ? b.chargingTime : b.dischargingTime)));
   };
@@ -417,7 +426,7 @@ export async function deviceinfo(ctx) {
 export function dictation(ctx) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const ta = textarea({ rows: 10, value: ctx.pref("text", ""), placeholder: "Your words appear here…", "aria-label": "Transcript" });
-  if (!SR) return h("div.stack.narrow", h("div.card", h("h3", "Speech recognition isn't available in this browser"), h("p", "Try Chrome, Edge or Safari. On phones, your keyboard's microphone button also types what you say.")), ta);
+  if (!SR) return h("div.stack.narrow", h("div.card", h("h3", "Speech recognition isn't available in this browser"), h("p", "Try another major browser. On phones, your keyboard's microphone button also types what you say.")), ta);
   let rec = null, on = false;
   const interim = h("div.small.muted.interim");
   const lang = select([["", "Browser language"], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["es-ES", "Español"], ["fr-FR", "Français"], ["de-DE", "Deutsch"], ["it-IT", "Italiano"], ["pt-BR", "Português (BR)"], ["nl-NL", "Nederlands"], ["pl-PL", "Polski"], ["ru-RU", "Русский"], ["ja-JP", "日本語"], ["zh-CN", "中文"], ["hi-IN", "हिन्दी"], ["ar-SA", "العربية"]], ctx.pref("lang", ""), (v) => ctx.setPref("lang", v), { style: "max-width:220px", "aria-label": "Language" });
@@ -442,7 +451,7 @@ export function dictation(ctx) {
   ctx.cleanup(() => { on = false; rec && rec.abort(); });
   ta.oninput = () => ctx.setPref("text", ta.value);
   return h("div.stack", h("div.row.wrap", micBtn, lang), interim, ta, shareRow(() => ta.value), btn("delete", "Clear", () => { ta.value = ""; ctx.setPref("text", ""); }, "ghost sm"),
-    h("p.small.muted", "Your browser does the recognition; Chrome and Edge send audio to their own speech service, Safari may process it on the device."));
+    h("p.small.muted", "Your browser does the recognition; some browsers send the audio to their maker's speech service, others process it on the device."));
 }
 
 /* ============================================================ text to speech */

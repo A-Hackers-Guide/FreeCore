@@ -8,7 +8,11 @@ export class XMLError extends Error { constructor(msg, line, col) { super(msg); 
 
 export function decodeEntities(s) {
   const named = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
-  return String(s).replace(/&(#x[0-9a-fA-F]+|#\d+|[A-Za-z_][\w.-]*);/g, (m, e) => e[0] === "#" ? String.fromCodePoint(e[1] === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : named[e] ?? m);
+  return String(s).replace(/&(#x[0-9a-fA-F]+|#\d+|[A-Za-z_][\w.-]*);/g, (m, e) => {
+    if (e[0] !== "#") return named[e] ?? m;
+    const cp = e[1] === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+    return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+  });
 }
 
 export function parseXML(src) {
@@ -19,7 +23,16 @@ export function parseXML(src) {
   const root = { type: "doc", children: [] };
   const stack = [root];
   const add = (n) => stack[stack.length - 1].children.push(n);
-  const checkAmp = (t, off) => { const m = /&(?!(?:[A-Za-z_][\w.-]*|#\d+|#x[0-9a-fA-F]+);)/.exec(t); if (m) err("Use &amp; for a literal & character", off + m.index); };
+  const checkAmp = (t, off) => {
+    const m = /&(?!(?:[A-Za-z_][\w.-]*|#\d+|#x[0-9a-fA-F]+);)/.exec(t);
+    if (m) err("Use &amp; for a literal & character", off + m.index);
+    // Without a DOCTYPE only the five built-in entities exist; character references must be valid code points.
+    for (const r of t.matchAll(/&(#x[0-9a-fA-F]+|#\d+|[A-Za-z_][\w.-]*);/g)) {
+      const e = r[1];
+      if (e[0] === "#") { const cp = e[1] === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); if (!(cp > 0 && cp <= 0x10ffff)) err(`&${e}; isn't a valid character`, off + r.index); }
+      else if (!/^(lt|gt|amp|quot|apos)$/.test(e) && !root.children.some((c) => c.type === "doctype")) err(`Unknown entity &${e}; (only &lt; &gt; &amp; &quot; &apos; exist without a DOCTYPE)`, off + r.index);
+    }
+  };
   const ws = () => { while (p < s.length && /\s/.test(s[p])) p++; };
   while (p < s.length) {
     if (s[p] === "<") {
@@ -108,7 +121,9 @@ export function serializeXML(tree, { indent = 2, minify = false, comments = true
   const walk = (n, d) => {
     const pad = I.repeat(d);
     if (n.type === "el") {
-      if (PRESERVE(n)) { out.push(pad + rawEl(n)); return; }
+      // xml:space="preserve" and mixed content (text between child elements) are kept exactly as written,
+      // so pretty-printing never changes the text.
+      if (PRESERVE(n) || (!minify && n.children.some((c) => c.type === "el") && n.children.some((c) => c.type === "text" && c.value.trim()))) { out.push(pad + rawEl(n)); return; }
       const kids = n.children.filter((c) => !(c.type === "text" && !c.value.trim()) && (comments || c.type !== "comment"));
       if (!kids.length) out.push(`${pad}<${n.name}${attrStr(n)}/>`);
       else if (kids.every((c) => c.type === "text" || c.type === "cdata")) out.push(`${pad}<${n.name}${attrStr(n)}>${kids.map(leaf).join("")}</${n.name}>`);

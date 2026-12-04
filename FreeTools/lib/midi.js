@@ -2,8 +2,8 @@
 //   decodeMidi(Uint8Array|number[]) → { kind, channel?, text, note?, velocity?, ... }
 
 const NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
-// Middle C (60) = C4, the most common convention (Yamaha uses C3).
-export const noteName = (n) => NAMES[n % 12] + (Math.floor(n / 12) - 1);
+// Middle C (60) = C4, the most common convention (some makers call it C3).
+export const noteName = (n) => (Number.isInteger(n) ? NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1) : "?");
 export const noteFreq = (n) => 440 * Math.pow(2, (n - 69) / 12);
 
 export const CC_NAMES = {

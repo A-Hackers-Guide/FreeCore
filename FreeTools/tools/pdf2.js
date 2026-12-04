@@ -6,7 +6,15 @@ import { PDFDoc, buildPDF, parseRanges, Dict, Name, Stream } from "../lib/pdf.js
 import { toWinAnsi, textOps, fillTemplate, stdFont, opacityGS, imageXObject, listImages, decodeImage, readForm, fillForm, zlibDeflate } from "../lib/pdfx.js";
 import { makeZip, readZip, entryData, canDeflate } from "../lib/zip.js";
 import * as S from "../lib/subs.js";
-import { btn, field, input, num, textarea, select, seg, toggle, range, kv, kvList, fmtN, copyBtn, errorBox, card, emptyNote, ic, readBytes, dropZone, downloadAll, baseName, canvasToBlob, makeCanvas } from "../ui.js";
+import { btn as rawBtn, field, input, num, textarea, select, seg, toggle, range, kv, kvList, fmtN, copyBtn, errorBox, card, emptyNote, ic, readBytes, dropZone as rawDrop, downloadAll, baseName, canvasToBlob as rawToBlob, makeCanvas } from "../ui.js";
+import { friendlyError } from "../lib/files3.js";
+// Buttons and drop zones report failures (a damaged file, a picture too big for this
+// browser) in plain words instead of failing silently.
+const oops = (e) => { console.warn(e); toast(friendlyError(e)); };
+const guard = (fn) => (typeof fn !== "function" ? fn : function (...a) { try { const r = fn.apply(this, a); if (r && typeof r.then === "function") r.then(null, oops); return r; } catch (e) { oops(e); } });
+const btn = (i, label, fn, cls, aria) => { const b = rawBtn(i, label, guard(fn), cls); if (!label && aria) { b.setAttribute("aria-label", aria); b.title = aria; } return b; };
+const dropZone = (o) => rawDrop({ ...o, onFiles: guard(o.onFiles) });
+const canvasToBlob = async (c, type, q) => { const b = await rawToBlob(c, type, q); if (!b) throw new Error("This picture is too big for this browser to save, or the format isn't supported. Try a smaller size."); return b; };
 
 const N = (v) => new Name(v);
 const isPdf = (f) => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name);
@@ -579,8 +587,8 @@ function zipOpen(ctx) {
       const cb = h("input", { type: "checkbox", "aria-label": "Select " + e.name, checked: sel.has(e), onchange: () => { cb.checked ? sel.add(e) : sel.delete(e); selInfo(); } });
       return h("div.item", { style: { paddingLeft: 12 + depth * 16 + "px" } }, cb,
         h("div.meta", h("div.title", (e.encrypted ? "🔒 " : "") + fileName(e)), h("div.sub", `${fmt.bytes(e.size)}${e.size ? ` · ${e.method === 0 ? "stored" : Math.round((e.csize / e.size) * 100) + "%"}` : ""} · ${e.date.toLocaleDateString()}`)),
-        (isText(e.name) || isImg(e.name)) && !e.encrypted ? btn("search", "", () => showPreview(e), "ghost sm") : null,
-        btn("download", "", async () => { try { downloadBlob(new Blob([await dataOf(e)], { type: mime(e.name) }), fileName(e)); } catch (x) { toast(x.message); } }, "ghost sm"));
+        (isText(e.name) || isImg(e.name)) && !e.encrypted ? btn("search", "", () => showPreview(e), "ghost sm", "Preview " + e.name) : null,
+        btn("download", "", async () => { try { downloadBlob(new Blob([await dataOf(e)], { type: mime(e.name) }), fileName(e)); } catch (x) { toast(x.message); } }, "ghost sm", "Download " + e.name));
     }));
     if (entries.length > 2000) tree.append(h("div.item", h("div.meta", h("div.sub", `…and ${entries.length - 2000} more (use Extract all)`))));
     tree.hidden = !entries.length;
@@ -624,7 +632,8 @@ export function subtitles(ctx) {
     if (!Number.isFinite(sh)) { err.show("Shift: type seconds like 2.5 or -1.25, or a time like 00:00:02,500."); return; }
     if (sh) cues = S.shift(cues, sh);
     const f1 = parseFloat(o.from), f2 = parseFloat(o.to);
-    if (f1 > 0 && f2 > 0 && f1 !== f2) cues = S.stretch(cues, f1 / f2);
+    // "1" is the "—" (not set) choice: only stretch when both frame rates are chosen.
+    if (f1 > 1 && f2 > 1 && f1 !== f2) cues = S.stretch(cues, f1 / f2);
     if (o.syncOn) {
       const i1 = parseInt(o.a1) - 1, i2 = parseInt(o.a2) - 1, t1 = S.parseTime(o.b1), t2 = S.parseTime(o.b2);
       if (cues[i1] && Number.isFinite(t1)) cues = cues[i2] && Number.isFinite(t2) && i2 !== i1 ? S.sync(cues, cues[i1].start, t1, cues[i2].start, t2) : S.shift(cues, t1 - cues[i1].start);

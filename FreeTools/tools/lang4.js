@@ -58,7 +58,7 @@ export function ciphers(ctx) {
       n ? h("p.small.muted", `${n} letters · index of coincidence ${fmtN(W.indexOfCoincidence(ta.value), { max: 4 })} (English ≈ 0.066, random ≈ 0.038). Bars: this text vs English (faint).`) : null);
   };
   const doCrack = () => {
-    const t = ta.value;
+    const t = ta.value.slice(0, 20000); // plenty for statistics, and keeps 312 affine trials quick
     try {
       if (algo === "vigenere") {
         const r = W.crackVigenere(t);
@@ -89,6 +89,7 @@ export async function anagram(ctx) {
   let { list, own } = await wordList(ctx);
   const w = input({ value: fromInput(ctx, "w", "listen"), "aria-label": "Word or phrase" });
   const out = h("div.stack");
+  let copyList = "";
   const run = () => {
     ctx.setPref("w", w.value);
     const s = W.signature(w.value);
@@ -101,13 +102,14 @@ export async function anagram(ctx) {
       const set = new Map(cand.map((x) => [W.signature(x), x]));
       for (const a of cand) { const rest = [...s]; let ok = true; for (const c of a) { const k = rest.indexOf(c); if (k < 0) { ok = false; break; } rest.splice(k, 1); } if (!ok || !rest.length) continue; const b = set.get(rest.join("")); if (b && a <= b) pairs.push(`${a} ${b}`); if (pairs.length > 60) break; }
     }
+    copyList = [...exact, ...pairs, ...sub].join("\n");
     out.replaceChildren(card(h("h3", `Anagrams (${exact.length})`), wordChips(exact)), pairs.length ? card(h("h3", "Two-word anagrams"), wordChips(pairs)) : null,
       card(h("h3", `Shorter words from these letters (${sub.length})`), wordChips(sub, 200)),
       h("div.row.wrap", btn("history", "Shuffle letters", () => { const a = [...w.value.replace(/\s/g, "")]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } toast(a.join("").toUpperCase(), { ms: 3000 }); }, "ghost sm")));
   };
   w.addEventListener("input", debounce(run, 150));
   run();
-  return h("div.stack", field("Word or phrase", w), out, ownWordsCard(ctx, own, async () => { ({ list, own } = await wordList(ctx)); run(); }));
+  return h("div.stack", field("Word or phrase", w), out, h("div.row.wrap", copyBtn(() => copyList, "Copy all words")), ownWordsCard(ctx, own, async () => { ({ list, own } = await wordList(ctx)); run(); }));
 }
 
 /* ================================================================== rhymes */
@@ -115,11 +117,13 @@ export async function rhyme(ctx) {
   let { list, own } = await wordList(ctx);
   const w = input({ value: ctx.pref("w", "night"), "aria-label": "Word" });
   const out = h("div.stack");
+  let copyList = "";
   const run = () => {
     ctx.setPref("w", w.value);
     const word = w.value.trim().toLowerCase();
     if (!/[a-z]/.test(word)) { out.replaceChildren(emptyNote("Type a word.")); return; }
     const r = W.rhymes(word, list), by = new Map();
+    copyList = [...r.perfect, ...r.near].join("\n");
     for (const x of r.perfect) { const n = x.match(/[aeiouy]+/g)?.length || 1; if (!by.has(n)) by.set(n, []); by.get(n).push(x); }
     out.replaceChildren(card(h("h3", `Rhymes (${r.perfect.length})`), r.perfect.length ? h("div.stack", [...by].sort((a, b) => a[0] - b[0]).map(([n, l]) => h("div", h("div.small.muted", n === 1 ? "Short" : `Longer (${n} vowel groups)`), wordChips(l)))) : emptyNote("No exact rhymes in the word list.")),
       card(h("h3", `Near rhymes (${r.near.length})`), wordChips(r.near, 120)),
@@ -127,7 +131,7 @@ export async function rhyme(ctx) {
   };
   w.addEventListener("input", debounce(run, 150));
   run();
-  return h("div.stack", field("Word", w), out, ownWordsCard(ctx, own, async () => { ({ list, own } = await wordList(ctx)); run(); }));
+  return h("div.stack", field("Word", w), out, h("div.row.wrap", copyBtn(() => copyList, "Copy rhymes")), ownWordsCard(ctx, own, async () => { ({ list, own } = await wordList(ctx)); run(); }));
 }
 
 /* ============================================================== palindromes */
@@ -184,7 +188,7 @@ export function phonetic(ctx) {
     keep(ctx, "names", ta.value); ctx.setPref("q", q.value);
     const names = ta.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     const qs = W.soundex(q.value), qm = W.metaphone(q.value);
-    const rows = names.map((n) => { const s = W.soundex(n), m = W.metaphone(n); return [n, h("span.mono" + (q.value && s === qs ? ".r4-best" : ""), s), h("span.mono" + (q.value && m === qm ? ".r4-best" : ""), m)]; });
+    const rows = names.slice(0, 2000).map((n) => { const s = W.soundex(n), m = W.metaphone(n); return [n, h("span.mono" + (q.value && s === qs ? ".r4-best" : ""), s), h("span.mono" + (q.value && m === qm ? ".r4-best" : ""), m)]; });
     const groups = new Map();
     for (const n of names) { const k = W.metaphone(n); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(n); }
     out.replaceChildren(q.value ? kvList([kv(`Soundex of “${q.value}”`, qs, { mono: true }), kv("Metaphone", qm, { mono: true }), kv("Sounds alike (either code)", names.filter((n) => W.soundex(n) === qs || W.metaphone(n) === qm).join(", ") || "none")]) : null,
@@ -193,7 +197,8 @@ export function phonetic(ctx) {
   };
   for (const el of [ta, q]) el.addEventListener("input", debounce(run, 150));
   run();
-  return h("div.stack", field("Find names that sound like", q), field("Names (one per line)", ta), out, h("p.small.muted", "Soundex (1918) keeps the first letter and codes the consonants; Metaphone (1990) knows more English spelling rules. Both are built for English names."));
+  const codes = () => ta.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).map((n) => `${n}\t${W.soundex(n)}\t${W.metaphone(n)}`).join("\n");
+  return h("div.stack", field("Find names that sound like", q), field("Names (one per line)", ta), out, h("div.row.wrap", copyBtn(() => "Name\tSoundex\tMetaphone\n" + codes(), "Copy codes")), h("p.small.muted", "Soundex (1918) keeps the first letter and codes the consonants; Metaphone (1990) knows more English spelling rules. Both are built for English names."));
 }
 
 /* ============================================================== word finder */
@@ -204,12 +209,14 @@ export async function wordfinder(ctx) {
   const pat = input({ value: ctx.pref("pat", "c?t*"), "aria-label": "Pattern", class: "mono" });
   const minL = num({ value: ctx.pref("min", "3"), "aria-label": "Minimum length", inputmode: "numeric" });
   const out = h("div.stack");
+  let copyList = "";
   const run = () => {
     ctx.setPref("letters", letters.value); ctx.setPref("pat", pat.value); ctx.setPref("min", minL.value);
     let found;
     if (mode === "letters") found = W.wordsFrom(letters.value, list, { min: Math.max(2, parseInt(minL.value, 10) || 2) });
     else found = W.patternMatch(pat.value, list);
-    found = found.map((w) => [w, W.scrabbleScore(w)]).sort((a, b) => b[0].length - a[0].length || b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+    found = found.map((w) => [w, W.tileScore(w)]).sort((a, b) => b[0].length - a[0].length || b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+    copyList = found.map(([w]) => w).join("\n");
     const byLen = new Map();
     for (const [w, s] of found) { if (!byLen.has(w.length)) byLen.set(w.length, []); byLen.get(w.length).push(h("span.chip", w, h("sub.muted", String(s)))); }
     out.replaceChildren(h("div.small.muted", `${found.length} word${found.length === 1 ? "" : "s"} · small numbers are classic tile scores`),
@@ -221,6 +228,7 @@ export async function wordfinder(ctx) {
   for (const el of [letters, pat, minL]) el.addEventListener("input", debounce(run, 150));
   run();
   return h("div.stack", seg([["letters", "Words from letters"], ["pattern", "Crossword pattern"]], mode, (v) => { mode = v; ctx.setPref("mode", v); render(); run(); }, "Mode"), area, out,
+    h("div.row.wrap", copyBtn(() => copyList, "Copy words")),
     ownWordsCard(ctx, own, async () => { ({ list, own } = await wordList(ctx)); run(); }));
 }
 

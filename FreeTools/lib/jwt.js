@@ -11,7 +11,9 @@ export function b64urlDecode(s) {
   s = String(s).replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, "");
   if (/[^A-Za-z0-9+/=]/.test(s)) throw new Error("Not valid Base64URL");
   while (s.length % 4) s += "=";
-  const bin = atob(s), out = new Uint8Array(bin.length);
+  let bin;
+  try { bin = atob(s); } catch { throw new Error("Not valid Base64URL"); }
+  const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
@@ -23,7 +25,10 @@ async function hmac(alg, key, data) {
   const k = await subtle.importKey("raw", key, { name: "HMAC", hash: ALGS[alg] }, false, ["sign"]);
   return new Uint8Array(await subtle.sign("HMAC", k, enc.encode(data)));
 }
-export async function signJWT(header, payload, key, alg = header.alg || "HS256") {
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+export async function signJWT(header, payload, key, alg = (header && header.alg) || "HS256") {
+  if (!isObj(header)) throw new Error("The header must be a JSON object, like {\"typ\": \"JWT\"}.");
+  if (!isObj(payload)) throw new Error("The payload must be a JSON object, like {\"sub\": \"123\"}.");
   if (!ALGS[alg]) throw new Error(`Only HS256, HS384 and HS512 can be signed here (not ${alg}).`);
   const h = { ...header, alg };
   const input = b64url(enc.encode(JSON.stringify(h))) + "." + b64url(enc.encode(JSON.stringify(payload)));
@@ -35,6 +40,8 @@ export function decodeParts(token) {
   let header, payload;
   try { header = JSON.parse(dec.decode(b64urlDecode(parts[0]))); } catch { throw new Error("The header isn't valid Base64URL JSON."); }
   try { payload = JSON.parse(dec.decode(b64urlDecode(parts[1]))); } catch { throw new Error("The payload isn't valid Base64URL JSON."); }
+  if (!isObj(header)) throw new Error("The header must be a JSON object.");
+  if (!isObj(payload)) throw new Error("The payload must be a JSON object.");
   return { header, payload, parts };
 }
 // Constant-time compare of two strings.

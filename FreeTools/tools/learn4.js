@@ -66,6 +66,7 @@ export function longdiv(ctx) {
   const run = () => {
     ctx.setPref("a", a.value); ctx.setPref("b", b.value); ctx.setPref("dec", dec.value);
     let r;
+    if (a.value.replace(/[\s,_]/g, "").length > 60 || b.value.replace(/[\s,_]/g, "").length > 30) { err.show("Up to 60 digits to divide and 30 in the divisor, so the working fits on screen."); out.replaceChildren(); return; }
     try { r = L.longDivision(a.value, b.value, { decimals: Math.min(20, Math.max(0, parseInt(dec.value, 10) || 0)) }); err.show(""); }
     catch (e) { err.show(e.message); out.replaceChildren(); return; }
     const D = a.value.trim().replace(/[\s,_]/g, ""), dv = b.value.trim().replace(/[\s,_]/g, "").replace(/^0+(?=\d)/, "");
@@ -111,6 +112,7 @@ export function columns(ctx) {
     ctx.setPref("op", op); ctx.setPref("a", a.value); ctx.setPref("b", b.value);
     try {
       err.show("");
+      if (a.value.replace(/[\s,_]/g, "").length > 40 || b.value.replace(/[\s,_]/g, "").length > 40) throw new Error("Up to 40 digits each, so the columns fit on screen.");
       if (op === "×") {
         const r = L.longMultiply(a.value, b.value);
         const width = Math.max(r.intResult.length, r.a.length, r.b.length, ...r.rows.map((x) => x.padded.length)) + 1;
@@ -254,7 +256,8 @@ export function essay(ctx) {
     if (draft.value.trim()) written.value = String(L.countWords(draft.value));
     for (const [k, el] of [["target", target], ["written", written], ["due", due], ["sessions", sessions]]) ctx.setPref(k, el.value);
     ctx.setPref("draft", draft.value.length < 60000 ? draft.value : "");
-    const T = Number(target.value) || 0, W = Number(written.value) || 0;
+    const cap = (x) => (Number.isFinite(x) && x > 0 ? Math.min(Math.round(x), 1e7) : 0); // no NaN or ∞ from odd input
+    const T = cap(Number(target.value)), W = cap(Number(written.value));
     const days = due.value ? Math.max(0, Math.ceil((new Date(due.value + "T23:59:59") - Date.now()) / 864e5)) : 0;
     const p = L.essayPlan({ target: T, written: W, daysLeft: days, sessionsPerDay: Number(sessions.value) || 1 });
     out.replaceChildren(

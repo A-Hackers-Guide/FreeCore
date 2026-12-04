@@ -15,7 +15,10 @@ export function fillSnippet(text, { now = new Date(), clipboard = "", answers = 
 export const askLabels = (text) => [...new Set([...String(text).matchAll(/\{ask:([^}]+)\}/g)].map((m) => m[1].trim()))];
 
 // Typing results: WPM counts correct characters / 5 per minute.
+// net = (all typed / 5 − uncorrected errors) per minute, never below 0.
 export function typingStats(typed, target, ms) {
+  typed = String(typed ?? ""); target = String(target ?? "");
+  if (!(ms > 0)) ms = 0;
   let correct = 0;
   for (let i = 0; i < typed.length; i++) if (typed[i] === target[i]) correct++;
   const min = ms / 60000;
@@ -24,6 +27,7 @@ export function typingStats(typed, target, ms) {
     typed: typed.length, correct, errors: typed.length - correct,
     wpm: min > 0 ? r1(correct / 5 / min) : 0,
     raw: min > 0 ? r1(typed.length / 5 / min) : 0,
+    net: min > 0 ? r1(Math.max(0, (typed.length / 5 - (typed.length - correct)) / min)) : 0,
     accuracy: typed.length ? Math.round((correct / typed.length) * 100) : 100,
   };
 }

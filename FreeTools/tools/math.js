@@ -1,12 +1,13 @@
 // Math tools: calculator, graphing, percentages, tip, loan, compound interest,
 // discount, fractions, number bases, random picker, statistics.
-import { h, haptic, device, toast, downloadBlob } from "../../core/core.js";
+import { h, haptic, device, toast, downloadBlob, debounce } from "../../core/core.js";
 import { evaluate, compile, formatNumber, ExprError } from "../lib/expr.js";
 import { stats, loanPayment, amortize, compound, tip as tipCalc, discount as discountCalc, evalFraction, toFraction } from "../lib/numbers.js";
 import { convertBase, parseBig, formatBig, groupDigits, twosComplement } from "../lib/base.js";
 import { randInt, shuffle } from "../lib/secrets.js";
 import { btn, field, num, input, textarea, select, seg, toggle, kv, kvList, fmtN, money, parseNum, shareRow, copyText, card, emptyNote, errorBox, ic, playSound } from "../ui.js";
 
+const labelled = (el, label) => { el.setAttribute("aria-label", label); el.title = label; return el; };
 const isTyping = (e) => { const t = e.target; return t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)); };
 
 /* ============================================================= calculator */
@@ -24,7 +25,7 @@ export async function calculator(ctx) {
     exprEl.textContent = expr || "0";
     exprEl.classList.toggle("long", expr.length > 14);
     const v = expr && !justEvaluated ? tryEval(expr) : undefined;
-    resEl.textContent = justEvaluated ? "" : v !== undefined && !/^-?[\d.]+$/.test(expr) ? "= " + formatNumber(v) : "";
+    resEl.textContent = justEvaluated ? "" : typeof v === "number" && Number.isFinite(v) && !/^-?[\d.]+$/.test(expr) ? "= " + formatNumber(v) : "";
     memEl.hidden = !memory;
   }
   const lastNumRe = /(\(-)?(\d*\.?\d+(?:E[+-]?\d+)?)(\))?$/;
@@ -64,6 +65,8 @@ export async function calculator(ctx) {
     let v;
     try { v = evaluate(toEval(expr), { angle, vars: { ans } }); }
     catch (e) { resEl.textContent = e instanceof ExprError ? e.message : "Error"; haptic("error"); return; }
+    // 1/0, sqrt(-1), 171!: say so instead of showing ∞ or "Not a number" as an answer.
+    if (typeof v !== "number" || !Number.isFinite(v)) { resEl.textContent = Number.isNaN(v) ? "Not a real number" : "Too big, or division by zero"; haptic("error"); return; }
     const r = formatNumber(v);
     const list = await ctx.history.add({ text: expr, result: r }, 100);
     if (Number.isFinite(v)) { ans = v; ctx.setPref("ans", ans); }
@@ -79,7 +82,7 @@ export async function calculator(ctx) {
     const v = tryEval(expr || "0");
     if (k === "MC") memory = 0;
     else if (k === "MR") { if (justEvaluated) { expr = ""; justEvaluated = false; } expr += formatNumber(memory); }
-    else if (typeof v === "number" && Number.isFinite(v)) memory += k === "M+" ? v : -v;
+    else if (typeof v === "number" && Number.isFinite(v)) { memory += k === "M+" ? v : -v; if (!Number.isFinite(memory)) memory = 0; }
     ctx.setPref("memory", memory);
     toast(k === "MC" ? "Memory cleared" : k === "MR" ? "Memory recalled" : `Memory: ${formatNumber(memory)}`, { ms: 1100 });
     update();
@@ -120,7 +123,7 @@ export async function calculator(ctx) {
   update();
   return h("div.calc",
     h("div.calc-top",
-      h("div.calc-screen", { tabindex: "0", title: "Click to copy", onclick: () => copyText(justEvaluated ? exprEl.textContent : String(formatNumber(tryEval(expr) ?? 0))) },
+      h("div.calc-screen", { tabindex: "0", role: "button", title: "Copy", "aria-label": "Copy the result", onclick: (e) => { if (e.target.closest("button")) return; const v = tryEval(expr || "0"); copyText(justEvaluated ? exprEl.textContent : Number.isFinite(v) ? formatNumber(v) : expr || "0"); }, onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); e.stopPropagation(); e.currentTarget.click(); } } },
         h("div.row.calc-flags", memEl, angleBtn, h("span.grow")), exprEl, resEl),
       seg([["basic", "Basic"], ["sci", "Scientific"]], mode, setMode, "Calculator mode")),
     pad, histWrap);
@@ -255,7 +258,7 @@ export function percent(ctx) {
   const saved = ctx.pref("vals", {});
   return h("div.stack.pct", rows.map((r, i) => {
     const res = h("output.pct-out", "—");
-    const ia = num({ value: saved[i]?.[0] ?? "", "aria-label": "first value", placeholder: "0" }), ib = num({ value: saved[i]?.[1] ?? "", "aria-label": "second value", placeholder: "0" });
+    const ia = num({ value: saved[i]?.[0] ?? "", "aria-label": `${(r.a || "Value").replace(/^%\s*/, "Percent ")}: first value`, placeholder: "0" }), ib = num({ value: saved[i]?.[1] ?? "", "aria-label": `${r.a || "Value"} ${r.b}: second value`, placeholder: "0" });
     const calc = () => {
       const a = parseNum(ia.value), b = parseNum(ib.value);
       const v = r.fn(a, b);
@@ -291,7 +294,7 @@ export function tip(ctx) {
   return h("div.stack.narrow",
     field("Bill", bill),
     field("Tip", h("div.row.wrap", s, custom)),
-    field("People", h("div.row.stepper", btn("remove", "", () => { people = Math.max(1, people - 1); calc(); }, "ghost"), peopleOut, btn("add", "", () => { people++; calc(); }, "ghost"))),
+    field("People", h("div.row.stepper", labelled(btn("remove", "", () => { people = Math.max(1, people - 1); calc(); }, "ghost"), "Fewer people"), peopleOut, labelled(btn("add", "", () => { people = Math.min(1000, people + 1); calc(); }, "ghost"), "More people"))),
     toggle("Round each share up", round, (v) => { round = v; calc(); }),
     kvList([out.tip, out.total, out.each]),
     shareRow(() => `Bill ${bill.value || 0}, tip ${out.tip.textContent.replace("Tip", "")}. Total ${out.total.querySelector(".kv-v").textContent}${people > 1 ? `, ${out.each.querySelector(".kv-v").textContent} each (${people} people)` : ""}.`));
@@ -300,13 +303,15 @@ export function tip(ctx) {
 /* ================================================================ loan */
 export function loan(ctx) {
   const v = ctx.pref("v", { amount: "250000", rate: "5.5", years: "25", extra: "" });
-  const amount = num({ value: v.amount }), rate = num({ value: v.rate }), years = num({ value: v.years }), extra = num({ value: v.extra, placeholder: "0" });
+  const amount = num({ value: v.amount }), rate = num({ value: v.rate }), years = num({ value: v.years, "aria-label": "Length" }), extra = num({ value: v.extra, placeholder: "0" });
   let unit = ctx.pref("unit", "years");
   const res = h("div.stack");
   const calc = () => {
     ctx.setPref("v", { amount: amount.value, rate: rate.value, years: years.value, extra: extra.value });
     const P = parseNum(amount.value), r = parseNum(rate.value) || 0, n = Math.round((parseNum(years.value) || 0) * (unit === "years" ? 12 : 1)), x = parseNum(extra.value) || 0;
     if (!(P > 0 && n > 0)) { res.replaceChildren(emptyNote("Enter an amount, a rate and a length.")); return; }
+    if (n > 1200) { res.replaceChildren(emptyNote("Loans up to 100 years (1200 months).")); return; }
+    if (r < 0 || r > 1000) { res.replaceChildren(emptyNote("Use a yearly rate between 0% and 1000%.")); return; }
     const base = amortize(P, r, n, 0), withX = x > 0 ? amortize(P, r, n, x) : null;
     const s = withX || base;
     const payoff = new Date(); payoff.setMonth(payoff.getMonth() + s.months);
@@ -325,7 +330,7 @@ export function loan(ctx) {
   calc();
   return h("div.stack.narrow",
     h("div.grid2", field("Loan amount", amount), field("Interest rate (% per year)", rate),
-      field("Length", h("div.row", years, select([["years", "years"], ["months", "months"]], unit, (u) => { unit = u; ctx.setPref("unit", u); calc(); }, { style: "max-width:120px" }))),
+      field("Length", h("div.row", years, select([["years", "years"], ["months", "months"]], unit, (u) => { unit = u; ctx.setPref("unit", u); calc(); }, { style: "max-width:120px", "aria-label": "Length unit" }))),
       field("Extra each month (optional)", extra)),
     res);
 }
@@ -412,13 +417,16 @@ export function base(ctx) {
     }
     const abs = value < 0n ? -value : value;
     info.textContent = `${abs.toString(2).length} bits · ${Math.ceil(abs.toString(16).length / 2) || 1} bytes`;
-    try { twos.set(value < 0n || value < (1n << BigInt(bits)) ? groupDigits(twosComplement(value, bits), 4) : "Too big for " + bits + " bits"); } catch { twos.set("—"); }
+    // Fits when −2^(bits−1) ≤ value < 2^bits (unsigned values up to the top show as their bit pattern).
+    const lim = 1n << BigInt(bits);
+    try { twos.set(value >= -(lim >> 1n) && value < lim ? groupDigits(twosComplement(value, bits), 4) : `Doesn't fit in ${bits} bits`); } catch { twos.set("—"); }
   };
   const mk = (b, label) => {
     const el = input({ "aria-label": label, class: "input mono", inputmode: b === 10 ? "numeric" : "text",
       oninput: () => {
         const s = el.value.trim();
-        if (!s) { value = 0n; err.show(""); return; }
+        if (!s) { value = 0n; err.show(""); for (const [bb, e2] of inputs) if (bb !== b) e2.value = ""; info.textContent = ""; twos.set("—"); return; }
+        if (s.length > 4000) { err.show("That's too long: up to 4000 digits."); return; }
         try {
           if (s.includes(".")) { err.show(""); for (const [bb, e2] of inputs) if (bb !== b) e2.value = convertBase(s, b, bb); return; }
           value = parseBig(s, b); err.show(""); show(b); ctx.setPref("last", value.toString());
@@ -434,9 +442,9 @@ export function base(ctx) {
   renderCustom();
   show(-1);
   return h("div.stack.narrow", ...fields,
-    h("div.row.wrap", h("span.small", "Other base"), select(Array.from({ length: 35 }, (_, i) => [i + 2, String(i + 2)]).filter(([b]) => ![2, 8, 10, 16].includes(b)), custom, (b) => { custom = Number(b); ctx.setPref("custom", custom); renderCustom(); }, { style: "max-width:100px" })),
+    h("div.row.wrap", h("span.small", "Other base"), select(Array.from({ length: 35 }, (_, i) => [i + 2, String(i + 2)]).filter(([b]) => ![2, 8, 10, 16].includes(b)), custom, (b) => { custom = Number(b); ctx.setPref("custom", custom); renderCustom(); }, { style: "max-width:100px", "aria-label": "Other base" })),
     customWrap, err, info,
-    card(h("div.row", h("h3.grow", "How it's stored"), select([[8, "8-bit"], [16, "16-bit"], [32, "32-bit"], [64, "64-bit"]], bits, (b) => { bits = Number(b); ctx.setPref("bits", bits); show(-1); }, { style: "max-width:120px" })), twos,
+    card(h("div.row", h("h3.grow", "How it's stored"), select([[8, "8-bit"], [16, "16-bit"], [32, "32-bit"], [64, "64-bit"]], bits, (b) => { bits = Number(b); ctx.setPref("bits", bits); show(-1); }, { style: "max-width:120px", "aria-label": "Bit width" })), twos,
       h("p.small.muted", "Negative numbers in computers use two's complement: type -1 in Decimal to see 1111 1111…")));
 }
 
@@ -452,8 +460,9 @@ export function random(ctx) {
       const out = big("?");
       const roll = () => {
         let a = Math.ceil(parseNum(min.value)), b = Math.floor(parseNum(max.value)), n = Math.min(1000, Math.max(1, parseInt(count.value) || 1));
-        if (!Number.isFinite(a) || !Number.isFinite(b)) return;
+        if (!Number.isFinite(a) || !Number.isFinite(b)) { out.textContent = "?"; toast("Enter two whole numbers."); return; }
         if (a > b) [a, b] = [b, a];
+        if (Math.abs(a) > 2 ** 32 || Math.abs(b) > 2 ** 32 || b - a + 1 > 2 ** 32) { toast("Use numbers within ±4,294,967,296."); return; }
         ctx.setPref("min", min.value); ctx.setPref("max", max.value);
         let res;
         if (unique && n > 1) { if (n > b - a + 1) n = b - a + 1; const set = new Set(); while (set.size < n) set.add(a + randInt(b - a + 1)); res = [...set]; }
@@ -553,7 +562,8 @@ function statsTool(ctx) {
     const xs = ta.value.split(/[\s,;|\t]+/).map((s) => parseNum(s)).filter((n) => Number.isFinite(n));
     const s = stats(xs);
     if (!s) { res.replaceChildren(emptyNote("Type some numbers.")); return; }
-    const f = (x) => fmtN(x, { sig: 8 });
+    // Sample SD needs 2+ values, geometric/harmonic means need positives: show a dash, not "Not a number".
+    const f = (x) => (Number.isFinite(x) ? fmtN(x, { sig: 8 }) : "—");
     const rows = [["Count", s.count], ["Sum", f(s.sum)], ["Mean (average)", f(s.mean)], ["Median", f(s.median)], ["Mode", s.mode.length ? s.mode.map(f).join(", ") : "none"],
       ["Minimum", f(s.min)], ["Maximum", f(s.max)], ["Range", f(s.range)], ["Q1 / Q3", `${f(s.q1)} / ${f(s.q3)}`], ["Interquartile range", f(s.iqr)],
       ["Std deviation (sample)", f(s.sampleStdDev)], ["Std deviation (population)", f(s.popStdDev)], ["Variance (sample)", f(s.sampleVariance)], ["Variance (population)", f(s.popVariance)],
@@ -564,10 +574,10 @@ function statsTool(ctx) {
     const top = Math.max(...counts);
     res.replaceChildren(h("div.kvs.kvs-grid", rows.map(([l, v]) => kv(l, String(v)))),
       h("div.hist", { "aria-label": "Histogram" }, counts.map((c, i) => h("div.hbar", { style: { height: (c / top) * 100 + "%" }, title: `${f(s.min + i * w)} – ${f(s.min + (i + 1) * w)}: ${c}` }))),
-      h("details", h("summary", "Sorted values"), h("p.mono.small", s.sorted.map(f).join(", "))),
+      h("details", h("summary", "Sorted values"), h("p.mono.small", s.sorted.slice(0, 5000).map(f).join(", ") + (s.count > 5000 ? `, … (${s.count - 5000} more)` : ""))),
       shareRow(() => rows.map(([l, v]) => `${l}: ${v}`).join("\n")));
   };
-  ta.oninput = calc;
+  ta.oninput = debounce(calc, 120);
   calc();
-  return h("div.stack", ta, res);
+  return h("div.stack", field("Numbers", ta), res);
 }

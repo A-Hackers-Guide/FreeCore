@@ -51,13 +51,13 @@ export function httpref(ctx) {
 
 /* ============================================================ user agent */
 const UA_SAMPLES = [
-  ["iPhone Safari", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"],
-  ["Android Chrome", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"],
-  ["Windows Edge", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.70"],
-  ["Mac Firefox", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0"],
-  ["Meta Quest", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/34.1.0.12.62 SamsungBrowser/4.0 Chrome/126.0.6478.122 VR Safari/537.36"],
-  ["Fire TV", "Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"],
-  ["Googlebot", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"],
+  ["Phone (WebKit)", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"],
+  ["Phone (Blink)", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"],
+  ["Desktop (Blink)", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.70"],
+  ["Desktop (Gecko)", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0"],
+  ["VR headset", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/34.1.0.12.62 SamsungBrowser/4.0 Chrome/126.0.6478.122 VR Safari/537.36"],
+  ["TV stick", "Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7233) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"],
+  ["Search crawler", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"],
 ];
 export function useragent(ctx) {
   const ta = textarea({ rows: 4, value: ctx.input?.text || navigator.userAgent, class: "input ta mono", "aria-label": "User-agent string" });
@@ -430,68 +430,24 @@ export async function palettegen(ctx) {
 }
 
 /* ============================================================ regex library */
-const RX = [
-  ["Email address", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "g", "Practical check for normal addresses.", "Full RFC 5322 is far more permissive; confirm by sending an email.", "ada@example.com, bad@, grace.hopper+navy@mail.co.uk"],
-  ["URL (http/https)", "https?:\\/\\/[^\\s/$.?#].[^\\s]*", "gi", "Links starting with http:// or https://.", "Trailing punctuation like ) or . may be included.", "See https://example.com/path?q=1 or http://x.org."],
-  ["Domain name", "\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}\\b", "gi", "Host names like sub.example.co.uk.", "Doesn't check that the domain exists.", "example.com mail.server.co.uk not_a_domain"],
-  ["IPv4 address", "\\b(?:(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\b", "g", "Four numbers 0-255 separated by dots.", "", "192.168.1.1 256.1.1.1 10.0.0.254"],
-  ["IPv6 address (common forms)", "(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}|::1?", "g", "Full and :: compressed IPv6 addresses.", "Validate exactly with the IP subnet calculator.", "2001:db8::1 fe80::1 ::1"],
-  ["MAC address", "\\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\\b", "g", "Six hex pairs with : or -.", "", "00:1A:2B:3C:4D:5E 00-1a-2b-3c-4d-5e"],
-  ["UUID", "\\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\b", "gi", "UUID v1-v8 with hyphens.", "", "550e8400-e29b-41d4-a716-446655440000"],
-  ["Hex colour", "#(?:[0-9a-fA-F]{3,4}){1,2}\\b", "g", "#rgb, #rgba, #rrggbb, #rrggbbaa.", "", "#fff #2f6fed #12345678 #12"],
-  ["ISO date (YYYY-MM-DD)", "\\b\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])\\b", "g", "Dates like 2026-12-31.", "Accepts 2026-02-31; check real dates in code.", "2026-12-31 2026-13-01"],
-  ["US date (MM/DD/YYYY)", "\\b(?:0?[1-9]|1[0-2])\\/(?:0?[1-9]|[12]\\d|3[01])\\/\\d{4}\\b", "g", "Month first.", "", "12/31/2026 1/5/2025"],
-  ["European date (DD/MM/YYYY)", "\\b(?:0?[1-9]|[12]\\d|3[01])[\\/.](?:0?[1-9]|1[0-2])[\\/.]\\d{4}\\b", "g", "Day first, / or . separators.", "", "31/12/2026 05.01.2025"],
-  ["Time 24-hour", "\\b(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d)?\\b", "g", "HH:MM or HH:MM:SS.", "", "09:30 23:59:59 24:00"],
-  ["Time 12-hour", "\\b(?:1[0-2]|0?[1-9]):[0-5]\\d\\s?(?:[AaPp][Mm])\\b", "g", "With AM/PM.", "", "9:30 am 12:00PM"],
-  ["Phone number (E.164)", "\\+[1-9]\\d{6,14}\\b", "g", "International format like +14155550123.", "Real numbers vary; use a phone library for validation.", "+14155550123 +442071838750"],
-  ["US ZIP code", "\\b\\d{5}(?:-\\d{4})?\\b", "g", "12345 or 12345-6789.", "", "90210 10001-1234"],
-  ["UK postcode", "\\b[A-Z]{1,2}\\d[A-Z\\d]? ?\\d[A-Z]{2}\\b", "gi", "Like SW1A 1AA.", "Shape only.", "SW1A 1AA, M1 1AE, EC1A1BB"],
-  ["Canadian postal code", "\\b[ABCEGHJ-NPRSTVXY]\\d[ABCEGHJ-NPRSTV-Z] ?\\d[ABCEGHJ-NPRSTV-Z]\\d\\b", "gi", "Like K1A 0B1.", "", "K1A 0B1 H0H0H0"],
-  ["Credit card number (shape)", "\\b(?:\\d[ -]?){12,18}\\d\\b", "g", "13-19 digits, spaces/dashes allowed. Matches are Luhn-checked below.", "Never paste real card numbers into websites; this runs on your device only.", "4111 1111 1111 1111 4111 1111 1111 1112"],
-  ["IBAN (shape)", "\\b[A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\\b", "g", "Country code, check digits, account.", "Doesn't verify the mod-97 checksum.", "GB82 WEST 1234 5698 7654 32 DE89370400440532013000"],
-  ["Semantic version", "\\bv?(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?\\b", "g", "1.2.3, 2.0.0-beta.1+build.5.", "", "v1.2.3 2.0.0-rc.1 1.2"],
-  ["URL slug", "^[a-z0-9]+(?:-[a-z0-9]+)*$", "gm", "lowercase-words-with-dashes (one per line).", "", "my-blog-post\nNot A Slug\nanother-one"],
-  ["Username", "^[a-zA-Z][a-zA-Z0-9_.-]{2,19}$", "gm", "3-20 chars, starts with a letter.", "", "ada_l\n1bad\ngrace.hopper"],
-  ["Strong password rule", "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^A-Za-z0-9]).{12,}$", "gm", "12+ chars with lower, upper, digit and symbol.", "Length matters more than rules; a long passphrase is better.", "Tr0ub4dor&3xyz\npassword"],
-  ["HTML tag", "<\\/?([a-zA-Z][a-zA-Z0-9-]*)\\b[^>]*>", "g", "Opening/closing tags; group 1 = tag name.", "Don't parse HTML with regex for anything serious.", "<p class=\"x\">Hi</p><br/>"],
-  ["Markdown link", "\\[([^\\]]+)\\]\\(([^)\\s]+)(?:\\s+\"([^\"]*)\")?\\)", "g", "[text](url \"title\").", "", "See [FreeTools](https://example.com \"tools\")."],
-  ["Hashtag", "(?:^|\\s)#([\\p{L}\\p{N}_]+)", "gu", "Words starting with #.", "", "Loving #FreeTools and #privacy!"],
-  ["@mention", "(?:^|\\s)@([A-Za-z0-9_]{1,30})", "g", "@username.", "", "Thanks @ada and @grace_h"],
-  ["Leading/trailing spaces", "^\\s+|\\s+$", "gm", "Whitespace at line starts/ends (replace with nothing to trim).", "", "  padded line  \nclean"],
-  ["Repeated word", "\\b(\\w+)\\s+\\1\\b", "gi", "\"the the\" typos.", "", "This is the the test."],
-  ["Integer", "-?\\b\\d+\\b", "g", "Whole numbers.", "", "-12 0 42 3.14"],
-  ["Decimal number", "-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?", "g", "Decimals and scientific notation.", "", "3.14 -0.5 6.02e23 7"],
-  ["Number with thousands separators", "\\b\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?\\b", "g", "1,234,567.89.", "", "1,234 12,345,678.9 1234"],
-  ["Base64 string", "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$", "gm", "Standard Base64 (one per line).", "", "SGVsbG8=\nnot base64!"],
-  ["JWT", "\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*", "g", "header.payload.signature starting with eyJ.", "", "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc"],
-  ["Latitude, longitude", "[-+]?(?:[1-8]?\\d(?:\\.\\d+)?|90(?:\\.0+)?),\\s*[-+]?(?:180(?:\\.0+)?|(?:1[0-7]\\d|[1-9]?\\d)(?:\\.\\d+)?)", "g", "Decimal degrees pair.", "", "51.5074, -0.1278 and 91, 10"],
-  ["File extension", "\\.([A-Za-z0-9]+)$", "gm", "Group 1 = extension (one file per line).", "", "photo.jpeg\narchive.tar.gz"],
-  ["Windows path", "^[A-Za-z]:\\\\(?:[^\\\\/:*?\"<>|\\r\\n]+\\\\)*[^\\\\/:*?\"<>|\\r\\n]*$", "gm", "C:\\folder\\file.txt.", "", "C:\\Users\\Ada\\notes.txt\n/not/windows"],
-  ["Unix path", "^\\/(?:[^\\/\\0]+\\/?)*$", "gm", "Absolute POSIX paths.", "", "/usr/local/bin\nrelative/path"],
-  ["YouTube video ID", "(?:youtu\\.be\\/|youtube\\.com\\/(?:watch\\?v=|embed\\/|shorts\\/))([\\w-]{11})", "g", "Group 1 = 11-char ID.", "", "https://youtu.be/dQw4w9WgXcQ https://www.youtube.com/watch?v=abcdefghijk"],
-  ["Emoji (most)", "\\p{Extended_Pictographic}", "gu", "Pictographic emoji characters.", "", "Hi 👋 there 🎉!"],
-  ["Non-ASCII characters", "[^\\x00-\\x7F]", "g", "Finds accents, curly quotes, emoji…", "", "café “quotes” naïve"],
-];
-const luhn = (s) => { const d = s.replace(/\D/g, ""); let sum = 0; for (let i = 0; i < d.length; i++) { let n = +d[d.length - 1 - i]; if (i % 2) { n *= 2; if (n > 9) n -= 9; } sum += n; } return d.length >= 12 && sum % 10 === 0; };
 export function regexlib(ctx) {
-  let sel = Math.min(RX.length - 1, ctx.pref("sel", 0));
-  const q = input({ type: "search", placeholder: `Search ${RX.length} patterns…`, "aria-label": "Search patterns" });
+  let sel = Math.min(N.REGEX_LIB.length - 1, ctx.pref("sel", 0));
+  const q = input({ type: "search", placeholder: `Search ${N.REGEX_LIB.length} patterns…`, "aria-label": "Search patterns" });
   const list = h("div.list.wbx-rxlist"), detail = h("div.stack");
   const test = textarea({ rows: 4, "aria-label": "Test text" });
   const view = h("div.preview.mono"), info = h("div.small.muted"), extra = h("div");
   const runTest = () => {
-    const [, p, f] = RX[sel];
+    const [, p, f] = N.REGEX_LIB[sel];
     let re; try { re = new RegExp(p, f.includes("g") ? f : f + "g"); } catch (e) { view.textContent = e.message; return; }
     let html = "", last = 0, n = 0; const t = test.value, found = [];
     for (const m of t.matchAll(re)) { if (m[0] === "") continue; n++; found.push(m[0]); html += escHTML(t.slice(last, m.index)) + `<mark>${escHTML(m[0])}</mark>`; last = m.index + m[0].length; if (n > 2000) break; }
     view.innerHTML = html + escHTML(t.slice(last));
     info.textContent = `${n} match${n === 1 ? "" : "es"}`;
-    extra.replaceChildren(RX[sel][0].startsWith("Credit card") && found.length ? h("div.stack", ...found.map((x) => h("div.small", h("span.mono", x), " → ", luhn(x) ? h("b.good", "passes Luhn check") : h("b", { style: "color:var(--danger,#c62828)" }, "fails Luhn check")))) : null);
+    extra.replaceChildren(N.REGEX_LIB[sel][0].startsWith("Credit card") && found.length ? h("div.stack", ...found.map((x) => h("div.small", h("span.mono", x), " → ", N.luhn(x) ? h("b.good", "passes Luhn check") : h("b", { style: "color:var(--danger,#c62828)" }, "fails Luhn check")))) : null);
   };
   const showDetail = () => {
     ctx.setPref("sel", sel);
-    const [name, p, f, desc, caveat, sample] = RX[sel];
+    const [name, p, f, desc, caveat, sample] = N.REGEX_LIB[sel];
     test.value = sample;
     detail.replaceChildren(card(h("h3", name), h("pre.code.mono.wbx-rx", `/${p}/${f}`), h("p", desc), caveat ? h("p.small.muted", "Note: " + caveat) : null,
       h("div.row.wrap", copyBtn(p, "Copy pattern", "primary"), copyBtn(`/${p}/${f}`, "Copy as /regex/"), copyBtn(`new RegExp(${JSON.stringify(p)}, ${JSON.stringify(f)})`, "Copy as JS"),
@@ -502,7 +458,7 @@ export function regexlib(ctx) {
   };
   const renderList = () => {
     const t = norm(q.value.trim());
-    list.replaceChildren(...RX.map((r, i) => [r, i]).filter(([r]) => !t || norm(r[0] + " " + r[3]).includes(t)).map(([r, i]) =>
+    list.replaceChildren(...N.REGEX_LIB.map((r, i) => [r, i]).filter(([r]) => !t || norm(r[0] + " " + r[3]).includes(t)).map(([r, i]) =>
       h("button.item" + (i === sel ? ".on" : ""), { type: "button", onclick: () => { sel = i; showDetail(); detail.scrollIntoView({ block: "nearest", behavior: "smooth" }); } }, h("span.meta", h("span.title", r[0]), h("span.sub.mono.ellipsis", r[1])))));
   };
   test.oninput = debounce(runTest, 80);
@@ -526,7 +482,7 @@ export function dateformats(ctx) {
       const { ms, kind: k } = F.parseAny(inp.value, kind);
       if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) throw new Error("That's outside the range of dates this can show.");
       err.show("");
-      det.textContent = kind === "auto" ? `Read as: ${(F.INPUT_KINDS.find(([x]) => x === k) || [, { isoweek: "ISO week date", ordinal: "Ordinal date", dotnetjson: ".NET JSON date" }[k] || "date"])[1]}` : "";
+      det.textContent = kind === "auto" ? `Read as: ${(F.INPUT_KINDS.find(([x]) => x === k) || [, { isoweek: "ISO week date", ordinal: "Ordinal date", dotnetjson: "JSON date (/Date(ms)/)" }[k] || "date"])[1]}` : "";
       out.replaceChildren(
         kv(`In ${tz.replace(/_/g, " ")}`, new Date(ms).toLocaleString(undefined, { timeZone: tz, dateStyle: "full", timeStyle: "long" }), { big: true }),
         kv("Relative", rel(ms)),
@@ -542,12 +498,13 @@ export function dateformats(ctx) {
       select(tzs.map((z) => [z, z.replace(/_/g, " ")]), tz, (v) => { tz = v; run(); }, { "aria-label": "Time zone", style: "max-width:240px" }),
       btn("timer", "Now", () => { inp.value = new Date().toISOString(); run(); }, "ghost sm")),
     det, err, out,
-    h("p.small.muted", "Tap any line to copy it. Excel serials use the chosen zone's wall-clock time; Excel's 1900 system includes its famous fake 29 February 1900. GPS time includes the 18 leap seconds."));
+    h("p.small.muted", "Tap any line to copy it. Spreadsheet serials use the chosen zone's wall-clock time; the 1900 system includes the famous fake 29 February 1900. GPS time includes the 18 leap seconds."));
 }
 
 /* ============================================================ barcode */
 export function barcode(ctx) {
   const o = ctx.pref("o", { sym: "code128", x: 2, height: 80, quiet: 10, text: true, check39: false, dark: "#000000", light: "#ffffff" });
+  if (!SYMBOLOGIES[o.sym]) o.sym = "code128";
   const val = input({ value: fromInput(ctx, "val", SYMBOLOGIES[o.sym].sample), class: "input mono big-input", "aria-label": "Value to encode" });
   const box = h("div.wbx-bc"), err = errorBox(), info = h("div.small.muted");
   const batch = textarea({ rows: 5, placeholder: "One value per line", "aria-label": "Batch values" });
@@ -558,6 +515,7 @@ export function barcode(ctx) {
   const run = () => {
     ctx.setPref("val", val.value); save();
     try {
+      if (val.value.length > 200) throw new Error("That's too long for a 1D barcode (200 characters at most; scanners prefer under 40). Use a QR code for long text.");
       const c = encode(val.value);
       svg = barcodeSVG(c, opts());
       box.innerHTML = svg;

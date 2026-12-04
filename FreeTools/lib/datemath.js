@@ -2,11 +2,14 @@
 // Dates are handled as UTC midnight internally so DST never shifts a day.
 
 export const DAY = 86400000;
+// Date.UTC maps years 0-99 to 1900-1999; this one doesn't.
+export function utc(y, m, d) { const t = new Date(Date.UTC(2000, 0, 1)); t.setUTCFullYear(y, m, d); return t.getTime(); }
 export function parseDate(s) {
-  if (s instanceof Date) return Date.UTC(s.getFullYear(), s.getMonth(), s.getDate());
-  const m = /^(-?\d{1,6})-(\d{1,2})-(\d{1,2})/.exec(String(s));
+  if (s instanceof Date) { if (isNaN(s)) throw new Error("Invalid date"); return utc(s.getFullYear(), s.getMonth(), s.getDate()); }
+  const m = /^(-?\d{1,6})-(\d{1,2})-(\d{1,2})/.exec(String(s ?? "").trim());
   if (!m) throw new Error("Use a date like 2026-12-31");
-  const t = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  if (Math.abs(+m[1]) > 275000) throw new Error("Year out of range");
+  const t = utc(+m[1], +m[2] - 1, +m[3]);
   const d = new Date(t);
   if (d.getUTCMonth() !== +m[2] - 1) throw new Error("No such date");
   return t;
@@ -16,7 +19,7 @@ export function toISO(t) {
   return `${String(d.getUTCFullYear()).padStart(4, "0")}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }
 export const today = () => parseDate(new Date());
-export const daysInMonth = (y, m) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate(); // m 0-based
+export const daysInMonth = (y, m) => new Date(utc(y, m + 1, 0)).getUTCDate(); // m 0-based
 
 export function daysBetween(a, b) { return Math.round((parseDate(b) - parseDate(a)) / DAY); }
 
@@ -30,6 +33,8 @@ export function diffYMD(a, b) {
   // Whole months first (clamped like addToDate), then the leftover days.
   let anchor = parseDate(addToDate(toISO(A), { months }));
   if (anchor > B) { months--; anchor = parseDate(addToDate(toISO(A), { months })); }
+  // A clamped month end counts as a whole month (Jan 31 → Feb 28, Feb 29 → Feb 28 next year).
+  else { const nx = parseDate(addToDate(toISO(A), { months: months + 1 })); if (nx <= B) { months++; anchor = nx; } }
   const days = Math.round((B - anchor) / DAY);
   return { years: sign * Math.floor(months / 12) || 0, months: sign * (months % 12) || 0, days: sign * days || 0 };
 }
@@ -40,7 +45,7 @@ export function addToDate(date, { years = 0, months = 0, weeks = 0, days = 0 } =
   const totalM = d.getUTCMonth() + months + years * 12;
   const y = d.getUTCFullYear() + Math.floor(totalM / 12), mo = ((totalM % 12) + 12) % 12;
   const day = Math.min(d.getUTCDate(), daysInMonth(y, mo));
-  return toISO(Date.UTC(y, mo, day) + (days + weeks * 7) * DAY);
+  return toISO(utc(y, mo, day) + (days + weeks * 7) * DAY);
 }
 
 const isWeekend = (t, weekend) => weekend.includes(new Date(t).getUTCDay());
@@ -51,15 +56,21 @@ export function businessDays(a, b, { holidays = [], weekend = [0, 6], inclusive 
   if (B < A) { [A, B] = [B, A]; sign = -1; }
   const hol = new Set(holidays.map((h) => parseDate(h)));
   if (inclusive) B += DAY;
-  let n = 0;
-  for (let t = A; t < B; t += DAY) if (!isWeekend(t, weekend) && !hol.has(t)) n++;
+  // Whole weeks in O(1) (so year-long or millennium-long ranges don't freeze), then the remainder.
+  const total = Math.round((B - A) / DAY), weeks = Math.floor(total / 7);
+  const perWeek = 7 - new Set(weekend).size;
+  let n = weeks * perWeek;
+  for (let t = A + weeks * 7 * DAY; t < B; t += DAY) if (!isWeekend(t, weekend)) n++;
+  for (const t of hol) if (t >= A && t < B && !isWeekend(t, weekend)) n--;
   return sign * n;
 }
 export function addBusinessDays(date, n, { holidays = [], weekend = [0, 6] } = {}) {
   let t = parseDate(date);
   const hol = new Set(holidays.map((h) => parseDate(h)));
   const step = n < 0 ? -1 : 1;
-  let left = Math.abs(n);
+  let left = Math.abs(Math.trunc(n)) || 0;
+  if (left > 1e6) throw new Error("That's too many working days");
+  if (new Set(weekend).size >= 7) throw new Error("Every day is a weekend day");
   while (left > 0) { t += step * DAY; if (!isWeekend(t, weekend) && !hol.has(t)) left--; }
   return toISO(t);
 }
@@ -70,18 +81,18 @@ export function isoWeek(date) {
   const d = new Date(parseDate(date));
   const day = (d.getUTCDay() + 6) % 7;
   d.setUTCDate(d.getUTCDate() - day + 3);
-  const firstThu = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+  const firstThu = new Date(utc(d.getUTCFullYear(), 0, 4));
   return 1 + Math.round(((d - firstThu) / DAY - 3 + ((firstThu.getUTCDay() + 6) % 7)) / 7);
 }
-export function dayOfYear(date) { const t = parseDate(date), d = new Date(t); return Math.round((t - Date.UTC(d.getUTCFullYear(), 0, 1)) / DAY) + 1; }
+export function dayOfYear(date) { const t = parseDate(date), d = new Date(t); return Math.round((t - utc(d.getUTCFullYear(), 0, 1)) / DAY) + 1; }
 export const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 
 // Age on a date, plus the next birthday.
 export function age(birth, on = toISO(today())) {
   const ymd = diffYMD(birth, on);
   const b = new Date(parseDate(birth)), o = new Date(parseDate(on));
-  let next = Date.UTC(o.getUTCFullYear(), b.getUTCMonth(), Math.min(b.getUTCDate(), daysInMonth(o.getUTCFullYear(), b.getUTCMonth())));
-  if (next < parseDate(on)) { const y = o.getUTCFullYear() + 1; next = Date.UTC(y, b.getUTCMonth(), Math.min(b.getUTCDate(), daysInMonth(y, b.getUTCMonth()))); }
+  let next = utc(o.getUTCFullYear(), b.getUTCMonth(), Math.min(b.getUTCDate(), daysInMonth(o.getUTCFullYear(), b.getUTCMonth())));
+  if (next < parseDate(on)) { const y = o.getUTCFullYear() + 1; next = utc(y, b.getUTCMonth(), Math.min(b.getUTCDate(), daysInMonth(y, b.getUTCMonth()))); }
   const totalDays = daysBetween(birth, on);
   return { ...ymd, totalDays, totalWeeks: Math.floor(totalDays / 7), totalMonths: ymd.years * 12 + ymd.months,
     nextBirthday: toISO(next), daysToBirthday: Math.round((next - parseDate(on)) / DAY), turning: new Date(next).getUTCFullYear() - b.getUTCFullYear() };

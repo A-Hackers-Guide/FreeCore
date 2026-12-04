@@ -45,8 +45,9 @@ function gamma(z) {
   const t = z + g + 0.5;
   return Math.sqrt(2 * Math.PI) * Math.pow(t, z + 0.5) * Math.exp(-t) * x;
 }
-function nCr(n, r) { if (r < 0 || r > n) return 0; r = Math.min(r, n - r); let x = 1; for (let i = 1; i <= r; i++) x = (x * (n - r + i)) / i; return Math.round(x); }
-function nPr(n, r) { if (r < 0 || r > n) return 0; let x = 1; for (let i = 0; i < r; i++) x *= n - i; return x; }
+// Both stop as soon as the result overflows, so nCr(1e15, 5e14) doesn't freeze.
+function nCr(n, r) { if (!Number.isFinite(n) || !Number.isFinite(r)) return NaN; if (r < 0 || r > n) return 0; r = Math.min(r, n - r); let x = 1; for (let i = 1; i <= r; i++) { x = (x * (n - r + i)) / i; if (x === Infinity) return Infinity; } return Math.round(x); }
+function nPr(n, r) { if (!Number.isFinite(n) || !Number.isFinite(r)) return NaN; if (r < 0 || r > n) return 0; let x = 1; for (let i = 0; i < r; i++) { x *= n - i; if (x === Infinity || x === 0) return x; } return x; }
 
 export class ExprError extends Error {}
 

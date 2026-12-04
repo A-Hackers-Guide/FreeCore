@@ -152,7 +152,7 @@ export function buildURL(base, params, hash) {
 const SV = /^\s*[v=]?\s*(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\s*$/;
 export function parseSemver(s) {
   const m = SV.exec(String(s));
-  if (!m) return null;
+  if (!m || [m[1], m[2], m[3]].some((x) => +x > Number.MAX_SAFE_INTEGER)) return null; // as other semver tools do
   return { major: +m[1], minor: +m[2], patch: +m[3], pre: m[4] ? m[4].split(".") : [], build: m[5] ? m[5].split(".") : [] };
 }
 export const fmtSemver = (v) => `${v.major}.${v.minor}.${v.patch}${v.pre.length ? "-" + v.pre.join(".") : ""}${v.build && v.build.length ? "+" + v.build.join(".") : ""}`;
@@ -179,6 +179,7 @@ const PART = /^[v=]?(\*|x|X|0|[1-9]\d*)(?:\.(\*|x|X|0|[1-9]\d*))?(?:\.(\*|x|X|0|
 function partial(s) {
   const m = PART.exec(s);
   if (!m) throw new Error(`"${s}" isn't a version or range`);
+  if ([m[1], m[2], m[3]].some((x) => x && +x > Number.MAX_SAFE_INTEGER)) throw new Error(`"${s.length > 40 ? s.slice(0, 40) + "…" : s}" has a number that's too big`);
   const n = (x) => (x === undefined || /^[*xX]$/.test(x) ? null : +x);
   const r = { major: n(m[1]), minor: n(m[2]), patch: n(m[3]), pre: m[4] ? m[4].split(".") : [] };
   if (r.major === null) r.minor = r.patch = null; else if (r.minor === null) r.patch = null;
@@ -588,6 +589,7 @@ export function typeScale(base, ratio, below = 2, above = 6, root = 16) {
 }
 const trimN = (x, d = 4) => String(+x.toFixed(d));
 export function fluidClamp(minPx, maxPx, minW = 320, maxW = 1280, root = 16) {
+  if (![minPx, maxPx, minW, maxW, root].every(Number.isFinite) || root <= 0) throw new Error("Fill in every size with a number.");
   if (!(maxW > minW)) throw new Error("The largest screen width must be bigger than the smallest.");
   const slope = (maxPx - minPx) / (maxW - minW), icpt = minPx - slope * minW;
   const lo = Math.min(minPx, maxPx), hi = Math.max(minPx, maxPx);
@@ -608,7 +610,7 @@ export function metaTags(f) {
   L.push("", "<!-- Open Graph -->");
   p("og:type", f.type || "website"); p("og:title", f.title); p("og:description", f.description); p("og:url", f.url); p("og:image", f.image);
   p("og:image:alt", f.imageAlt); p("og:site_name", f.siteName); p("og:locale", f.locale);
-  L.push("", "<!-- Twitter / X -->");
+  L.push("", "<!-- Large link previews (twitter:* tags are read by several social sites) -->");
   m("twitter:card", f.image ? f.card || "summary_large_image" : "summary"); m("twitter:site", f.twitter); m("twitter:title", f.title); m("twitter:description", f.description); m("twitter:image", f.image);
   return L.join("\n").replace(/\n\n<!-- [^>]+ -->(?=\n\n|$)/g, "") + "\n";
 }
@@ -624,7 +626,8 @@ const LAST = "Smith Garcia Chen Okafor Novak Kim Rossi Müller Silva Patel Johns
 const STREETS = "Oak Maple High Church Station Mill Park Elm Cedar River Lake Hill Victoria King Queen Bridge Market Willow Spring Forest".split(" ");
 const ST_T = "Street Road Avenue Lane Close Drive Way Place".split(" ");
 const CITIES = [["Lisbon", "Portugal"], ["Toronto", "Canada"], ["Osaka", "Japan"], ["Lagos", "Nigeria"], ["Austin", "United States"], ["Leeds", "United Kingdom"], ["Lyon", "France"], ["Melbourne", "Australia"], ["Seville", "Spain"], ["Gdańsk", "Poland"], ["Bergen", "Norway"], ["Pune", "India"], ["Cork", "Ireland"], ["Porto Alegre", "Brazil"], ["Graz", "Austria"], ["Busan", "South Korea"], ["Denver", "United States"], ["Turin", "Italy"], ["Utrecht", "Netherlands"], ["Nairobi", "Kenya"]];
-const COMPANIES = "Acme Globex Initech Umbrella Stark Wayne Hooli Vandelay Soylent Cyberdyne Wonka Tyrell Aperture Monarch Pied Piper".split(" ");
+// Invented company names (no real or fictional brands).
+const COMPANIES = "Bluefield Brightway Cobalt Driftwood Evergreen Foxglove Granite Harborview Ironleaf Juniper Keystone Lumen Meadowlark Northstar Oakridge".split(" ");
 const CO_SUF = "Ltd Inc Group Labs Co Systems Partners".split(" ");
 const JOBS = "Engineer Designer Teacher Nurse Accountant Chef Analyst Manager Developer Writer Pharmacist Electrician Architect Librarian Consultant".split(" ");
 const LOREM = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua enim ad minim veniam quis nostrud exercitation ullamco laboris nisi aliquip ex ea commodo consequat".split(" ");

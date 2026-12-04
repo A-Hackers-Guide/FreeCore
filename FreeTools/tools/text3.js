@@ -257,22 +257,24 @@ export function unicode(ctx) {
   const calc = () => {
     keep(ctx, "text", ta.value);
     const t = ta.value;
-    const all = X.inspect(t);
-    const inv = all.filter((c) => c.invisible);
-    let graphemes = all.length;
-    try { graphemes = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(t)].length; } catch {}
+    // Only the shown rows are inspected one by one, so a multi-megabyte paste stays fast.
+    const all = X.inspect(t, MAX);
+    const total = X.countCodePoints(t);
+    const inv = { length: X.countInvisible(t) };
+    let graphemes = total;
+    try { if (t.length < 2e6) { graphemes = 0; for (const _ of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(t)) graphemes++; } } catch { graphemes = total; }
     sum.replaceChildren(kvList([
-      kv("Code points", fmtN(all.length)), kv("Characters as seen (graphemes)", fmtN(graphemes)), kv("UTF-16 units (JavaScript length)", fmtN(t.length)),
+      kv("Code points", fmtN(total)), kv("Characters as seen (graphemes)", fmtN(graphemes)), kv("UTF-16 units (JavaScript length)", fmtN(t.length)),
       kv("UTF-8 bytes", fmtN(new TextEncoder().encode(t).length)),
-      kv("Invisible or unusual spaces", inv.length ? `${inv.length} found` : "none", { big: inv.length > 0 })]),
-      inv.length ? h("div.row.wrap", btn("check", `Remove ${inv.length} invisible character${inv.length > 1 ? "s" : ""}`, () => { ta.value = X.cleanInvisible(ta.value); calc(); toast("Cleaned"); }, "primary"),
+      kv("Invisible or unusual spaces", inv.length ? `${fmtN(inv.length)} found` : "none", { big: inv.length > 0 })]),
+      inv.length ? h("div.row.wrap", btn("check", `Remove ${fmtN(inv.length)} invisible character${inv.length > 1 ? "s" : ""}`, () => { ta.value = X.cleanInvisible(ta.value); calc(); toast("Cleaned"); }, "primary"),
         copyBtn(() => X.cleanInvisible(ta.value), "Copy cleaned text")) : null);
-    const rows = all.slice(0, MAX).map((c) => h("tr" + (c.invisible ? ".t3-inv" : ""),
+    const rows = all.map((c) => h("tr" + (c.invisible ? ".t3-inv" : ""),
       h("td.t3-uch", c.invisible || /\p{M}/u.test(c.ch) ? h("span.t3-ph", c.invisible ? "⍽" : "◌" + c.ch) : c.ch),
       h("td.mono", c.code), h("td", c.name || c.catName, c.invisible ? h("span.badge.t3-badge", "invisible") : null),
       h("td.mono.small", c.utf8), h("td.mono.small", c.html), h("td.mono.small", c.js)));
     list.replaceChildren(all.length ? h("div.table-wrap.t3-uwrap", h("table.tbl.t3-utab", h("thead", h("tr", ...["Char", "Code", "What", "UTF-8", "HTML", "JS"].map((x) => h("th", x)))), h("tbody", rows))) : emptyNote("Paste text to inspect it."),
-      all.length > MAX ? h("p.small.muted", `Showing the first ${MAX} of ${fmtN(all.length)} characters.`) : null);
+      total > MAX ? h("p.small.muted", `Showing the first ${MAX} of ${fmtN(total)} characters.`) : null);
   };
   ta.addEventListener("input", debounce(calc, 150));
   calc();
@@ -288,7 +290,7 @@ export function texttable(ctx) {
   const calc = () => {
     keep(ctx, "text", ta.value);
     const rows = X.parseCells(ta.value);
-    info.textContent = rows.length ? `${rows.length} rows × ${Math.max(...rows.map((r) => r.length))} columns${X.isMarkdownTable(ta.value) ? " (read as a Markdown table)" : ""}` : "";
+    info.textContent = rows.length ? `${fmtN(rows.length)} rows × ${X.maxOf(rows.map((r) => r.length), 0)} columns${X.isMarkdownTable(ta.value) ? " (read as a Markdown table)" : ""}` : "";
     out.textContent = rows.length ? X.renderTable(rows, { style, align, header }) : "";
   };
   ta.addEventListener("input", debounce(calc, 80));

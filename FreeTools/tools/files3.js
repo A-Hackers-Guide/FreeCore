@@ -6,7 +6,13 @@ import { h, toast, downloadBlob, fmt, haptic, debounce, pickFiles } from "../../
 import { PDFDoc, Dict, parseRanges } from "../lib/pdf.js";
 import * as P3 from "../lib/pdf3.js";
 import * as F from "../lib/files3.js";
-import { btn, field, input, num, textarea, select, seg, toggle, kv, kvList, fmtN, copyText, copyBtn, errorBox, card, emptyNote, readBytes, dropZone, downloadAll, baseName, table, parseNum } from "../ui.js";
+import { btn as rawBtn, field, input, num, textarea, select, seg, toggle, kv, kvList, fmtN, copyText, copyBtn, errorBox, card, emptyNote, readBytes, dropZone as rawDrop, downloadAll, baseName, table, parseNum } from "../ui.js";
+// Buttons and drop zones report failures (a damaged file, a picture too big for this
+// browser) in plain words instead of failing silently.
+const oops = (e) => { console.warn(e); toast(F.friendlyError(e)); };
+const guard = (fn) => (typeof fn !== "function" ? fn : function (...a) { try { const r = fn.apply(this, a); if (r && typeof r.then === "function") r.then(null, oops); return r; } catch (e) { oops(e); } });
+const btn = (i, label, fn, cls, aria) => { const b = rawBtn(i, label, guard(fn), cls); if (!label && aria) { b.setAttribute("aria-label", aria); b.title = aria; } return b; };
+const dropZone = (o) => rawDrop({ ...o, onFiles: guard(o.onFiles) });
 
 const isPdf = (f) => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name);
 const pdfBlob = (bytes) => new Blob([bytes], { type: "application/pdf" });
@@ -569,7 +575,7 @@ export function foldersize(ctx) {
   let root = null, cur = null, allFiles = [];
   const crumbs = h("div.row.wrap.f3-crumbs"), main = h("div.stack"), side = h("div.stack");
   const work = h("div.stack", { hidden: true });
-  const bar = (frac) => h("div.f3-bar", h("span", { style: { width: Math.max(0.5, frac * 100).toFixed(1) + "%" } }));
+  const bar = (frac) => h("div.f3-bar", h("span", { style: { width: Math.min(100, Math.max(0.5, (frac || 0) * 100)).toFixed(1) + "%" } }));
   const open = (files) => {
     if (!files.length) return;
     allFiles = files.map((f) => ({ path: f.webkitRelativePath || f.name, size: f.size }));
@@ -677,7 +683,7 @@ export function filesplit(ctx) {
     };
     const open = ([f]) => { file = f; res.hidden = false; sumEl.textContent = ""; upd(); };
     res.append(card(opts), plan, h("div.row.wrap", btn("download", "Download parts", go, "primary"),
-      btn("check", "SHA-256 of the original", async () => { sumEl.textContent = "Calculating…"; sumEl.textContent = "SHA-256: " + (await sha256Hex(file)); }, "ghost")), sumEl,
+      btn("check", "SHA-256 of the original", async () => { if (file.size > 1.8e9) { sumEl.textContent = "This file is too big to checksum in the browser."; return; } sumEl.textContent = "Calculating…"; try { sumEl.textContent = "SHA-256: " + (await sha256Hex(file)); } catch (e) { sumEl.textContent = F.friendlyError(e); } }, "ghost")), sumEl,
       note("To put the parts back together: use Join here, or on Windows: copy /b name.001+name.002 name — on Mac/Linux: cat name.0* > name"));
     body.replaceChildren(dropZone({ multiple: false, onFiles: open, label: "Choose a file to split", hint: "or drop it here" }), res);
   };

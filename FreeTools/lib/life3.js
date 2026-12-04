@@ -71,7 +71,7 @@ export function hrZones(max, rest) {
 export const ACTIVITIES = [
   ["Walking", [["Walking, slow (3 km/h, 2 mph)", 2.0], ["Walking, moderate (5 km/h, 3 mph)", 3.5], ["Walking, brisk (6.4 km/h, 4 mph)", 5.0], ["Walking uphill / hiking", 6.0], ["Hiking with a pack", 7.8], ["Nordic walking", 4.8], ["Stair climbing", 8.8], ["Walking the dog", 3.0]]],
   ["Running", [["Jogging, general", 7.0], ["Running 8 km/h (5 mph)", 8.3], ["Running 9.7 km/h (6 mph)", 9.8], ["Running 11.3 km/h (7 mph)", 11.0], ["Running 12.9 km/h (8 mph)", 11.8], ["Running 16 km/h (10 mph)", 14.5], ["Trail running", 9.0], ["Treadmill running, moderate", 9.0]]],
-  ["Cycling", [["Cycling, leisurely (<16 km/h, <10 mph)", 4.0], ["Cycling, moderate (19-22 km/h)", 8.0], ["Cycling, fast (22-25 km/h)", 10.0], ["Cycling, racing (>32 km/h)", 15.8], ["Mountain biking", 8.5], ["Stationary bike, moderate", 6.8], ["Stationary bike, vigorous", 8.8], ["Spinning class", 8.5]]],
+  ["Cycling", [["Cycling, leisurely (<16 km/h, <10 mph)", 4.0], ["Cycling, moderate (19-22 km/h)", 8.0], ["Cycling, fast (22-25 km/h)", 10.0], ["Cycling, racing (>32 km/h)", 15.8], ["Mountain biking", 8.5], ["Stationary bike, moderate", 6.8], ["Stationary bike, vigorous", 8.8], ["Indoor cycling class", 8.5]]],
   ["Swimming & water", [["Swimming, leisurely", 6.0], ["Swimming laps, freestyle, moderate", 5.8], ["Swimming laps, freestyle, fast", 9.8], ["Breaststroke", 5.3], ["Backstroke", 4.8], ["Water aerobics", 5.5], ["Kayaking / canoeing", 5.0], ["Rowing machine, moderate", 7.0], ["Stand-up paddleboarding", 6.0]]],
   ["Gym & fitness", [["Weight training, light", 3.5], ["Weight training, vigorous", 6.0], ["Circuit training", 8.0], ["HIIT", 8.0], ["Aerobics class", 7.3], ["Elliptical trainer", 5.0], ["Yoga, hatha", 2.5], ["Yoga, power", 4.0], ["Pilates", 3.0], ["Stretching", 2.3], ["Jumping rope", 11.8], ["Calisthenics (push-ups, sit-ups)", 3.8]]],
   ["Sports", [["Football / soccer, casual", 7.0], ["Basketball, game", 8.0], ["Tennis, singles", 8.0], ["Tennis, doubles", 6.0], ["Badminton", 5.5], ["Volleyball", 4.0], ["Golf, walking with clubs", 4.8], ["Table tennis", 4.0], ["Ice skating", 7.0], ["Skiing, downhill", 5.3], ["Cross-country skiing", 9.0], ["Martial arts", 10.3], ["Boxing, sparring", 7.8], ["Climbing / bouldering", 7.5], ["Dancing, general", 5.0], ["Squash", 7.3]]],
@@ -84,10 +84,10 @@ export const CYCLE_MIN = 90;
 const wrap = (m) => ((Math.round(m) % 1440) + 1440) % 1440;
 export const hhmm = (m) => { m = wrap(m); return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
 export function parseHHMM(s) {
-  const m = /^(\d{1,2}):?(\d{2})\s*(am|pm)?$/i.exec(String(s).trim());
-  if (!m) return NaN;
-  let hh = +m[1]; const mm = +m[2];
-  if (m[3]) { if (hh === 12) hh = 0; if (/pm/i.test(m[3])) hh += 12; }
+  const m = /^(\d{1,2})(?::?(\d{2}))?\s*(am|pm|a|p)?$/i.exec(String(s ?? "").trim());
+  if (!m || (!m[2] && !m[3])) return NaN;
+  let hh = +m[1]; const mm = m[2] ? +m[2] : 0;
+  if (m[3]) { if (hh < 1 || hh > 12) return NaN; if (hh === 12) hh = 0; if (/^p/i.test(m[3])) hh += 12; }
   return hh < 24 && mm < 60 ? hh * 60 + mm : NaN;
 }
 // To wake at `wake` (minutes of day): bedtimes for 6,5,4,3 cycles.

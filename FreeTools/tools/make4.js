@@ -3,14 +3,25 @@
 // avatars, symmetry drawing and writing prompts. Logic lives in lib/make4.js.
 import { h, toast, haptic, downloadBlob, debounce, confirmDialog } from "../../core/core.js";
 import * as M from "../lib/make4.js";
-import { btn, field, input, num, textarea, seg, toggle, kv, kvList, fmtN, copyBtn, copyText, shareRow, card, emptyNote, select, range, dropZone, loadImage, makeCanvas, canvasToBlob } from "../ui.js";
+import { btn as rawBtn, field, input, num, textarea, seg, toggle, kv, kvList, fmtN, copyBtn, copyText, shareRow, card, emptyNote, select, range, dropZone as rawDrop, loadImage, makeCanvas, canvasToBlob as rawToBlob } from "../ui.js";
+import { friendlyError } from "../lib/files3.js";
+// Buttons and drop zones report failures (a damaged file, a picture too big for this
+// browser) in plain words instead of failing silently.
+const oops = (e) => { console.warn(e); toast(friendlyError(e)); };
+const guard = (fn) => (typeof fn !== "function" ? fn : function (...a) { try { const r = fn.apply(this, a); if (r && typeof r.then === "function") r.then(null, oops); return r; } catch (e) { oops(e); } });
+const btn = (i, label, fn, cls, aria) => { const b = rawBtn(i, label, guard(fn), cls); if (!label && aria) { b.setAttribute("aria-label", aria); b.title = aria; } return b; };
+const dropZone = (o) => rawDrop({ ...o, onFiles: guard(o.onFiles) });
+const canvasToBlob = async (c, type, q) => { const b = await rawToBlob(c, type, q); if (!b) throw new Error("This picture is too big for this browser to save, or the format isn't supported. Try a smaller size."); return b; };
 
 /* ============================================================= pixel art */
 export async function pixelart(ctx) {
   const saved = await ctx.saved.get("pixelart", null);
-  let W = saved?.w || 16, H = saved?.h || 16, grid = saved?.grid || Array(W * H).fill(""), color = ctx.pref("color", "#e53935"), tool = "pen", palName = ctx.pref("pal", "PICO-8"), showGrid = true;
+  const okSave = saved && [8, 16, 24, 32, 48, 64].includes(saved.w) && saved.h === saved.w && Array.isArray(saved.grid) && saved.grid.length === saved.w * saved.h;
+  let W = okSave ? saved.w : 16, H = okSave ? saved.h : 16, grid = okSave ? saved.grid.map((c) => (typeof c === "string" ? c : "")) : Array(W * H).fill(""), color = ctx.pref("color", "#e53935"), tool = "pen", palName = ctx.pref("pal", "PICO-8"), showGrid = true;
   const undo = [], redo = [];
-  const cv = h("canvas.r4-px", { width: 512, height: 512, "aria-label": "Pixel canvas", "data-nav": "off" });
+  // Keyboard / remote: arrows move a cursor, Enter or Space uses the tool there.
+  let kx = 0, ky = 0, kbd = false;
+  const cv = h("canvas.r4-px", { width: 512, height: 512, tabindex: "0", role: "application", "aria-label": "Pixel canvas: arrow keys move, Enter paints", "data-nav": "off" });
   const g2 = cv.getContext("2d");
   const save = debounce(() => ctx.saved.set("pixelart", { w: W, h: H, grid }), 300);
   const draw = () => {
@@ -19,6 +30,7 @@ export async function pixelart(ctx) {
       const c = grid[y * W + x];
       g2.fillStyle = c || ((x + y) % 2 ? "#d0d0d0" : "#f4f4f4"); g2.fillRect(x * s, y * s, s, s);
     }
+    if (kbd && document.activeElement === cv) { g2.strokeStyle = "#ff00aa"; g2.lineWidth = 2; g2.strokeRect(kx * s + 1, ky * s + 1, s - 2, s - 2); }
     if (showGrid && s >= 8) { g2.strokeStyle = "rgba(0,0,0,.12)"; g2.lineWidth = 1; g2.beginPath(); for (let i = 0; i <= W; i++) { g2.moveTo(i * s + 0.5, 0); g2.lineTo(i * s + 0.5, H * s); } for (let j = 0; j <= H; j++) { g2.moveTo(0, j * s + 0.5); g2.lineTo(W * s, j * s + 0.5); } g2.stroke(); }
   };
   const snap = () => { undo.push(grid.slice()); if (undo.length > 100) undo.shift(); redo.length = 0; };
@@ -36,6 +48,17 @@ export async function pixelart(ctx) {
   cv.addEventListener("pointerdown", (e) => { e.preventDefault(); down = true; snap(); cv.setPointerCapture(e.pointerId); apply(e); });
   cv.addEventListener("pointermove", (e) => down && (tool === "pen" || tool === "erase") && apply(e));
   cv.addEventListener("pointerup", () => { down = false; });
+  cv.addEventListener("keydown", (e) => {
+    const mv = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (mv) { e.preventDefault(); kbd = true; kx = Math.min(W - 1, Math.max(0, kx + mv[0])); ky = Math.min(H - 1, Math.max(0, ky + mv[1])); draw(); return; }
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault(); kbd = true; snap();
+      const r = cv.getBoundingClientRect();
+      apply({ clientX: r.left + ((kx + 0.5) / W) * r.width, clientY: r.top + ((ky + 0.5) / H) * r.height });
+    }
+  });
+  cv.addEventListener("blur", () => draw());
+  cv.addEventListener("focus", () => { kx = Math.min(kx, W - 1); ky = Math.min(ky, H - 1); draw(); });
   const colorIn = h("input", { type: "color", value: color, "aria-label": "Colour", oninput: () => { color = colorIn.value; ctx.setPref("color", color); renderPal(); } });
   const pal = h("div.r4-pal");
   const renderPal = () => pal.replaceChildren(...M.PIXEL_PALETTES[palName].map((c) => h("button.r4-sw" + (c === color ? ".on" : ""), { type: "button", style: { background: c }, "aria-label": c, onclick: () => { color = c; colorIn.value = c; ctx.setPref("color", c); renderPal(); } })));

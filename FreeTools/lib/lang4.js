@@ -1,7 +1,7 @@
 // FreeTools round 4 (lang4): pure word & cipher helpers: classic ciphers with
 // frequency analysis and automatic cracking, Soundex & Metaphone, Pig Latin and
 // other language games, palindromes (incl. reverse-and-add), anagrams, word
-// finder / crossword patterns, Scrabble scores, rhymes and haiku syllables.
+// finder / crossword patterns, word-game tile scores, rhymes and haiku syllables.
 // No DOM: tested in tests/lang4.test.mjs.
 import { syllables } from "./text3.js";
 
@@ -200,8 +200,8 @@ export function fromPigLatin(t) {
 /* ============================================================ palindromes */
 const norm = (s) => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\p{L}\p{N}]/gu, "");
 export const isPalindrome = (s) => { const n = norm(s); return n.length > 0 && n === [...n].reverse().join(""); };
-export function longestPalindrome(s) {
-  const t = String(s);
+export function longestPalindrome(s, maxLen = 5000) {
+  const t = String(s).slice(0, maxLen); // O(n²): long pastes only search the start
   let best = [0, 0];
   for (let c = 0; c < t.length; c++) for (const odd of [0, 1]) {
     let l = c, r = c + odd;
@@ -211,7 +211,8 @@ export function longestPalindrome(s) {
   return t.slice(best[0], best[1]);
 }
 export function reverseAdd(n, maxSteps = 300) {
-  let x = BigInt(n);
+  if (!/^\s*\d{1,1000}\s*$/.test(String(n))) throw new Error("Type a whole number.");
+  let x = BigInt(String(n).trim());
   const steps = [];
   const pal = (v) => { const s = v.toString(); return s === [...s].reverse().join(""); };
   while (steps.length < maxSteps) {
@@ -245,13 +246,15 @@ export function wordsFrom(letters, list, { min = 2 } = {}) {
 }
 // Crossword pattern: "?" or "." = one letter, "*" = any run. "c?t", "s*ing".
 export function patternMatch(pattern, list) {
-  const p = String(pattern).toLowerCase().replace(/[^a-z?.*]/g, "");
+  // Runs of * collapse to one, so a pattern like "*****a" can't make the regex backtrack forever.
+  const p = String(pattern).toLowerCase().replace(/[^a-z?.*]/g, "").replace(/\*+/g, "*").slice(0, 64);
   if (!p) return [];
   const re = new RegExp("^" + p.replace(/[?.]/g, "[a-z]").replace(/\*/g, "[a-z]*") + "$");
   return list.filter((w) => re.test(w));
 }
-const SCRABBLE = { a: 1, b: 3, c: 3, d: 2, e: 1, f: 4, g: 2, h: 4, i: 1, j: 8, k: 5, l: 1, m: 3, n: 1, o: 1, p: 3, q: 10, r: 1, s: 1, t: 1, u: 1, v: 4, w: 4, x: 8, y: 4, z: 10 };
-export const scrabbleScore = (w) => [...String(w).toLowerCase()].reduce((s, c) => s + (SCRABBLE[c] || 0), 0);
+// Letter values of the classic English word-game tile set.
+const TILE = { a: 1, b: 3, c: 3, d: 2, e: 1, f: 4, g: 2, h: 4, i: 1, j: 8, k: 5, l: 1, m: 3, n: 1, o: 1, p: 3, q: 10, r: 1, s: 1, t: 1, u: 1, v: 4, w: 4, x: 8, y: 4, z: 10 };
+export const tileScore = (w) => [...String(w).toLowerCase()].reduce((s, c) => s + (TILE[c] || 0), 0);
 
 /* =================================================================== rhymes */
 // A rough phonetic spelling: long vowels become capitals (A E I O U), common

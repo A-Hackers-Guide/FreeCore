@@ -299,7 +299,7 @@ export function escape(ctx) {
   const run = () => {
     ctx.setPref("src", keep(src.value)); ctx.setPref("fmt", fmt); ctx.setPref("mode", mode);
     try { out.value = mode === "esc" ? escapeAs(fmt, src.value) : unescapeAs(fmt, src.value); err.show(""); }
-    catch (e) { out.value = ""; err.show("Can't unescape: " + e.message); }
+    catch (e) { out.value = ""; err.show((mode === "esc" ? "Can't escape: " : "Can't unescape: ") + e.message); }
     if (allBox.open) all.replaceChildren(...Object.entries(ESC).map(([k, f]) => { let v; try { v = f.esc(src.value); } catch { v = "—"; } return kv(f.name, v.length > 400 ? v.slice(0, 400) + "…" : v, { mono: true }); }));
   };
   const allBox = h("details.card", { ontoggle: run }, h("summary", "Escape for every language at once"), all);
@@ -451,7 +451,7 @@ export function jwtsign(ctx) {
         verdict = r.valid ? h("p.good", `✓ Signature is valid (${r.header.alg})${r.expired ? ", but the token has expired" : r.notYet ? ", but it isn't valid yet (nbf)" : ""}.`) : h("div.err", "✗ " + r.reason);
       } catch (e) { verdict = h("div.err", e.message); }
     }
-    const times = ["iat", "nbf", "exp"].filter((k) => typeof parts.payload[k] === "number").map((k) => kv({ iat: "Issued (iat)", nbf: "Not before (nbf)", exp: "Expires (exp)" }[k], new Date(parts.payload[k] * 1000).toLocaleString()));
+    const times = ["iat", "nbf", "exp"].filter((k) => typeof parts.payload[k] === "number").map((k) => kv({ iat: "Issued (iat)", nbf: "Not before (nbf)", exp: "Expires (exp)" }[k], Math.abs(parts.payload[k]) < 8.64e12 ? new Date(parts.payload[k] * 1000).toLocaleString() : `${parts.payload[k]} (out of range)`));
     vOut.replaceChildren(verdict, h("div.grid2", card(h("h3", "Header"), h("pre.code", JSON.stringify(parts.header, null, 2))), card(h("h3", "Payload"), h("pre.code", JSON.stringify(parts.payload, null, 2)))), times.length ? kvList(times) : null);
   }, 150);
   vTok.oninput = vSecret.oninput = verify;
@@ -471,7 +471,7 @@ export function jwtsign(ctx) {
 
 /* ============================================================ SVG optimiser */
 const SVG_SAMPLE = `<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<!-- Created with Inkscape (http://www.inkscape.org/) -->
+<!-- Created with a vector editor -->
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" version="1.1" width="120" height="120" viewBox="0 0 120 120" inkscape:version="1.3">
   <metadata id="meta1">
     <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>
@@ -517,8 +517,8 @@ export function svgopt(ctx) {
     meta,
     h("label.field", decLabel, range(0, 6, 1, o.decimals, (v) => { o.decimals = v; decLabel.textContent = `Number precision: ${v} decimals`; run(); }, "Number precision")),
     h("div.cdx-opts",
-      opt("comments", "Remove comments"), opt("metadata", "Remove <metadata>"), opt("editor", "Remove editor data", "Inkscape, Sodipodi, Sketch, Illustrator, Figma"),
-      opt("dataName", "Remove data-name / Figma attributes"), opt("title", "Remove <title> and <desc>", "They help screen readers; keep them for icons with meaning"),
+      opt("comments", "Remove comments"), opt("metadata", "Remove <metadata>"), opt("editor", "Remove editor data", "Extra namespaces and attributes that drawing programs add"),
+      opt("dataName", "Remove data-name / design-tool attributes"), opt("title", "Remove <title> and <desc>", "They help screen readers; keep them for icons with meaning"),
       opt("removeSize", "Remove width / height", "Keeps viewBox so the image scales to its container")),
     field("Optimised SVG", out),
     h("div.row.wrap", btn("download", "Download", () => out.value && downloadBlob(new Blob([out.value], { type: "image/svg+xml" }), name), "primary"), copyBtn(() => out.value, "Copy code"),

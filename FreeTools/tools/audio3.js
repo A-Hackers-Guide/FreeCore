@@ -2,7 +2,7 @@
 // test and speaker / stereo test. All sound is made and analysed on this
 // device with the Web Audio API; the microphone is only read, never recorded.
 import { h, toast, rangeFill } from "../../core/core.js";
-import { btn, field, num, select, seg, toggle, range, kv, kvList, errorBox, card, ic, audio, disclaimer, parseNum } from "../ui.js";
+import { btn, field, num, select, seg, toggle, range, kv, kvList, errorBox, card, ic, audio, disclaimer, parseNum, copyBtn } from "../ui.js";
 import { freqToNote, midiToFreq, sweepFreq, freqToX, xToFreq, peakFrequency, hearingHint, fmtHz } from "../lib/audio3.js";
 
 const micErr = (e) => (e && e.name === "NotAllowedError" ? "Microphone permission was denied. Allow it in the browser's site settings, then press Start again."
@@ -196,7 +196,7 @@ export function spectrum(ctx) {
   return h("div.stack.a3",
     h("div.a3-readout", h("div.small.muted", "Strongest frequency"), peak, peakNote),
     h("div.a3-canvases", spec, gram),
-    h("div.row.wrap", startBtn),
+    h("div.row.wrap", startBtn, copyBtn(() => (peak.textContent !== "—" ? `${peak.textContent} · ${peakNote.textContent}` : ""), "Copy peak")),
     err,
     h("div.grid2",
       field("Detail (FFT size)", select([[2048, "2048 · fast"], [4096, "4096"], [8192, "8192"], [16384, "16384 · fine"]], fft, (x) => { fft = +x; ctx.setPref("fft", fft); apply(); }, { "aria-label": "FFT size" })),

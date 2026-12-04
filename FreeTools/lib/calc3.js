@@ -45,7 +45,13 @@ export function roundSig(x, n) {
 export function roundDecimals(x, d) {
   if (!Number.isFinite(x)) return String(x);
   d = Math.max(0, Math.min(100, Math.round(d)));
-  const r = Math.sign(x) * Number(Math.round(Number(Math.abs(x) + "e" + d)) + "e-" + d);
+  // Doubles have no digits after the point at this size: just pad.
+  if (Math.abs(x) >= 2 ** 53) return plainNumber(String(x).replace("e+", "e")).replace(/\..*$/, "") + (d ? "." + "0".repeat(d) : "");
+  // Shift the decimal point in the string form ("1.005e2"), which avoids 1.005 * 100 = 100.49999;
+  // using the exponent of String(x) keeps tiny values like 1e-7 working.
+  const [m, e = "0"] = String(Math.abs(x)).split("e");
+  const R = Math.round(Number(m + "e" + (+e + d)));
+  const r = Math.sign(x) * Number(R + "e-" + d);
   return plainNumber(r.toFixed(d));
 }
 // Scientific / engineering notation: { mantissa: "4.56", exp: -3 }.
@@ -147,7 +153,7 @@ export function solveTriangle(given) {
   if (sinO > 1 + 1e-12) throw new Error("No triangle fits these values (the side opposite the angle is too short).");
   const o1 = Math.asin(Math.min(1, sinO)) / DEG;
   const cands = [o1];
-  if (Math.abs(o1 - 90) > 1e-9) cands.push(180 - o1);
+  if (Math.abs(o1 - 90) > 1e-6) cands.push(180 - o1); // sin = 1 (to rounding): one right triangle, not two
   const out = [];
   const third = ["a", "b", "c"].find((s) => s !== angSide && s !== other);
   for (const o of cands) {
@@ -189,7 +195,7 @@ export function shapeCalc(id, dims) {
   for (const [k] of s.d) { v[k] = +dims[k]; }
   const need = s.d.filter(([k]) => !(id === "parallelogram" && k === "s"));
   if (need.some(([k]) => !(v[k] > 0))) return null;
-  if (id === "polygon" && !(v.n >= 3)) return null;
+  if (id === "polygon" && !(v.n >= 3 && Number.isInteger(v.n))) return null;
   return s.f(v);
 }
 
@@ -544,9 +550,13 @@ export function derivative(src, v = "x") {
   return { tree: d, text: treeToString(d) };
 }
 // Adaptive Simpson on [a, b].
-export function integrate(f, a, b, eps = 1e-10) {
+export function integrate(f0, a, b, eps = 1e-10) {
   if (a === b) return 0;
-  if (a > b) return -integrate(f, b, a, eps);
+  if (a > b) return -integrate(f0, b, a, eps);
+  // An endpoint where f blows up (1/sqrt(x) at 0) is sampled a hair inside instead,
+  // so integrable singularities at the ends still give a number.
+  const nudge = (b - a) * 1e-12;
+  const f = (x) => { const y = f0(x); if (Number.isFinite(y)) return y; if (x === a) return f0(a + nudge); if (x === b) return f0(b - nudge); return y; };
   const simpson = (fa, fm, fb, a, b) => ((b - a) / 6) * (fa + 4 * fm + fb);
   let evals = 0;
   const rec = (a, b, fa, fm, fb, whole, eps, depth) => {
@@ -554,7 +564,7 @@ export function integrate(f, a, b, eps = 1e-10) {
     const flm = f(lm), frm = f(rm); evals += 2;
     const left = simpson(fa, flm, fm, a, m), right = simpson(fm, frm, fb, m, b);
     const delta = left + right - whole;
-    if (depth <= 0 || evals > 2e6 || Math.abs(delta) <= 15 * eps) return left + right + delta / 15;
+    if (depth <= 0 || evals > 4e5 || Math.abs(delta) <= 15 * eps) return left + right + delta / 15;
     return rec(a, m, fa, flm, fm, left, eps / 2, depth - 1) + rec(m, b, fm, frm, fb, right, eps / 2, depth - 1);
   };
   // Split into pieces so narrow features aren't missed.
@@ -680,7 +690,7 @@ export function fmtComplex(z, d = 10) {
   const scale = Math.max(1e-300, Math.abs(z.re), Math.abs(z.im));
   let re = Math.abs(z.re) < 1e-12 * scale || Math.abs(z.re) < 1e-15 ? 0 : clean(z.re, d);
   let im = Math.abs(z.im) < 1e-12 * scale || Math.abs(z.im) < 1e-15 ? 0 : clean(z.im, d);
-  if (!Number.isFinite(re) || !Number.isFinite(im)) return "undefined";
+  if (!Number.isFinite(re) || !Number.isFinite(im)) return "—";
   if (im === 0) return String(re);
   const ims = (Math.abs(im) === 1 ? "" : String(Math.abs(im))) + "i";
   if (re === 0) return (im < 0 ? "-" : "") + ims;
@@ -922,7 +932,7 @@ export function chartSVG(data, { type = "bar", title = "", w = 800, h = 500, col
   const legendH = multi ? 30 : 0;
   const left = 70, right = 20, bottom = 60 + legendH, pw = w - left - right, ph = h - top - bottom;
   const all = stacked && type === "bar" ? labels.map((_, i) => series.reduce((s, se) => s + se.values[i], 0)) : series.flatMap((s) => s.values);
-  const ticks = niceTicks(Math.min(0, ...all), Math.max(0, ...all), 5);
+  const ticks = niceTicks(all.reduce((m, v) => Math.min(m, v), 0), all.reduce((m, v) => Math.max(m, v), 0), 5);
   const y0 = ticks[0], y1 = ticks[ticks.length - 1];
   const Y = (v) => top + ph - ((v - y0) / (y1 - y0 || 1)) * ph;
   for (const t of ticks) out += `<line x1="${left}" x2="${w - right}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}" stroke="${grid}" stroke-width="1"/><text x="${left - 8}" y="${(Y(t) + 5).toFixed(1)}" text-anchor="end" font-size="14" fill="${text}">${esc(shortNum(t))}</text>`;

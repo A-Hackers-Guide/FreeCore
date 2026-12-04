@@ -246,8 +246,8 @@ export function parseClock(s) {
   const m = /^(\d{1,2})(?:[:.h]?(\d{2}))?\s*(am|pm|a|p)?$/.exec(s);
   if (!m) return NaN;
   let hh = +m[1]; const mm = m[2] ? +m[2] : 0;
-  if (m[3]) { if (hh === 12) hh = 0; if (m[3][0] === "p") hh += 12; }
-  if (hh > 24 || mm > 59) return NaN;
+  if (m[3]) { if (hh < 1 || hh > 12) return NaN; if (hh === 12) hh = 0; if (m[3][0] === "p") hh += 12; }
+  if (hh > 24 || mm > 59 || (hh === 24 && mm > 0)) return NaN;
   return hh * 60 + mm;
 }
 export function periodMinutes(inS, outS) {
@@ -338,12 +338,12 @@ export const DENSITY = {
   flour: ["Flour, all-purpose", 125], bread: ["Flour, bread", 130], cake: ["Flour, cake", 114], wholewheat: ["Flour, whole wheat", 120],
   sugar: ["Sugar, white", 200], brown: ["Sugar, brown (packed)", 220], icing: ["Sugar, icing / powdered", 120],
   honey: ["Honey", 340], maple: ["Maple syrup", 315], rice: ["Rice, uncooked", 185], oats: ["Rolled oats", 90],
-  salt: ["Salt, table", 292], kosherd: ["Salt, kosher (Diamond Crystal)", 135], koshm: ["Salt, kosher (Morton)", 240],
+  salt: ["Salt, table", 292], kosherd: ["Salt, kosher (light, flaky)", 135], koshm: ["Salt, kosher (coarse, dense)", 240],
   cocoa: ["Cocoa powder", 85], cornstarch: ["Cornstarch", 128], yogurt: ["Yogurt", 245], nuts: ["Nuts, chopped", 120],
   chips: ["Chocolate chips", 170], pb: ["Peanut butter", 258], parm: ["Parmesan, grated", 100], cornmeal: ["Cornmeal", 150],
 };
 export function cookConvert(value, from, to, ingredient = "water") {
-  const g = DENSITY[ingredient][1] / 236.588; // grams per ml
+  const g = (DENSITY[ingredient] || DENSITY.water)[1] / 236.588; // grams per ml
   const fromVol = COOK_VOL[from], fromWt = COOK_WT[from], toVol = COOK_VOL[to], toWt = COOK_WT[to];
   if (!(fromVol || fromWt) || !(toVol || toWt)) return NaN;
   const grams = fromWt ? value * fromWt[1] : value * fromVol[1] * g;

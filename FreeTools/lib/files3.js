@@ -70,7 +70,7 @@ const SIGS = [
   ["SQLite database", "sqlite", "application/vnd.sqlite3", "Data", (b) => at(b, 0, A("SQLite format 3\0"))],
   ["Parquet data", "parquet", "application/vnd.apache.parquet", "Data", (b) => at(b, 0, A("PAR1"))],
   ["Blender file", "blend", "application/x-blender", "Data", (b) => at(b, 0, A("BLENDER"))],
-  ["Binary STL? / glTF binary", "glb", "model/gltf-binary", "Data", (b) => at(b, 0, A("glTF"))],
+  ["glTF binary 3D model", "glb", "model/gltf-binary", "Data", (b) => at(b, 0, A("glTF"))],
   ["Android backup", "ab", "application/octet-stream", "Data", (b) => at(b, 0, A("ANDROID BACKUP"))],
   ["PGP / GPG armored", "asc", "application/pgp-keys", "Text", (b) => at(b, 0, A("-----BEGIN PGP"))],
   ["PEM certificate / key", "pem", "application/x-pem-file", "Text", (b) => at(b, 0, A("-----BEGIN "))],
@@ -157,6 +157,21 @@ export function extMatches(detected, given) {
   return SAME.some((g) => g.includes(detected) && g.includes(given));
 }
 
+/* ----------------------------------------------------------- errors */
+// Plain-language message for an error thrown while working on a file.
+export function friendlyError(e) {
+  const msg = String((e && e.message) || e || "");
+  const name = (e && e.name) || "";
+  if (name === "QuotaExceededError" || /quota/i.test(msg)) return "Not enough storage space on this device for that.";
+  if (name === "NotAllowedError" || name === "SecurityError") return "The browser didn't allow that. Try again, or check this site's permissions.";
+  if (name === "AbortError") return "Cancelled.";
+  if (/outside the bounds|offset is out/i.test(msg)) return "That file is damaged or cut short, so it couldn't be read.";
+  if (name === "RangeError" || /array length|allocation|out of memory/i.test(msg)) return "That's too big to handle in the browser. Try a smaller file or size.";
+  if (name === "EncodingError" || /decode|source image/i.test(msg)) return "That file couldn't be read: it may be damaged or a format this browser doesn't support.";
+  if (!msg || name === "TypeError") return "Something went wrong with that file. It may be damaged or in an unexpected format.";
+  return msg;
+}
+
 /* ------------------------------------------------------------------ hex */
 export const hex2 = (b) => (b < 16 ? "0" : "") + b.toString(16).toUpperCase();
 // One hex-dump row: { off: "0000001A", hex: ["48", ...], ascii: "He.." }
@@ -225,7 +240,8 @@ export const toBinary = (bytes) => [...bytes].map((b) => b.toString(2).padStart(
 // Parts are "name.001", "name.002"…
 export function partName(name, i, total = 0) { const w = Math.max(3, String(total).length); return `${name}.${String(i + 1).padStart(w, "0")}`; }
 export function splitPlan(size, partSize) {
-  if (!(partSize > 0)) throw new Error("Choose a part size.");
+  partSize = Math.floor(partSize);
+  if (!(partSize >= 1)) throw new Error("Choose a part size (at least 1 byte).");
   const count = Math.max(1, Math.ceil(size / partSize));
   if (count > 9999) throw new Error("That would make more than 9,999 parts: choose a bigger part size.");
   return Array.from({ length: count }, (_, i) => ({ start: i * partSize, end: Math.min(size, (i + 1) * partSize) }));
@@ -258,7 +274,11 @@ export function base64ToBytes(text) {
   if (m) {
     mime = m[1] || "text/plain";
     t = t.slice(m[0].length);
-    if (!/;base64/i.test(m[2] || "")) return { bytes: new TextEncoder().encode(decodeURIComponent(t)), mime };
+    if (!/;base64/i.test(m[2] || "")) {
+      let s;
+      try { s = decodeURIComponent(t); } catch { throw new Error("That data URI has a broken %-escape, so it can't be read."); }
+      return { bytes: new TextEncoder().encode(s), mime };
+    }
   }
   t = t.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
   if (/[^A-Za-z0-9+/=]/.test(t)) throw new Error("That isn't Base64: it has characters Base64 doesn't use.");

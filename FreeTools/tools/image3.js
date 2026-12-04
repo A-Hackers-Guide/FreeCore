@@ -2,9 +2,17 @@
 // colour-blindness simulator, collage maker, image splitter, watermarks,
 // image compare and a sketch pad. Pictures never leave this device.
 import { h, toast, downloadBlob, haptic, debounce, rangeFill } from "../../core/core.js";
-import { btn, field, input, num, select, seg, toggle, range, kv, kvList, fmtN, errorBox, card, emptyNote, ic, dropZone, downloadAll, baseName, loadImage, canvasToBlob, makeCanvas, parseNum } from "../ui.js";
+import { btn as rawBtn, field, input, num, select, seg, toggle, range, kv, kvList, fmtN, errorBox, card, emptyNote, ic, dropZone as rawDrop, downloadAll, baseName, loadImage, canvasToBlob as rawToBlob, makeCanvas, parseNum } from "../ui.js";
 import { makeZip } from "../lib/zip.js";
 import * as I from "../lib/image3.js";
+import { friendlyError } from "../lib/files3.js";
+// Buttons and drop zones report failures (a damaged file, a picture too big for this
+// browser) in plain words instead of failing silently.
+const oops = (e) => { console.warn(e); toast(friendlyError(e)); };
+const guard = (fn) => (typeof fn !== "function" ? fn : function (...a) { try { const r = fn.apply(this, a); if (r && typeof r.then === "function") r.then(null, oops); return r; } catch (e) { oops(e); } });
+const btn = (i, label, fn, cls, aria) => { const b = rawBtn(i, label, guard(fn), cls); if (!label && aria) { b.setAttribute("aria-label", aria); b.title = aria; } return b; };
+const dropZone = (o) => rawDrop({ ...o, onFiles: guard(o.onFiles) });
+const canvasToBlob = async (c, type, q) => { const b = await rawToBlob(c, type, q); if (!b) throw new Error("This picture is too big for this browser to save, or the format isn't supported. Try a smaller size."); return b; };
 
 /* ---------------------------------------------------------------- helpers */
 const EXT = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
@@ -438,10 +446,11 @@ export function imgsplit(ctx) {
   // The part of the picture used, and the grid on it.
   const plan = () => {
     const { w, h: hh } = dims(bmp);
-    if (mode === "grid") return { src: { x: 0, y: 0, w, h: hh }, rows, cols };
+    // Never more rows / columns than the picture has pixels (tiles of 0 px).
+    if (mode === "grid") return { src: { x: 0, y: 0, w, h: hh }, rows: Math.max(1, Math.min(rows, hh)), cols: Math.max(1, Math.min(cols, w)) };
     // carousel: n square slides side by side → crop to n:1
     const r = I.fitAspect(w, hh, slides);
-    return { src: r, rows: 1, cols: slides };
+    return { src: r, rows: 1, cols: Math.max(1, Math.min(slides, Math.floor(r.w))) };
   };
   let prevC = null;
   const draw = () => {

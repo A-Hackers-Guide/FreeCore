@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   caesar, atbash, vigenere, affine, railFence, letterCounts, chiSquared, indexOfCoincidence, crackCaesar, crackAffine, crackVigenere,
   soundex, metaphone, pigLatin, pigLatinWord, fromPigLatin, ubbiDubbi, opish, reverseWords, isPalindrome, longestPalindrome, reverseAdd,
-  signature, anagrams, wordsFrom, patternMatch, scrabbleScore, sound, rhymeKey, rhymes, lineSyllables, haikuCheck,
+  signature, anagrams, wordsFrom, patternMatch, tileScore, sound, rhymeKey, rhymes, lineSyllables, haikuCheck,
 } from "../lib/lang4.js";
 import { WORDS } from "../lib/wordlist4.js";
 
@@ -75,7 +75,7 @@ test("palindromes", () => {
   assert.equal(reverseAdd(196, 50).done, false);
 });
 
-test("anagrams, word finder and Scrabble", () => {
+test("anagrams, word finder and tile scores", () => {
   assert.equal(signature("Listen!"), "eilnst");
   assert.deepEqual(anagrams("listen", WORDS).sort(), ["enlist", "inlets", "silent", "tinsel"]);
   assert.deepEqual(anagrams("stop", WORDS).sort(), ["opts", "post", "pots", "spot", "tops"]);
@@ -85,8 +85,8 @@ test("anagrams, word finder and Scrabble", () => {
   assert.ok(wordsFrom("ca?", WORDS, { min: 3 }).includes("car"));
   assert.deepEqual(patternMatch("c?t", ["cat", "cot", "cut", "coat", "act"]), ["cat", "cot", "cut"]);
   assert.deepEqual(patternMatch("s*ing", ["sing", "string", "spring", "swim"]), ["sing", "string", "spring"]);
-  assert.equal(scrabbleScore("quiz"), 22);
-  assert.equal(scrabbleScore("Hello"), 8);
+  assert.equal(tileScore("quiz"), 22);
+  assert.equal(tileScore("Hello"), 8);
   assert.ok(WORDS.length > 1800);
   assert.equal(new Set(WORDS).size, WORDS.length);
 });
