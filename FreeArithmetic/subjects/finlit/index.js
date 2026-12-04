@@ -429,7 +429,7 @@ G["fl.apy"] = {
 /* ============================================================ PAYCHECKS */
 G["fl.paycheck"] = {
   lesson: (p = {}) => (p.mode === "full"
-    ? "**Gross pay** is what you earn before deductions; **net pay** (take-home pay) is what you actually receive.\n\nCommon deductions in the US: **federal income tax** withholding, **Social Security** (6.2% of wages), **Medicare** (1.45%), **state income tax** (in many states), health insurance premiums and retirement contributions.\n\n**Net pay = gross pay − all deductions.** A salary paid every two weeks is split into **26** paychecks: gross per paycheck = salary ÷ 26. In these problems, each percentage deduction is a percent of gross pay, rounded to the nearest cent."
+    ? "**Gross pay** is what you earn before deductions; **net pay** (take-home pay) is what you actually receive.\n\nCommon deductions in the US: **federal income tax** withholding, **Social Security** (6.2% of wages, up to a yearly wage limit), **Medicare** (1.45%), **state income tax** (in many states), health insurance premiums and retirement contributions.\n\n**Net pay = gross pay − all deductions.** A salary paid every two weeks is split into **26** paychecks: gross per paycheck = salary ÷ 26. In these problems, each percentage deduction is a percent of gross pay, rounded to the nearest cent."
     : "Your **gross pay** is the full amount you earned: hourly rate × hours. Your **net pay** is what's left after **deductions** such as taxes.\n\nIn many places, hours over 40 in a week are paid at **time and a half**: 1.5 × the normal rate for each overtime hour.\n\nExample: \\$14/hour, 44 hours: regular $40 \\times 14 = 560$; overtime $4 \\times 21 = 84$; gross \\$644."),
   gen(r, level, p = {}) {
     const name = who(r);
@@ -728,7 +728,7 @@ G["fl.amort"] = {
 };
 
 G["fl.student"] = {
-  lesson: "**Unsubsidised** student loans start building interest from the day they're paid out, even while you're in school. (**Subsidised** loans, available based on financial need, don't charge interest while you're enrolled at least half time.)\n\nWith simple interest, a loan of P at rate r builds **P × r** interest per year. Unpaid interest is often **capitalised** at graduation: added to the balance, so you then pay interest on it too.\n\nA loan taken in year 1 of a 4-year course builds interest for 4 years; one taken in year 4 builds interest for about 1 year. After graduation the balance is usually repaid in monthly payments (often over 10 years).",
+  lesson: "In the US, **unsubsidised** federal student loans start building interest from the day they're paid out, even while you're in school. (**Subsidised** loans, available based on financial need, don't charge interest while you're enrolled at least half time.)\n\nWith simple interest, a loan of P at rate r builds **P × r** interest per year. Unpaid interest is often **capitalised** at graduation: added to the balance, so you then pay interest on it too.\n\nA loan taken in year 1 of a 4-year course builds interest for 4 years; one taken in year 4 builds interest for about 1 year. After graduation the balance is usually repaid in monthly payments (often over 10 years).",
   gen(r, level) {
     const P = r.int(20, 75) * 100, rate = r.pick([4.5, 5, 5.5, 6, 6.5, 7]);
     if (level <= 3) {
@@ -857,7 +857,7 @@ G["fl.match"] = {
     const match = r2((S * Math.min(c, cap) * mRate) / 10000);
     const own = r2((S * c) / 100);
     const rule = `${mRate === 100 ? "matches 100% (dollar for dollar)" : "matches 50%"} of contributions up to **${cap}%** of salary`;
-    if (level <= 3) return { q: `An employee earns **${usd(S)}** and contributes **${c}%** to a 401(k). The employer ${rule}. How much does the employer contribute in a year?`, a: cash(match), keypad: "money",
+    if (level <= 3) return { q: `An employee earns **${usd(S)}** and contributes **${c}%** to a workplace retirement plan (a 401(k) in the US). The employer ${rule}. How much does the employer contribute in a year?`, a: cash(match), keypad: "money",
       hints: [`Only contributions up to ${cap}% are matched.`, `Match = ${usd(S)} × ${Math.min(c, cap)}% × ${mRate}%.`], steps: [`Matched part: ${Math.min(c, cap)}% of ${usd(S)} = ${usd((S * Math.min(c, cap)) / 100)}.`, `× ${mRate}% = **${usd(match)}**.`], data: { S, c, cap, mRate, ask: "match" } };
     if (level === 4) return { q: `An employee earns **${usd(S)}** and contributes **${c}%**. The employer ${rule}. What is the **total** going into the account in a year (employee + employer)?`, a: cash(own + match), keypad: "money",
       hints: ["Employee part = salary × their %.", "Add the employer match."], steps: [`Employee: ${usd(own)}.`, `Employer: ${usd(match)}.`, `Total: **${usd(own + match)}**.`], data: { S, c, cap, mRate, ask: "total" } };

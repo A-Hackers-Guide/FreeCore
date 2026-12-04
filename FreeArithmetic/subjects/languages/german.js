@@ -370,18 +370,18 @@ const CLOZE = {
 const SENTENCES = {
   basic: [
     ["Ich habe einen Hund.", "I have a dog."], ["Mein Haus ist groß.", "My house is big."], ["Sie isst einen Apfel.", "She is eating an apple."],
-    ["Wir wohnen in Berlin.", "We live in Berlin."], ["Die Katze ist schwarz.", "The cat is black."], ["Ich trinke gern Kakao.", "I like drinking hot chocolate."],
-    ["Meine Schwester ist zehn Jahre alt.", "My sister is ten years old."], ["Die Kinder spielen im Park.", "The children are playing in the park."],
-    ["Mein Vater arbeitet im Krankenhaus.", "My father works in the hospital."], ["Das Buch liegt auf dem Tisch.", "The book is lying on the table."],
-    ["Heute spielen wir Fußball.", "Today we are playing football."], ["Am Montag habe ich Mathe.", "On Monday I have maths."],
+    ["Wir wohnen in Berlin.", "We live in Berlin."], ["Die Katze ist schwarz.", "The cat is black."], ["Ich trinke gern Kakao.", "I like drinking hot chocolate.", ["Kakao trinke ich gern."]],
+    ["Meine Schwester ist zehn Jahre alt.", "My sister is ten years old."], ["Die Kinder spielen im Park.", "The children are playing in the park.", ["Im Park spielen die Kinder."]],
+    ["Mein Vater arbeitet im Krankenhaus.", "My father works in the hospital.", ["Im Krankenhaus arbeitet mein Vater."]], ["Das Buch liegt auf dem Tisch.", "The book is lying on the table.", ["Auf dem Tisch liegt das Buch."]],
+    ["Heute spielen wir Fußball.", "Today we are playing football.", ["Wir spielen heute Fußball."]], ["Am Montag habe ich Mathe.", "On Monday I have maths.", ["Ich habe am Montag Mathe."]],
     ["Wo wohnst du?", "Where do you live?"], ["Hast du Geschwister?", "Do you have brothers and sisters?"], ["Ich spreche ein bisschen Deutsch.", "I speak a little German."],
   ],
   advanced: [
-    ["Ich kann heute nicht kommen.", "I can't come today."], ["Wir haben gestern Pizza gegessen.", "We ate pizza yesterday."],
+    ["Ich kann heute nicht kommen.", "I can't come today.", ["Heute kann ich nicht kommen."]], ["Wir haben gestern Pizza gegessen.", "We ate pizza yesterday.", ["Gestern haben wir Pizza gegessen."]],
     ["Ich bin nach Hamburg gefahren.", "I went to Hamburg."], ["Ich glaube, dass er krank ist.", "I think that he is ill."],
     ["Wenn es regnet, bleibe ich zu Hause.", "If it rains, I stay at home."], ["Er sagt, dass sie morgen kommt.", "He says that she is coming tomorrow."],
-    ["Ich muss jetzt meine Hausaufgaben machen.", "I have to do my homework now."], ["Morgen will sie ins Kino gehen.", "Tomorrow she wants to go to the cinema."],
-    ["Weil es regnet, bleiben wir zu Hause.", "Because it is raining, we are staying at home."], ["Hast du das Buch schon gelesen?", "Have you already read the book?"],
+    ["Ich muss jetzt meine Hausaufgaben machen.", "I have to do my homework now.", ["Jetzt muss ich meine Hausaufgaben machen."]], ["Morgen will sie ins Kino gehen.", "Tomorrow she wants to go to the cinema.", ["Sie will morgen ins Kino gehen."]],
+    ["Weil es regnet, bleiben wir zu Hause.", "Because it is raining, we are staying at home."], ["Hast du das Buch schon gelesen?", "Have you already read the book?", ["Hast du schon das Buch gelesen?"]],
   ],
 };
 

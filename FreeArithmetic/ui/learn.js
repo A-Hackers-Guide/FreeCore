@@ -7,7 +7,6 @@ import { loadArea, gradesWith, categoriesFor, skillsFor, lessonFor, makeProblem 
 import { md, inline } from "../engine/render.js";
 import { renderVisual } from "../engine/visual.js";
 import { formatAnswer } from "../engine/check.js";
-import { placementStart, placementAnswer } from "../engine/mastery.js";
 import { randomSeed, makeRng } from "../engine/rng.js";
 import { runSession } from "./session.js";
 import { ensureSkill, skillHref, gradeLabel, emptyState, medal } from "./common.js";
@@ -160,55 +159,4 @@ export function stepPlayer(host, p) {
   return () => { playing = false; clearTimeout(timer); };
 }
 
-/* ------------------------------------------------------------- diagnostic */
-export async function diagnosticPage(root, params, q) {
-  const p = store.me();
-  if (!q.area) {
-    root.replaceChildren(h("div.page",
-      h("h1", "Diagnostic"),
-      h("p.muted", "Answer questions that get harder or easier as you go. In a few minutes we'll find your level in a subject and recommend where to start."),
-      h("div.area-grid", AREAS.map((a) => {
-        const pl = p.placement[a.id];
-        return h("a.area-card", { href: "#/diagnostic?area=" + a.id, style: { "--ac": a.color } }, h("span.area-emoji", a.icon), h("b", a.name),
-          h("span.small.muted", pl ? `Last result: ${gradeLabel(pl.grade)}` : "Not taken yet"));
-      }))));
-    return;
-  }
-  const ar = areaById(q.area);
-  if (!ar) { location.hash = "#/diagnostic"; return; }
-  await loadArea(ar.id);
-  const gs = gradesWith(ar.id);
-  const startIdx = Math.max(0, gs.findIndex((g) => gradeIndex(g.id) >= gradeIndex(p.grade || "3")));
-  let pst = placementStart(gs.length, startIdx);
-  const rng = makeRng(randomSeed());
-  const host = h("div.sess-host");
-  root.replaceChildren(h("div.skill-page", { style: { "--ac": ar.color } }, host));
-  const sess = runSession(host, {
-    title: `${ar.name} diagnostic`, subtitle: "Do your best, it's okay to not know", mode: "placement", feedback: "end", allowHints: false, allowSolution: false, calc: false, endable: false,
-    next: () => {
-      if (pst.done) return null;
-      const g = gs[pst.cur];
-      const list = skillsFor(ar.id, g.id);
-      return { skill: rng.pick(list), level: 2, seed: randomSeed() };
-    },
-    onAnswer: ({ ok }) => { pst = placementAnswer(pst, ok); },
-    onFinish: (r) => {
-      const g = gs[pst.result] || gs[0];
-      const passed = pst.passedAny;
-      store.recordPlacement(ar.id, { grade: g.id, correct: r.correct, total: r.results.length });
-      const next = gs[Math.min(gs.length - 1, pst.result + (passed ? 1 : 0))];
-      const recs = categoriesFor(ar.id, next.id).map((c) => c.skills.find((s) => store.scoreOf(s.id) < 80)).filter(Boolean).slice(0, 8);
-      sfx("win");
-      host.replaceChildren(h("div.page.report",
-        h("div.report-hero", h("div.big-emoji", "🧭"), h("h1", passed ? `You're working at ${g.name} level` : `Let's start at ${g.name}`),
-          h("p.muted", `${ar.name} · ${r.correct} of ${r.results.length} correct. ${passed ? `Next up: ${next.name} skills.` : "Build up from the basics."}`)),
-        h("div.row.wrap.center",
-          h("a.btn.primary", { href: `#/?area=${ar.id}&grade=${next.id}`, onclick: () => store.updateProfile({ viewGrade: next.id, lastArea: ar.id }) }, `Go to ${next.name} ${ar.name}`),
-          h("a.btn.ghost", { href: "#/diagnostic" }, "Another subject")),
-        h("h2.section-h", "Start with these"),
-        h("div.cat-list", recs.map((s) => h("a.skill-row", { href: skillHref(s) }, h("span.skill-code", s.code), h("span.skill-name", s.name), h("span.sbar-empty"), medal(store.scoreOf(s.id), !!store.skillState(s.id), 0.7))))));
-      return true;
-    },
-  });
-  return () => sess.stop();
-}
+// The placement test (diagnostic) lives in ui/assess.js.

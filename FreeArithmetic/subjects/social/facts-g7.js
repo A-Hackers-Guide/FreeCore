@@ -62,7 +62,7 @@ Peasants who were bound to work a lord's land were called... || serfs || knights
 The plague that killed about a third of Europe's people in the mid-1300s was the... || Black Death || Spanish flu|Great Fire|Hundred Years' War|Great Famine || It reached Europe in 1347.
 Which document, accepted by King John of England in 1215, limited the king's power? || Magna Carta || English Bill of Rights|Domesday Book|Twelve Tables|Declaration of the Rights of Man || It said the king was subject to the law.
 In 1066, William of Normandy conquered England after the Battle of... || Hastings || Agincourt|Waterloo|Tours|Marathon || He became known as William the Conqueror.
-Which leader united the Mongol tribes and founded the Mongol Empire in 1206? || Genghis Khan || Kublai Khan|Tamerlane|Attila|Saladin || It became the largest land empire in history.
+Which leader united the Mongol tribes and founded the Mongol Empire in 1206? || Genghis Khan || Kublai Khan|Tamerlane|Attila|Saladin || It became the largest connected land empire in history.
 In feudal Japan, warriors who served lords (daimyo) were... || samurai || knights|serfs|pharaohs|gladiators || Samurai followed a code of loyalty.
 Which Frankish king was crowned emperor by the Pope in 800 CE? || Charlemagne || William the Conqueror|Clovis|Otto I|Justinian || He ruled much of western Europe.
 The religious wars in which European Christians sought control of Jerusalem, beginning in 1096, are called the... || Crusades || Hundred Years' War|Wars of the Roses|Punic Wars|Thirty Years' War || There were several crusades over two centuries.
@@ -98,7 +98,7 @@ The movement of plants, animals, people and diseases between the Americas and th
 Which crops travelled from the Americas to the rest of the world in the Columbian Exchange? || potatoes, corn and tomatoes || wheat, rice and sugarcane|coffee, bananas and oranges|grapes, olives and barley || These crops changed diets worldwide.
 Which animals did Europeans bring to the Americas? || horses, cattle and pigs || llamas and alpacas|turkeys and guinea pigs|bison and jaguars || Horses transformed life on the Plains.
 The forced transport of enslaved Africans across the Atlantic to the Americas is known as the... || Middle Passage || Northwest Passage|Silk Road|Oregon Trail|Grand Tour || Millions suffered and many died on the voyage.
-The ship design that helped Portuguese and Spanish sailors travel far was the... || caravel || longship|steamship|trireme|canoe || Its triangular sails could sail against the wind.
+The ship design that helped Portuguese and Spanish sailors travel far was the... || caravel || longship|steamship|trireme|canoe || Its triangular (lateen) sails let it sail closer into the wind.
 Amerigo Vespucci's name became the source of the word... || America || Atlantic|Caribbean|Florida|Brazil || A 1507 map labelled the new lands America.
 Europeans searched for a Northwest Passage, a sea route around North America to... || Asia || Africa|Antarctica|South America|Europe || No practical route was found in that era.`));
 

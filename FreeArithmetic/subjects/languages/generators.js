@@ -336,6 +336,15 @@ G["lang.cloze"] = {
 };
 
 // Sentence building: put word tiles in order.
+// An item may list other correct word orders as a third element: ["Hoy hace calor.", "It is hot today.", ["Hace calor hoy."]].
+// Each alternative must use exactly the same tiles; it is accepted as a tile-text sequence (engine/check.js).
+function orderAnswer(order, toks, altTexts, Lg) {
+  const a = { kind: "order", order };
+  const key = (arr) => arr.map((x) => x.toLowerCase().replace(/[.!?。！？]+$/, "")).sort().join("|");
+  const alts = (altTexts || []).map((x) => Lg.tokens(x)).filter((ts) => ts.length === toks.length && key(ts) === key(toks));
+  if (alts.length) a.alts = alts;
+  return a;
+}
 G["lang.order"] = {
   lesson: (p) => LANGS[p.lang].orderLesson,
   gen(r, level, p) {
@@ -347,14 +356,14 @@ G["lang.order"] = {
     if (idx.length < 3) idx = items.map((it, i) => i).filter((i) => len(items[i]) <= max);
     if (idx.length < 3) idx = items.map((it, i) => i);
     const i = r.pick(idx);
-    const [t, en] = items[i];
+    const [t, en, altTexts] = items[i];
     const toks = Lg.tokens(t);
     let perm = toks.map((x, k) => k);
     for (let tries = 0; tries < 12 && perm.every((x, k) => x === k); tries++) r.shuffle(perm);
     const choices = perm.map((k) => toks[k]);
     const order = toks.map((tok, k) => perm.indexOf(k));
     return {
-      q: Lg.isEnglish ? `Put the words in order to make a sentence.\n\nPicture clue: ${en}` : `Put the words in order to say:\n\n*"${en}"*`, a: { kind: "order", order }, choices, keypad: "choice",
+      q: Lg.isEnglish ? `Put the words in order to make a sentence.\n\nPicture clue: ${en}` : `Put the words in order to say:\n\n*"${en}"*`, a: orderAnswer(order, toks, altTexts, Lg), choices, keypad: "choice",
       hints: [Lg.orderTip, `The sentence starts with **${toks[0]}**.`, `It begins: ${toks.slice(0, Math.ceil(toks.length / 2)).join(" ")} ...`],
       steps: [`${t} ${say(Lg.tag, Lg.sayClean ? Lg.sayClean(t) : t)}`, `*${en}*`, `Answer: ${toks.join(" ")}`],
       data: { lang: p.lang, gen: "order", set: p.set, i, perm },

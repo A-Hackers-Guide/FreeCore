@@ -91,7 +91,7 @@ export const MBANKS = {
     lesson: "Many sports and games use special **equipment**.\n\nIn **soccer** you kick a ball into a goal. In **basketball** you bounce (dribble) the ball and throw it through a hoop. In **baseball** you hit a ball with a bat. In **tennis** you hit a ball over a net with a racket. **Swimmers** often wear goggles.\n\nReal-world example: at recess, you might use a big rubber ball for kickball and a jump rope for skipping.",
     hint: "Picture people playing the sport. What do they hold, kick or wear?",
     items: [
-      ["In which sport do you kick a ball into a net called a goal?", "Soccer", ["Basketball", "Swimming", "Tennis"], "Soccer players kick the ball, and only the goalkeeper may use hands.", "⚽"],
+      ["In which sport do you kick a ball into a net called a goal?", "Soccer (football)", ["Basketball", "Swimming", "Tennis"], "Soccer players kick the ball, and only the goalkeeper may use hands.", "⚽"],
       ["In which sport do you throw a ball through a hoop?", "Basketball", ["Swimming", "Baseball", "Soccer"], "Basketball players shoot the ball through a high hoop.", "🏀"],
       ["Which sport uses a bat to hit a ball?", "Baseball", ["Swimming", "Basketball", "Gymnastics"], "Baseball batters swing a bat at the pitched ball.", "⚾"],
       ["What do tennis players hold to hit the ball?", "A racket", ["A bat", "A hockey stick", "A paddle board"], "A tennis racket has strings that hit the ball.", "🎾"],

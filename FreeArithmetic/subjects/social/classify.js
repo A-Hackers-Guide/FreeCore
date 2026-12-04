@@ -31,9 +31,9 @@ lighting a home with candles and oil lamps || long ago || Candles were used befo
 washing clothes on a washboard || long ago || Washboards came before washing machines.
 churning butter by hand || long ago || Butter was made by hand long ago.
 learning in a one-room schoolhouse || long ago || Many children once learned in one room.
-cooking over an open fireplace || long ago || Fireplaces were used before stoves.
+cooking every meal over an open fireplace || long ago || Families cooked in fireplaces before stoves.
 video calling on a tablet || today || Tablets are modern technology.
-riding in an electric car || today || Electric cars are common today.
+charging an electric car at a charging station || today || Charging stations for electric cars are modern.
 streaming a movie || today || Streaming needs the internet.
 sending a text message || today || Text messages need phones.
 heating food in a microwave || today || Microwaves are modern.`));
@@ -84,7 +84,7 @@ A potter makes bowls to sell. || producer || The potter makes goods.
 A carpenter builds tables for customers. || producer || The carpenter makes goods.
 A beekeeper sells honey at the market. || producer || The beekeeper produces honey.
 Lily buys a birthday cake. || consumer || Lily buys a good.
-Dad buys gas for the car. || consumer || Dad buys a good.
+Dad buys fuel for the car. || consumer || Dad buys a good.
 Ben pays for a haircut. || consumer || Ben buys a service.
 Grandma buys tomatoes at the market. || consumer || Grandma buys goods.
 Kai pays to ride the bus. || consumer || Kai buys a service.
@@ -130,7 +130,7 @@ taking care of public places || responsibility || Shared places need our care.`)
 add(C("govLevels", "Levels of government",
   "The United States has three **levels of government**.\n\nThe **local** government (city, town or county) runs things close to home: libraries, local police and fire departments, trash pickup and city streets. The **state** government handles driver's licences, state highways, state parks and statewide school rules. The **federal** (national) government handles things for the whole country: printing money, the military, the postal service, passports and treaties with other countries.\n\nAsk: *Does this affect my town, my state, or the whole country?*",
   "Town, state, or whole country?",
-  ["local", "state", "federal"], (c) => `Select all the jobs of the **${c}** government.`,
+  ["local", "state", "federal"], (c) => `In the United States, select all the jobs of the **${c}** government.`,
   `running the town library || local || Libraries are run locally.
 picking up trash || local || Towns and cities collect trash.
 running the city fire department || local || Fire departments are local.
@@ -146,7 +146,7 @@ running the U.S. Postal Service || federal || The post office is national.
 issuing passports || federal || Passports are issued by the national government.`));
 
 add(C("colonies", "The thirteen colonies",
-  "The thirteen British colonies are often grouped into three regions.\n\nThe **New England** colonies (Massachusetts, New Hampshire, Connecticut, Rhode Island) had rocky soil and cold winters; people fished, built ships and traded. The **Middle** colonies (New York, New Jersey, Pennsylvania, Delaware) had rich farmland and grew so much grain they were called the breadbasket colonies. The **Southern** colonies (Maryland, Virginia, North Carolina, South Carolina, Georgia) had long growing seasons and large plantations growing tobacco and rice, worked by enslaved Africans.",
+  "The thirteen British colonies in North America (which became the first U.S. states) are often grouped into three regions.\n\nThe **New England** colonies (Massachusetts, New Hampshire, Connecticut, Rhode Island) had rocky soil and cold winters; people fished, built ships and traded. The **Middle** colonies (New York, New Jersey, Pennsylvania, Delaware) had rich farmland and grew so much grain they were called the breadbasket colonies. The **Southern** colonies (Maryland, Virginia, North Carolina, South Carolina, Georgia) had long growing seasons and large plantations growing tobacco and rice, worked by enslaved Africans.",
   "North (New England), middle, or south?",
   ["New England", "Middle", "Southern"], (c) => `Select all the **${c}** colonies.`,
   `Massachusetts || New England || Boston was its main city.
@@ -157,7 +157,7 @@ New York || Middle || New York was taken from the Dutch.
 New Jersey || Middle || It lies between New York and Pennsylvania.
 Pennsylvania || Middle || William Penn founded it.
 Delaware || Middle || It was once part of Pennsylvania's lands.
-Maryland || Southern || It is usually counted with the Southern colonies.
+Maryland || Southern || In this grouping Maryland is Southern: it grew tobacco like Virginia.
 Virginia || Southern || Jamestown was founded there in 1607.
 North Carolina || Southern || It grew tobacco and naval stores.
 South Carolina || Southern || Rice and indigo were major crops.
@@ -183,7 +183,7 @@ a historian's book comparing two ancient empires || secondary || It analyses oth
 a website summary of the causes of the Great Depression || secondary || It explains events later.`));
 
 add(C("federalism", "Federalism: dividing powers",
-  "Under **federalism**, the Constitution divides power between the national government and the states.\n\n**Delegated** (enumerated) powers belong to the national government: coining money, declaring war, making treaties, regulating trade between states and with other countries, and running the post office. **Reserved** powers, protected by the 10th Amendment, belong to the states: running elections, setting up schools and local governments, and issuing licences. **Concurrent** powers are shared by both: taxing, borrowing money, setting up courts, and making and enforcing laws.",
+  "Under **federalism** in the United States, the U.S. Constitution divides power between the national government and the states.\n\n**Delegated** (enumerated) powers belong to the national government: coining money, declaring war, making treaties, regulating trade between states and with other countries, and running the post office. **Reserved** powers, protected by the 10th Amendment, belong to the states: running elections, setting up schools and local governments, and issuing licences. **Concurrent** powers are shared by both: taxing, borrowing money, setting up courts, and making and enforcing laws.",
   "National only, states only, or both?",
   ["delegated (national)", "reserved (state)", "concurrent (shared)"], (c) => `Select all the **${c}** powers.`,
   `coining money || delegated (national) || Only Congress coins money.

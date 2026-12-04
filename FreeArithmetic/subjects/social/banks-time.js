@@ -84,7 +84,7 @@ hammurabi|-1754|ancient|Hammurabi's law code is carved|about
 shang|-1600|ancient|The Shang dynasty begins in China|about
 olympics|-776|ancient|The first recorded Olympic Games are held|
 romefound|-753|ancient|Rome is traditionally founded|about
-republic|-509|ancient|The Roman Republic is founded|
+republic|-509|ancient|The Roman Republic is founded|about
 marathon|-490|ancient|The Battle of Marathon is fought|
 alexander|-323|ancient|Alexander the Great dies|
 qin|-221|ancient|Qin Shi Huang unifies China|
@@ -134,7 +134,7 @@ india|1947|modern cw|India and Pakistan become independent|
 prc|1949|modern cw|The People's Republic of China is founded|
 ghana|1957|modern|Ghana becomes independent|
 yearafrica|1960|modern|Seventeen African countries become independent|
-maastricht|1992|modern|The Maastricht Treaty creates the European Union|
+maastricht|1992|modern|The Maastricht Treaty, which created the European Union, is signed|
 mandela|1994|modern|Nelson Mandela is elected president of South Africa|
 wto|1995|modern|The World Trade Organization is founded|
 euro|2002|modern|Euro coins and notes enter circulation|

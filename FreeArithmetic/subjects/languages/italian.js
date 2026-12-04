@@ -375,9 +375,9 @@ const SENTENCES = {
   basic: [
     ["Ho un cane.", "I have a dog."], ["La mia casa è grande.", "My house is big."], ["Lei mangia una mela.", "She is eating an apple."],
     ["Abitiamo a Roma.", "We live in Rome."], ["Il gatto è nero.", "The cat is black."], ["Mi piace il gelato.", "I like ice cream."],
-    ["Mia sorella ha dieci anni.", "My sister is ten years old."], ["Oggi fa molto caldo.", "Today it is very hot."], ["I bambini giocano nel parco.", "The children are playing in the park."],
+    ["Mia sorella ha dieci anni.", "My sister is ten years old."], ["Oggi fa molto caldo.", "Today it is very hot.", ["Fa molto caldo oggi."]], ["I bambini giocano nel parco.", "The children are playing in the park."],
     ["Mio padre lavora in ospedale.", "My father works in a hospital."], ["Il libro è sul tavolo.", "The book is on the table."], ["Come ti chiami?", "What is your name?"],
-    ["Non mangio la carne.", "I don't eat meat."], ["Dove abita la tua famiglia?", "Where does your family live?"], ["Vado a scuola in autobus.", "I go to school by bus."],
+    ["Non mangio la carne.", "I don't eat meat."], ["Dove abita la tua famiglia?", "Where does your family live?"], ["Vado a scuola in autobus.", "I go to school by bus.", ["Vado in autobus a scuola."]],
   ],
 };
 const READINGS = {
@@ -431,7 +431,7 @@ const FACTS = {
       ["What does «costare un occhio della testa» mean?", "To be very expensive", ["To hurt a lot", "To be ugly", "To be cheap"], "Literally 'to cost an eye from your head'."],
       ["What does «acqua in bocca!» mean?", "Keep it a secret!", ["I'm thirsty!", "Swim!", "It's raining!"], "Literally 'water in the mouth!': don't say a word."],
       ["What does «avere la testa fra le nuvole» mean?", "To be daydreaming", ["To be very tall", "To be on a plane", "To have a headache"], "Literally 'to have your head among the clouds'."],
-      ["What does «prendere un granchio» mean?", "To make a mistake", ["To catch a crab", "To go fishing", "To get angry"], "Literally 'to catch a crab': to blunder."],
+      ["What does «prendere un granchio» mean?", "To make a mistake", ["To eat seafood", "To go fishing", "To get angry"], "Literally 'to catch a crab': to blunder."],
     ] },
 };
 

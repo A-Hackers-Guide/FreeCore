@@ -227,12 +227,12 @@ export const FACTS = {
   landmarks: {
     hint: "Think about the city and the century of the building.",
     lesson: "Some buildings are famous works of art in their own right.\n\n" +
-      "Frank Lloyd Wright's **Fallingwater** (USA) is built over a waterfall. Frank Gehry's **Guggenheim Museum Bilbao** (Spain) curves in titanium. Jørn Utzon designed the shell-like **Sydney Opera House**. Antoni Gaudí's **Sagrada Família** in Barcelona is still being finished.\n\n" +
+      "Frank Lloyd Wright's **Fallingwater** (USA) is built over a waterfall. Frank Gehry's **Guggenheim Museum Bilbao** (Spain) curves in titanium. Jørn Utzon designed the shell-like **Sydney Opera House**. Antoni Gaudí's **Sagrada Família** in Barcelona has been under construction since 1882.\n\n" +
       "Older landmarks: Filippo Brunelleschi's dome for **Florence Cathedral** (1400s), Christopher Wren's **St Paul's Cathedral** in London, the **Taj Mahal** in India and **Hagia Sophia** in Istanbul. I. M. Pei added a glass pyramid to the Louvre in Paris. Walter Gropius founded the **Bauhaus** design school in 1919.",
     items: [
       [1, "Which architect designed **Fallingwater**, a house built over a waterfall?", "Frank Lloyd Wright", ["Christopher Wren", "Antoni Gaudí", "Jørn Utzon"], "Fallingwater, in Pennsylvania, dates from the 1930s."],
       [1, "Who designed the **Sydney Opera House**?", "Jørn Utzon", ["Frank Gehry", "Antoni Gaudí", "Christopher Wren"], "The Danish architect Jørn Utzon won the design competition."],
-      [1, "Antoni Gaudí's famous unfinished basilica in Barcelona is the…", "Sagrada Família", ["Notre-Dame de Paris", "Westminster Abbey", "Hagia Sophia"], "Work on the Sagrada Família began in the 1880s."],
+      [1, "Antoni Gaudí's famous basilica in Barcelona, begun in 1882 and built over more than a century, is the…", "Sagrada Família", ["Notre-Dame de Paris", "Westminster Abbey", "Hagia Sophia"], "Work on the Sagrada Família began in the 1880s."],
       [1, "The **Taj Mahal**, built of white marble, is in which country?", "India", ["Egypt", "Spain", "Japan"], "It stands in Agra, India."],
       [1, "The Parthenon stands on the Acropolis in which city?", "Athens", ["Rome", "Cairo", "Paris"], "It was built in the 400s BCE for the goddess Athena."],
       [2, "Who designed the **Guggenheim Museum Bilbao**, with its curving metal panels?", "Frank Gehry", ["Jørn Utzon", "Antoni Gaudí", "Christopher Wren"], "It opened in 1997 in Bilbao, Spain."],
@@ -290,7 +290,7 @@ export const FACTS = {
     ],
   },
   artistNation: {
-    hint: "Think of the artist's most famous work and where they lived and worked.",
+    hint: "Think of the artist's most famous work and the country they grew up in. Careful: some artists later moved abroad.",
     lesson: "Great artists have come from every part of the world. Knowing where an artist was born helps us understand the traditions they grew up with.\n\n" +
       ARTIST_NATIONS.filter((x) => x[2] <= 2).map((x) => `**${x[0]}** (${x[1]}) ${x[3]}.`).join("\n") +
       "\n\nSome artists moved abroad (Van Gogh and Picasso both worked in France), but their country of birth stays the same.",
@@ -320,7 +320,7 @@ export const FACTS = {
   printSculpt: {
     hint: "Think about what the artist does to the plate, block or material.",
     lesson: "**Printmaking** makes multiple copies of an image:\n\n" +
-      "**Relief** (woodcut, linocut): carve away what should stay white; ink the raised surface. **Intaglio** (etching, engraving): cut or etch lines into metal (etching uses acid), fill them with ink and wipe the surface. **Lithography**: draw on a flat stone with grease; oil and water don't mix. **Screen printing**: push ink through a mesh stencil. A **monoprint** gives only one good copy. Numbers like 12/50 mean print 12 of an edition of 50.\n\n" +
+      "**Relief** (woodcut, linocut): carve away what should stay white; ink the raised surface. **Intaglio** (etching, engraving): cut or etch lines into metal (etching uses acid), fill them with ink and wipe the surface. **Lithography**: draw on a flat stone with grease; oil and water don't mix. **Screen printing**: push ink through a mesh stencil. A **monotype** (a kind of monoprint) gives only one good copy. Numbers like 12/50 mean print 12 of an edition of 50.\n\n" +
       "**Sculpture** can be **subtractive** (carving away) or **additive** (modelling, building up). **Casting** pours liquid metal or plaster into a mould. An **assemblage** joins found objects. A **relief** sculpture projects from a flat background, and a **mobile** (invented by Alexander Calder) hangs and moves in the air.",
     items: [
       [1, "Carving away a block so the raised parts print, as in woodcuts and linocuts, is…", "relief printing", ["intaglio", "screen printing", "lithography"], "The raised surface takes the ink."],
@@ -331,7 +331,7 @@ export const FACTS = {
       [2, "Printing from a flat stone or plate using the fact that oil and water don't mix is…", "lithography", ["relief printing", "intaglio", "weaving"], "Greasy drawing holds ink; wet stone repels it."],
       [2, "Pouring melted metal into a mould to make a sculpture is…", "casting", ["carving", "weaving", "etching"], "Bronze statues are usually cast."],
       [2, "In an etching, what bites the lines into the metal plate?", "acid", ["water", "glue", "sand"], "The acid eats into lines scratched through a protective coating."],
-      [3, "A print made by painting on a smooth plate and pressing paper on it, giving only one good copy, is a…", "monoprint", ["edition", "linocut", "silkscreen"], "Mono means one."],
+      [3, "A print made by painting on a smooth plate and pressing paper on it, giving only one good copy, is a…", "monotype", ["edition", "linocut", "silkscreen"], "Mono means one: each monotype is unique."],
       [3, "A sculpture made by joining found objects together is an…", "assemblage", ["etching", "fresco", "lithograph"], "Assemblage turns everyday things into art."],
       [3, "A sculpture that projects from a flat background, like the design on a coin, is a…", "relief", ["mobile", "sculpture in the round", "installation"], "Reliefs are meant to be seen from the front."],
       [3, "Which kind of moving, hanging sculpture was invented by Alexander Calder?", "the mobile", ["the fresco", "the mosaic", "the woodcut"], "Calder's mobiles balance shapes on wires."],

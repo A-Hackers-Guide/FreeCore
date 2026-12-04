@@ -409,7 +409,7 @@ The **Mach number** is $M = v_s / v$. Above $M = 1$ the source outruns its sound
         const AC = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
         if (!AC) { msg.textContent = "Sound is not available in this browser."; return; }
         if (!audio) audio = new AC();
-        if (audio.resume) audio.resume();
+        if (audio.resume) Promise.resolve(audio.resume()).catch(() => {});
         osc = audio.createOscillator(); gain = audio.createGain();
         osc.type = "sine"; gain.gain.value = 0.0001;
         osc.connect(gain); gain.connect(audio.destination); osc.start();
@@ -418,7 +418,7 @@ The **Mach number** is $M = v_s / v$. Above $M = 1$ the source outruns its sound
         update();
       } catch (e) { msg.textContent = "Sound could not start."; listening = false; }
     }
-    K.cleanup(() => { stopTone(); try { if (audio && audio.close) audio.close(); } catch (e) { /* ok */ } audio = null; });
+    K.cleanup(() => { stopTone(); try { if (audio && audio.close) Promise.resolve(audio.close()).catch(() => {}); } catch (e) { /* ok */ } audio = null; });
 
     const loop = K.loop((dt) => { advance(dt); draw(); update(); });
     const playBtn = K.button("Play", () => { loop.toggle(); S.running = loop.running; K.changed(); }, { "aria-pressed": "false" });

@@ -3,7 +3,7 @@
 import { h, icon, toast, shareOrCopy, sendToMessenger } from "../../core/core.js";
 import * as store from "./store.js";
 import { AREAS, areaById, GRADES } from "../engine/contract.js";
-import { loadArea, skill as getSkill } from "../engine/curriculum.js";
+import { loadArea, skill as getSkill, allSkills } from "../engine/curriculum.js";
 import { playerLevel } from "../engine/mastery.js";
 import { todayKey, addDays, randomSeed, seedToStr } from "../engine/rng.js";
 import { scopePicker } from "./scope.js";
@@ -12,7 +12,7 @@ import { fmtDuration, gradeLabel, medal, scoreBar, skillHref } from "./common.js
 export async function parentPage(root, params, q) {
   let who = q.p && store.getProfile(q.p) ? store.getProfile(q.p) : store.me();
   const areas = new Set();
-  for (const p of store.profiles()) for (const s of Object.values(p.skills)) if (s.area) areas.add(s.area);
+  for (const p of store.profiles()) { for (const s of Object.values(p.skills)) if (s.area) areas.add(s.area); for (const a of Object.keys(p.placement || {})) areas.add(a); }
   await Promise.all([...areas].map((a) => loadArea(a).catch(() => null)));
   const body = h("div");
   const tabs = h("div.chips.parent-tabs", store.profiles().map((p) => h("button.chip" + (p.id === who.id ? ".on" : ""), { type: "button", onclick: (e) => { who = p; tabs.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c === e.currentTarget)); paint(); } }, p.avatar + " " + p.name)));
@@ -21,6 +21,12 @@ export async function parentPage(root, params, q) {
     h("div.page-head.no-print", h("h1", "👪 Parents & teachers"), h("span.grow"), h("button.btn.primary.sm", { type: "button", onclick: () => print() }, h("span", { html: icon("file"), style: "display:contents" }), "Print report")),
     h("div.no-print", tabs),
     body,
+    h("section.card.no-print", h("h2.section-h", "🧭 Assessment & planning"),
+      h("p.small.muted", "Adaptive placement tests find a working grade per subject (with a strand-by-strand report). The skill plan turns results, mistakes and review dates into a printable week of practice. Certificates are earned for every unit."),
+      h("div.row.wrap",
+        h("a.btn.primary.sm", { href: "#/plan", onclick: (e) => { e.currentTarget.href = "#/plan?p=" + encodeURIComponent(who.id); } }, "📋 Skill plan"),
+        h("a.btn.ghost.sm", { href: "#/certificates", onclick: (e) => { e.currentTarget.href = "#/certificates?p=" + encodeURIComponent(who.id); } }, "🎓 Certificates"),
+        h("a.btn.ghost.sm", { href: "#/diagnostic" }, "🧭 Placement tests"))),
     h("section.card.no-print", h("h2.section-h", "🏫 Classroom mode"),
       h("label.row", h("span.grow", "Ask \"Who's learning?\" every time the app opens", h("span.small.muted.block", "For a shared family or classroom device. Each learner's progress stays separate.")), h("span.switch", classroom, h("i")))),
     h("section.card.no-print", h("h2.section-h", "📬 Make an assignment"), await assignBuilder())));
@@ -57,7 +63,7 @@ function report(p) {
         h("tbody", AREAS.filter((a) => byArea[a.id]).map((a) => { const b = byArea[a.id]; return h("tr", h("td", a.icon + " " + a.name), h("td", String(b.n)), h("td", String(b.m)), h("td", h("div.row", scoreBar(Math.round(b.sum / b.n)), String(Math.round(b.sum / b.n)))), h("td", b.q ? Math.round((b.c / b.q) * 100) + "%" : "–")); }))))),
     trouble.length ? h("section", h("h3", "Needs support"), h("ul.plain-list", trouble.map((x) => h("li", h("a", { href: getSkill(x.id) ? skillHref(getSkill(x.id)) : "#/" }, nm(x.id)), h("span.small.muted", ` ${meta(x.id)} · ${Math.round(x.acc * 100)}% right over ${x.s.n} questions`))))) : null,
     h("section", h("h3", "Recently practised"), recent.length ? h("ul.plain-list", recent.map(([id, s]) => h("li.row", medal(s.s, true, 0.55), h("span.grow", nm(id), h("span.small.muted", "  " + meta(id))), h("span.small.muted", s.last ? new Date(s.last).toLocaleDateString() : "")))) : h("p.muted", "Nothing yet.")),
-    Object.keys(p.placement).length ? h("section", h("h3", "Diagnostic results"), h("ul.plain-list", Object.entries(p.placement).map(([a, r]) => h("li", `${areaById(a)?.name || a}: working at ${gradeLabel(r.grade)} level (${r.correct}/${r.total}, ${new Date(r.at).toLocaleDateString()})`)))) : null,
+    Object.keys(p.placement).length ? h("section", h("h3", "Diagnostic results"), h("ul.plain-list", Object.entries(p.placement).map(([a, r]) => h("li", `${areaById(a)?.name || a}: working at ${gradeLabel(r.grade)} level (${r.correct}/${r.total}, ${new Date(r.at).toLocaleDateString()})`, r.strands && r.strands.some((x) => x.status === "work") ? h("span.small.muted", ` · needs work: ${r.strands.filter((x) => x.status === "work").map((x) => (allSkills().find((k) => k.area === a && k.category === x.cat) || {}).catName || x.cat).join(", ")}`) : null)))) : null,
     p.tests.length ? h("section", h("h3", "Quizzes & tests"), h("div.table-wrap", h("table.data", h("thead", h("tr", h("th", "Date"), h("th", "Mode"), h("th", "Topic"), h("th", "Score"))),
       h("tbody", p.tests.slice(0, 12).map((x) => h("tr", h("td", new Date(x.at).toLocaleDateString()), h("td", x.mode), h("td", x.title || ""), h("td", `${x.correct}/${x.total} (${Math.round((x.correct / Math.max(1, x.total)) * 100)}%)`))))))) : null,
     p.assigned.length ? h("section", h("h3", "Assignments"), h("ul.plain-list", p.assigned.map((a) => h("li", `${a.title}: ${a.done ? `done, ${a.score}/${a.n}` : "not finished"}`)))) : null,

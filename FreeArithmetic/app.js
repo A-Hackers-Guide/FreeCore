@@ -15,8 +15,9 @@ const NAV = [
   { href: "#/path", label: "Adventure path", icon: "map" },
   { href: "#/quests", label: "Quests", icon: "flag" },
   { href: "#/daily", label: "Daily challenge", icon: "sun" },
+  { href: "#/diagnostic", label: "Placement test", icon: "compass" },
   { href: "#/games", label: "Games", icon: "gamepad", tab: true },
-  { href: "#/sims", label: "Science labs & sims", short: "Labs", icon: "rocket", tab: true },
+  { href: "#/sims", label: "Labs & sims", short: "Labs", icon: "rocket", tab: true },
   { href: "#/flash", label: "Flashcards", icon: "note" },
   { href: "#/glossary", label: "Glossary", icon: "book" },
   { href: "#/worksheet", label: "Worksheets", icon: "file" },
@@ -24,6 +25,7 @@ const NAV = [
   { href: "#/tools", label: "Maths tools", icon: "build" },
   "-",
   { href: "#/awards", label: "Awards", short: "Awards", icon: "flag", tab: true },
+  { href: "#/certificates", label: "Certificates", icon: "star" },
   { href: "#/parent", label: "Parents & teachers", icon: "person" },
   { href: "#/profiles", label: "Learners", icon: "devices" },
 ];
@@ -68,7 +70,7 @@ const page = (loader, fn) => async (params, query, alive) => {
   return holder;
 };
 const home = () => import("./ui/home.js"), learn = () => import("./ui/learn.js"), modes = () => import("./ui/modes.js"),
-  play = () => import("./ui/play.js"), sheet = () => import("./ui/worksheet.js"), parent = () => import("./ui/parent.js"), prof = () => import("./ui/profiles.js"), explore = () => import("./ui/explore.js");
+  play = () => import("./ui/play.js"), sheet = () => import("./ui/worksheet.js"), parent = () => import("./ui/parent.js"), prof = () => import("./ui/profiles.js"), explore = () => import("./ui/explore.js"), assess = () => import("./ui/assess.js");
 router
   .add("/", page(home, "homePage"))
   .add("/search", page(home, "searchPage"))
@@ -76,7 +78,10 @@ router
   .add("/awards", page(home, "awardsPage"))
   .add("/skill/:id", page(learn, "practicePage"))
   .add("/learn/:id", page(learn, "learnPage"))
-  .add("/diagnostic", page(learn, "diagnosticPage"))
+  .add("/diagnostic", page(assess, "placementPage"))
+  .add("/placement", page(assess, "placementPage"))
+  .add("/certificates", page(assess, "certificatesPage"))
+  .add("/plan", page(assess, "planPage"))
   .add("/modes", page(modes, "modesPage"))
   .add("/run/:mode", page(modes, "runModePage"))
   .add("/daily", page(modes, "dailyPage"))
@@ -136,7 +141,9 @@ extraSettings.math = () => {
 const SCREENS = [
   ["/", "Learn: subjects and skills", "home", ["home", "grade", "subject"]],
   ["/recommend", "Recommendations", "star", ["suggested", "next"]],
-  ["/diagnostic", "Diagnostic (find my level)", "flag", ["placement", "level test"]],
+  ["/diagnostic", "Placement test (find my level in a subject)", "compass", ["placement", "level test", "diagnostic", "grade level", "assessment"]],
+  ["/certificates", "Certificates for mastered units", "star", ["certificate", "print", "unit", "mastery", "award"]],
+  ["/plan", "Skill plan (recommendations for parents)", "task", ["plan", "recommendations", "next steps", "parent", "weekly plan"]],
   ["/modes", "Practice modes", "timer", ["quiz", "test", "drill", "sprint", "survival", "zen"]],
   ["/run/quiz", "Start a quiz", "check", []], ["/run/test", "Start a test", "edit", []], ["/run/unit", "Start a unit test", "edit", []],
   ["/run/drill", "Timed drill", "timer", []], ["/run/sprint", "Sprint (60 seconds)", "speed", []], ["/run/survival", "Survival (3 lives)", "heart", []],
@@ -147,7 +154,7 @@ const SCREENS = [
   ["/glossary", "Glossary (key words for every subject)", "book", ["vocabulary", "words", "dictionary", "definitions"]],
   ["/flash", "Flashcards", "note", ["spaced repetition", "review"]],
   ["/games", "Games", "gamepad", ["play", "versus", "2 player"]],
-  ["/sims", "Science labs and simulations", "rocket", ["sim", "lab", "experiment", "physics", "chemistry"]],
+  ["/sims", "Labs and simulations (every subject)", "rocket", ["sim", "lab", "experiment", "physics", "chemistry", "map", "grammar", "poetry", "rhythm", "coding", "typing", "listening", "speaking"]],
   ["/worksheet", "Worksheet generator", "file", ["print", "pdf", "answer key"]],
   ["/mistakes", "Review my mistakes", "history", ["wrong", "errors"]],
   ["/mix", "Custom mix", "shuffle", ["mixed", "choose skills"]],

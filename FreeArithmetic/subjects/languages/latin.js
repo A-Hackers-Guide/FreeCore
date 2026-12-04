@@ -210,7 +210,7 @@ const FACTS = {
       ["Which English word comes from Latin *aqua* (water)?", "aquarium", ["equal", "acquire", "quarry"], "*aqua* → aquarium, aquatic."],
       ["Which English word comes from *portāre* (to carry)?", "portable", ["important", "porch", "pore"], "Something portable can be carried."],
       ["Which English word comes from *terra* (land)?", "territory", ["terrible", "terrific", "error"], "*terra* → territory, terrain."],
-      ["Which English word comes from *māter* (mother)?", "maternal", ["matter", "material", "mattress"], "Maternal = motherly."],
+      ["Which English word comes from *māter* (mother)?", "maternal", ["mature", "mathematics", "mattress"], "Maternal = motherly."],
       ["Which English word comes from *amīcus* (friend)?", "amicable", ["amazing", "ammunition", "amusement"], "Amicable = friendly."],
       ["Which English word comes from *scrībere* (to write)?", "describe", ["scrub", "scream", "screen"], "*scrībere* → describe, script, scribe."],
       ["Which English word comes from *stella* (star)?", "stellar", ["steal", "stall", "style"], "Stellar = of the stars."],

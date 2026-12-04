@@ -249,11 +249,11 @@ const SENTENCES = deepNorm({
   basic: [
     ["मेरा नाम राज है।", "My name is Raj."], ["यह मेरी किताब है।", "This is my book."], ["मैं भारत से हूँ।", "I am from India."],
     ["मैं पानी पीता हूँ।", "I drink water. (a boy speaking)"], ["वह स्कूल जाती है।", "She goes to school."], ["हम हिंदी सीखते हैं।", "We are learning Hindi."],
-    ["आज मौसम अच्छा है।", "The weather is nice today."], ["मेरे पास एक बिल्ली है।", "I have a cat."], ["बच्चे पार्क में खेलते हैं।", "The children play in the park."],
+    ["आज मौसम अच्छा है।", "The weather is nice today.", ["मौसम आज अच्छा है।"]], ["मेरे पास एक बिल्ली है।", "I have a cat."], ["बच्चे पार्क में खेलते हैं।", "The children play in the park."],
     ["मुझे आम पसंद है।", "I like mango."],
-    ["मैं हर सुबह स्कूल बस से जाता हूँ।", "Every morning I go to school by bus. (a boy speaking)"],
+    ["मैं हर सुबह स्कूल बस से जाता हूँ।", "Every morning I go to school by bus. (a boy speaking)", ["हर सुबह मैं स्कूल बस से जाता हूँ।", "मैं हर सुबह बस से स्कूल जाता हूँ।"]],
     ["मेरी माँ रसोई में खाना बनाती हैं।", "My mother cooks food in the kitchen."],
-    ["हम रविवार को पार्क में खेलते हैं।", "On Sunday we play in the park."],
+    ["हम रविवार को पार्क में खेलते हैं।", "On Sunday we play in the park.", ["रविवार को हम पार्क में खेलते हैं।"]],
   ],
 });
 const READINGS = deepNorm({

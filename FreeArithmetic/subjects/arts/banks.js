@@ -344,8 +344,8 @@ export const ORDERS = {
   tempo: { title: "tempo", q: "Put these tempo markings in order from **slowest to fastest**.", items: [["largo", 0, 1], ["adagio", 1, 1], ["andante", 2, 1], ["moderato", 3, 1], ["allegretto", 4, 2], ["allegro", 5, 1], ["presto", 6, 1], ["prestissimo", 7, 3]], hint: "Andante is a walking pace; allegro is fast; presto is very fast.", lessonKey: "tempo" },
   voices: { title: "voices", q: "Put these voice types in order from **highest to lowest**.", items: [["soprano", 0, 1], ["mezzo-soprano", 1, 2], ["alto", 2, 1], ["tenor", 3, 1], ["baritone", 4, 2], ["bass", 5, 1]], hint: "SATB lists the four main parts from top to bottom.", lessonKey: "voices" },
   strings: { title: "strings", q: "Put these string instruments in order from **highest to lowest** pitch.", items: [["violin", 0, 1], ["viola", 1, 1], ["cello", 2, 1], ["double bass", 3, 1]], hint: "Bigger string instruments have longer strings and sound lower." },
-  brass: { title: "brass", q: "Put these brass instruments in order from **highest to lowest** pitch.", items: [["trumpet", 0, 1], ["French horn", 1, 1], ["trombone", 2, 1], ["tuba", 3, 1]], hint: "Longer tubing makes a lower sound: the tuba has the most." },
-  values: { title: "note values", q: "Put these notes in order from **longest to shortest**.", items: [["whole note", 0, 1], ["dotted half note", 1, 2], ["half note", 2, 1], ["dotted quarter note", 3, 2], ["quarter note", 4, 1], ["eighth note", 5, 1], ["sixteenth note", 6, 2]], hint: "Whole = 4 beats, half = 2, quarter = 1, eighth = ½, sixteenth = ¼; a dot adds half." },
+  brass: { title: "brass", q: "Put these brass instruments in order from **highest to lowest** pitch.", items: [["trumpet", 0, 1], ["French horn", 1, 1], ["trombone", 2, 1], ["tuba", 3, 1]], hint: "The trumpet is the highest and the tuba the lowest; the French horn usually plays in a higher range than the trombone." },
+  values: { title: "note values", q: "Put these notes in order from **longest to shortest**.", items: [["whole note", 0, 1], ["dotted half note", 1, 2], ["half note", 2, 1], ["dotted quarter note", 3, 2], ["quarter note", 4, 1], ["eighth note", 5, 1], ["sixteenth note", 6, 2]], hint: "In 4/4 time: whole = 4 beats, half = 2, quarter = 1, eighth = ½, sixteenth = ¼; a dot adds half." },
 };
 
 /* ====================================================================== history tables */
@@ -360,7 +360,7 @@ export const MOVEMENTS = [
   ["Impressionism", 1870, "1870s–1880s", "quick, visible brushstrokes capturing light and a passing moment, often painted outdoors"],
   ["Post-Impressionism", 1885, "1880s–1900s", "bold colour and either solid structure or expressive brushwork, going beyond Impressionism"],
   ["Art Nouveau", 1890, "1890s–1910s", "flowing, decorative lines based on plants and natural forms"],
-  ["Expressionism", 1905, "early 20th century", "distorted forms and intense colour used to show inner feelings"],
+  ["Expressionism", 1905, "early 20th century, with forerunners in the 1890s", "distorted forms and intense colour used to show inner feelings"],
   ["Cubism", 1908, "early 20th century", "objects broken into geometric planes and shown from several viewpoints at once"],
   ["Dada", 1916, "1910s–1920s", "absurd, provocative anti-art made in reaction to the First World War"],
   ["De Stijl", 1917, "1917–1931", "straight black lines and rectangles of primary colours with white", true],
@@ -376,8 +376,8 @@ export const MOVEMENTS = [
 export const ARTWORKS = [
   ["Mona Lisa", "Leonardo da Vinci", "Renaissance", 1503, 1], ["The Last Supper", "Leonardo da Vinci", "Renaissance", 1495, 2], ["the Sistine Chapel ceiling", "Michelangelo", "Renaissance", 1508, 1],
   ["David (the marble statue)", "Michelangelo", "Renaissance", 1501, 2], ["The Birth of Venus", "Sandro Botticelli", "Renaissance", 1485, 2], ["The School of Athens", "Raphael", "Renaissance", 1509, 3],
-  ["The Arnolfini Portrait", "Jan van Eyck", "Northern Renaissance", 1434, 3], ["The Garden of Earthly Delights", "Hieronymus Bosch", "Northern Renaissance", 1500, 3], ["Hunters in the Snow", "Pieter Bruegel the Elder", "Northern Renaissance", 1565, 3],
-  ["The Night Watch", "Rembrandt van Rijn", "Baroque", 1642, 2], ["Girl with a Pearl Earring", "Johannes Vermeer", "Baroque", 1665, 1], ["Las Meninas", "Diego Velázquez", "Baroque", 1656, 3], ["The Calling of Saint Matthew", "Caravaggio", "Baroque", 1600, 3],
+  ["The Arnolfini Portrait", "Jan van Eyck", "Northern Renaissance", 1434, 3], ["The Garden of Earthly Delights", "Hieronymus Bosch", "Northern Renaissance", 1495, 3], ["Hunters in the Snow", "Pieter Bruegel the Elder", "Northern Renaissance", 1565, 3],
+  ["The Night Watch", "Rembrandt van Rijn", "Baroque", 1642, 2], ["Girl with a Pearl Earring", "Johannes Vermeer", "Baroque", 1665, 1], ["Las Meninas", "Diego Velázquez", "Baroque", 1656, 3], ["David with the Head of Goliath", "Caravaggio", "Baroque", 1610, 3],
   ["The Swing", "Jean-Honoré Fragonard", "Rococo", 1767, 3], ["Oath of the Horatii", "Jacques-Louis David", "Neoclassicism", 1784, 3],
   ["Liberty Leading the People", "Eugène Delacroix", "Romanticism", 1830, 2], ["The Third of May 1808", "Francisco Goya", "Romanticism", 1814, 3], ["Wanderer above the Sea of Fog", "Caspar David Friedrich", "Romanticism", 1818, 2], ["The Hay Wain", "John Constable", "Romanticism", 1821, 3],
   ["The Gleaners", "Jean-François Millet", "Realism", 1857, 3],
@@ -405,11 +405,11 @@ export const COMPOSERS = [
   ["Claudio Monteverdi", "Baroque", "Italian", "L'Orfeo", 3, ["Renaissance"]], ["Johann Sebastian Bach", "Baroque", "German", "the Brandenburg Concertos", 1], ["Antonio Vivaldi", "Baroque", "Italian", "The Four Seasons", 1],
   ["George Frideric Handel", "Baroque", "German-born British", "Messiah", 1, ["German", "British", "English"]], ["Henry Purcell", "Baroque", "English", "Dido and Aeneas", 3],
   ["Wolfgang Amadeus Mozart", "Classical", "Austrian", "The Magic Flute", 1], ["Joseph Haydn", "Classical", "Austrian", "the \"Surprise\" Symphony", 2], ["Ludwig van Beethoven", "Classical", "German", "Symphony No. 5", 1, ["Romantic"]],
-  ["Franz Schubert", "Romantic", "Austrian", "Erlkönig (The Erl-King)", 2, ["Classical"]], ["Frédéric Chopin", "Romantic", "Polish", "the \"Minute\" Waltz", 1], ["Robert Schumann", "Romantic", "German", "Scenes from Childhood (Kinderszenen)", 3],
+  ["Franz Schubert", "Romantic", "Austrian", "Erlkönig (The Erl-King)", 2, ["Classical"]], ["Frédéric Chopin", "Romantic", "Polish", "the \"Minute\" Waltz", 1, ["French"]], ["Robert Schumann", "Romantic", "German", "Scenes from Childhood (Kinderszenen)", 3],
   ["Franz Liszt", "Romantic", "Hungarian", "the Hungarian Rhapsodies", 2], ["Pyotr Ilyich Tchaikovsky", "Romantic", "Russian", "The Nutcracker", 1], ["Johannes Brahms", "Romantic", "German", "A German Requiem", 2],
   ["Giuseppe Verdi", "Romantic", "Italian", "La traviata", 2], ["Richard Wagner", "Romantic", "German", "The Ring of the Nibelung", 2], ["Antonín Dvořák", "Romantic", "Czech", "the \"New World\" Symphony", 2],
   ["Edvard Grieg", "Romantic", "Norwegian", "Peer Gynt", 2], ["Camille Saint-Saëns", "Romantic", "French", "The Carnival of the Animals", 1],
-  ["Claude Debussy", "20th century", "French", "Clair de lune", 2, ["Romantic"]], ["Igor Stravinsky", "20th century", "Russian", "The Rite of Spring", 1], ["Arnold Schoenberg", "20th century", "Austrian", "Pierrot lunaire", 3],
+  ["Claude Debussy", "20th century", "French", "Clair de lune", 2, ["Romantic"]], ["Igor Stravinsky", "20th century", "Russian", "The Rite of Spring", 1, ["French", "American"]], ["Arnold Schoenberg", "20th century", "Austrian", "Pierrot lunaire", 3, ["American"]],
   ["Sergei Prokofiev", "20th century", "Russian", "Peter and the Wolf", 1], ["Gustav Holst", "20th century", "English", "The Planets", 2], ["Benjamin Britten", "20th century", "English", "The Young Person's Guide to the Orchestra", 2],
   ["Aaron Copland", "20th century", "American", "Appalachian Spring", 2], ["George Gershwin", "20th century", "American", "Rhapsody in Blue", 1], ["Leonard Bernstein", "20th century", "American", "West Side Story", 2],
   ["Duke Ellington", "20th century", "American", "Mood Indigo", 2], ["John Cage", "20th century", "American", "4′33″", 3], ["Philip Glass", "20th century", "American", "Einstein on the Beach", 3],
@@ -456,7 +456,7 @@ export const INSTRUMENTS = [
   ["piano", "keyboard", "keys", "🎹", null, false, 1, "pressing a key makes a felt hammer strike strings", ["percussion", "strings"]], ["harpsichord", "keyboard", "keys", "", null, false, 3, "pressing a key plucks a string; popular in the Baroque era", ["strings"]],
   ["organ", "keyboard", "keys", "", null, false, 2, "pressing a key sends air through pipes", ["woodwinds"]],
 ];
-const HOW_LABEL = { bow: "use a bow on the strings", pluck: "strum or pluck the strings", blow: "blow into it", hit: "hit it with hands, sticks or mallets", keys: "press the keys" };
+const HOW_LABEL = { bow: "usually draw a bow across the strings", pluck: "strum or pluck the strings", blow: "blow into it", hit: "hit it with hands, sticks or mallets", keys: "press the keys" };
 const ENSEMBLES = [["solo", 1], ["duet", 2], ["trio", 3], ["quartet", 4], ["quintet", 5], ["sextet", 6], ["septet", 7], ["octet", 8], ["nonet", 9]];
 const OPP = {
   pitch: { more: "higher", less: "lower", noun: "sound", items: [["🐦", "a little bird chirping", 10], ["🐭", "a mouse squeaking", 10], ["🔔", "a tiny bell tinkling", 9], ["🐣", "a baby chick peeping", 9], ["🐱", "a kitten mewing", 7], ["🦆", "a duck quacking", 5], ["🐄", "a cow mooing", 3], ["🐸", "a big frog croaking", 3], ["🦁", "a lion roaring", 2], ["🐻", "a bear growling", 1], ["🐘", "an elephant rumbling", 1], ["🥁", "a big bass drum booming", 1]],
@@ -524,7 +524,7 @@ G["art.order"] = {
     if (b.lessonKey && PAIRS[b.lessonKey]) return PAIRS[b.lessonKey].lesson;
     if (b.lessonKey && QUIZ[b.lessonKey]) return QUIZ[b.lessonKey].lesson;
     return p.bank === "values" ? "Note values tell how long notes last. In 4/4 time: whole = 4 beats, half = 2, quarter = 1, eighth = ½, sixteenth = ¼. A dot adds half the note's value, so a dotted half = 3 and a dotted quarter = 1½.\n\nTo order them, write the number of beats under each and sort."
-      : "Instruments in a family have the same basic design but different sizes. **Bigger instruments, with longer strings or tubes, play lower.**\n\nStrings from highest to lowest: violin, viola, cello, double bass. Brass from highest to lowest: trumpet, French horn, trombone, tuba.";
+      : "Instruments in a family have the same basic design but different sizes. **Bigger instruments, with longer strings or tubes, play lower.**\n\nStrings from highest to lowest: violin, viola, cello, double bass. Brass from highest to lowest (by their usual playing range): trumpet, French horn, trombone, tuba. The horn's coiled tube is actually long, but horn players use its higher notes.";
   },
   gen(r, level, p = {}) {
     const b = ORDERS[p.bank] || ORDERS.dynamics;
@@ -697,7 +697,7 @@ G["art.instrument"] = {
       if (mode === "name") {
         return mc(r, { q: `${pic}What instrument is this?`, correct: it[0], wrongs: young.map((x) => x[0]), n: L(level, [2, 3, 3, 4, 4]), label: youngName, hints: [`You ${HOW_LABEL[it[2]]} to play it.`, `It belongs to the ${it[1]} family.`], steps: [`This is a **${youngName(it[0])}**.`], data: { mode, idx: INSTRUMENTS.indexOf(it) } });
       }
-      return mc(r, { q: `${pic}How do you play the **${it[0]}**?`, correct: HOW_LABEL[it[2]], wrongs: Object.values(HOW_LABEL), n: p.young ? L(level, [2, 3, 3, 4, 4]) : n, hints: ["What part of the instrument vibrates: a string, the air, or the instrument itself?", `The ${it[0]} is in the ${it[1]} family.`], steps: [`The ${it[0]}: ${it[7]}.`, `You **${HOW_LABEL[it[2]]}**.`], data: { mode, idx: INSTRUMENTS.indexOf(it) } });
+      return mc(r, { q: `${pic}How is the **${it[0]}** usually played?`, correct: HOW_LABEL[it[2]], wrongs: Object.values(HOW_LABEL), n: p.young ? L(level, [2, 3, 3, 4, 4]) : n, hints: ["What part of the instrument vibrates: a string, the air, or the instrument itself?", `The ${it[0]} is in the ${it[1]} family.`], steps: [`The ${it[0]}: ${it[7]}.`, `You **${HOW_LABEL[it[2]]}**.`], data: { mode, idx: INSTRUMENTS.indexOf(it) } });
     }
     if (mode === "reed") {
       const pool = INSTRUMENTS.filter((x) => x[4] && x[6] <= L(level, [1, 2, 2, 3, 3]));

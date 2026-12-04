@@ -117,14 +117,14 @@ const CLOZE = {
       ["School starts ___ 8 o'clock.", "at", ["on", "in", "to"], "", "Clock time: **at**."],
       ["My birthday is ___ June.", "in", ["on", "at", "for"], "", "Month: **in**."],
       ["We have art ___ Monday.", "on", ["in", "at", "of"], "", "Day: **on**."],
-      ["I read a book ___ the evening.", "in", ["on", "at", "by"], "", "Part of the day: **in** the evening."],
+      ["I read a book ___ the evening.", "in", ["on", "at", "to"], "", "Part of the day: **in** the evening."],
       ["It is cold ___ winter.", "in", ["on", "at", "to"], "", "Season: **in**."],
-      ["The party is ___ Saturday.", "on", ["in", "at", "for"], "", "Day: **on**."],
+      ["The party is ___ Saturday.", "on", ["in", "at", "of"], "", "Day: **on**."],
       ["I go to bed ___ night.", "at", ["in", "on", "of"], "", "We say **at night**."],
       ["I like to listen ___ music.", "to", ["at", "on", "for"], "", "listen **to** something."],
       ["We are waiting ___ the bus.", "for", ["to", "at", "of"], "", "wait **for** something."],
-      ["She is very good ___ math.", "at", ["in", "on", "for"], "", "good **at** a subject."],
-      ["My brother is afraid ___ dogs.", "of", ["at", "for", "on"], "", "afraid **of** something."],
+      ["She is very good ___ math.", "at", ["of", "on", "for"], "", "good **at** a subject."],
+      ["My brother is afraid ___ dogs.", "of", ["at", "in", "on"], "", "afraid **of** something."],
       ["I go to school ___ bus.", "by", ["on", "in", "at"], "", "go **by** bus / car / train."],
     ],
   },
@@ -132,9 +132,9 @@ const CLOZE = {
 const SENTENCES = {
   basic: [
     ["I have a red ball.", "🙋 🔴 ⚽"], ["She is my sister.", "👧 👨‍👩‍👧"], ["The dog is under the table.", "🐶 ⬇️ 🪑"],
-    ["We go to school every day.", "👫 🏫 📅"], ["My name is Sam.", "👋 🙂"], ["Can I have some water?", "🙏 💧"],
+    ["We go to school every day.", "👫 🏫 📅", ["Every day we go to school."]], ["My name is Sam.", "👋 🙂"], ["Can I have some water?", "🙏 💧"],
     ["They like to play soccer.", "👦👧 ❤️ ⚽"], ["Where is the bathroom?", "❓ 🚻"], ["He does not like milk.", "👦 🚫 🥛"],
-    ["The cat is sleeping now.", "🐱 😴"], ["I am ten years old.", "🙋 🔟 🎂"], ["What time is it?", "❓ 🕒"],
+    ["The cat is sleeping now.", "🐱 😴", ["Now the cat is sleeping."]], ["I am ten years old.", "🙋 🔟 🎂"], ["What time is it?", "❓ 🕒"],
   ],
 };
 const READINGS = {

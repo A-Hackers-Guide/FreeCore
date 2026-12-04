@@ -84,7 +84,7 @@ export const BANKS2 = {
     ["What was ARPANET (first linked in 1969)?", "An early computer network that led to the internet", ["A robot", "A spreadsheet program", "A computer virus"], "ARPANET connected university and research computers in the USA."],
     ["Who invented the World Wide Web while working at CERN?", "Tim Berners-Lee", ["Alan Turing", "Charles Babbage", "Ada Lovelace"], "He created web pages, links (hypertext) and the first browser around 1989-1991."],
     ["Who demonstrated an early computer mouse in the 1960s?", "Douglas Engelbart", ["Grace Hopper", "Alan Turing", "Tim Berners-Lee"], "His 1968 demonstration also showed windows, links and video calls."],
-    ["What does Moore's law describe?", "The number of transistors on a chip doubling about every two years", ["Computers getting heavier every year", "The speed of light", "How many people use the internet"], "Gordon Moore noticed this trend in 1965; it held for decades."],
+    ["What does Moore's law describe?", "The number of transistors on a chip doubling about every two years", ["Computers getting heavier every year", "The speed of light", "How many people use the internet"], "Gordon Moore described the trend in 1965 (at first as doubling every year, revised in 1975 to about every two years); it held for decades."],
     ["Hedy Lamarr, a film star, also co-invented...", "A frequency-hopping idea for radio signals", ["The first laptop", "The printing press", "The light bulb"], "Her 1942 patent with George Antheil described hopping between radio frequencies."],
     ["Who started the Linux operating system in 1991?", "Linus Torvalds", ["Tim Berners-Lee", "Charles Babbage", "Katherine Johnson"], "Linux is open source and runs most web servers and Android phones."],
   ],

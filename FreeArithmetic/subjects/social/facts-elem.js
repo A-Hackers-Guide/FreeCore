@@ -55,7 +55,7 @@ add(F("famousAmericans", "Famous Americans",
   "Remember what each person is best known for.",
   `Who was the first President of the United States? || George Washington || Abraham Lincoln|Thomas Jefferson|John Adams|Benjamin Franklin || Washington took office in 1789.
 Which President led the country during the Civil War? || Abraham Lincoln || George Washington|Theodore Roosevelt|John Adams|Thomas Jefferson || Lincoln was President from 1861 to 1865.
-Who refused to give up her bus seat in Montgomery, Alabama, in 1955? || Rosa Parks || Harriet Tubman|Susan B. Anthony|Amelia Earhart|Sally Ride || Her arrest sparked the Montgomery bus boycott.
+Who refused to give up her bus seat in Montgomery, Alabama, in December 1955? || Rosa Parks || Harriet Tubman|Susan B. Anthony|Amelia Earhart|Sally Ride || Her arrest sparked the Montgomery bus boycott.
 Which civil rights leader gave the famous "I Have a Dream" speech? || Martin Luther King Jr. || Abraham Lincoln|Frederick Douglass|Cesar Chavez|John F. Kennedy || He gave it at the 1963 March on Washington.
 Who escaped slavery and then led many others to freedom on the Underground Railroad? || Harriet Tubman || Rosa Parks|Susan B. Anthony|Amelia Earhart|Sacagawea || Tubman made many dangerous trips to free others.
 Who was the main writer of the Declaration of Independence? || Thomas Jefferson || George Washington|Abraham Lincoln|Paul Revere|John Hancock || Jefferson wrote the first draft in 1776.
@@ -101,7 +101,7 @@ add(F("celebrations", "Celebrations around the world",
   `Hanukkah is a Jewish festival that lasts how many nights? || eight || three|twelve|forty|one || Hanukkah candles are lit for eight nights.
 Diwali, celebrated by many Hindus, Sikhs and Jains, is known as a festival of... || lights || harvest pumpkins|snow|kites only|masks || Families light oil lamps and share sweets.
 Eid al-Fitr is a Muslim celebration that marks the end of... || Ramadan || Lent|Diwali|Hanukkah|Passover || Ramadan is a month of fasting.
-Christmas, celebrated by Christians on December 25, honours the birth of... || Jesus || Moses|Muhammad|the Buddha|Confucius || Christmas celebrates Jesus's birth.
+Christmas, celebrated by most Christians on December 25, honours the birth of... || Jesus || Moses|Muhammad|the Buddha|Confucius || Christmas celebrates Jesus's birth.
 Lunar New Year, celebrated in China, Korea, Vietnam and elsewhere, follows a calendar based on the... || Moon || planet Mars|tides|stars of Orion|rainy season || The date changes each year with the Moon.
 Día de los Muertos, celebrated in Mexico, is a time to... || remember and honour family members who have died || celebrate the wheat harvest|mark the first day of school|celebrate independence || Families build altars called ofrendas.
 Kwanzaa, which celebrates African American culture and heritage, lasts... || seven days || one day|two weeks|a month|three days || Kwanzaa runs from December 26 to January 1.
@@ -121,7 +121,7 @@ Which is the largest ocean? || Pacific || Atlantic|Indian|Arctic|Southern || The
 How many continents are in the model most U.S. schools teach? || 7 || 5|6|9|12 || Seven continents.
 Which continent is the United States on? || North America || South America|Europe|Asia|Australia || The U.S. is in North America.
 Which is the smallest ocean? || Arctic || Pacific|Atlantic|Indian|Southern || The Arctic Ocean surrounds the North Pole.
-Which ocean lies between North America and Europe? || Atlantic || Pacific|Indian|Arctic|Southern || The Atlantic separates the Americas from Europe and Africa.
+Which ocean lies between the east coast of North America and western Europe? || Atlantic || Pacific|Indian|Arctic|Southern || The Atlantic separates the Americas from Europe and Africa.
 Which ocean lies between Africa and Australia? || Indian || Pacific|Atlantic|Arctic|Southern || The Indian Ocean is south of Asia.
 Which continent has the most people? || Asia || Africa|Europe|North America|South America || Asia has about six out of every ten people.
 On which continent is most of the Amazon rainforest? || South America || Africa|Asia|Australia|Europe || The Amazon is mostly in Brazil.
@@ -161,13 +161,13 @@ Spanish explorer Hernando de Soto was among the first Europeans to see the... ||
 add(F("stateGov", "State and local government",
   "The United States has three **levels of government**: national (federal), state and local. Each state has its own **constitution** and three branches, just like the national government.\n\nA state's **governor** leads the executive branch. The **state legislature** makes state laws and usually has two houses. **State courts** decide cases about state laws. The legislature meets in the state **capitol** building in the capital city.\n\nCounties, cities and towns have local governments too, led by officials such as county commissioners, mayors and city councils.",
   "Match the job to the branch: governor (carries out), legislature (makes), courts (decide).",
-  `Who is the head of a state's executive branch? || the governor || the mayor|the President|the chief justice|a senator || Governors lead states.
-What is the name of a state's lawmaking body? || the state legislature || the Supreme Court|the cabinet|the city council|the governor's office || State legislatures pass state laws.
+  `In the US, who is the head of a state's executive branch? || the governor || the mayor|the President|the chief justice|a senator || Governors lead states.
+In the US, what is the name of a state's lawmaking body? || the state legislature || the Supreme Court|the cabinet|the city council|the governor's office || State legislatures pass state laws.
 Which part of state government decides cases about state laws? || state courts || the governor|the legislature|the city council|the post office || Courts interpret laws.
-The building where a state legislature meets is the state... || capitol || museum|library|zoo|stadium || Each state capital has a capitol building.
-How do people choose their governor? || by voting in a state election || the President picks|Congress picks|the oldest person is chosen || Governors are elected.
-The governor can reject a bill passed by the legislature by using a... || veto || petition|budget|tax|parade || Governors, like presidents, can veto bills.
+In the US, the building where a state legislature meets is the state... || capitol || museum|library|zoo|stadium || Each state capital has a capitol building.
+How do people in a U.S. state choose their governor? || by voting in a state election || the President picks|Congress picks|the oldest person is chosen || Governors are elected.
+A U.S. governor can reject a bill passed by the state legislature by using a... || veto || petition|budget|tax|parade || Governors, like presidents, can veto bills.
 A state's highest law, which sets up its government, is its... || state constitution || U.S. Bill of Rights|state map|state motto|state budget || Every state has its own constitution.
-Which official takes over in many states if the governor cannot serve? || the lieutenant governor || the mayor|the chief justice|the sheriff|the treasurer || The lieutenant governor is next in line.
-Which levels of government run most public schools and local roads? || local and state governments || the federal government only|other countries|the United Nations || Schools and local roads are mostly run locally.
-Most state legislatures have two houses. Which state has only one? || Nebraska || Texas|Ohio|Florida|California || Nebraska has a one-house (unicameral) legislature.`));
+Which official takes over in many U.S. states if the governor cannot serve? || the lieutenant governor || the mayor|the chief justice|the sheriff|the treasurer || The lieutenant governor is next in line.
+In the US, which levels of government run most public schools and local roads? || local and state governments || the federal government only|other countries|the United Nations || Schools and local roads are mostly run locally.
+Most U.S. state legislatures have two houses. Which state has only one? || Nebraska || Texas|Ohio|Florida|California || Nebraska has a one-house (unicameral) legislature.`));

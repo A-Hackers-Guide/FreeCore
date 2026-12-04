@@ -314,7 +314,7 @@ G["soc.latDistance"] = {
   lesson: "Lines of latitude are evenly spaced. One degree of latitude is about **111 kilometres** (about **69 miles**) anywhere on Earth.\n\nSo if two places are on the same line of longitude (one directly north of the other), the distance between them is about (difference in latitude) × 111 km. If one place is north of the equator and one is south, **add** their latitudes to get the difference: 20°N to 10°S is 30°.\n\nLongitude also tells time: Earth turns 360° in 24 hours, so it turns **15° every hour**. Places 45° of longitude apart have local solar times about 3 hours apart.",
   gen(r, level) {
     if (level === 5) {
-      const h = r.int(1, 8), lon1 = r.int(-6, 6) * 15;
+      const h = r.int(1, 8), lon1 = r.int(-6, 11 - h) * 15; // keeps lon2 at or below 165°E
       const lon2 = lon1 + h * 15;
       return { q: `Earth turns 15° of longitude each hour. Place A is at ${lonLabel(lon1)} and place B is at ${lonLabel(lon2)}. About how many hours apart are their local solar times?`,
         a: num(h, { unit: "hours" }), unit: "hours", keypad: "num",

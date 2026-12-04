@@ -288,10 +288,10 @@ const CLOZE = {
       ["我很好，你___？", "呢", ["吗", "谁", "哪里"], "I'm fine, and you?", "**呢** asks 'and you?'."],
       ["你叫___名字？", "什么", ["吗", "谁", "哪里"], "What is your name?", "**什么** = what."],
       ["他是___？", "谁", ["吗", "什么", "哪里"], "Who is he?", "**谁** = who."],
-      ["你去___？", "哪里", ["吗", "谁", "呢"], "Where are you going?", "**哪里** = where."],
+      ["你去___？", "哪里", ["什么", "谁", "呢"], "Where are you going?", "**哪里** = where."],
       ["你喜欢猫___？", "吗", ["呢", "什么", "谁"], "Do you like cats?", "Yes / no question: **吗**."],
       ["我是美国人，你___？", "呢", ["吗", "什么", "谁"], "I'm American, what about you?", "'And you?' = **呢**."],
-      ["这是___？", "什么", ["吗", "谁", "呢"], "What is this?", "**什么** = what."],
+      ["这是___？", "什么", ["吗", "几", "呢"], "What is this?", "**什么** = what."],
       ["你有几个哥哥？我有一个。你___？", "呢", ["吗", "什么", "哪里"], "How many older brothers do you have? I have one. And you?", "Throwing the question back: **呢**."],
       ["今天冷___？", "吗", ["呢", "谁", "哪里"], "Is it cold today?", "Yes / no question: **吗**."],
     ],
@@ -300,9 +300,9 @@ const CLOZE = {
 const SENTENCES = {
   basic: [
     ["我 是 学生。", "I am a student."], ["我 喜欢 猫。", "I like cats."], ["这 是 我的 书。", "This is my book."], ["他 不 喝 咖啡。", "He doesn't drink coffee."],
-    ["你 叫 什么 名字？", "What is your name?"], ["我 有 两个 哥哥。", "I have two older brothers."], ["我们 明天 去 公园。", "We are going to the park tomorrow."],
+    ["你 叫 什么 名字？", "What is your name?"], ["我 有 两个 哥哥。", "I have two older brothers."], ["我们 明天 去 公园。", "We are going to the park tomorrow.", ["明天 我们 去 公园。"]],
     ["我 在 学校 学习 中文。", "I study Chinese at school."], ["今天 天气 很 好。", "The weather is very good today."], ["妈妈 在 厨房 做饭。", "Mum is cooking in the kitchen."],
-    ["我 每天 坐 公共汽车 上学。", "I go to school by bus every day."], ["你 想 喝 什么？", "What would you like to drink?"],
+    ["我 每天 坐 公共汽车 上学。", "I go to school by bus every day.", ["每天 我 坐 公共汽车 上学。"]], ["你 想 喝 什么？", "What would you like to drink?"],
   ],
 };
 const READINGS = {

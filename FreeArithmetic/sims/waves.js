@@ -393,7 +393,7 @@ On a string the particles move up and down while the wave travels sideways (**tr
       try {
         const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
         if (!ac) ac = new AC();
-        if (ac.state === "suspended") ac.resume();
+        if (ac.state === "suspended") Promise.resolve(ac.resume()).catch(() => {});
         osc = ac.createOscillator(); gain = ac.createGain();
         osc.type = "sine"; osc.frequency.value = S.sf; gain.gain.value = 0;
         osc.connect(gain).connect(ac.destination); osc.start();

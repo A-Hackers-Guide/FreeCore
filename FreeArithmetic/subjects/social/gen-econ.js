@@ -287,7 +287,7 @@ G["soc.inflation"] = {
 };
 
 G["soc.gdpCompute"] = {
-  lesson: "The **expenditure approach** adds up spending on a country's final goods and services:\n\nGDP = **C** + **I** + **G** + (**X** − **M**)\n\n**C** is consumer spending by households. **I** is investment by businesses (new equipment, buildings) plus new housing. **G** is government purchases of goods and services (not transfer payments like Social Security). **X − M** is **net exports**: exports minus imports. If a country imports more than it exports, net exports are negative and reduce GDP.\n\nIn the U.S., consumption is by far the biggest part, usually around two-thirds of GDP.",
+  lesson: "The **expenditure approach** adds up spending on a country's final goods and services:\n\nGDP = **C** + **I** + **G** + (**X** − **M**)\n\n**C** is consumer spending by households. **I** is investment by businesses (new equipment, buildings) plus new housing. **G** is government purchases of goods and services (not transfer payments such as pensions or unemployment benefits). **X − M** is **net exports**: exports minus imports. If a country imports more than it exports, net exports are negative and reduce GDP.\n\nIn the U.S., consumption is by far the biggest part, usually around two-thirds of GDP.",
   gen(r, level) {
     const s = L(level, [10, 10, 50, 50, 100]);
     const C = r.int(20, 60) * s, I = r.int(4, 15) * s, Gv = r.int(5, 20) * s;
@@ -315,7 +315,7 @@ G["soc.gdpCompute"] = {
 };
 
 G["soc.unemployment"] = {
-  lesson: "The **labor force** is everyone 16 or older who either has a job (**employed**) or is actively looking for one (**unemployed**). People not working and not looking (such as many students and retirees) are **not in the labor force**.\n\n**Unemployment rate** = unemployed ÷ labor force × 100.\n\n**Labor force participation rate** = labor force ÷ working-age population × 100.\n\nExample: 9,400 employed and 600 unemployed make a labor force of 10,000, so the unemployment rate is 600 ÷ 10,000 × 100 = 6%.",
+  lesson: "The **labor force** is everyone of working age (in the United States, 16 or older) who either has a job (**employed**) or is actively looking for one (**unemployed**). People not working and not looking (such as many students and retirees) are **not in the labor force**.\n\n**Unemployment rate** = unemployed ÷ labor force × 100.\n\n**Labor force participation rate** = labor force ÷ working-age population × 100.\n\nExample: 9,400 employed and 600 unemployed make a labor force of 10,000, so the unemployment rate is 600 ÷ 10,000 × 100 = 6%.",
   gen(r, level) {
     const k = L(level, [100, 1000, 1000, 1000, 1000]);
     if (level === 1) {

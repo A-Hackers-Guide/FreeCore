@@ -35,7 +35,7 @@ Extra food beyond what people need right away is a... || surplus || shortage|tax
 Food surpluses allowed some people to... || specialise in jobs like pottery or weaving || stop eating|become hunter-gatherers again|avoid all work || Specialisation grew from surpluses.
 Famous ancient cave paintings of animals can be seen at Lascaux in... || France || Japan|Mexico|Canada || They are many thousands of years old.
 Scientists who study human remains and artifacts to learn about the past are... || archaeologists || astronomers|geologists only|economists || Archaeologists dig carefully at sites.
-An object made by people long ago, such as a tool or a pot, is an... || artifact || fossil fuel|myth|epidemic || Artifacts are clues to the past.
+An object made by people long ago, such as a tool or a pot, is called a(n)... || artifact || fossil fuel|myth|epidemic || Artifacts are clues to the past.
 Which early discovery let people cook food and stay warm? || controlling fire || electricity|the printing press|the steam engine || Fire was used long before farming.
 Çatalhöyük, in present-day Turkey, is famous as one of the earliest large... || farming towns || pyramids|Roman forts|space observatories || It was home to thousands of people about 9,000 years ago.`));
 
@@ -108,7 +108,7 @@ Who led huge Chinese treasure-ship voyages across the Indian Ocean in the early 
 add(F("byzantineIslam", "The Byzantine Empire and the Islamic world",
   "After the western Roman Empire fell in 476, the eastern half survived as the **Byzantine Empire**, with its capital at **Constantinople**. Emperor **Justinian** organised Roman law into the **Justinian Code** and built the great church **Hagia Sophia**. The Byzantine Empire lasted until the **Ottoman Turks** captured Constantinople in **1453**; the city is now **Istanbul**.\n\nIslam began in Arabia in the 600s with the prophet **Muhammad**. Muslim states grew quickly, and the **Abbasid** caliphs made **Baghdad** a centre of learning, where scholars at the **House of Wisdom** translated and built on Greek, Persian and Indian works.\n\nMuslim scholars advanced **algebra** (the word comes from Arabic), medicine and astronomy, and helped spread the **Hindu-Arabic numerals** we use today.",
   "Byzantine or Islamic world? Which city? Which ruler?",
-  `What was the capital of the Byzantine Empire? || Constantinople || Rome|Athens|Baghdad || It was founded by Emperor Constantine.
+  `What was the capital of the Byzantine Empire? || Constantinople || Rome|Athens|Baghdad || Emperor Constantine rebuilt the old city of Byzantium as his capital in 330.
 Which emperor organised Roman law into a famous code? || Justinian || Charlemagne|Augustus|Nero || The Justinian Code influenced later European law.
 The great domed church built in Constantinople under Justinian is... || Hagia Sophia || the Parthenon|Notre-Dame|the Dome of the Rock || It was finished in 537.
 In what year did the Ottoman Turks capture Constantinople? || 1453 || 1066|1492|1215 || This ended the Byzantine Empire.
@@ -129,7 +129,7 @@ add(C("feudalEJ", "Feudal Europe or feudal Japan?",
 chivalry || Europe || The knights' code of conduct.
 manor || Europe || A lord's estate worked by serfs.
 serf || Europe || Peasants bound to the land.
-vassal swearing loyalty to a lord in a castle || Europe || Vassals pledged service to lords.
+jousting tournament || Europe || Knights showed their skill in jousts.
 Roman Catholic Church as a major landowner || Europe || The Church held great power.
 shogun || Japan || The top military ruler.
 daimyo || Japan || Powerful landholding lords.
@@ -216,7 +216,7 @@ The spread of a song around the world on the internet is an example of... || mov
 Farmers building terraces on hillsides is an example of... || human-environment interaction || movement|absolute location|region || People change the land.
 Which is an example of people adapting to their environment? || wearing heavy coats in a cold climate || trading goods with another country|drawing a map grid|counting a population || Adapting means adjusting to conditions.
 Trucks carrying oranges from Florida to New York show... || movement || place|absolute location|region || Goods move between places.
-The "Corn Belt" in the Midwest is an example of a... || region || absolute location|movement|landform || It is defined by a shared crop.
+The "Corn Belt" in the U.S. Midwest is an example of a... || region || absolute location|movement|landform || It is defined by a shared crop.
 Which tool is best for finding a place's absolute location? || latitude and longitude || a population pyramid|a climate graph|a timeline || Coordinates pinpoint locations.
 Building a dam to make a reservoir is an example of people... || modifying the environment || adapting their clothing|migrating|forming a region || People change rivers with dams.
 Immigrants moving to a new country relates to the theme of... || movement || place|absolute location|climate || Migration is movement of people.`));
@@ -389,7 +389,7 @@ John Steinbeck's novel about a Dust Bowl family's journey to California is... ||
 add(F("civilLiberties", "Civil liberties and civil rights",
   "**Civil liberties** are freedoms protected **from** government interference, mostly listed in the Bill of Rights. **Civil rights** are guarantees of **equal treatment**, especially under the **14th Amendment's equal protection clause**.\n\nThe **First Amendment** protects freedom of religion, speech, press, assembly and petition. Its **establishment clause** bars an official state religion, and its **free exercise clause** protects practising one's faith. The **Fourth Amendment** bans unreasonable searches and seizures; the **Fifth** protects against self-incrimination and double jeopardy; the **Sixth** guarantees a speedy, public trial and a lawyer; the **Eighth** bans cruel and unusual punishment.\n\nRights have limits: for example, speech that directly incites imminent lawless action is not protected. Through **incorporation**, the Supreme Court has applied most of the Bill of Rights to the states via the 14th Amendment's **due process clause**.",
   "Which amendment or clause protects it?",
-  `Which amendment protects against unreasonable searches and seizures? || the Fourth || the First|the Second|the Tenth || Police usually need a warrant.
+  `Which amendment to the U.S. Constitution protects against unreasonable searches and seizures? || the Fourth || the First|the Second|the Tenth || Police usually need a warrant.
 The right to remain silent rather than testify against yourself comes from the... || Fifth Amendment || Third Amendment|Eighth Amendment|Tenth Amendment || It bans self-incrimination.
 Which amendment guarantees the right to a speedy, public trial and a lawyer? || the Sixth || the Second|the Ninth|the Fourth || Gideon v. Wainwright applied the right to counsel to the states.
 Which amendment bans cruel and unusual punishment? || the Eighth || the Fifth|the First|the Third || It also bars excessive bail.
@@ -428,14 +428,14 @@ An online "click to vote" poll where anyone can respond is a... || self-selected
 A question worded to push people toward a certain answer is a... || loaded (leading) question || neutral question|random question|control question || Wording can bias results.
 When the media choose which issues get the most attention, it is called... || agenda setting || gerrymandering|filibustering|redistricting || It shapes what people think about.
 Presenting a story in a way that shapes how people interpret it is called... || framing || polling|sampling|lobbying || Headlines and word choice frame stories.
-A complete count of every member of a population, like the U.S. count every 10 years, is a... || census || poll|sample|straw vote || The Constitution requires a census every ten years.
-A newspaper column giving the writer's personal view is an... || opinion piece (editorial) || news report|press release from a court|census table || Opinion should be labelled separately from news.
+A complete count of every member of a population, like the U.S. count every 10 years, is a... || census || poll|sample|straw vote || The U.S. Constitution requires a census every ten years.
+A newspaper column giving the writer's personal view is an... || opinion piece (op-ed or column) || news report|press release from a court|census table || Opinion should be labelled separately from news.
 A fake "poll" that spreads negative claims about a candidate while pretending to survey voters is a... || push poll || exit poll|tracking poll|benchmark poll || It is a persuasion tactic, not real research.
 A survey of voters as they leave the polling place is an... || exit poll || push poll|straw poll|census || Exit polls help explain results.
 Checking who published a claim, what evidence supports it and whether other reliable sources agree is part of... || media literacy || propaganda|gerrymandering|censorship || Media literacy protects against misinformation.`));
 
 add(C("taxStructure", "Progressive, regressive or proportional tax?",
-  "Economists describe taxes by how they affect people with **different incomes**.\n\nA **progressive** tax takes a **larger percentage** of income from people with higher incomes, like a federal income tax with rising brackets. A **regressive** tax takes a **larger percentage** of income from people with lower incomes, even if everyone pays the same rate on purchases; sales taxes on everyday goods are a classic example, because lower-income families spend more of their income. A **proportional** (flat) tax takes the **same percentage** from everyone.\n\nExample: a \\$300 fee is 1% of a \\$30,000 income but only 0.3% of a \\$100,000 income, so a fixed fee is regressive.",
+  "Economists describe taxes by how they affect people with **different incomes**.\n\nA **progressive** tax takes a **larger percentage** of income from people with higher incomes, like an income tax with rising brackets (such as the U.S. federal income tax). A **regressive** tax takes a **larger percentage** of income from people with lower incomes, even if everyone pays the same rate on purchases; sales taxes on everyday goods are a classic example, because lower-income families spend more of their income. A **proportional** (flat) tax takes the **same percentage** from everyone.\n\nExample: a \\$300 fee is 1% of a \\$30,000 income but only 0.3% of a \\$100,000 income, so a fixed fee is regressive.",
   "Does the share of income taken rise, fall, or stay the same as income rises?",
   ["progressive", "regressive", "proportional"], (c) => `Select every tax that is **${c}**.`,
   `an income tax with brackets of 10%, 20% and 35% || progressive || Higher incomes face higher rates.

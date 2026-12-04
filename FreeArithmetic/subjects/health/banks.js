@@ -8,7 +8,7 @@ export const FOODS = [
   ["grapes", "fruits", "🍇"], ["pear", "fruits", "🍐"], ["watermelon", "fruits", "🍉"], ["pineapple", "fruits", "🍍"],
   ["peach", "fruits", "🍑"], ["blueberries", "fruits", "🫐"], ["cherries", "fruits", "🍒"], ["mango", "fruits", "🥭"], ["kiwi", "fruits", "🥝"],
   ["carrot", "vegetables", "🥕"], ["broccoli", "vegetables", "🥦"], ["lettuce", "vegetables", "🥬"], ["cucumber", "vegetables", "🥒"],
-  ["sweet potato", "vegetables", "🍠"], ["bell pepper", "vegetables", "🫑"], ["potato", "vegetables", "🥔"], ["onion", "vegetables", "🧅"],
+  ["sweet potato", "vegetables", "🍠"], ["bell pepper", "vegetables", "🫑"], ["kale", "vegetables", ""], ["onion", "vegetables", "🧅"],
   ["mushrooms", "vegetables", "🍄"], ["peas", "vegetables", "🫛"], ["spinach", "vegetables", ""], ["celery", "vegetables", ""], ["cauliflower", "vegetables", ""],
   ["bread", "grains", "🍞"], ["rice", "grains", "🍚"], ["oatmeal", "grains", "🥣"], ["pasta", "grains", "🍝"], ["bagel", "grains", "🥯"],
   ["popcorn", "grains", "🍿"], ["pancakes", "grains", "🥞"], ["tortilla", "grains", "🫓"], ["crackers", "grains", ""], ["noodles", "grains", "🍜"],
@@ -28,7 +28,7 @@ export const SETS = {
     qo: "Three of these foods are in the same food group. Which one is in a **different** group?",
     note: {
       fruits: "Fruits are usually the sweet part of a plant that holds its seeds.",
-      vegetables: "Vegetables are other plant parts we eat, like roots, leaves, stems and flowers.",
+      vegetables: "Vegetables are other plant parts we eat, like roots, leaves, stems and flowers. Cucumbers and peppers hold seeds but are not sweet, so in meals we count them as vegetables.",
       grains: "Grains are seeds such as wheat, rice, oats and corn, or foods made from them.",
       protein: "Protein foods help your body build and repair muscles and other tissues.",
       dairy: "Dairy foods are made from milk and are rich in calcium.",
@@ -66,11 +66,11 @@ export const SETS = {
     hint: "Is the main job to get your heart pumping for a long time (aerobic), to push or pull against something heavy (strength), or to stretch (flexibility)?",
     cats: { aerobic: "Aerobic", strength: "Strength", flexibility: "Flexibility" },
     items: [["jogging", "aerobic", "🏃"], ["swimming laps", "aerobic", "🏊"], ["cycling", "aerobic", "🚴"], ["jumping rope", "aerobic", ""],
-      ["brisk walking", "aerobic", ""], ["dancing to fast music", "aerobic", ""], ["rowing", "aerobic", ""],
+      ["brisk walking", "aerobic", ""], ["dancing to fast music", "aerobic", ""], ["steady rowing for 20 minutes", "aerobic", ""],
       ["push-ups", "strength", ""], ["sit-ups", "strength", ""], ["squats", "strength", ""], ["lifting weights", "strength", "🏋️"],
       ["climbing a rope", "strength", ""], ["planks", "strength", ""], ["lunges", "strength", ""],
       ["toe-touch stretch", "flexibility", ""], ["yoga poses", "flexibility", "🧘"], ["shoulder stretch", "flexibility", ""],
-      ["butterfly stretch", "flexibility", ""], ["arm circles", "flexibility", ""], ["side bends", "flexibility", ""]],
+      ["butterfly stretch", "flexibility", ""], ["hamstring stretch", "flexibility", ""], ["side bends", "flexibility", ""]],
     q1: "What type of exercise is {x} mainly?",
     qm: "Select ALL the **{c}** exercises.",
     qo: "Three of these are the same type of exercise. Which one is a different type?",
@@ -82,7 +82,7 @@ export const SETS = {
     cats: { sight: "Seeing (eyes)", hearing: "Hearing (ears)", smell: "Smelling (nose)", taste: "Tasting (tongue)", touch: "Touching (skin)" },
     items: [["looking at a rainbow", "sight", "🌈"], ["reading a picture book", "sight", "📚"], ["watching fireworks", "sight", "🎆"],
       ["listening to a drum", "hearing", "🥁"], ["hearing a bird sing", "hearing", "🐦"], ["hearing a phone ring", "hearing", "📱"],
-      ["sniffing a flower", "smell", "🌸"], ["noticing smoke in the air", "smell", "💨"], ["smelling fresh bread", "smell", "🍞"],
+      ["sniffing a flower", "smell", "🌸"], ["noticing a burning smell", "smell", "💨"], ["smelling fresh bread", "smell", "🍞"],
       ["tasting a lemon", "taste", "🍋"], ["licking an ice lolly", "taste", "🍧"], ["trying a new soup", "taste", "🍲"],
       ["feeling soft fur", "touch", "🐱"], ["feeling cold snow", "touch", "❄️"], ["feeling a prickly cactus", "touch", "🌵"]],
     q1: "Which sense do you mainly use for {x}?",
@@ -97,7 +97,7 @@ export const SETS = {
       ["your ice cream falls on the ground", "sad", "😢"], ["a friend moves far away", "sad", "😢"], ["your toy breaks", "sad", "😢"],
       ["someone knocks your tower down on purpose", "angry", "😠"], ["someone takes your turn", "angry", "😠"], ["someone breaks a rule to win", "angry", "😠"],
       ["hearing loud thunder at night", "scared", "😨"], ["getting lost in a shop", "scared", "😨"], ["seeing a big barking dog", "scared", "😨"],
-      ["a friend jumps out and says \"Boo!\"", "surprised", "😲"], ["finding a present on your bed", "surprised", "😲"], ["it snows in the morning when you didn't expect it", "surprised", "😲"]],
+      ["a magician pulls a coin from behind your ear", "surprised", "😲"], ["finding a present on your bed", "surprised", "😲"], ["it snows in the morning when you didn't expect it", "surprised", "😲"]],
     q1: "How might you feel if {x}?",
     qm: "Select ALL the times you might feel **{c}**.",
     qo: "Three of these would make most people feel the same way. Which one is different?",
@@ -135,16 +135,16 @@ export const ORDERS = {
     lesson: "Washing your hands is one of the best ways to stop germs spreading.\n\n**Wet** your hands, add **soap**, then **scrub** every part (backs, between fingers, under nails) for about **20 seconds**, the time it takes to hum a short song twice. **Rinse** the soap off and **dry** with a clean towel.\n\nWash before eating, after the toilet, after blowing your nose and after playing outside or with pets.",
     hint: "You need water before the soap can bubble, and you dry last.",
     items: [
-      { q: "Put the handwashing steps in order.", seq: ["Wet your hands with clean water", "Put soap on your hands", "Scrub all over for about 20 seconds", "Rinse the soap away", "Dry with a clean towel", "Throw the paper towel in the bin"], why: "Water first, then soap, then a good long scrub, rinse, and dry." },
-      { q: "Order these steps for washing up after playing outside.", seq: ["Turn on the tap", "Wet your hands", "Rub soap between your fingers and on the backs of your hands", "Clean under your nails", "Rinse well", "Dry your hands"], why: "Get wet, soap every part, rinse it all off, then dry." },
+      { q: "Put the handwashing steps in order.", seq: ["Wet your hands with clean water", "Put soap on your hands", "Scrub all over for about 20 seconds", "Rinse the soap away", "Dry with a paper towel", "Throw the paper towel in the bin"], why: "Water first, then soap, then a good long scrub, rinse, and dry." },
+      { q: "Order these steps for washing up after playing outside.", seq: ["Turn on the tap", "Wet your hands", "Add soap and rub it into a lather", "Scrub the backs, between your fingers and under your nails for about 20 seconds", "Rinse well", "Dry your hands"], why: "Get wet, soap every part, rinse it all off, then dry." },
     ],
   },
   fire: {
-    lesson: "If your clothes ever catch fire: **Stop** where you are (running fans flames), **Drop** to the ground, cover your face with your hands, and **Roll** over and over until the flames are out. Then cool any burn with cool running water and tell an adult.\n\nIf there is a fire in your home: get **out** fast, stay **low** under smoke, feel doors before opening them, go to your family's **meeting place**, then call for help. Never go back inside.",
+    lesson: "If your clothes ever catch fire: **Stop** where you are (running fans flames), **Drop** to the ground, cover your face with your hands, and **Roll** over and over until the flames are out. Then cool any burn with cool running water and tell an adult.\n\nIf there is a fire in your home: get **out** fast, stay **low** under smoke, feel doors before opening them, go to your family's **meeting place**, then call your local emergency number (911 in the US and Canada). Never go back inside.",
     hint: "Safety comes before calling: get yourself safe first.",
     items: [
-      { q: "Your sleeve catches fire. Put the steps in order.", seq: ["Stop moving", "Drop to the ground", "Cover your face with your hands", "Roll until the flames are out", "Cool the burn with cool water", "Tell an adult"], why: "Stop, drop and roll puts the flames out; then cool the burn and get help." },
-      { q: "The smoke alarm goes off at night. Put the steps in order.", seq: ["Get out of bed and stay low under the smoke", "Feel the door with the back of your hand", "If it is cool, open it and leave", "Go to your family's meeting place outside", "Call emergency services from outside", "Never go back inside"], why: "Get low and out first, meet outside, then call for help, and stay out." },
+      { q: "Your sleeve catches fire. Put the steps in order.", seq: ["Stop moving", "Drop to the ground", "Cover your face with your hands", "Roll until the flames are out", "Cool any burn with cool water and get an adult to help"], why: "Stop, drop and roll puts the flames out; then cool the burn and get help." },
+      { q: "The smoke alarm goes off at night. Put the steps in order.", seq: ["Get out of bed and stay low under the smoke", "Feel the door with the back of your hand", "If it is cool, open it and leave", "Go to your family's meeting place outside", "From outside, call your local emergency number (911 in the US and Canada)", "Never go back inside"], why: "Get low and out first, meet outside, then call for help, and stay out." },
     ],
   },
   decision: {
@@ -156,10 +156,10 @@ export const ORDERS = {
     ],
   },
   cpr: {
-    lesson: "If someone collapses, follow a **chain of steps**. First make sure the **scene is safe** for you. Then **check** if the person responds: tap their shoulders and shout.\n\nIf they don't respond and aren't breathing normally, **call emergency services** (or have someone call) and send someone for an **AED** (automated external defibrillator) if one is nearby.\n\nStart **chest compressions**: push hard and fast in the centre of the chest, about 100 to 120 times a minute, and let the chest come back up each time. When the AED arrives, turn it on and follow its spoken instructions. Taking a certified CPR course is the best way to learn properly.",
-    hint: "You must be safe before you can help; help (911 and an AED) is called before you start compressions.",
+    lesson: "If someone collapses, follow a **chain of steps**. First make sure the **scene is safe** for you. Then **check** if the person responds: tap their shoulders and shout.\n\nIf they don't respond and aren't breathing normally, **call your local emergency number** (911 in the US and Canada, 112 in Europe, 999 in the UK), or have someone call, and send someone for an **AED** (automated external defibrillator) if one is nearby.\n\nStart **chest compressions**: push hard and fast in the centre of the chest, about 100 to 120 times a minute, and let the chest come back up each time. When the AED arrives, turn it on and follow its spoken instructions. Taking a certified CPR course is the best way to learn properly.",
+    hint: "You must be safe before you can help; help (the emergency number and an AED) is called before you start compressions.",
     items: [
-      { q: "An adult collapses in a park. Put the steps in order.", seq: ["Check that the area is safe", "Tap the person and shout to see if they respond", "Call emergency services and ask someone to get an AED", "Check for normal breathing", "Start hard, fast chest compressions", "Use the AED as soon as it arrives"], why: "Safe scene, check response, call for help and an AED, check breathing, compress, defibrillate." },
+      { q: "An adult collapses in a park. Put the steps in order.", seq: ["Check that the area is safe", "Tap the person, shout, and check if they are breathing normally", "Call emergency services and ask someone to get an AED", "Start hard, fast chest compressions", "Use the AED as soon as it arrives"], why: "Safe scene, check response and breathing, call for help and an AED, compress, then use the AED." },
     ],
   },
   warmup: {
@@ -195,7 +195,7 @@ export const BANKS = {
       ["You find a bottle of pills on the table. What should you do?", "Leave it and tell a grown-up", ["Taste one", "Shake it like a toy", "Hide it in your pocket"], "Medicine can make you very sick if it is not given to you by a trusted adult.", "💊"],
       ["You find a bottle of cleaning spray. What should you do?", "Do not touch it, and tell a grown-up", ["Spray it on your hands", "Smell it closely", "Drink it"], "Cleaning products can hurt your skin, eyes and insides.", "🧴"],
       ["You are near a busy road with your dad. What should you do?", "Hold his hand", ["Run ahead", "Chase a ball into the road", "Play in the street"], "Holding hands keeps you close and safe near traffic.", "🚦"],
-      ["You feel scared because you can't find your grown-up in a shop. What should you do?", "Stay where you are and ask a shop worker or a mum with children for help", ["Leave the shop to look outside", "Hide under a rack", "Go with anyone who offers you sweets"], "Staying put and asking a worker or a parent with children is the safest way to be found.", "🏬"],
+      ["You feel scared because you can't find your grown-up in a shop. What should you do?", "Stay where you are and ask a shop worker or a parent with children for help", ["Leave the shop to look outside", "Hide under a rack", "Go with anyone who offers you sweets"], "Staying put and asking a worker or a parent with children is the safest way to be found.", "🏬"],
     ],
   },
   move_young: {
@@ -223,7 +223,7 @@ export const BANKS = {
     ],
   },
   road_young: {
-    lesson: "Roads have cars, buses and bikes, so we cross carefully.\n\n**Stop** at the curb. **Look** left, right and left again. **Listen** for traffic. Cross only when it is clear, and **hold a grown-up's hand**.\n\nUse crosswalks and wait for the walking signal. Never run into the road after a ball; ask a grown-up to get it. Wear bright clothes so drivers can see you.",
+    lesson: "Roads have cars, buses and bikes, so we cross carefully.\n\n**Stop** at the curb. **Look** both ways, then look again. **Listen** for traffic. Cross only when it is clear, and **hold a grown-up's hand**.\n\nUse crosswalks and wait for the walking signal. Never run into the road after a ball; ask a grown-up to get it. Wear bright clothes so drivers can see you.",
     hint: "Stop, look and listen before you cross.",
     items: [
       ["What should you do before crossing a road?", "Stop, look both ways and listen", ["Run across quickly", "Close your eyes", "Cross between parked cars"], "Stopping, looking and listening tells you if a car is coming.", "🚸"],
@@ -231,7 +231,7 @@ export const BANKS = {
       ["The walking signal shows a red hand. What does it mean?", "Wait, do not cross", ["Cross now", "Run fast", "Dance across"], "A red hand or red figure means wait.", "✋"],
       ["Where is the safest place to cross the road?", "At a crosswalk with a grown-up", ["In the middle of a bend", "Between parked cars", "Wherever you like"], "Drivers expect people to cross at crosswalks.", "🦓"],
       ["What helps drivers see you when you walk at dusk?", "Wearing bright or reflective clothes", ["Wearing all black", "Hiding behind a car", "Walking very fast"], "Bright and reflective clothes catch drivers' headlights.", "🦺"],
-      ["You are walking with a grown-up next to a busy street. What do you do?", "Hold their hand and walk on the pavement", ["Walk on the road", "Let go and run", "Walk backwards"], "Pavements are for people; holding hands keeps you close.", "🤝"],
+      ["You are walking with a grown-up next to a busy street. What do you do?", "Hold their hand and walk on the sidewalk (pavement)", ["Walk on the road", "Let go and run", "Walk backwards"], "Sidewalks are for people; holding hands keeps you close.", "🤝"],
     ],
   },
   kindness: {
@@ -380,7 +380,7 @@ export const BANKS = {
     ],
   },
   substances_5: {
-    lesson: "**Tobacco** (cigarettes, cigars, chewing tobacco) and most **e-cigarettes** (vapes) contain **nicotine**, a drug that is very addictive. Smoking harms the lungs, heart and almost every organ, and **second-hand smoke** harms people nearby.\n\n**Alcohol** affects the brain, slowing reactions and judgement. It is illegal for young people because their brains are still developing.\n\nYou can say no in a clear, friendly way: \"No thanks, I'm good,\" change the subject, or walk away. Talk with trusted adults if someone pressures you.",
+    lesson: "**Tobacco** (cigarettes, cigars, chewing tobacco) and most **e-cigarettes** (vapes) contain **nicotine**, a drug that is very addictive. Smoking harms the lungs, heart and almost every organ, and **second-hand smoke** harms people nearby.\n\n**Alcohol** affects the brain, slowing reactions and judgement. In most countries it is illegal for young people to buy alcohol, and it is especially risky for them because their brains are still developing.\n\nYou can say no in a clear, friendly way: \"No thanks, I'm good,\" change the subject, or walk away. Talk with trusted adults if someone pressures you.",
     hint: "Think about what nicotine and alcohol do to the body, and about safe ways to refuse.",
     items: [
       ["What addictive drug is found in cigarettes and most vapes?", "Nicotine", ["Vitamin C", "Calcium", "Protein"], "Nicotine is highly addictive.", ""],
@@ -398,9 +398,9 @@ export const BANKS = {
       ["Which of these is an emergency?", "Someone is not breathing", ["You lost your pencil", "Your favourite show is cancelled", "You are bored"], "Not breathing is life-threatening.", ""],
       ["What is the most important information to give an emergency operator?", "What happened and where you are", ["Your favourite colour", "Your school grades", "What you had for lunch"], "The location lets help reach you.", ""],
       ["When should you hang up on an emergency call?", "When the operator tells you to", ["Right after saying hello", "As soon as you feel nervous", "Never answer their questions"], "The operator may need more information or give instructions.", ""],
-      ["Is it okay to call 911 as a prank?", "No, it can delay help for real emergencies", ["Yes, it's funny", "Only on weekends", "Only once"], "Prank calls waste emergency resources and are illegal.", ""],
+      ["Is it okay to call the emergency number (like 911) as a prank?", "No, it can delay help for real emergencies", ["Yes, it's funny", "Only on weekends", "Only once"], "Prank calls waste emergency resources and are illegal.", ""],
       ["Which situation needs a call to emergency services?", "You see smoke coming from a neighbour's house", ["Your sandwich is soggy", "You can't find the remote", "Your friend beat you at a game"], "Fire is an emergency.", ""],
-      ["You accidentally dialled 911. What should you do?", "Stay on the line and explain it was a mistake", ["Hang up and hide", "Turn off the phone", "Call back pretending to be someone else"], "Explaining saves them from sending help unnecessarily.", ""],
+      ["You accidentally dialled the emergency number (like 911). What should you do?", "Stay on the line and explain it was a mistake", ["Hang up and hide", "Turn off the phone", "Call back pretending to be someone else"], "Explaining saves them from sending help unnecessarily.", ""],
     ],
   },
   fitness_components: {
@@ -608,7 +608,7 @@ export const BANKS = {
     ],
   },
   crisis: {
-    lesson: "Sometimes people feel so overwhelmed that they think about hurting themselves. This is always serious, and **help is available**.\n\n**Warning signs** can include talking about wanting to die or being a burden, withdrawing from everyone, giving away belongings, sudden mood changes, or increased substance use.\n\nIf you're worried about someone: **ask** directly and listen without judging, **don't keep it secret**, **stay with them** if they are in danger, and **connect** them with help: a trusted adult, school counsellor, doctor, or a crisis line. In the US, you can call or text **988** (Suicide & Crisis Lifeline); in immediate danger, call emergency services. If you are struggling yourself, reaching out is brave.",
+    lesson: "Sometimes people feel so overwhelmed that they think about hurting themselves. This is always serious, and **help is available**.\n\n**Warning signs** can include talking about wanting to die or being a burden, withdrawing from everyone, giving away belongings, sudden mood changes, or increased substance use.\n\nIf you're worried about someone: **ask** directly and listen without judging, **don't keep it secret**, **stay with them** if they are in danger, and **connect** them with help: a trusted adult, school counsellor, doctor, or a crisis line. In the US, you can call or text **988** (Suicide & Crisis Lifeline), and other countries have their own crisis lines; in immediate danger, call your local emergency number. If you are struggling yourself, reaching out is brave.",
     hint: "Take it seriously, don't keep it secret, and connect the person with help.",
     items: [
       ["A friend says they've been thinking about ending their life and asks you to keep it secret. What should you do?", "Tell a trusted adult right away, even though they asked you not to", ["Keep the secret", "Change the subject", "Tell them they're overreacting"], "Their safety matters more than the secret.", ""],

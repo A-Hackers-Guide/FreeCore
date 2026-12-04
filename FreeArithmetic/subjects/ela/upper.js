@@ -180,7 +180,7 @@ const SUFFIXES = [
   ["-ism", ["ism"], "a belief, practice or condition", "belief", "noun", ["heroism", "optimism", "criticism"], 4],
   ["-ity", ["ity"], "a state or quality", "state", "noun", ["ability", "curiosity", "equality"], 4],
   ["-ish", ["ish"], "somewhat, or like", "somewhat", "adjective", ["childish", "greenish", "foolish"], 4],
-  ["-ward", ["ward"], "in the direction of", "direction", "adverb", ["homeward", "backward", "upward"], 4],
+  ["-hood", ["hood"], "a state, condition or group", "state", "noun", ["childhood", "adulthood", "brotherhood"], 4],
   ["-ate", ["ate"], "to cause, make or act on", "make", "verb", ["activate", "motivate", "captivate"], 5],
   ["-ance / -ence", ["ance", "ence"], "a state, quality or action", "state", "noun", ["performance", "patience", "resistance"], 5],
   ["-cide", ["cide"], "killing, or a killer of", "killing", "noun", ["pesticide", "insecticide", "herbicide"], 6],
@@ -254,7 +254,7 @@ const WORDBUILD = [
   ["biography", [["bio", "life"], ["graph", "write"], ["-y", "noun ending"]], "the written story of a person's life", 1],
   ["telescope", [["tele", "far"], ["scope", "look at"]], "an instrument for seeing faraway objects", 1],
   ["microscope", [["micro", "small"], ["scope", "look at"]], "an instrument for looking at very small things", 1],
-  ["thermometer", [["thermo", "heat"], ["meter", "measure"]], "a tool that measures heat", 1],
+  ["thermometer", [["thermo", "heat"], ["meter", "measure"]], "a tool that measures how hot or cold something is", 1],
   ["predict", [["pre", "before"], ["dict", "say"]], "to say what will happen before it happens", 1],
   ["transport", [["trans", "across"], ["port", "carry"]], "to carry from one place across to another", 1],
   ["portable", [["port", "carry"], ["-able", "able to be"]], "able to be carried", 1],
@@ -313,7 +313,7 @@ const VOCAB = [
   ["summarize", "verb", "to state the main points briefly", "In two sentences, summarize the plot of the story without giving away the ending.", 1],
   ["predict", "verb", "to say what will probably happen", "From the dark clouds rolling in, the hikers could predict a storm before noon.", 1],
   ["evidence", "noun", "facts or details that show something is true", "The muddy paw prints by the door were evidence that the dog had been outside.", 1],
-  ["conclude", "verb", "to decide something after thinking about the facts", "After testing every battery, the class could conclude that the remote itself was broken.", 1],
+  ["estimate", "verb", "to make a rough guess about an amount", "From the size of the jar, Leo tried to estimate how many marbles were inside.", 1],
   ["approximate", "adjective", "close to the exact amount but not exact", "The approximate length of the trail is five miles, give or take a few hundred steps.", 1],
   ["obvious", "adjective", "easy to see or understand", "With paint all over his sleeves, it was obvious who had painted the fence.", 1],
   ["reluctant", "adjective", "unwilling or hesitant", "Omar was reluctant to jump into the cold lake, so he dipped one toe in first.", 1],
@@ -325,54 +325,54 @@ const VOCAB = [
   ["perspective", "noun", "a particular way of viewing things", "Told from the cat's perspective, the story made the family look very strange.", 2],
   ["sequence", "noun", "the order in which things happen", "Follow the sequence of steps exactly, or the volcano model will not erupt.", 2],
   ["abundant", "adjective", "existing in large amounts; plentiful", "Blackberries were so abundant that summer that we filled six buckets in an hour.", 2],
-  ["cautious", "adjective", "careful to avoid danger or mistakes", "The cautious driver slowed down long before the icy curve.", 2],
+  ["cautious", "adjective", "careful to avoid danger or risk", "The cautious driver slowed down long before the icy curve.", 2],
   ["diminish", "verb", "to make or become smaller or less", "As the sun climbed higher, the morning fog began to diminish.", 2],
   ["hypothesis", "noun", "a possible explanation that can be tested", "Lena's hypothesis was that plants given music would grow taller than plants kept in silence.", 2],
   ["inevitable", "adjective", "certain to happen; unavoidable", "With the ice cream sitting in the hot car, melting was inevitable.", 2],
   ["advocate", "verb", "to publicly support or argue for", "The students formed a club to advocate for more bike racks at school.", 3],
   ["bias", "noun", "an unfair preference for or against something", "Because the survey only asked soccer players, it had a bias toward soccer.", 3],
   ["coherent", "adjective", "clear, logical and well connected", "After an hour of revising, his scattered notes became a coherent argument.", 3],
-  ["deduce", "verb", "to reach a conclusion by reasoning from facts", "From the clues in the note, the detective was able to deduce who had taken the key.", 3],
+  ["allocate", "verb", "to give out or set aside for a particular purpose", "The club voted to allocate half its budget to new books.", 3],
   ["elaborate", "verb", "to add more detail or explanation", "Your answer is a good start; please elaborate on why the character changes her mind.", 3],
   ["meticulous", "adjective", "extremely careful and precise", "The meticulous mapmaker checked every street name three times.", 3],
   ["objective", "adjective", "based on facts rather than personal feelings", "A referee must stay objective, even when her own town's team is playing.", 3],
   ["resilient", "adjective", "able to recover quickly from difficulty", "The resilient young tree bent in the storm but stood straight again the next day.", 3],
   ["scarce", "adjective", "in short supply; hard to find", "Fresh water was scarce on the island, so the sailors collected rain in barrels.", 3],
-  ["validate", "verb", "to confirm that something is true or correct", "The lab ran the test again to validate the surprising result.", 3],
+  ["modify", "verb", "to change something slightly", "We had to modify the recipe because we had no eggs.", 3],
   ["ambiguous", "adjective", "having more than one possible meaning", "The sign \"Fine for parking here\" was ambiguous: was parking allowed, or would we pay a fine?", 4],
   ["arbitrary", "adjective", "based on random choice rather than reason", "The order of the speakers was arbitrary; names were simply pulled from a hat.", 4],
   ["comprehensive", "adjective", "including everything or nearly everything", "The comprehensive guide covered every trail, campsite and water source in the park.", 4],
   ["concise", "adjective", "giving information clearly in few words", "Her concise summary fit the whole chapter onto a single index card.", 4],
   ["discrepancy", "noun", "a difference between things that should match", "The cashier noticed a discrepancy between the receipt and the money in the drawer.", 4],
-  ["empirical", "adjective", "based on observation or experiment", "The class gathered empirical data by measuring the puddle every hour.", 4],
-  ["mitigate", "verb", "to make something less severe", "Planting trees along the river helped mitigate the flooding.", 4],
+  ["explicit", "adjective", "stated clearly and directly, leaving no doubt", "The instructions were explicit: no phones during the test.", 4],
+  ["fluctuate", "verb", "to rise and fall irregularly", "Prices at the farm stand fluctuate with the weather.", 4],
   ["plausible", "adjective", "seeming reasonable or likely to be true", "His excuse was plausible, since the buses really had been late all week.", 4],
   ["scrutinize", "verb", "to examine very closely", "The editor would scrutinize every sentence for errors before the article was printed.", 4],
-  ["tenacious", "adjective", "holding firmly to a goal; persistent", "The tenacious climber tried the wall nine times before she reached the top.", 4],
+  ["tenacious", "adjective", "holding firmly to a goal; persistent", "The tenacious reporter called the mayor's office every day for a month until she got an interview.", 4],
   ["alleviate", "verb", "to make pain or a problem easier to bear", "A cool cloth helped alleviate the sting of the sunburn.", 5],
   ["candid", "adjective", "honest and direct", "In a candid interview, the coach admitted the team had not trained hard enough.", 5],
   ["corroborate", "verb", "to support a claim with more evidence", "Two other witnesses were able to corroborate her account of the accident.", 5],
   ["didactic", "adjective", "meant to teach, especially a moral lesson", "The fable is didactic, ending with a clear lesson about patience.", 5],
   ["ephemeral", "adjective", "lasting a very short time", "The chalk drawings were ephemeral; the first rain washed them away.", 5],
-  ["impartial", "adjective", "treating all sides equally; fair", "The judges stayed impartial and scored each band by the same rules.", 5],
+  ["frivolous", "adjective", "not serious; silly or unimportant", "The committee had no time for frivolous complaints about the color of the napkins.", 5],
   ["juxtapose", "verb", "to place side by side for comparison", "The photographer chose to juxtapose a gleaming tower with a crumbling cottage.", 5],
   ["pragmatic", "adjective", "dealing with things in a practical way", "Rather than wait for a perfect plan, the pragmatic mayor fixed the worst potholes first.", 5],
-  ["substantiate", "verb", "to provide evidence that proves a claim", "The scientist could not substantiate her claim until the results were repeated.", 5],
+  ["deter", "verb", "to discourage someone from doing something", "Bright lights around the shed deter raccoons from raiding the trash.", 5],
   ["tangible", "adjective", "real and able to be touched or measured", "The fundraiser produced tangible results: forty new books for the library.", 5],
   ["acquiesce", "verb", "to accept something reluctantly without protest", "After a long debate, the council chose to acquiesce to the residents' demands.", 6],
   ["benign", "adjective", "gentle and harmless", "The doctor assured him that the small bump on his arm was benign.", 6],
   ["capricious", "adjective", "changing mood or behaviour suddenly", "The capricious spring weather swung from snow to sunshine in one afternoon.", 6],
-  ["dogmatic", "adjective", "insisting one's beliefs are right without considering others", "He was so dogmatic about his diet that he refused even to read the new study.", 6],
+  ["frugal", "adjective", "careful not to waste money or resources", "My frugal grandfather reuses every glass jar.", 6],
   ["exacerbate", "verb", "to make a problem worse", "Shouting at the frightened horse would only exacerbate its panic.", 6],
-  ["innocuous", "adjective", "not harmful or offensive", "The question seemed innocuous, but it started a heated argument.", 6],
+  ["lethargic", "adjective", "sluggish and lacking energy", "After the huge holiday meal, everyone felt too lethargic to clear the table.", 6],
   ["nuance", "noun", "a subtle difference in meaning or feeling", "A good translator catches every nuance of the original poem.", 6],
   ["paradigm", "noun", "a typical model or pattern of thinking", "The invention of the printing press created a new paradigm for sharing ideas.", 6],
-  ["pervasive", "adjective", "spreading widely through an area or group", "The smell of smoke was pervasive, clinging to every coat in the room.", 6],
+  ["obsolete", "adjective", "no longer used because something newer exists", "Once the school bought tablets, the old overhead projectors became obsolete.", 6],
   ["undermine", "verb", "to weaken gradually", "Constant interruptions can undermine a speaker's confidence.", 6],
   ["austere", "adjective", "severe, plain and without comfort", "The monk's austere room held only a bed, a chair and a single candle.", 7],
   ["cogent", "adjective", "clear, logical and convincing", "Her cogent argument persuaded even the members who had planned to vote no.", 7],
   ["disparate", "adjective", "fundamentally different", "The anthology gathers disparate voices, from a fisherman to a city architect.", 7],
-  ["equivocate", "verb", "to use unclear language to avoid committing", "When asked directly about the budget, the official began to equivocate.", 7],
+  ["galvanize", "verb", "to shock or excite someone into taking action", "The flooded basement helped galvanize the town into building a stronger levee.", 7],
   ["intransigent", "adjective", "refusing to change one's views", "The intransigent negotiators would not move a single point, so talks collapsed.", 7],
   ["obfuscate", "verb", "to make something unclear on purpose", "The contract's tiny print and jargon seemed designed to obfuscate the fees.", 7],
   ["perfunctory", "adjective", "done quickly with little care or interest", "He gave the essay a perfunctory glance and handed it back without comment.", 7],
@@ -433,13 +433,16 @@ const CONNO = [
   ["saved", "stored", "hoarded", 4], ["innovative", "new", "untested", 5], ["spirited", "energetic", "rowdy", 5],
   ["reserved", "quiet", "standoffish", 5], ["confident", "self-assured", "arrogant", 5],
 ].map(([pos, neu, neg, t]) => ({ key: pos, pos, neu, neg, t }));
+// Entries whose meanings overlap: never mix their words into a "wrong" pair, or that pair would also be correct.
+const CONNO_GROUP = { economical: "money", thrifty: "money", saved: "money", determined: "drive", dedicated: "drive", supporter: "drive",
+  assertive: "assert", confident: "assert", bold: "assert", frank: "assert", reserved: "quiet", prudent: "quiet" };
 
 G["eu.connotation"] = {
   lesson: "A word's **denotation** is its dictionary meaning. Its **connotation** is the feeling or attitude the word carries.\n\n*Slender*, *thin* and *scrawny* all denote \"not heavy\". But *slender* sounds graceful (positive), *thin* is plain (neutral), and *scrawny* sounds weak or unhealthy (negative).\n\nWriters choose words for their connotations to make readers feel a certain way. A restaurant review that mentions an *aroma* praises the food; one that mentions a *stench* does not.",
   gen(r, level) {
     const it = r.pick(levelPool(CONNO, level));
     if (level >= 4) {
-      const others = CONNO.filter((x) => x.key !== it.key);
+      const others = CONNO.filter((x) => x.key !== it.key && !(CONNO_GROUP[it.key] && CONNO_GROUP[x.key] === CONNO_GROUP[it.key]));
       const wrongs = r.shuffle(others.slice()).slice(0, 6).map((o, i) => (i % 2 ? `${it.pos} / ${o.neg}` : `${o.pos} / ${it.neg}`));
       return mcq(r, {
         q: "Which pair of words has nearly the **same denotation** but **opposite connotations** (one positive, one negative)?",
@@ -548,8 +551,8 @@ const CONFUSED = [
     items: [["The cyclist pedalled on a [[blank]] bike at the gym.", "stationary"], ["She wrote the invitation on her best [[blank]].", "stationery"], ["Keep the camera [[blank]] while the photo is taken.", "stationary"], ["The [[blank]] shop sells pens, ink and envelopes.", "stationery"]] },
   { words: ["cite", "site", "sight"], t: 5, tip: "*cite* = to quote or name a source; *site* = a location; *sight* = vision or something seen.",
     items: [["Be sure to [[blank]] every source you use in the report.", "cite"], ["The building [[blank]] was fenced off for safety.", "site"], ["The sunrise over the canyon was an unforgettable [[blank]].", "sight"], ["Can you [[blank]] an example from the text?", "cite"]] },
-  { words: ["capital", "capitol"], t: 5, tip: "*capitol* (with an o) is the building where a legislature meets (think of its dome); *capital* is the city, money, or an upper-case letter.",
-    items: [["Start every sentence with a [[blank]] letter.", "capital"], ["Lawmakers gathered under the dome of the [[blank]].", "capitol"], ["The bakery needed more [[blank]] to buy a new oven.", "capital"], ["Ottawa is the [[blank]] of Canada.", "capital"]] },
+  { words: ["capital", "capitol"], t: 5, tip: "In the United States, a *capitol* (with an o) is the building where a state or national legislature meets (think of its dome); *capital* is the city, money, or an upper-case letter.",
+    items: [["Start every sentence with a [[blank]] letter.", "capital"], ["(US) Lawmakers gathered under the dome of the state [[blank]].", "capitol"], ["The bakery needed more [[blank]] to buy a new oven.", "capital"], ["Ottawa is the [[blank]] of Canada.", "capital"]] },
   { words: ["imply", "infer"], t: 5, tip: "A speaker or writer *implies* (suggests); a listener or reader *infers* (concludes). The speaker puts the meaning in; the listener takes it out.",
     items: [["Are you trying to [[blank]] that I forgot my homework?", "imply"], ["From her smile, I [[blank]] that she had passed the test.", "infer"], ["The author does not state the theme but seems to [[blank]] it through the ending.", "imply"], ["What can we [[blank]] about the narrator from this paragraph?", "infer"]] },
   { words: ["allusion", "illusion"], t: 6, tip: "An *allusion* is an indirect reference; an *illusion* is a false impression or trick of the eye.",
@@ -970,7 +973,7 @@ const MOODS = [
   ["conditional", "A bigger tent might keep everyone dry.", 4], ["subjunctive", "I wish I were taller.", 3],
   ["subjunctive", "The coach insists that every player arrive on time.", 3], ["subjunctive", "It is essential that she submit the form today.", 4],
   ["subjunctive", "The doctor recommended that he rest for a week.", 4], ["subjunctive", "She acts as if she were the owner of the shop.", 5],
-  ["subjunctive", "The rules require that each team be registered by Friday.", 5], ["conditional", "In a quieter room, the students could concentrate.", 5],
+  ["subjunctive", "The rules require that each team be registered by Friday.", 5], ["conditional", "In a quieter room, the students would concentrate better.", 5],
   ["imperative", "Let the dough rise for an hour before baking.", 5],
 ].map(([a, ex, t], i) => ({ key: i, a, ex, t }));
 const MOOD_DEF = {
@@ -1094,10 +1097,10 @@ G["eu.sva"] = {
       s = `${a ? "A" : "The"} number of ${r.pick(SVA.peoplePl)} [[blank]] ${pr[1]}.`; pair = pr[0]; plural = a; data = { ...data, art: a ? "A" : "The" };
     } else if (pat === "singpl") {
       const subj = r.pick(SVA.singPl);
-      const pr = r.pick([[["is", "are"], "on the kitchen table"], [["was", "were"], "harder than I expected"], [["has", "have"], "changed a lot this year"]]);
+      const pr = r.pick([[["is", "are"], "not what I expected"], [["was", "were"], "a surprise to everyone"], [["has", "have"], "been a problem all week"]]);
       s = `${subj} [[blank]] ${pr[1]}.`; pair = pr[0]; plural = subj === "These scissors"; data = { ...data, subj };
     } else {
-      const subj = r.pick(SVA.amounts), pr = r.pick([[["is", "are"], "too much to wait for a bus"], [["seems", "seem"], "like a long time to wait"], [["was", "were"], "a fair price for the bike"]]);
+      const subj = r.pick(SVA.amounts), pr = r.pick([[["is", "are"], "more than we expected"], [["seems", "seem"], "like a lot"], [["was", "were"], "all we needed"]]);
       s = `${subj} [[blank]] ${pr[1]}.`; pair = pr[0]; plural = false; data = { ...data, subj };
     }
     const correct = pair[plural ? 1 : 0];
@@ -2024,9 +2027,9 @@ const PARAGRAPHS = [
   { title: "Making a Paper Lantern", t: 1, s: ["Making a paper lantern takes only a few simple steps.", "First, fold a sheet of coloured paper in half the long way.", "Next, cut slits along the fold, stopping about an inch from the open edge.", "Then unfold the paper and roll it into a tube, taping the short edges together.", "Finally, add a paper strip across the top as a handle."] },
   { title: "Morning Routine", t: 1, s: ["Every school day, Kai follows the same morning routine.", "He wakes up at six-thirty and stretches for five minutes.", "After that, he eats a bowl of oatmeal while reading the news.", "Before leaving, he checks his backpack for homework.", "By seven-thirty, he is walking out the door."] },
   { title: "The Water Cycle", t: 2, s: ["Water on Earth moves in a never-ending cycle.", "First, the sun heats water in oceans and lakes, turning some of it into vapour.", "As the vapour rises, it cools and condenses into tiny droplets that form clouds.", "When the droplets grow heavy, they fall as rain or snow.", "The water then flows back into rivers, lakes and oceans, and the cycle begins again."] },
-  { title: "Why Cities Plant Trees", t: 2, s: ["Many cities are planting thousands of new trees.", "One reason is that trees provide shade, which cools hot streets in summer.", "In addition, their leaves trap dust and pollution, making the air cleaner.", "Trees also soak up rainwater, reducing flooding after storms.", "For these reasons, a tree on a city street does far more than look pretty."] },
+  { title: "Why Cities Plant Trees", t: 2, s: ["Many cities are planting thousands of new trees.", "One reason is that trees provide shade, which cools hot streets in summer.", "In addition, their leaves trap dust and pollution, making the air cleaner.", "Finally, trees soak up rainwater, reducing flooding after storms.", "For these reasons, a tree on a city street does far more than look pretty."] },
   { title: "A Surprise Visitor", t: 3, s: ["On Saturday morning, a strange sound came from our chimney.", "At first, we thought it was the wind.", "However, the scratching grew louder and was followed by a small, angry chirp.", "When Dad opened the fireplace screen, a sooty bird hopped out onto the rug.", "After a few frantic laps around the living room, it finally flew out the open window."] },
-  { title: "Learning an Instrument", t: 3, s: ["Learning a musical instrument benefits the brain in several ways.", "To begin with, reading music while moving your hands trains coordination.", "Practice also builds memory, because musicians must remember long passages.", "Moreover, mastering a difficult piece teaches patience and persistence.", "In short, music lessons exercise far more than the fingers."] },
+  { title: "Learning an Instrument", t: 3, s: ["Learning a musical instrument benefits the brain in several ways.", "To begin with, reading music while moving your hands trains coordination.", "Practice also builds memory, because musicians must remember long passages.", "Finally, mastering a difficult piece teaches patience and persistence.", "In short, music lessons exercise far more than the fingers."] },
   { title: "The Lost Hiker", t: 4, s: ["The hiker realized she was lost when the trail markers disappeared.", "Rather than panic, she stopped and sat on a fallen log to think.", "She remembered that the trail had followed a stream on the way up.", "Listening carefully, she heard running water to her left and walked toward it.", "Within an hour, the stream led her back to a familiar bridge and the parking lot beyond."] },
   { title: "Should Schools Grow Gardens?", t: 4, s: ["Every school should have a vegetable garden.", "Gardens turn science lessons about plants and soil into hands-on experiments.", "They also encourage students to try fresh vegetables they might otherwise refuse.", "Critics worry about the cost of supplies and summer care.", "However, many schools solve these problems with donated seeds and volunteer families.", "The benefits clearly outweigh the challenges."] },
   { title: "How a Bill Becomes Law", t: 5, s: ["In the United States, a federal bill must pass several stages to become law.", "It begins when a member of Congress introduces the bill.", "Next, a committee studies the bill, holds hearings and may revise it.", "If the committee approves it, the full chamber debates and votes on it.", "After both the House and the Senate pass the same version, the bill goes to the president.", "Once the president signs it, the bill becomes law."] },
@@ -2160,7 +2163,7 @@ mkBank("char", {
 }, [
   ["direct characterization", "Mr. Hale was a stingy man who never gave anything away.", 1], ["direct characterization", "Priya was the bravest person in her family.", 1],
   ["indirect: actions", "Mr. Hale counted the change twice and then asked for the extra penny back.", 1], ["indirect: actions", "Owen gave his only umbrella to the old man at the bus stop and walked home in the rain.", 2],
-  ["indirect: speech", "\"If you can't keep up, don't bother coming,\" Coach Diaz snapped at the new runner.", 2], ["indirect: speech", "\"Take mine,\" Lina said, pushing her sandwich across the table. \"I'm not that hungry anyway.\"", 2],
+  ["indirect: speech", "\"If you can't keep up, don't bother coming,\" Coach Diaz snapped at the new runner.", 2], ["indirect: speech", "\"Don't worry about paying me back,\" Lina told her friend. \"That's what friends are for.\"", 2],
   ["indirect: appearance", "His boots were polished to a mirror shine, and not one hair was out of place.", 3], ["indirect: appearance", "Her jacket was patched at both elbows, and dried paint flecked her fingernails.", 3],
   ["indirect: effect on others", "Whenever Grandma entered the room, the cousins stopped arguing and sat up straight.", 3], ["indirect: effect on others", "The younger kids followed Marco everywhere and copied the way he tied his shoes.", 4],
   ["indirect: thoughts", "Jun smiled and congratulated the winner, but inside he was already planning how to beat her next year.", 3], ["indirect: thoughts", "As she handed over the trophy, Ella thought, *I deserved this more than anyone.*", 4],
@@ -2238,7 +2241,7 @@ mkBank("propaganda", {
   ["card stacking", "The brochure shows the resort's pools and spa but leaves out the construction site next door.", 5],
   ["transfer", "The candidate gave her speech in front of a huge national flag and a row of uniformed veterans.", 5], ["transfer", "A soft-drink ad shows its can beside smiling astronauts and a rocket launch.", 6],
   ["fear appeal", "Without a SafeHome alarm, your family could be the next victim.", 4], ["fear appeal", "If Measure 4 fails, our schools will collapse.", 5],
-  ["snob appeal", "Velour Watches: for those who accept nothing less than excellence.", 5], ["snob appeal", "The members-only club where the city's most successful people unwind.", 6],
+  ["snob appeal", "Velour Watches: worn by the few who can tell the difference.", 5], ["snob appeal", "The members-only club where the city's most successful people unwind.", 6],
 ]);
 
 mkBank("rhet", {
@@ -2252,7 +2255,7 @@ mkBank("rhet", {
   ["anaphora", "Every child deserves a meal; every child deserves a book; every child deserves a chance.", 5],
   ["epistrophe", "A house built on lies will fall; a friendship built on lies will fall; a nation built on lies will fall.", 6],
   ["epistrophe", "The square was silent at dawn; the harbour was still at dawn; even the gulls rested at dawn.", 6],
-  ["antithesis", "Many speak; few listen.", 5], ["antithesis", "It is easy to criticize; it is hard to create.", 5],
+  ["antithesis", "Many speak; few listen.", 5], ["antithesis", "Criticizing is easy; creating is hard.", 5],
   ["chiasmus", "We do not live to work; we work to live.", 7], ["chiasmus", "Don't let your fears choose your path; choose a path that conquers your fears.", 7],
   ["rhetorical question", "If we do not protect the river, who will?", 4], ["rhetorical question", "How many more potholes must we drive around before the council acts?", 4],
   ["asyndeton", "They cooked, cleaned, laughed, argued, forgave.", 6], ["asyndeton", "We need courage, patience, honesty, grit.", 6],
@@ -2305,6 +2308,14 @@ const LABEL_LESSON = {
   rhet: "**Rhetorical devices** shape the sound and force of language.\n\n- **Anaphora**: repetition at the start (*We will rebuild... We will reopen...*). **Epistrophe**: repetition at the end.\n- **Antithesis**: contrast in parallel form (*Many speak; few listen*). **Chiasmus**: reversed order (*live to work... work to live*).\n- **Rhetorical question**: asked for effect. **Asyndeton**: no conjunctions (*cooked, cleaned, laughed*). **Polysyndeton**: many conjunctions (*and... and... and*).\n- **Litotes**: understatement by negation (*not unpleasant*). **Zeugma**: one word used in two senses (*lost her keys and her temper*).",
   lenses: "**Literary theory** offers different lenses for reading the same text.\n\n- **Formalist** (New Criticism): the text alone, its form, imagery and structure.\n- **Feminist**: gender and power. **Marxist**: class and money. **Psychoanalytic**: the unconscious, desire and fear.\n- **Reader-response**: how readers create meaning. **Historicist**: the historical context. **Postcolonial**: empire and silenced voices. **Ecocritical**: humans and nature.\n\nEach lens asks a characteristic kind of question. No lens is the one correct reading; each reveals something different.",
 };
+// Labels that a single example can fit at the same time; never offered as a wrong answer for each other.
+const LABEL_CONFLICT = {
+  fig: { idiom: ["metaphor", "hyperbole", "synecdoche"], metaphor: ["idiom", "hyperbole"], hyperbole: ["idiom", "metaphor"], apostrophe: ["personification"],
+    personification: ["apostrophe", "metonymy"], metonymy: ["synecdoche", "personification"], synecdoche: ["metonymy", "idiom"], oxymoron: ["paradox"], paradox: ["oxymoron"] },
+  devices: { symbolism: ["foreshadowing"], foreshadowing: ["symbolism"] },
+  fallacies: { "tu quoque": ["ad hominem"], "ad hominem": ["tu quoque"] },
+  rhet: { chiasmus: ["antithesis"], antithesis: ["chiasmus"] },
+};
 function labelGen(name) {
   return {
     lesson: LABEL_LESSON[name],
@@ -2314,8 +2325,8 @@ function labelGen(name) {
       let band = bank.items.filter((x) => labels.includes(x.a) && (!p.t || (x.t >= p.t[0] && x.t <= p.t[1])));
       if (band.length < 4) band = bank.items.filter((x) => labels.includes(x.a));
       const it = r.pick(levelPool(band, level));
-      const others = r.shuffle(labels.filter((l) => l !== it.a));
-      const n = Math.min(nCh(level), labels.length);
+      const others = r.shuffle(labels.filter((l) => l !== it.a && !((LABEL_CONFLICT[name] || {})[it.a] || []).includes(l)));
+      const n = Math.min(nCh(level), others.length + 1);
       const res = mcq(r, {
         q: `${LABEL_ASK[name]}\n\n> ${it.ex}`, correct: it.a, wrongs: others, n, data: { bank: name, key: it.key },
         hints: ["Reread the example and notice what is special about the way it is written.", `Match it to a definition: which choice ${bank.defs[it.a].split(" ").slice(0, 4).join(" ")}...?`],
@@ -2388,7 +2399,7 @@ const SCANNED = [
   "the RAIN came DOWN a-CROSS the HILL", "the CAN-dle BURNED be-SIDE the EMP-ty BED", "the RIV-er WAN-ders SLOW-ly TO the SEA", "the SNOW is FALL-ing SOFT",
   "PIP-ers PLAY-ing IN the MEAD-ow", "TELL me WHERE the SWAL-lows WAN-der", "DOWN the VAL-ley RUNS the RIV-er", "SIL-ver MOON-light FALL-ing",
   "in the DARK of the NIGHT when the WIND starts to BLOW", "and the BOATS in the BAY are all ROCK-ing a-SLEEP", "at the EDGE of the WOOD by the GATE",
-  "HUR-ry-ing DOWN to the HAR-bor-side", "MER-ri-ly BOUNC-ing a-LONG went the CAR-ri-age",
+  "HUR-ry-ing DOWN to the HAR-bor-side", "MER-ri-ly DANC-ing a-ROUND in the MEAD-ow-land",
 ];
 function scan(line) {
   const syl = line.split(/[\s-]+/).filter(Boolean);
@@ -2616,13 +2627,15 @@ const TRANS = [
   ["Preheat the oven to 350 degrees.", "mix the flour and sugar in a large bowl.", "sequence", 1], ["The hikers reached the ridge at noon.", "they began the steep descent into the valley.", "sequence", 2],
   ["Rosa finished her rough draft on Monday.", "she spent two days revising it.", "sequence", 3],
 ].map(([s1, s2, rel, t], i) => ({ key: i, s1, s2, rel, t }));
+// "Then" and "Next" can also introduce a result, so sequence and result words are never wrong answers for each other.
+const TRANS_CLASH = { result: ["sequence"], sequence: ["result"] };
 const TRANS_DEF = { contrast: "shows a contrast or unexpected turn", addition: "adds another point of the same kind", result: "shows a result or effect", example: "introduces an example", sequence: "shows the next step in time" };
 G["eu.transitions"] = {
   lesson: "**Transitions** are signposts that show how one idea connects to the next.\n\n- **Contrast**: *however, nevertheless, on the other hand, even so*\n- **Addition**: *furthermore, in addition, moreover, also*\n- **Result**: *as a result, therefore, consequently, thus*\n- **Example**: *for example, for instance*\n- **Sequence/time**: *next, then, afterward, after that*\n\nTo choose, ask how the second sentence relates to the first: does it oppose it, add to it, follow from it, illustrate it, or come after it?",
   gen(r, level) {
     const it = r.pick(levelPool(TRANS, level));
     const correct = r.pick(TRANS_WORDS[it.rel]);
-    const wrongs = r.shuffle(Object.keys(TRANS_WORDS).filter((k) => k !== it.rel)).map((k) => r.pick(TRANS_WORDS[k]));
+    const wrongs = r.shuffle(Object.keys(TRANS_WORDS).filter((k) => k !== it.rel && !(TRANS_CLASH[it.rel] || []).includes(k))).map((k) => r.pick(TRANS_WORDS[k]));
     return mcq(r, {
       q: `Choose the transition that best connects the ideas.\n\n> ${it.s1} [[blank]], ${it.s2}`, correct, wrongs, n: nCh(level), data: { key: it.key },
       hints: ["How does the second idea relate to the first?", `Here the second sentence ${TRANS_DEF[it.rel]}.`],

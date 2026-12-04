@@ -305,10 +305,10 @@ const SENTENCES = {
     ["Меня зовут Анна.", "My name is Anna."], ["Я живу в Москве.", "I live in Moscow."], ["Это мой брат.", "This is my brother."],
     ["Мы говорим по-русски.", "We speak Russian."], ["У меня есть собака.", "I have a dog."], ["Сегодня очень холодно.", "It is very cold today."],
     ["Она читает интересную книгу.", "She is reading an interesting book."], ["Мой папа работает в больнице.", "My dad works at a hospital."],
-    ["Где находится библиотека?", "Where is the library?"], ["Дети играют в парке.", "The children are playing in the park."],
-    ["В субботу мы идём в парк с друзьями.", "On Saturday we are going to the park with friends."],
-    ["Моя сестра каждый день читает новые книги.", "My sister reads new books every day."],
-    ["Летом мы часто ездим на море.", "In summer we often go to the seaside."],
+    ["Где находится библиотека?", "Where is the library?"], ["Дети играют в парке.", "The children are playing in the park.", ["В парке играют дети."]],
+    ["В субботу мы идём в парк с друзьями.", "On Saturday we are going to the park with friends.", ["В субботу мы с друзьями идём в парк.", "Мы в субботу идём в парк с друзьями."]],
+    ["Моя сестра каждый день читает новые книги.", "My sister reads new books every day.", ["Моя сестра читает новые книги каждый день.", "Каждый день моя сестра читает новые книги."]],
+    ["Летом мы часто ездим на море.", "In summer we often go to the seaside.", ["Мы летом часто ездим на море."]],
   ],
 };
 const READINGS = {

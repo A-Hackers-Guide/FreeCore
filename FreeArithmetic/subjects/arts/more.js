@@ -155,7 +155,7 @@ const RAINBOW = ["red", "orange", "yellow", "green", "blue", "indigo", "violet"]
 const RAINBOW_Y = ["red", "orange", "yellow", "green", "blue", "purple"];
 const RB_HEX = { red: "#e53935", orange: "#fb8c00", yellow: "#fdd835", green: "#43a047", blue: "#1e88e5", indigo: "#3949ab", violet: "#8e24aa", purple: "#8e24aa" };
 G["art.rainbow"] = {
-  lesson: (p = {}) => "A **rainbow** always shows its colours in the same order, from the outside of the arc to the inside.\n\n" +
+  lesson: (p = {}) => "A **rainbow** shows its colours in the same order every time, from the outside of the arc to the inside. (In a double rainbow, the fainter second arc has the order reversed.)\n\n" +
     (p.young ? "The order is **red, orange, yellow, green, blue, purple**.\n\n" : "The order is **red, orange, yellow, green, blue, indigo, violet**. Some people remember it as the name *ROY G. BIV*.\n\n") +
     "Rainbows appear when sunlight shines through raindrops: each drop splits white light into its colours.\n\n" +
     "Next time you see a rainbow (or a rainbow made by a garden hose on a sunny day), check the order!",
@@ -657,7 +657,7 @@ G["art.paintRatio"] = {
       const sums = [[1, 1], [1, 3], [3, 1], [1, 4], [2, 3], [3, 2], [4, 1], [1, 9], [3, 7], [7, 3], [9, 11], [3, 17]];
       const [a, b] = r.pick(sums);
       const pct = (a * 100) / (a + b);
-      return { q: `A tint is mixed from ${c1} and ${c2} in the ratio **${a} : ${b}**. What **percent** of the mix is ${c1}?`, a: { kind: "num", value: pct, unit: "%" }, unit: "%",
+      return { q: `A paint colour is mixed from ${c1} and ${c2} in the ratio **${a} : ${b}**. What **percent** of the mix is ${c1}?`, a: { kind: "num", value: pct, unit: "%" }, unit: "%",
         hints: [`${c1} is ${a} out of ${a + b} parts.`, `Turn ${a}/${a + b} into a percent.`], steps: [`${a} ÷ ${a + b} = ${fmt(a / (a + b))}.`, `That is **${fmt(pct)}%**.`], data: { mode, parts: [a, b] } };
     }
     const a = r.int(1, L(level, [3, 4, 5, 6, 7]));

@@ -86,14 +86,14 @@ export const MORE_ORDERS = {
     hint: "What has to happen before the next step can happen?",
     items: [
       { q: "Put the steps for washing your hands in order.", seq: ["Turn on the water", "Wet your hands", "Add soap", "Scrub for about 20 seconds", "Rinse off the soap", "Dry your hands with a towel"], why: "You need wet hands before soap, and you rinse before you dry." },
-      { q: "Put the bedtime steps in order.", seq: ["Put away your toys", "Take a bath", "Put on pyjamas", "Brush your teeth", "Read a story in bed", "Turn off the light and sleep"], why: "Get clean and ready first; lights off comes last." },
+      { q: "Mia always tidies up first, and she brushes her teeth after she puts on her pyjamas. Put Mia's bedtime steps in order.", seq: ["Put away your toys", "Take a bath", "Put on pyjamas", "Brush your teeth", "Read a story in bed", "Turn off the light and sleep"], why: "Tidy up, get clean and ready, then story time; lights off comes last." },
     ],
   },
   shop_steps: {
     lesson: "Buying something at a shop has a few steps.\n\nFirst you **choose** what you want and check the **price tag**. Then you **wait in line** at the checkout and **pay** the cashier. If you pay with more money than the price, you get **change** back. You also get a **receipt**, a slip of paper that shows what you bought.\n\nKeep the receipt in case you need to return the item.",
     hint: "You can't pay before you've chosen, and you get change after you pay.",
     items: [
-      { q: "Put the steps for buying a toy at a shop in order.", seq: ["Pick the toy you want", "Look at the price tag", "Wait in line at the checkout", "Give the cashier your money", "Get your change", "Take your receipt and the toy home"], why: "Choose and check the price, then pay, then collect change and receipt." },
+      { q: "Put the steps for buying a toy at a shop in order.", seq: ["Pick up a toy you like", "Look at its price tag to see if you have enough", "Wait in line at the checkout", "Give the cashier your money", "Get your change", "Take your receipt and the toy home"], why: "Choose and check the price, then pay, then collect change and receipt." },
     ],
   },
   goal_steps: {
@@ -115,7 +115,7 @@ export const MORE_ORDERS = {
     lesson: "**Comparison shopping** means checking several options before a big purchase so you get good value.\n\nStart by deciding **what you need** the item to do and **setting a budget**. Then **research** models and read **reviews**. **Compare prices** at several stores (online and in person), including shipping and warranties. After you **buy**, keep the **receipt** in case of a return.\n\nTaking a day or two before buying also helps you avoid impulse purchases.",
     hint: "Know what you need and what you can spend before you start comparing.",
     items: [
-      { q: "Put the steps for comparison shopping for a laptop in order.", seq: ["List what you need the laptop to do", "Set a maximum budget", "Research models that meet your needs", "Read reviews of the top choices", "Compare prices, shipping and warranties at several stores", "Buy the best-value option and keep the receipt"], why: "Needs and budget guide the research; comparison comes before buying." },
+      { q: "Put the steps for comparison shopping for a laptop in order.", seq: ["List what you need the laptop to do", "Set a maximum budget for a laptop that does those things", "Research models that meet your needs", "Read reviews of the top choices", "Compare prices, shipping and warranties at several stores", "Buy the best-value option and keep the receipt"], why: "Needs and budget guide the research; comparison comes before buying." },
     ],
   },
   budget_steps: {
@@ -129,28 +129,28 @@ export const MORE_ORDERS = {
     lesson: "Applying for a job follows a pattern.\n\n**Search** for openings that fit your skills and schedule. **Prepare a résumé** that lists your experience, skills and contact information. **Submit the application**, often with a short cover letter. If the employer is interested, you'll be invited to an **interview**, so practise answers to common questions. Afterwards, send a short **thank-you** message. If you get an **offer**, review the pay and schedule before you accept.\n\nEven if you don't get the job, every interview is good practice.",
     hint: "You need a résumé before you apply, and an interview comes before an offer.",
     items: [
-      { q: "Put the steps for applying for a part-time job in order.", seq: ["Search for job openings that fit your schedule", "Write or update your résumé", "Submit your application", "Prepare and practise for the interview", "Attend the interview", "Send a thank-you message", "Review and accept the job offer"], why: "Search, prepare, apply, interview, follow up, then decide on the offer." },
+      { q: "Put the steps for applying for a part-time job in order.", seq: ["Search for job openings that fit your schedule", "Write or update your résumé to suit those openings", "Submit your application", "Prepare and practise for the interview", "Attend the interview", "Send a thank-you message", "Review and accept the job offer"], why: "Search, prepare, apply, interview, follow up, then decide on the offer." },
     ],
   },
   rent_steps: {
     lesson: "Renting a first apartment takes planning.\n\nFirst **set a budget**: many people aim to keep rent to about a third of take-home pay or less. **Search** listings and **visit** places. **Apply**, which may include a credit check and proof of income. If approved, **read the lease carefully** before signing. Pay the **security deposit** and first month's rent, then do a **move-in inspection** with photos of any damage.\n\nThose photos help you get your deposit back when you move out.",
     hint: "You can't sign a lease you haven't been approved for, and you inspect when you move in.",
     items: [
-      { q: "Put the steps for renting a first apartment in order.", seq: ["Decide how much rent you can afford", "Search listings and tour apartments", "Submit a rental application", "Read the lease carefully and sign it", "Pay the security deposit and first month's rent", "Do a move-in inspection and photograph any damage"], why: "Budget, search, apply, sign, pay, then document the condition on move-in." },
+      { q: "Put the steps for renting a first apartment in order.", seq: ["Decide how much rent you can afford", "Search listings and tour apartments", "Submit a rental application", "Read the lease carefully and sign it", "Once the lease is signed, pay the security deposit and first month's rent", "Do a move-in inspection and photograph any damage"], why: "Budget, search, apply, sign, pay, then document the condition on move-in." },
     ],
   },
   card_lost: {
     lesson: "If a debit or credit card is lost or stolen, speed matters.\n\nMany banking apps let you **lock (freeze) the card** instantly. Then **call the card issuer** using the number from its official website or a statement, and **report the card** so it is cancelled. **Review recent transactions** and report any you didn't make. **Update** automatic payments with the new card number when it arrives, and keep **watching** your statements.\n\nIn the US, reporting a lost debit card quickly limits how much of an unauthorised charge you can be held responsible for.",
     hint: "Stop new charges first; deal with old charges and updates afterwards.",
     items: [
-      { q: "Your debit card is missing. Put these steps in order.", seq: ["Lock the card in your banking app", "Call the bank and report the card lost", "Check recent transactions for charges you didn't make", "Dispute any unauthorised charges", "Activate the replacement card when it arrives", "Update automatic payments with the new card number"], why: "Freeze, report, review and dispute, then switch everything to the new card." },
+      { q: "Your debit card is missing. Put these steps in order.", seq: ["Lock the card in your banking app right away", "Call the bank and report the card lost", "Check recent transactions for charges you didn't make", "Dispute any unauthorised charges", "Activate the replacement card when it arrives", "Update automatic payments with the new card number"], why: "Freeze, report, review and dispute, then switch everything to the new card." },
     ],
   },
   car_steps: {
     lesson: "Buying a used car is a big purchase, so go step by step.\n\n**Set a total budget**, including insurance, fuel and repairs, not just the price. If you need a loan, **get pre-approved** so you know your rate. **Research** reliable models and fair prices. **Test-drive** and check the **vehicle history report**. Have an **independent mechanic inspect** it. Then **negotiate** the price, and only after that **sign the paperwork** and arrange insurance before driving away.\n\nNever feel rushed: walking away is always an option.",
     hint: "Know your budget and financing before shopping; inspect before you negotiate and sign.",
     items: [
-      { q: "Put the steps for buying a used car in order.", seq: ["Set a total budget including insurance and repairs", "Get pre-approved for a loan", "Research reliable models and fair prices", "Test-drive the car and review its history report", "Have an independent mechanic inspect it", "Negotiate the price", "Sign the paperwork and arrange insurance"], why: "Plan the money first, then research, check the car, negotiate and finally sign." },
+      { q: "Put the steps for buying a used car in order.", seq: ["Set a total budget including insurance and repairs", "Get pre-approved for a loan", "Research reliable models and fair prices within your loan amount", "Test-drive the car and review its history report", "Have an independent mechanic inspect it", "Negotiate the price", "Sign the paperwork and arrange insurance"], why: "Plan the money first, then research, check the car, negotiate and finally sign." },
     ],
   },
 };

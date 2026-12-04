@@ -26,27 +26,27 @@ add(F("branches", "The three branches of government",
   `Which branch of government makes laws? || legislative || executive|judicial || Congress is the legislative branch.
 Which branch carries out and enforces laws? || executive || legislative|judicial || The President leads the executive branch.
 Which branch interprets laws and decides cases? || judicial || legislative|executive || The courts form the judicial branch.
-Who leads the executive branch? || the President || the Chief Justice|the Speaker of the House|the Senate majority leader|a governor || The President is the chief executive.
+Who leads the executive branch of the U.S. government? || the President || the Chief Justice|the Speaker of the House|the Senate majority leader|a governor || The President is the chief executive.
 What is the highest court in the United States? || the Supreme Court || the Senate|the Cabinet|a state court|Congress || Its decisions are final.
-Congress is made up of the Senate and the... || House of Representatives || Supreme Court|Cabinet|Electoral College|White House || Congress has two houses.
-How many senators does each state have? || 2 || 1|4|10|it depends on population || Every state has two senators.
-How many voting members are in the House of Representatives? || 435 || 100|50|538|270 || House seats are divided by population.
-How many justices sit on the Supreme Court today? || 9 || 7|12|50|100 || One chief justice and eight associate justices.
+The U.S. Congress is made up of the Senate and the... || House of Representatives || Supreme Court|Cabinet|Electoral College|White House || Congress has two houses.
+How many U.S. senators does each state have? || 2 || 1|4|10|it depends on population || Every state has two senators.
+How many voting members are in the U.S. House of Representatives? || 435 || 100|50|538|270 || House seats are divided by population.
+How many justices sit on the U.S. Supreme Court today? || 9 || 7|12|50|100 || One chief justice and eight associate justices.
 How long is a U.S. senator's term? || 6 years || 2 years|4 years|for life|10 years || About one third of senators are elected every two years.
-How long is a House member's term? || 2 years || 6 years|4 years|for life|8 years || The whole House is elected every two years.
+How long is a U.S. House member's term? || 2 years || 6 years|4 years|for life|8 years || The whole House is elected every two years.
 Which document sets up the three branches? || the U.S. Constitution || the Declaration of Independence|the Articles of Confederation|the Mayflower Compact|the Emancipation Proclamation || Articles I, II and III describe the branches.
-Supreme Court justices serve... || for life, during good behaviour || 4 years|6 years|2 years|10 years || Life terms protect judges from political pressure.
-The Cabinet, made up of the heads of departments such as State and Defense, advises the... || President || Supreme Court|Speaker of the House|governors|Senate || Cabinet members lead executive departments.`));
+U.S. Supreme Court justices serve... || for life, during good behaviour || 4 years|6 years|2 years|10 years || Life terms protect judges from political pressure.
+In the US, the Cabinet, made up of the heads of departments such as State and Defense, advises the... || President || Supreme Court|Speaker of the House|governors|Senate || Cabinet members lead executive departments.`));
 
 add(F("checks", "Checks and balances",
   "The Constitution gives each branch ways to **check** (limit) the others. This system of **checks and balances**, together with the **separation of powers**, keeps any one branch from becoming too powerful.\n\nThe President can **veto** a bill; Congress can **override** a veto with a two-thirds vote of both houses. The President nominates judges, but the **Senate** must confirm them. The Senate must also approve treaties by a two-thirds vote.\n\nThe courts can strike down laws through **judicial review**. Congress can **impeach** and remove officials: the House brings the charges and the Senate holds the trial.",
   "Ask which branch is limiting which, and how.",
   `The President can reject a bill passed by Congress. This is called a... || veto || override|impeachment|filibuster|ratification || A veto sends the bill back to Congress.
-Why does the Constitution include checks and balances? || so no one branch becomes too powerful || so laws pass faster|so the President can rule alone|to end elections || The framers feared concentrated power.
+Why does the U.S. Constitution include checks and balances? || so no one branch becomes too powerful || so laws pass faster|so the President can rule alone|to end elections || The framers feared concentrated power.
 Congress can override a President's veto with what vote in both houses? || two-thirds || a simple majority|three-fourths|a unanimous vote|one-third || Overrides are difficult on purpose.
-Who nominates Supreme Court justices? || the President || the Senate|the House|the Chief Justice|the voters || The President picks; the Senate confirms.
+Who nominates U.S. Supreme Court justices? || the President || the Senate|the House|the Chief Justice|the voters || The President picks; the Senate confirms.
 Who must confirm the President's choices for Supreme Court justice? || the Senate || the House|the Cabinet|the voters|the governors || The Senate gives "advice and consent."
-The Supreme Court can decide that a law goes against the Constitution. This power is called... || judicial review || veto|impeachment|amendment|filibuster || Judicial review was established in 1803.
+The U.S. Supreme Court can decide that a law goes against the Constitution. This power is called... || judicial review || veto|impeachment|amendment|filibuster || Judicial review was established in 1803.
 Splitting government power among three branches is called... || separation of powers || federalism|popular sovereignty|judicial review|a veto || Each branch has its own job.
 Which house of Congress can impeach (formally charge) a President? || the House of Representatives || the Senate|the Supreme Court|the Cabinet || The House votes on articles of impeachment.
 Which house of Congress holds the trial after an impeachment? || the Senate || the House of Representatives|the Supreme Court|the Cabinet || A two-thirds Senate vote is needed to remove.

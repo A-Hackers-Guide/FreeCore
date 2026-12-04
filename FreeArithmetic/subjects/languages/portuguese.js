@@ -416,12 +416,12 @@ const CLOZE = {
     items: [
       ["O livro está ___ mesa.", "na", ["no", "nas", "da"], "The book is on the table.", "em + a (mesa is feminine) = **na**."],
       ["Eu moro ___ Brasil.", "no", ["na", "do", "em"], "I live in Brazil.", "em + o (o Brasil) = **no**."],
-      ["Este é o carro ___ meu pai.", "do", ["da", "no", "de"], "This is my father's car.", "de + o (o pai) = **do**."],
+      ["Este é o carro ___ meu pai.", "do", ["da", "no", "dos"], "This is my father's car.", "de + o (o pai) = **do**."],
       ["Ela é ___ cidade de Salvador.", "da", ["do", "na", "das"], "She is from the city of Salvador.", "de + a (a cidade) = **da**."],
       ["As crianças brincam ___ parques.", "nos", ["nas", "no", "dos"], "The children play in the parks.", "em + os (os parques) = **nos**."],
       ["Gosto ___ praias do Nordeste.", "das", ["dos", "da", "nas"], "I like the beaches of the Northeast.", "gostar de + as (as praias) = **das**."],
       ["O gato está ___ quarto.", "no", ["na", "do", "nos"], "The cat is in the bedroom.", "em + o (o quarto) = **no**."],
-      ["Ele chegou ___ escola às oito.", "na", ["no", "da", "nas"], "He arrived at school at eight.", "In Brazil, *chegar em*: em + a = **na**."],
+      ["Ele chegou ___ escola às oito.", "na", ["no", "dos", "nas"], "He arrived at school at eight.", "In Brazil, *chegar em*: em + a = **na**."],
       ["Os sapatos ___ meninos estão aqui.", "dos", ["das", "do", "nos"], "The boys' shoes are here.", "de + os (os meninos) = **dos**."],
       ["Vamos nadar ___ mar.", "no", ["na", "do", "nos"], "Let's swim in the sea.", "em + o (o mar) = **no**."],
     ],
@@ -432,9 +432,9 @@ const SENTENCES = {
   basic: [
     ["Eu tenho um cachorro.", "I have a dog."], ["A casa é grande.", "The house is big."], ["Ela come uma maçã.", "She is eating an apple."],
     ["Nós moramos no Brasil.", "We live in Brazil."], ["O gato é preto.", "The cat is black."], ["Eu gosto de sorvete.", "I like ice cream."],
-    ["Minha irmã tem dez anos.", "My sister is ten years old."], ["Hoje está muito quente.", "Today it is very hot."], ["As crianças brincam no parque.", "The children play in the park."],
+    ["Minha irmã tem dez anos.", "My sister is ten years old."], ["Hoje está muito quente.", "Today it is very hot.", ["Está muito quente hoje."]], ["As crianças brincam no parque.", "The children play in the park."],
     ["Meu pai trabalha no hospital.", "My father works at the hospital."], ["O livro está na mesa.", "The book is on the table."], ["Qual é o seu nome?", "What is your name?"],
-    ["Eu não como carne.", "I don't eat meat."], ["Onde mora a sua família?", "Where does your family live?"], ["Vou para a escola de ônibus.", "I go to school by bus."],
+    ["Eu não como carne.", "I don't eat meat."], ["Onde mora a sua família?", "Where does your family live?"], ["Vou para a escola de ônibus.", "I go to school by bus.", ["Vou de ônibus para a escola."]],
   ],
 };
 const READINGS = {

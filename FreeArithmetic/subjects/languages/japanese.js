@@ -322,16 +322,16 @@ const CLOZE = {
       ["たなかさんは がくせいです。わたし ___ がくせいです。", "も", ["を", "に", "で"], "Mr Tanaka is a student. I am a student too.", "**も** means *also* and replaces は."],
       ["これは なんです ___ 。", "か", ["を", "に", "が"], "What is this?", "**か** at the end turns a sentence into a question."],
       ["しちじ ___ おきます。", "に", ["を", "で", "が"], "I get up at seven.", "Clock times take **に**."],
-      ["バス ___ がっこうに いきます。", "で", ["を", "が", "へ"], "I go to school by bus.", "The means of doing something takes **で**."],
+      ["バス ___ がっこうに いきます。", "で", ["を", "に", "へ"], "I go to school by bus.", "The means of doing something takes **で**."],
     ],
   },
 };
 const SENTENCES = {
   basic: [
     ["わたしは がくせい です。", "I am a student."], ["ねこが すき です。", "I like cats."], ["これは わたしの ほん です。", "This is my book."],
-    ["わたしの いぬは ちいさい です。", "My dog is small."], ["でんしゃで がっこうに いきます。", "I go to school by train."], ["きのう すしを たべました。", "Yesterday I ate sushi."],
-    ["としょかんで ほんを よみます。", "I read books at the library."], ["まいにち にほんごを べんきょうします。", "I study Japanese every day."],
-    ["しちじに あさごはんを たべます。", "I eat breakfast at seven."], ["あした ともだちと こうえんに いきます。", "Tomorrow I will go to the park with a friend."],
+    ["わたしの いぬは ちいさい です。", "My dog is small."], ["でんしゃで がっこうに いきます。", "I go to school by train.", ["がっこうに でんしゃで いきます。"]], ["きのう すしを たべました。", "Yesterday I ate sushi.", ["すしを きのう たべました。"]],
+    ["としょかんで ほんを よみます。", "I read books at the library.", ["ほんを としょかんで よみます。"]], ["まいにち にほんごを べんきょうします。", "I study Japanese every day.", ["にほんごを まいにち べんきょうします。"]],
+    ["しちじに あさごはんを たべます。", "I eat breakfast at seven.", ["あさごはんを しちじに たべます。"]], ["あした ともだちと こうえんに いきます。", "Tomorrow I will go to the park with a friend.", ["あした こうえんに ともだちと いきます。", "ともだちと あした こうえんに いきます。"]],
     ["にほんの なつは とても あつい です。", "Summer in Japan is very hot."], ["あなたの なまえは なん ですか。", "What is your name?"],
   ],
 };

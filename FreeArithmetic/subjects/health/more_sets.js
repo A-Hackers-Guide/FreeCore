@@ -243,12 +243,12 @@ export const MSETS = {
 
 export const MORDERS = {
   routines_young: {
-    lesson: "Some everyday jobs have steps that go **in order**.\n\nTo **brush your teeth**: wet the brush, add a small dab of toothpaste, brush every tooth, spit, then rinse the brush. To **blow your nose**: get a tissue, blow gently, throw the tissue in the bin, then wash your hands.\n\nReal-world example: getting dressed for snow, you put on socks before boots, and your coat before your mittens.",
+    lesson: "Some everyday jobs have steps that go **in order**.\n\nTo **brush your teeth**: put a small dab of toothpaste on the brush, brush every tooth, spit, then rinse the brush. To **blow your nose**: get a tissue, blow gently, throw the tissue in the bin, then wash your hands.\n\nReal-world example: getting dressed for snow, you put on socks before boots, and you do up your boots before your mittens go on.",
     hint: "Think about what has to happen first before the next step can work.",
     items: [
-      { q: "Put the tooth-brushing steps in order.", seq: ["Wet the toothbrush", "Add a small dab of toothpaste", "Brush all your teeth", "Spit out the toothpaste", "Rinse the toothbrush", "Put the toothbrush away"], why: "You need toothpaste on the brush before brushing, and you rinse up at the end." },
+      { q: "Put the tooth-brushing steps in order.", seq: ["Put a small dab of toothpaste on the brush", "Brush all your teeth", "Spit out the toothpaste", "Rinse the toothbrush", "Put the toothbrush away"], why: "You need toothpaste on the brush before brushing, and you rinse up at the end." },
       { q: "Put the nose-blowing steps in order.", seq: ["Get a tissue", "Hold the tissue to your nose", "Blow gently", "Throw the tissue in the bin", "Wash your hands"], why: "Use the tissue, throw it away, then wash off the germs." },
-      { q: "Put the steps for dressing to play in the snow in order.", seq: ["Put on warm socks", "Put on snow pants", "Put on your boots", "Put on your coat", "Put on your hat", "Put on your mittens last"], why: "Socks go on before boots, and mittens go last so your fingers can do up the coat." },
+      { q: "Put the steps for dressing to play in the snow in order.", seq: ["Put on warm socks", "Step into your snow boots", "Fasten your boots", "Put on your mittens last"], why: "Socks go on before boots, you fasten the boots with bare fingers, and mittens go on last." },
     ],
   },
   hygiene_steps: {
@@ -264,7 +264,7 @@ export const MORDERS = {
     lesson: "Some safety skills follow a clear **sequence**.\n\nIf someone is struggling in the water, remember **\"reach or throw, don't go\"**: shout for an adult or lifeguard, **reach** with something long like a pole or branch, or **throw** something that floats. Don't jump in yourself, because a panicking swimmer can pull you under.\n\nTo **fit a bike helmet**: set it level on your head just above the eyebrows, adjust the side straps to form a V under each ear, buckle the chin strap, and tighten it so only about one or two fingers fit underneath.\n\nReal-world example: at a lake, Omar sees a child struggling. He yells for the lifeguard and holds out a paddle from the dock.",
     hint: "Getting help and staying safe yourself always comes first.",
     items: [
-      { q: "Someone is struggling in deep water. Put the steps in order.", seq: ["Shout for a lifeguard or adult", "Stay out of the water yourself", "Reach out with a pole, branch or towel", "If you can't reach, throw something that floats", "Keep watching the person until help arrives"], why: "Get help first, stay safe, then reach or throw." },
+      { q: "Someone is struggling in deep water. Put the steps in order.", seq: ["Shout for a lifeguard or adult", "From the edge, reach out with a pole, branch or towel", "If you can't reach, throw something that floats", "Keep watching the person until help arrives"], why: "Get help first, stay out of the water yourself, then reach or throw." },
       { q: "Put the steps for fitting a bike helmet in order.", seq: ["Place the helmet level on your head, just above your eyebrows", "Adjust the side straps to form a V under each ear", "Buckle the chin strap", "Tighten the strap so only one or two fingers fit underneath", "Shake your head to check the helmet doesn't slide"], why: "Position the helmet, adjust the straps, buckle, tighten, then test." },
     ],
   },
@@ -278,11 +278,11 @@ export const MORDERS = {
     ],
   },
   conflict: {
-    lesson: "**Conflict resolution** is a way to solve disagreements fairly.\n\nA common sequence: **calm down** first, take turns **telling your side** using I-statements (\"I felt left out when...\"), **listen** to the other person, **brainstorm** possible solutions together, **agree** on one, and **follow up** to see if it's working.\n\nA good **apology** also has steps: admit what you did, say sorry, offer to make it right, and change your behaviour.\n\nReal-world example: two teammates both want to be captain. They cool off, each explains why, and agree to share the role for alternate games.",
+    lesson: "**Conflict resolution** is a way to solve disagreements fairly.\n\nA common sequence: **calm down** first, take turns **telling your side** using I-statements (\"I felt left out when...\") and **listening** to each other, **brainstorm** possible solutions together, **agree** on one, and **follow up** to see if it's working.\n\nA good **apology** also has steps: notice that you hurt someone, say sorry and name what you did, offer to make it right, and change your behaviour.\n\nReal-world example: two teammates both want to be captain. They cool off, each explains why, and agree to share the role for alternate games.",
     hint: "Calm comes before talking, and agreeing comes before following up.",
     items: [
-      { q: "Put the conflict-resolution steps in order.", seq: ["Take time to calm down", "Each person explains their side using I-statements", "Listen to understand the other person", "Brainstorm possible solutions together", "Agree on a solution you both accept", "Check later to see if it is working"], why: "Calm minds talk and listen better; solutions come after understanding." },
-      { q: "Put the steps of a sincere apology in order.", seq: ["Admit what you did", "Say you are sorry", "Explain how you will make it right", "Do things differently next time"], why: "Taking responsibility comes first, and changed behaviour shows you meant it." },
+      { q: "Put the conflict-resolution steps in order.", seq: ["Take time to calm down", "Take turns explaining your sides with I-statements and listening", "Brainstorm possible solutions together", "Agree on a solution you both accept", "Check later to see if it is working"], why: "Calm minds talk and listen better; solutions come after understanding." },
+      { q: "Put the steps of a sincere apology in order.", seq: ["Notice that your actions hurt someone", "Say sorry and name exactly what you did", "Offer to make it right", "Do things differently next time"], why: "Taking responsibility comes first, and changed behaviour shows you meant it." },
     ],
   },
   refusal: {

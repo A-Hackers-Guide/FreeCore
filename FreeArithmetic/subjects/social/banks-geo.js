@@ -1,7 +1,8 @@
 // FreeArithmetic social studies: geography fact banks. Pure data, no DOM.
 // Capitals checked against official national designations (late 2026). Where a country
 // has more than one official seat, the most commonly taught one is the answer and the
-// others are accepted.
+// others are accepted. Equatorial Guinea is flagged nc: in 2026 it announced the move of its capital from
+// Malabo to the new city of Ciudad de la Paz, so it is left out of capital questions until that settles.
 
 export const CONTINENTS = ["Africa", "Antarctica", "Asia", "Australia", "Europe", "North America", "South America"];
 export const OCEANS = ["Pacific", "Atlantic", "Indian", "Arctic", "Southern"];
@@ -27,7 +28,7 @@ Republic of the Congo|Brazzaville|Africa|2||
 Côte d'Ivoire|Yamoussoukro|Africa|2||
 Djibouti|Djibouti|Africa|2|Djibouti City|
 Egypt|Cairo|Africa|1||
-Equatorial Guinea|Malabo|Africa|2||
+Equatorial Guinea|Malabo|Africa|2|Ciudad de la Paz|nc
 Eritrea|Asmara|Africa|2||
 Eswatini|Mbabane|Africa|2|Lobamba|
 Ethiopia|Addis Ababa|Africa|1||

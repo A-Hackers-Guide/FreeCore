@@ -383,7 +383,7 @@ function checkTuple(input, a) {
 export function normText(s) {
   return String(s).toLowerCase().normalize("NFC")
     .replace(/[‘’`´]/g, "'").replace(/[“”]/g, '"').replace(/[‐-―−]/g, "-")
-    .replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "").trim();
+    .replace(/\s+/g, " ").trim().replace(/[.!?。！？]+$/, "").trim();
 }
 function lev(a, b) {
   if (Math.abs(a.length - b.length) > 1) return 2;
@@ -513,7 +513,15 @@ export function check(input, a, problem) {
       }
       case "order": {
         const got = toIdxList(input);
-        return got.length === a.order.length && got.every((x, i) => x === a.order[i]) ? OK : NO();
+        if (got.length === a.order.length && got.every((x, i) => x === a.order[i])) return OK;
+        // Equivalent orders: identical tiles (two "the" tiles) may swap, and a.alts lists other
+        // accepted sequences, either as index arrays or as arrays of tile texts.
+        const ch = problem && Array.isArray(problem.choices) ? problem.choices : null;
+        if (got.length !== a.order.length || new Set(got).size !== got.length) return NO();
+        const tx = (i) => (ch ? normText(ch[i]) : String(i));
+        const gotSeq = got.map(tx).join("\u0001");
+        const seqs = [a.order, ...(a.alts || [])].map((s) => s.map((x) => (typeof x === "number" ? tx(x) : normText(x))).join("\u0001"));
+        return seqs.includes(gotSeq) ? OK : NO();
       }
       case "text": return checkText(input, a);
       case "compare": return checkCompare(input, a);

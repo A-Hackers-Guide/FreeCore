@@ -41,7 +41,7 @@ add(F("seasons", "Weather and seasons",
   "**Weather** is what the air outside is like: sunny, rainy, windy, snowy, hot or cold. We choose our clothes to match the weather.\n\nIn many places there are **four seasons**: **spring**, **summer**, **fall** (also called autumn) and **winter**. They come in the same order every year.\n\nIn spring many flowers bloom. Summer is often the hottest season. In fall many trees drop their leaves. Winter is often the coldest, and in some places it snows.",
   "Think about what the weather is like and what people wear.",
   `What should you wear on a rainy day? || a raincoat and boots || a swimsuit|sandals only|a paper hat || Raincoats and boots keep us dry.
-In which season do many trees drop their leaves? || fall || summer|spring|no season || Many trees lose their leaves in fall.
+In which season do many trees drop their leaves? || fall (autumn) || summer|spring|no season || Many trees lose their leaves in fall, which is also called autumn.
 What do you wear on a very cold, snowy day? || a warm coat, hat and mittens || shorts|a swimsuit|flip-flops || Warm clothes keep us warm.
 Which season is often the hottest? || summer || winter|fall|spring || Summer days are often hot.
 In which season do many flowers start to bloom? || spring || winter|fall|night-time || Spring brings new flowers.
@@ -95,7 +95,7 @@ Why are some homes built on tall poles called stilts? || to stay dry when water 
 Adobe bricks are made from... || mud dried in the sun || ice|glass|paper || Adobe is sun-dried mud.
 What kind of home can be packed up and carried to a new place? || a tent || a brick house|an apartment building|a castle || Tents are easy to move.
 In a hot, dry place, thick mud walls help keep a home... || cool inside || wet inside|noisy|cold and snowy || Thick walls block heat.
-Arctic peoples such as the Inuit traditionally built winter shelters from... || blocks of snow || bamboo|clay pots|palm leaves || These snow houses are called igloos.
+Some Inuit in the Arctic traditionally built winter and hunting shelters from... || blocks of snow || bamboo|clay pots|palm leaves || These snow houses are called igloos.
 Homes in very rainy places often have steep roofs so that... || rain runs off quickly || birds can sit on them|they look like hats|snow can pile up higher || Steep roofs shed water.
 Which home is found on a farm? || a farmhouse || a houseboat in the ocean|a space station|a lighthouse in the desert || Farm families live in farmhouses.
 Why do homes look different around the world? || people build for their weather and with nearby materials || everyone copies one picture|homes are chosen by lottery|only kings design homes || Climate and materials shape homes.`));
@@ -144,7 +144,7 @@ Where can families buy food to cook at home? || the grocery store || the fire st
 Where do children go to learn reading and math? || school || the car wash|the bank|the gas station || Schools are for learning.
 Where can people keep their money safe? || the bank || the bakery|the zoo|the playground || Banks store money.
 Where can you play on swings and slides? || the park or playground || the post office|the bank|the hospital || Parks are for play.
-Where do people buy fuel for their cars? || the gas station || the library|the school|the dentist || Gas stations sell fuel.
+Where do people buy fuel for their cars? || the gas (petrol) station || the library|the school|the dentist || Gas stations, also called petrol stations, sell fuel.
 Where do some families go to pray or worship? || a place of worship || the car wash|the bank|the post office || Churches, mosques, synagogues and temples are places of worship.
 Where can you see wild animals from around the world up close? || the zoo || the post office|the bank|the library || Zoos care for animals.`));
 
@@ -195,16 +195,16 @@ Which is a service, not a good? || a haircut || a toy car|a loaf of bread|a pair
 A place where people buy and sell goods is a... || market || museum|library|forest || Markets bring buyers and sellers together.`));
 
 add(F("leadersLevels", "Leaders at every level",
-  "Communities, states and countries all have **leaders** who help make and carry out laws.\n\nA **mayor** leads a city or town. A **governor** leads a state. The **President** leads the whole United States.\n\nLeaders are **elected**: citizens vote to choose them. Groups of elected people also make laws: a **city council** for a city, a **state legislature** for a state and **Congress** for the country.",
+  "Communities, states and countries all have **leaders** who help make and carry out laws.\n\nIn the United States, a **mayor** leads a city or town, a **governor** leads a state and the **President** leads the whole country.\n\nLeaders are **elected**: citizens vote to choose them. Groups of elected people also make laws: a **city council** for a city, a **state legislature** for a state and **Congress** for the country.",
   "City, state or country?",
   `Who is the leader of a city or town? || the mayor || the governor|the President|the principal || Mayors lead cities.
-Who is the leader of a state? || the governor || the mayor|the President|the sheriff || Each state has a governor.
+In the U.S., who is the leader of a state? || the governor || the mayor|the President|the sheriff || Each state has a governor.
 Who is the leader of the United States? || the President || the governor|the mayor|the king || The President leads the country.
 How do citizens choose most of their leaders? || by voting || by drawing straws|by a race|by guessing || Elections let citizens choose.
 Which group makes laws for the whole United States? || Congress || the city council|the school board|the PTA || Congress makes national laws.
 A city council makes rules for... || a city or town || the whole country|another planet|a single family || City councils make local rules.
-The President lives and works in the... || White House || state capitol|city hall|Statue of Liberty || The White House is in Washington, D.C.
-A governor works in the state's... || capital city || smallest town|national park|capital of another country || The capitol building is in the state capital.
+The U.S. President lives and works in the... || White House || state capitol|city hall|Statue of Liberty || The White House is in Washington, D.C.
+In the U.S., a governor works in the state's... || capital city || smallest town|national park|capital of another country || The capitol building is in the state capital.
 In the U.S., how old must citizens be to vote? || 18 || 10|13|50 || The voting age is 18.
 Where does a mayor usually work? || city hall || the White House|the Supreme Court|a farm field || City hall is the centre of city government.
 Rules made by governments that everyone must follow are called... || laws || chores|games|recipes || Laws apply to everyone.`));
@@ -253,7 +253,7 @@ Rules made by a city or town are often called... || ordinances || amendments|tre
 Where can citizens share ideas with local leaders? || at a public council meeting || only on vacation|at the zoo|in secret || Council meetings are open to the public.
 Who keeps the city's water clean and safe to drink? || the water department || the school band|the toy store|the library|the bakery || Local water departments treat water.
 Which service do public libraries provide? || free use of books and computers || free cars|free houses|free vacations || Libraries are open to everyone.
-A county is... || a part of a state with its own local government || a kind of country|a type of farm|a city street || States are divided into counties (in Louisiana, parishes; in Alaska, boroughs).
+In the U.S., a county is... || a part of a state with its own local government || a kind of country|a type of farm|a city street || States are divided into counties (in Louisiana, parishes; in Alaska, boroughs).
 If a street has a dangerous pothole, who should you tell? || the city or town government || the President|a TV show|nobody || Local governments repair streets.
 Police officers help communities by... || keeping people safe and enforcing laws || making laws|selling tickets to movies|choosing the mayor || Police enforce laws.`));
 
@@ -273,7 +273,7 @@ A colony is... || a settlement ruled by a faraway country || a type of boat|a la
 Which crop became the main cash crop of Jamestown? || tobacco || bananas|coffee|rice only in Maine || Tobacco was sold to England.`));
 
 add(F("citizenship", "Citizens and voting",
-  "A **citizen** is an official member of a country. U.S. citizens have **rights** (freedoms the government protects) and **responsibilities** (duties they should do).\n\nPeople born in the U.S. are citizens, and immigrants can become citizens through **naturalization**: living in the country for some years, learning about its history and government, passing a test and taking an oath.\n\nCitizens 18 and older can **vote**. Voting is done by **secret ballot**, so no one has to tell how they voted. Other responsibilities include obeying laws, paying taxes and serving on a **jury** when called.",
+  "A **citizen** is an official member of a country. U.S. citizens have **rights** (freedoms the government protects) and **responsibilities** (duties they should do).\n\nMost people born in the U.S. are citizens, and immigrants can become citizens through **naturalization**: living in the country for some years, learning about its history and government, passing a test and taking an oath.\n\nCitizens 18 and older can **vote**. Voting is done by **secret ballot**, so no one has to tell how they voted. Other responsibilities include obeying laws, paying taxes and serving on a **jury** when called.",
   "Is it a right, a responsibility, or part of how elections work?",
   `How old must a U.S. citizen be to vote? || 18 || 12|16|21 || The 26th Amendment set the voting age at 18.
 The process an immigrant follows to become a U.S. citizen is called... || naturalization || nationalization|vaccination|graduation || Naturalized citizens take an oath.
@@ -304,19 +304,19 @@ Mount Everest, the highest mountain above sea level, is in which mountain range?
 
 /* ------------------------------------------------------------------ Grade 4 */
 add(F("usGeo", "U.S. rivers, mountains and lakes",
-  "The United States has many important physical features.\n\nThe **Mississippi River** flows south through the middle of the country into the **Gulf of Mexico**; together with the **Missouri River** it forms one of the world's longest river systems. The **Rocky Mountains** run through the West, and the older, lower **Appalachian Mountains** run through the East.\n\nThe five **Great Lakes** are Superior, Michigan, Huron, Erie and Ontario; Lake Superior is the largest. **Death Valley** in California has the lowest point in North America, and **Denali** in Alaska is the highest peak in North America.",
+  "The United States has many important physical features.\n\nThe **Mississippi River** flows south through the middle of the country into the **Gulf of Mexico** (called the Gulf of America by the U.S. federal government since 2025); together with the **Missouri River** it forms one of the world's longest river systems. The **Rocky Mountains** run through the West, and the older, lower **Appalachian Mountains** run through the East.\n\nThe five **Great Lakes** are Superior, Michigan, Huron, Erie and Ontario; Lake Superior is the largest. **Death Valley** in California has the lowest point in North America, and **Denali** in Alaska is the highest peak in North America (in 2025 the U.S. federal government renamed it Mount McKinley, but Alaska still calls it Denali).",
   "Picture a map of the U.S.: east, west, north or south?",
   `Which river flows south through the middle of the U.S. into the Gulf of Mexico? || the Mississippi River || the Hudson River|the Columbia River|the Rio Grande|the Colorado River || The Mississippi drains much of the central U.S.
 Which mountain range runs through the western U.S.? || the Rocky Mountains || the Appalachian Mountains|the Alps|the Himalayas || The Rockies stretch from Canada to New Mexico.
 Which older mountain range runs through the eastern U.S.? || the Appalachian Mountains || the Rocky Mountains|the Sierra Nevada|the Andes || The Appalachians are very old and worn down.
 Which is the largest of the Great Lakes? || Lake Superior || Lake Erie|Lake Ontario|Lake Huron || Superior is the largest by area.
 Which of these is NOT one of the Great Lakes? || Lake Tahoe || Lake Michigan|Lake Huron|Lake Erie || Lake Tahoe is on the California-Nevada border.
-The highest mountain peak in North America is... || Denali, in Alaska || Mount Washington, in New Hampshire|Pikes Peak, in Colorado|Mount Everest, in Nepal || Denali rises about 20,300 feet.
+The highest mountain peak in North America is... || Denali, in Alaska || Mount Washington, in New Hampshire|Pikes Peak, in Colorado|Mount Everest, in Nepal || Denali rises about 20,300 feet (6,190 m). The U.S. federal government renamed it Mount McKinley in 2025; Alaska still calls it Denali.
 Death Valley, the lowest place in North America, is in... || California || Florida|Ohio|Maine || Badwater Basin is below sea level.
 Which river forms part of the border between Texas and Mexico? || the Rio Grande || the Ohio River|the Missouri River|the Potomac River || Rio Grande means 'big river' in Spanish.
 The Great Plains are a large region of... || flat grassland in the middle of the U.S. || tall mountains on the coast|thick rainforest|icy glaciers || The plains are major farming land.
 Which ocean lies along the east coast of the U.S.? || the Atlantic Ocean || the Pacific Ocean|the Indian Ocean|the Arctic Ocean || The Pacific is on the west coast.
-Which body of water lies south of Texas, Louisiana and Florida? || the Gulf of Mexico || the Bering Sea|Hudson Bay|the Red Sea || The Mississippi empties into it.`));
+Which body of water lies south of Texas, Louisiana and Florida? || the Gulf of Mexico || the Bering Sea|Hudson Bay|the Red Sea || The Mississippi empties into it. Since 2025 the U.S. federal government has called it the Gulf of America.`));
 
 add(F("biomes", "Climate regions and biomes",
   "A **biome** is a large region with a similar climate, plants and animals. Climate depends a lot on **latitude**, **elevation** and nearness to oceans.\n\n**Tropical rainforests** near the equator are hot and wet all year. **Deserts** get very little rain; some are hot, and some are cold. **Grasslands** have grasses and few trees. **Temperate forests** have four seasons and trees that often drop their leaves.\n\n**Tundra** near the poles is cold and treeless, with frozen ground called **permafrost**. **Taiga** (boreal forest) has long, cold winters and evergreen trees like pines and spruces.",
@@ -351,17 +351,17 @@ copper || nonrenewable || It is a mined metal.
 gold || nonrenewable || Gold is mined and does not regrow.`));
 
 add(F("lawsCourts", "Laws, courts and rights",
-  "**Laws** are rules made by governments. They protect people's safety, property and rights. Breaking a law can lead to a fine or other penalty.\n\n**Courts** decide what laws mean and settle disagreements. A **judge** runs the court, and in many trials a **jury** of citizens decides the facts. Anyone accused of a crime is **presumed innocent** until proven guilty.\n\nThe **Bill of Rights** (the first ten amendments to the Constitution) protects freedoms such as speech, religion and the press, and the right to a fair trial.",
+  "**Laws** are rules made by governments. They protect people's safety, property and rights. Breaking a law can lead to a fine or other penalty.\n\n**Courts** decide what laws mean and settle disagreements. A **judge** runs the court, and in many trials a **jury** of citizens decides the facts. Anyone accused of a crime is **presumed innocent** until proven guilty.\n\nIn the United States, the **Bill of Rights** (the first ten amendments to the U.S. Constitution) protects freedoms such as speech, religion and the press, and the right to a fair trial.",
   "Who makes it, who decides it, who is protected?",
   `What is a law? || a rule made by a government that everyone must follow || a suggestion for fun|a family chore|a math rule || Laws apply to everyone.
 Who runs a courtroom and makes rulings? || a judge || a mayor|a juror|a governor || Judges oversee trials.
 In the U.S., a person accused of a crime is considered ___ until proven guilty. || innocent || guilty|famous|lucky || This is called the presumption of innocence.
 The first ten amendments to the U.S. Constitution are called the... || Bill of Rights || Declaration of Independence|Articles of Confederation|Gettysburg Address || They were ratified in 1791.
-Which freedom is protected by the First Amendment? || freedom of speech || the right to drive|the right to a free car|freedom from homework || The First Amendment protects speech, religion, press, assembly and petition.
+Which freedom is protected by the First Amendment to the U.S. Constitution? || freedom of speech || the right to drive|the right to a free car|freedom from homework || The First Amendment protects speech, religion, press, assembly and petition.
 The highest court in the United States is the... || Supreme Court || Congress|county court|White House || It has nine justices.
 Why do communities have laws? || to keep people safe and protect their rights || to make life boring|to punish everyone|to stop people from voting || Laws create order and fairness.
 A fine is... || money paid as a penalty for breaking a rule || a prize for winning|a kind of tax refund|a court building || Speeding can lead to a fine.
-The group of citizens who decide the facts in many trials is the... || jury || audience|council|cabinet || Most juries have 12 members in serious criminal trials.
+The group of citizens who decide the facts in many trials is the... || jury || audience|council|cabinet || In the U.S., juries in serious criminal trials usually have 12 members.
 A lawyer who defends someone accused of a crime is a... || defence attorney || prosecutor|juror|sheriff || The prosecutor tries to prove guilt.
 If people disagree about a contract, they can go to court to have a judge... || settle the dispute || write a new constitution|elect a new president|make it a holiday || Courts settle disputes.`));
 
@@ -373,7 +373,7 @@ add(F("colonialRegions", "Colonial regions and economies",
 Why were the Middle Colonies called the "breadbasket" colonies? || they grew large amounts of wheat and other grains || they made baskets|they baked bread for England only|they had no farms || Their rich soil grew grain.
 Large Southern farms that grew cash crops were called... || plantations || ranches|communes|missions || Plantations grew tobacco, rice and indigo.
 Who was forced to work on many Southern plantations? || enslaved Africans || European kings|Pilgrims|French soldiers || Slavery was central to the Southern economy.
-Which crop was a major cash crop in Virginia? || tobacco || wheat|coffee|apples || Tobacco was sold to England.
+Which crop was the main cash crop in colonial Virginia? || tobacco || wheat|coffee|apples || Tobacco was sold to England.
 Which colony was founded by William Penn as a haven for Quakers? || Pennsylvania || Georgia|Massachusetts|Virginia || Penn promised religious freedom.
 Massachusetts was part of which colonial region? || New England || the Middle Colonies|the Southern Colonies|New Spain || Boston was its main port.
 Rice and indigo were important crops in... || South Carolina || New Hampshire|Connecticut|New York || Its warm, wet lowlands suited rice.
@@ -384,7 +384,7 @@ Why was farming hard in New England? || rocky soil and long, cold winters || too
 add(F("founding", "Founding documents",
   "The **Declaration of Independence**, adopted on **July 4, 1776**, announced that the colonies were free from British rule. Its main author, **Thomas Jefferson**, wrote that all people have rights to **life, liberty and the pursuit of happiness**.\n\nThe first national government was set up by the **Articles of Confederation**. It was weak: Congress could not collect taxes or regulate trade well.\n\nIn **1787**, delegates met in **Philadelphia** and wrote the **U.S. Constitution**, which created a stronger federal government with three branches. **James Madison** is called the \"Father of the Constitution\". The **Bill of Rights** was added in **1791**.",
   "Which document, which year, which purpose?",
-  `On what date was the Declaration of Independence adopted? || July 4, 1776 || December 25, 1776|July 4, 1787|January 1, 1800 || We celebrate Independence Day on July 4.
+  `On what date was the Declaration of Independence adopted? || July 4, 1776 || December 25, 1776|July 4, 1787|January 1, 1800 || Americans celebrate Independence Day on July 4.
 Who was the main author of the Declaration of Independence? || Thomas Jefferson || George Washington|Benjamin Franklin|Abraham Lincoln || Jefferson drafted it.
 The Declaration says people have rights to life, liberty and... || the pursuit of happiness || a free farm|a king|endless money || These are called unalienable rights.
 The first plan of government for the United States was the... || Articles of Confederation || Bill of Rights|Mayflower Compact|Magna Carta || It was replaced by the Constitution.
@@ -405,7 +405,7 @@ Which president made the Louisiana Purchase? || Thomas Jefferson || George Washi
 Who led the expedition to explore the Louisiana Territory? || Lewis and Clark || Columbus and Magellan|Washington and Adams|Boone and Crockett || They set out in 1804.
 Which Lemhi Shoshone woman helped guide and translate for Lewis and Clark? || Sacagawea || Pocahontas|Harriet Tubman|Betsy Ross || She travelled with her baby son.
 The War of 1812 was fought between the U.S. and... || Great Britain || France|Spain|Mexico || It ended in 1815.
-The poem that became the national anthem was written during the War of 1812 by... || Francis Scott Key || Paul Revere|Thomas Paine|Betsy Ross || It became 'The Star-Spangled Banner'.
+The poem that became the U.S. national anthem was written during the War of 1812 by... || Francis Scott Key || Paul Revere|Thomas Paine|Betsy Ross || It became 'The Star-Spangled Banner'.
 How many terms did George Washington serve as president? || two || one|three|four || He chose to step down after two terms.
 Who was the second president of the United States? || John Adams || Thomas Jefferson|James Monroe|Andrew Jackson || Adams served from 1797 to 1801.
 The city chosen as the permanent national capital was... || Washington, D.C. || Philadelphia|New York City|Boston || The government moved there in 1800.

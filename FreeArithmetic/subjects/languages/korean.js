@@ -287,13 +287,13 @@ const CLOZE = {
 const SENTENCES = {
   basic: [
     ["저는 한국어를 공부해요.", "I study Korean."], ["저는 사과를 좋아해요.", "I like apples."], ["친구가 집에 와요.", "A friend is coming to my house."],
-    ["오늘 날씨가 좋아요.", "The weather is nice today."], ["제 이름은 민수예요.", "My name is Minsu."], ["저는 버스로 학교에 가요.", "I go to school by bus."],
-    ["도서관에서 책을 읽어요.", "I read books at the library."], ["우리 가족은 네 명이에요.", "There are four people in my family."],
-    ["고양이가 의자 위에 있어요.", "The cat is on the chair."], ["저는 매일 물을 마셔요.", "I drink water every day."],
-    ["어제 친구하고 영화를 봤어요.", "Yesterday I watched a movie with a friend."],
-    ["저는 주말에 친구하고 공원에서 자전거를 타요.", "On weekends I ride a bicycle in the park with a friend."],
+    ["오늘 날씨가 좋아요.", "The weather is nice today."], ["제 이름은 민수예요.", "My name is Minsu."], ["저는 버스로 학교에 가요.", "I go to school by bus.", ["저는 학교에 버스로 가요."]],
+    ["도서관에서 책을 읽어요.", "I read books at the library.", ["책을 도서관에서 읽어요."]], ["우리 가족은 네 명이에요.", "There are four people in my family."],
+    ["고양이가 의자 위에 있어요.", "The cat is on the chair."], ["저는 매일 물을 마셔요.", "I drink water every day.", ["저는 물을 매일 마셔요.", "매일 저는 물을 마셔요."]],
+    ["어제 친구하고 영화를 봤어요.", "Yesterday I watched a movie with a friend.", ["친구하고 어제 영화를 봤어요."]],
+    ["저는 주말에 친구하고 공원에서 자전거를 타요.", "On weekends I ride a bicycle in the park with a friend.", ["주말에 저는 친구하고 공원에서 자전거를 타요.", "저는 주말에 공원에서 친구하고 자전거를 타요."]],
     ["우리 어머니는 매일 아침 커피를 마셔요.", "My mother drinks coffee every morning."],
-    ["저는 내일 오후에 도서관에서 한국어를 공부해요.", "Tomorrow afternoon I will study Korean at the library."],
+    ["저는 내일 오후에 도서관에서 한국어를 공부해요.", "Tomorrow afternoon I will study Korean at the library.", ["내일 오후에 저는 도서관에서 한국어를 공부해요."]],
   ],
 };
 const READINGS = {

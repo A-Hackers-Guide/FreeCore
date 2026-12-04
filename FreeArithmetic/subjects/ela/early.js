@@ -140,7 +140,7 @@ const BEGIN = { b: ["ball", "bear", "bus", "bee", "bed", "banana", "boat", "book
   a: ["apple", "ant", "alligator"], e: ["egg", "elephant"], o: ["octopus", "otter", "ox"], u: ["umbrella"] };
 // Ending-sound words: last letter is the last sound.
 const END = ["cat", "dog", "sun", "bus", "pig", "hen", "web", "bed", "cup", "net", "nut", "map", "crab", "frog", "drum", "ant", "moon",
-  "leaf", "bell", "ball", "star", "car", "book", "fox", "gift", "tent", "owl", "hat", "worm", "seal", "egg", "pen", "van", "broom", "lips", "jar", "ham", "rug", "jeans"];
+  "leaf", "bell", "ball", "book", "fox", "gift", "tent", "owl", "hat", "worm", "seal", "egg", "pen", "van", "broom", "lips", "ham", "rug"];
 const SOUND_GROUP = { c: "k", k: "k", q: "k" };
 const CVC = ["cat", "hat", "bat", "rat", "map", "van", "can", "pan", "ham", "bed", "hen", "pen", "net", "web", "ten", "pig", "lips", "fish",
   "dog", "log", "fox", "box", "sun", "bug", "cup", "bus", "nut", "rug", "mug", "jet", "pin", "lid", "hop", "mop", "top", "tub", "jam", "bib", "fig", "wig"];
@@ -170,10 +170,10 @@ const SYL = {
   carrot: 2, basket: 2, window: 2, happy: 2, table: 2, garden: 2, kitten: 2, puppy: 2, muffin: 2, candle: 2, dragon: 2, lemon: 2,
   sister: 2, yellow: 2,
   banana: 3, butterfly: 3, elephant: 3, dinosaur: 3, octopus: 3, kangaroo: 3, tomato: 3, potato: 3, computer: 3, umbrella: 3,
-  bicycle: 3, animal: 3, dragonfly: 3, strawberry: 3, family: 3, hamburger: 3, crocodile: 3, lollipop: 3, tornado: 3, volcano: 3,
+  bicycle: 3, animal: 3, dragonfly: 3, hamburger: 3, crocodile: 3, lollipop: 3, tornado: 3, volcano: 3,
   watermelon: 4, caterpillar: 4, helicopter: 4, alligator: 4, macaroni: 4, avocado: 4, calculator: 4, television: 4, motorcycle: 4,
   escalator: 4, harmonica: 4, celebration: 4,
-  hippopotamus: 5, refrigerator: 5, vocabulary: 5, personality: 5, electricity: 5, imagination: 5,
+  hippopotamus: 5, refrigerator: 5, personality: 5, electricity: 5, imagination: 5,
 };
 
 // Graphemes for blending / segmenting.
@@ -438,7 +438,7 @@ const CONTEXT = [
 
 const PREFIXES = { un: { m: "not", g: (b) => `not ${b}`, b: ["happy", "kind", "safe", "fair", "lucky", "clear", "tidy", "able"] },
   re: { m: "again", g: (b) => `${b} again`, b: ["do", "read", "fill", "write", "play", "tell", "build", "paint"] },
-  pre: { m: "before", g: (b) => `${b} before`, b: ["heat", "view", "cut", "pay", "wash", "game"] },
+  pre: { m: "before", g: (b) => `${b} before`, b: ["heat", "view", "cut", "pay", "wash", "order"] },
   dis: { m: "the opposite of", g: (b) => `the opposite of ${b}`, b: ["like", "agree", "obey", "appear", "connect"] },
   mis: { m: "wrongly", g: (b) => `${b} wrongly`, b: ["spell", "read", "place", "judge", "behave", "count"] },
   over: { m: "too much", g: (b) => `${b} too much`, b: ["eat", "sleep", "cook", "fill", "work"] } };
@@ -950,8 +950,8 @@ const POEM_TERMS = [
 /* ====================================================== other text banks */
 // Figurative language. Every sentence is original.
 const FIG = {
-  simile: ["The kitten's fur was as soft as a cloud.", "Her smile was as bright as the morning sun.", "The puppy ran like a rocket across the yard.",
-    "The lake was as still as a mirror.", "Grandpa snores like a rumbling truck.", "After the swim, my hands were as wrinkly as raisins.",
+  simile: ["The kitten's fur was as soft as a cloud.", "Her smile was as bright as the morning sun.", "The puppy's tail wagged like a windshield wiper.",
+    "The lake was as still as a mirror.", "Grandpa's beard is as white as snow.", "After the swim, my hands were as wrinkly as raisins.",
     "The baby's cheeks were as round as apples.", "The fog rolled in like a gray blanket.", "Leo was as quiet as a mouse during the test.",
     "The ice on the pond was as slick as butter."],
   metaphor: ["The classroom was a zoo after the bell rang.", "Grandpa's garden is a rainbow in July.", "The stars were diamonds scattered across the sky.",
@@ -966,8 +966,8 @@ const FIG = {
     ["The car horn went honk.", "honk"], ["Crunch went the dry leaves under my boots.", "Crunch"], ["The door slammed with a bang.", "bang"],
     ["Rain went drip on the window.", "drip"]],
   alliteration: ["Seven silly seals slid down the slide.", "Bella bought big blue balloons.", "Tiny turtles take their time.",
-    "Fred's friendly frog found a fly.", "Mighty mice make marvelous muffins.", "Polly packed purple pencils.", "Clever cats climb crooked cliffs.",
-    "Dancing ducks dove deep.", "Gary's green goat gobbled grapes.", "Happy hippos hop on hills."],
+    "Fred's friendly frog found a fly.", "Mighty mice munched on muffins.", "Polly packed purple pencils.", "Clever cats climb crooked cliffs.",
+    "Daring ducks dove deep.", "Gary's green goat gobbled grapes.", "Happy hippos hop on hills."],
   idiom: [["It's raining cats and dogs, so grab your umbrella!", "raining cats and dogs", "raining very hard"],
     ["Break a leg in your play tonight!", "break a leg", "good luck"], ["That spelling test was a piece of cake.", "a piece of cake", "very easy"],
     ["I'm feeling under the weather, so I'm staying home.", "under the weather", "feeling sick"], ["I'm tired, so I'm going to hit the hay.", "hit the hay", "go to bed"],
@@ -991,8 +991,8 @@ const ANIMAL_SOUNDS = [["dog", "🐶", "woof"], ["cat", "🐱", "meow"], ["cow",
 const FACTS = ["A spider has eight legs.", "Water freezes when it gets very cold.", "The sun rises in the east.", "Bees make honey.",
   "A week has seven days.", "Frogs can live on land and in water.", "Penguins are birds.", "Plants need water to grow.",
   "The moon moves around the Earth.", "Whales breathe air.", "An octopus has eight arms.", "Cows eat grass.", "Ice is frozen water.",
-  "Some trees lose their leaves in the fall.", "Snakes do not have legs.", "Owls are awake at night.", "Earth has one moon.",
-  "A triangle has three sides.", "Most birds lay eggs.", "Our hearts pump blood through our bodies."];
+  "Some trees lose their leaves in the fall.", "Snakes do not have legs.", "Most owls hunt at night.", "Earth has one moon.",
+  "A triangle has three sides.", "Birds hatch from eggs.", "Our hearts pump blood through our bodies."];
 const OPINIONS = ["Spiders are the scariest animals.", "Pizza is the best food in the world.", "Summer is more fun than winter.",
   "Cats make better pets than dogs.", "Math is the most interesting subject.", "Rainy days are boring.", "Blue is the prettiest color.",
   "Everyone should learn to play the drums.", "Soccer is more exciting than baseball.", "The beach is the nicest place for a vacation.",
@@ -1022,6 +1022,9 @@ const PURPOSE_BANK = [
 ];
 const PURPOSE_LABEL = { entertain: "to entertain", inform: "to inform", persuade: "to persuade" };
 
+// Genres that overlap (a fairy tale is also fantasy; a biography is also informational), so never offer one as a wrong answer for the other.
+const GENRE_CONFLICT = { "fairy tale": ["fantasy"], fantasy: ["fairy tale", "fable", "science fiction"], fable: ["fantasy"], mystery: ["realistic fiction"], "realistic fiction": ["mystery"],
+  biography: ["informational text"], autobiography: ["informational text"], "informational text": ["biography", "autobiography"], "science fiction": ["fantasy"] };
 const GENRES = [
   ["A princess, a magic mirror, and a talking frog meet in a faraway kingdom. It begins with \"Once upon a time.\"", "fairy tale"],
   ["A boastful rabbit loses a race to a patient snail, and the story ends with a lesson about bragging.", "fable"],
@@ -1066,7 +1069,7 @@ const PARAS = [
   { t: "Bicycles are a smart way to get around town.", d: ["Riding a bike is good exercise.", "Bikes do not burn gas.", "You can park a bike almost anywhere."],
     o: ["Elephants have long trunks.", "My grandma knits warm scarves.", "Clouds are made of tiny water drops."] },
   { t: "Thunderstorms can be dangerous.", d: ["Lightning can strike tall trees and buildings.", "Heavy rain can cause flooding.", "Strong winds can knock down power lines."],
-    o: ["Rainbows have seven colors.", "Kittens drink milk from their mothers.", "Our school play is on Friday."] },
+    o: ["Rainbows are made of many colors.", "Kittens drink milk from their mothers.", "Our school play is on Friday."] },
   { t: "Camping teaches useful outdoor skills.", d: ["Campers learn how to set up a tent.", "They practice building a safe campfire.", "Reading a trail map is an important camping skill."],
     o: ["Some people collect stamps.", "The mall has a new shoe store.", "Hamsters run on wheels."] },
   { t: "The school garden needs volunteers this spring.", d: ["Someone must water the seedlings each morning.", "The weeds have to be pulled every week.", "Helpers are needed to build new planter boxes."],
@@ -1074,7 +1077,7 @@ const PARAS = [
   { t: "Honeybees are important to farmers.", d: ["Bees carry pollen from flower to flower.", "Many fruits need bees in order to grow.", "Farmers sometimes rent hives to help their crops."],
     o: ["Snakes shed their skin.", "My uncle plays the trumpet.", "The moon looks different each night."] },
   { t: "Learning to cook is a valuable skill.", d: ["Cooks can make healthy meals for themselves.", "Measuring ingredients is good math practice.", "Cooking for others is a kind way to share."],
-    o: ["Our town has two parks.", "Giraffes are the tallest animals.", "Rain boots come in many colors."] },
+    o: ["Our town has two parks.", "Giraffes are the tallest land animals.", "Rain boots come in many colors."] },
   { t: "The desert is home to many clever animals.", d: ["Camels can go a long time without drinking.", "Some lizards stay underground during the hottest hours.", "Desert foxes have big ears that help them cool off."],
     o: ["Polar bears hunt on the sea ice.", "My favorite sport is hockey.", "Libraries have quiet reading rooms."] },
   { t: "Our town's new playground is a hit with kids.", d: ["It has a giant climbing net.", "There are three slides of different heights.", "A splash pad keeps kids cool in summer."],
@@ -1085,16 +1088,16 @@ const PARAS = [
 
 const PROCS = [
   { t: "Brushing your teeth", s: [["Put toothpaste on your brush.", "🪥"], ["Brush all your teeth.", "😁"], ["Spit and rinse your mouth.", "💧"], ["Put your brush away.", "🧼"]] },
-  { t: "Planting a seed", s: [["Fill a pot with soil.", "🪴"], ["Push a seed into the soil.", "🌱"], ["Water the soil.", "💧"], ["Put the pot in the sun.", "☀️"]] },
+  { t: "Planting a seed", s: [["Fill a pot with soil.", "🪴"], ["Push a seed into the soil.", "🌱"], ["Water the soil.", "💧"], ["Watch a sprout pop up.", "🌿"]] },
   { t: "Making a sandwich", s: [["Take out two slices of bread.", "🍞"], ["Spread jam on one slice.", "🍓"], ["Put the slices together.", "🥪"], ["Eat your sandwich.", "😋"]] },
   { t: "Washing your hands", s: [["Turn on the water.", "🚰"], ["Rub soap on your hands.", "🧼"], ["Rinse off the soap.", "💧"], ["Dry your hands with a towel.", "🙌"]] },
-  { t: "Getting ready for bed", s: [["Put on your pajamas.", "👕"], ["Brush your teeth.", "🪥"], ["Read a bedtime story.", "📖"], ["Turn off the light.", "💡"]] },
+  { t: "Getting ready for bed", s: [["Take a warm bath.", "🛁"], ["Put on your pajamas.", "👕"], ["Read a bedtime story.", "📖"], ["Turn off the light.", "💡"]] },
   { t: "Making lemonade", s: [["Squeeze the lemons.", "🍋"], ["Pour the juice into a pitcher.", "🫗"], ["Stir in water and sugar.", "🥄"], ["Add ice and serve.", "🧊"]] },
   { t: "Mailing a letter", s: [["Write the letter.", "✏️"], ["Fold it into an envelope.", "✉️"], ["Put a stamp on the envelope.", "📮"], ["Drop it in the mailbox.", "📬"]] },
   { t: "Building a snowman", s: [["Roll a big snowball for the bottom.", "⚪"], ["Roll a middle snowball and stack it.", "⛄"], ["Add a small head on top.", "☃️"], ["Give it a carrot nose.", "🥕"]] },
-  { t: "Getting dressed in winter", s: [["Put on your socks.", "🧦"], ["Pull on your boots.", "👢"], ["Zip up your coat.", "🧥"], ["Put on your mittens.", "🧤"]] },
+  { t: "Putting on a winter coat", s: [["Take your coat off the hook.", "🪝"], ["Push your arms into the sleeves.", "💪"], ["Zip up the coat.", "🧥"], ["Put on your mittens.", "🧤"]] },
   { t: "Baking muffins", s: [["Mix the batter in a bowl.", "🥣"], ["Pour the batter into the muffin pan.", "🧁"], ["Bake the muffins in the oven.", "🔥"], ["Let them cool before eating.", "😋"]] },
-  { t: "Taking care of a puppy", s: [["Fill the puppy's bowl with food.", "🥣"], ["Take the puppy for a walk.", "🐕"], ["Brush the puppy's fur.", "🪮"], ["Give the puppy a cozy bed to sleep in.", "🛏️"]] },
+  { t: "Giving a puppy a bath", s: [["Fill a tub with warm water.", "🚰"], ["Put the puppy in the tub.", "🐕"], ["Wash the puppy with dog shampoo.", "🧼"], ["Dry the puppy with a towel.", "🧺"]] },
   { t: "Painting a picture", s: [["Put on a smock.", "👕"], ["Sketch your picture with a pencil.", "✏️"], ["Paint the picture with colors.", "🎨"], ["Let the paint dry.", "⏳"]] },
 ];
 const LINK_FIRST = ["First", "To start"], LINK_LAST = ["Finally", "Last"];
@@ -1129,7 +1132,7 @@ const KEYWORD_TASKS = [
 ];
 const RELIABLE = [
   ["Which source is most likely to give correct facts about sharks?", "a book written by an ocean scientist", ["a cartoon about a talking shark", "a friend's guess", "a funny shark meme"]],
-  ["Where would you find the most trustworthy weather forecast?", "the national weather service website", ["a joke book", "a stranger's comment online", "an old calendar"]],
+  ["Where would you find the most trustworthy weather forecast?", "a national weather service website", ["a joke book", "a stranger's comment online", "an old calendar"]],
   ["Which source would best tell you how a president grew up?", "a biography based on letters and records", ["a made-up comic", "a movie trailer", "a toy box"]],
   ["Which is a primary source about life during a long-ago war?", "a soldier's diary from that war", ["a textbook written last year", "an encyclopedia entry", "a cartoon"]],
   ["Which is a secondary source about the first airplane flight?", "a book written later about the flight", ["the pilot's own notes", "a photo taken that day", "a telegram sent that day"]],
@@ -2533,7 +2536,7 @@ A **poem** uses lines and stanzas; a **play** is written to be acted out.`,
     gen(r, level, p) {
       const i = r.int(0, GENRES.length - 1), [desc, g] = GENRES[i];
       const all = uniq(GENRES.map((x) => x[1]));
-      return mc(r, { q: `What genre is this book most likely? ${I(desc)}`, correct: g, wrongs: r.shuffle(all.filter((x) => x !== g)), n: nOpt(level, p, 4),
+      return mc(r, { q: `What genre is this book most likely? ${I(desc)}`, correct: g, wrongs: r.shuffle(all.filter((x) => x !== g && !(GENRE_CONFLICT[g] || []).includes(x))), n: nOpt(level, p, 4),
         hints: ["Is it true or made up?", "Look for clues like magic, a lesson, a puzzle, facts or someone's life story."], steps: [`The clues show it is ${B(g)}.`], data: { i } });
     },
   },
@@ -2762,7 +2765,7 @@ const SPELL_LISTS = {
   tricky3: [["because", "We stayed in because it rained."], ["friend", "My friend sits next to me."], ["people", "Many people came to the fair."],
     ["again", "Please read it again."], ["laugh", "Silly jokes make me laugh."], ["through", "We walked through the woods."], ["thought", "I thought it was Monday."],
     ["enough", "Do we have enough chairs?"], ["answer", "I know the answer."], ["beautiful", "The garden looks beautiful."], ["different", "Every leaf is different."],
-    ["favorite", "Blue is my favorite color."], ["minute", "Wait one minute, please."], ["neighbor", "Our neighbor grows roses."], ["piece", "May I have a piece of bread?"],
+    ["special", "Today is a special day."], ["minute", "Wait one minute, please."], ["listen", "Please listen to the story."], ["piece", "May I have a piece of bread?"],
     ["early", "We woke up early."], ["busy", "The store was busy."], ["build", "Let's build a fort."], ["heard", "I heard a bird sing."], ["once", "Once there was a fox."]],
   tricky45: [["necessary", "Is a coat necessary today?"], ["separate", "Keep the colors separate."], ["calendar", "Mark the date on the calendar."],
     ["receive", "Did you receive my letter?"], ["believe", "I believe your story."], ["temperature", "The temperature dropped at night."],
@@ -2815,9 +2818,9 @@ const HOMO_DEF = {
 
 /* ----- grammar banks (each list holds only words that are always that part of speech here) */
 const YOUNG_LEX = {
-  noun: ["cat", "dog", "ball", "apple", "hat", "sun", "tree", "house", "book", "car", "cake", "girl", "boy", "bird", "cup", "pig"],
-  verb: ["run", "jump", "swim", "clap", "sing", "hop", "eat", "sleep", "kick", "dance", "climb", "throw"],
-  adj: ["big", "red", "happy", "soft", "tall", "little", "hot", "cold"],
+  noun: ["cat", "dog", "ball", "apple", "hat", "lion", "tree", "banana", "car", "horse", "girl", "boy", "bird", "cow", "pig", "zebra"],
+  verb: ["eat", "sing", "sit", "hide", "write", "bring", "give", "find"],
+  adj: ["big", "happy", "soft", "tall", "little", "hot", "sad", "funny"],
 };
 const LEX = {
   adj: ["big", "tiny", "fluffy", "shiny", "old", "muddy", "red", "happy", "sleepy", "noisy", "bright", "heavy"],
@@ -3288,6 +3291,6 @@ export const VISUALS = {};
 // Raw banks, exported so tests (and other modules) can look things up by key.
 export const BANKS = { ALL_WORDS: ALL_WORDS_LIST, DICT, SYL, PHON, FAMILIES, BEGIN, END, CVC3, SHORT_W, LONG_W, SILENT_E, DG, VTEAM, SIGHT, COLOR_PIC,
   PLURAL_BANK, ING_BANK, CONCEPTS, CWORDS, COMPOUNDS, NONCOMP, HOMOPHONES, HOMO_DEF, MULTI_MEANING, CONTEXT, PREFIXES, SUFFIXES, ROOTS, SPELL_LISTS,
-  POEMS, POEM_TERMS, FIG, LITERAL, FIG_CONFLICT, ANIMAL_SOUNDS, FACTS, OPINIONS, FEATURES, PURPOSE_BANK, GENRES, PARAS, PROCS, ST_CHARS, ST_SETS, ST_PROBS,
+  POEMS, POEM_TERMS, FIG, LITERAL, FIG_CONFLICT, ANIMAL_SOUNDS, FACTS, OPINIONS, FEATURES, PURPOSE_BANK, GENRES, GENRE_CONFLICT, PARAS, PROCS, ST_CHARS, ST_SETS, ST_PROBS,
   REF_TASKS, REF_DESC, KEYWORD_TASKS, RELIABLE, CONJ_PAIRS, SUB_PAIRS, COMMANDS, PREDS, SNP, DEP, VERBS, YOUNG_LEX, LEX, CONTR, POSS_OWNERS, ADJ_CMP,
   LONG_ADJ, LIST_FRAMES, INTROS, QUOTE_TEXT, PRON_NP, PLACES, NAMES };

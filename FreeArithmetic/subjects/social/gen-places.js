@@ -128,7 +128,7 @@ G["soc.countryContinent"] = {
     const c = r.pick(pool);
     const { choices, a } = mcq(r, c.continent, REGIONS6, L(level, [3, 3, 4, 5, 5]));
     return { q: `On which continent is **${c.name}**?`, a, choices, keypad: "choice",
-      hints: ["Picture the country on a world map.", `Its capital is ${c.capital || "on the same continent"}.`],
+      hints: ["Picture the country on a world map.", c.noCap ? "Think about which countries are its neighbours." : `Its capital is ${c.capital}.`],
       steps: [`${c.name} is in **${c.continent}**.`], data: { mode: "one", key: c.key } };
   },
 };

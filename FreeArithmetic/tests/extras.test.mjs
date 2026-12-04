@@ -51,7 +51,7 @@ test("blankOut and termsInText", () => {
 test("sim catalogue matches the sim files and every sim is in the service worker", () => {
   const files = readdirSync(new URL("sims/", root)).filter((f) => f.endsWith(".js") && f !== "index.js").map((f) => f.slice(0, -3)).sort();
   assert.deepEqual(SIMS.map((s) => s.id).sort(), files);
-  assert.ok(SIMS.length >= 77, "at least 77 sims, got " + SIMS.length);
+  assert.ok(SIMS.length >= 98, "at least 98 sims, got " + SIMS.length);
   const sw = readFileSync(new URL("sw.js", root), "utf8");
   for (const f of files) assert.ok(sw.includes(`"sims/${f}.js"`), "sw.js lacks sims/" + f);
   for (const s of SIMS) for (const g of s.grades) assert.ok(GIDS.includes(g), s.id + " grade " + g);

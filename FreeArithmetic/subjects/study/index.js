@@ -106,7 +106,7 @@ const G = {};
 /* ====================================================== TYPING: key finding */
 const LOOKALIKE = [["b", "d", "p", "q"], ["m", "n", "w"], ["u", "v", "y"], ["i", "l", "j", "t"], ["c", "o", "e"], ["f", "t", "k", "h"]];
 G["sk.keyFind"] = {
-  lesson: "A computer keyboard has a key for every letter, but the letters are **not** in ABC order. They are mixed up so that common letters are easy to reach.\n\nThe letters on the keys are capital letters. A key with **A** on it still types a small *a* unless you hold Shift.\n\nTo find a letter, look along one row at a time from left to right. Soon your fingers will remember where each letter lives!",
+  lesson: "A computer keyboard has a key for every letter, but the letters are **not** in ABC order. Most keyboards use the **QWERTY** layout, named after the first six letters on the top row. It comes from old typewriters, and people kept it because everyone had already learned it.\n\nThe letters on the keys are capital letters. A key with **A** on it still types a small *a* unless you hold Shift.\n\nTo find a letter, look along one row at a time from left to right. Soon your fingers will remember where each letter lives!",
   gen(r, level, p = {}) {
     const n = p.young ? 3 : 4;
     let letter, wrongs;
@@ -820,11 +820,11 @@ G["sk.letterPattern"] = {
 /* ====================================================== THINKING: analogies */
 const ANALOGIES = [
   ["hot", "cold", "day", "night", ["morning", "sun", "warm"]], ["up", "down", "in", "out", ["on", "under", "inside"]],
-  ["puppy", "dog", "kitten", "cat", ["mouse", "milk", "fur"]], ["shoe", "foot", "glove", "hand", ["sock", "winter", "finger"]],
+  ["puppy", "dog", "kitten", "cat", ["mouse", "milk", "fur"]], ["shoe", "foot", "glove", "hand", ["sock", "winter", "scarf"]],
   ["fish", "swim", "bird", "fly", ["feather", "nest", "sing"]], ["bird", "nest", "bee", "hive", ["honey", "flower", "sting"]],
   ["pen", "write", "knife", "cut", ["fork", "sharp", "kitchen"]], ["hungry", "eat", "tired", "sleep", ["bed", "yawn", "night"]],
-  ["page", "book", "brick", "wall", ["house", "clay", "builder"]], ["teacher", "school", "doctor", "hospital", ["medicine", "nurse", "sick"]],
-  ["author", "book", "composer", "music", ["piano", "singer", "concert"]], ["9", "3", "12", "4", ["6", "2", "8"]],
+  ["page", "book", "brick", "wall", ["paint", "clay", "builder"]], ["teacher", "school", "doctor", "hospital", ["medicine", "nurse", "sick"]],
+  ["author", "book", "composer", "music", ["piano", "singer", "concert"]], ["9", "3", "12", "4", ["5", "2", "8"]],
   ["caterpillar", "butterfly", "tadpole", "frog", ["pond", "fish", "egg"]], ["chapter", "novel", "verse", "poem", ["rhyme", "poet", "line"]],
   ["drought", "water", "famine", "food", ["hunger", "farm", "rain"]], ["thermometer", "temperature", "odometer", "distance", ["speed", "car", "wheel"]],
   ["generous", "stingy", "brave", "cowardly", ["bold", "strong", "kind"]], ["prologue", "epilogue", "dawn", "dusk", ["noon", "sunrise", "light"]],
@@ -1067,7 +1067,7 @@ G["sk.factOpinion"] = {
 
 /* ====================================================== ordering procedures */
 const PROCS = {
-  handwash: ["Turn on the water", "Wet your hands", "Rub your hands with soap", "Rinse the soap off", "Turn off the tap", "Dry your hands"],
+  handwash: ["Turn on the water", "Wet your hands", "Rub your hands with soap", "Rinse the soap off", "Dry your hands"],
   plant: ["Dig a small hole", "Drop in a seed", "Cover it with soil", "Water it", "Watch it sprout"],
   sandwich: ["Get two slices of bread", "Spread the butter", "Add the filling", "Put the top slice on", "Cut it in half", "Eat it!"],
   project: ["Read the task and the due date", "Break the project into tasks", "Estimate how long each task takes", "Put the tasks on a calendar", "Work through the tasks", "Review everything before handing it in"],
@@ -1159,9 +1159,9 @@ export const BANKS = {
     ["Five minutes left, two blank multiple-choice questions, no penalty for guessing. Best move?", "Make your best guess on both", ["Leave them blank", "Start the test again", "Ask a friend for answers"], "A guess can earn marks; a blank cannot."],
     ["Why check your answers if you finish early?", "You may catch careless mistakes", ["Checking turns right answers wrong", "It wastes time for nothing", "Tests can't have mistakes"], "Rereading catches slips like copying a number wrongly."],
   ] },
-  url: { cat: "media", lesson: "A web address (URL) holds clues about who runs a site. The ending matters: **.gov** is used by government agencies, **.edu** by many schools and universities, while **.com**, **.org** and **.net** can be used by almost anyone.\n\nThe real **domain** is the part just before the first single slash, read from the right: in news.example.org/space, the domain is example.org.\n\nScammers make addresses that *look* familiar, like yourbank.secure-check.com. A padlock (https) only means the connection is encrypted, not that the content is true.", tip: "Read the domain from the right, and remember https only means encrypted.", items: [
-    ["Which address ending is used by US government agencies?", ".gov", [".com", ".biz", ".shop"], ".gov is reserved for government."],
-    ["Which ending is most often used by schools and universities?", ".edu", [".gov", ".net", ".xyz"], ".edu is for educational institutions."],
+  url: { cat: "media", lesson: "A web address (URL) holds clues about who runs a site. The ending matters: in the United States, **.gov** is used by government agencies and **.edu** by colleges and universities (other countries often use endings like .gov.uk or .ac.uk), while **.com**, **.org** and **.net** can be used by almost anyone.\n\nThe real **domain** is the part just before the first single slash, read from the right: in news.example.org/space, the domain is example.org.\n\nScammers make addresses that *look* familiar, like yourbank.secure-check.com. A padlock (https) only means the connection is encrypted, not that the content is true.", tip: "Read the domain from the right, and remember https only means encrypted.", items: [
+    ["Which address ending is used by US government agencies?", ".gov", [".com", ".biz", ".shop"], "In the US, .gov is reserved for government."],
+    ["In the United States, which ending is used by colleges and universities?", ".edu", [".gov", ".net", ".xyz"], ".edu is for educational institutions."],
     ["A link reads freeprizes-claim-now.example.biz/winner. What should you think?", "It is probably a scam or advert", ["It is an official government page", "It is a peer-reviewed study", "It must be safe because it says free"], "Prize claims and odd addresses are warning signs."],
     ["You expect your bank's site. Which address is suspicious?", "yourbank.secure-login-check.com", ["yourbank.com", "www.yourbank.com", "yourbank.com/help"], "Its real domain is secure-login-check.com, not yourbank.com."],
     ["What does the padlock (https) in an address tell you?", "The connection is encrypted, not that the site is trustworthy", ["The site's facts are true", "The site is run by the government", "The site has no ads"], "Anyone, even a scammer, can use https."],

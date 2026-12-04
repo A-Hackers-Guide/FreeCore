@@ -648,7 +648,7 @@ G["art.scale"] = {
       "The **major scale** follows the step pattern **W W H W W W H** (W = whole step, H = half step). The **natural minor** scale follows **W H W W H W W**. The **harmonic minor** raises the 7th note, and the ascending **melodic minor** raises the 6th and 7th.\n\n" +
       "To spell a scale: write the letters in order from the tonic, then add sharps or flats so each step matches the pattern. A scale never uses both sharps and flats, and never skips or repeats a letter.\n\n" +
       "Example: D major. Letters D E F G A B C D. D→E is W, E→F must be W so F becomes F♯, F♯→G is H, ... C must be C♯ so C♯→D is H. Result: D E F♯ G A B C♯ D.\n\n" +
-      "Scale degrees have names: tonic (1), supertonic (2), mediant (3), subdominant (4), dominant (5), submediant (6) and leading note (7).";
+      "Scale degrees have names: tonic (1), supertonic (2), mediant (3), subdominant (4), dominant (5), submediant (6) and leading note (7), which is also called the leading tone.";
   },
   gen(r, level, p = {}) {
     const mode = p.mode || "spell";

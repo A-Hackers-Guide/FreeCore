@@ -700,6 +700,110 @@ T("budget-sim", "month-by-month balances add up; interest; determinism", () => {
   }
 });
 
+T("budget-sim", "life stages, 50/30/20 comparison, emergency fund, debt payoff by amortisation", () => {
+  const B = M("budget-sim");
+  const near = (a, b, msg, tol = 1e-6) => assert.ok(Math.abs(a - b) < tol, `${msg}: ${a} vs ${b}`);
+  assert.deepEqual(B.STAGE_IDS.slice().sort(), ["family", "first", "teen"]);
+  // the original scenario is unchanged and is the default
+  assert.deepEqual(B.initial(5), B.initial(5, "first"));
+  for (let m = 1; m <= 12; m++) assert.deepEqual(B.eventFor(9, m), B.eventFor(9, m, "first"));
+  // needs per stage, by hand
+  assert.equal(B.needsOf({ housing: "bus", food: "mix" }, "teen"), 35 + 60 + 25);
+  assert.equal(B.needsOf({ housing: "apt2", food: "cook" }, "family"), 1700 + 900 + 800);
+  assert.equal(B.needsOf({ housing: "apt2", food: "cook" }, "family"), B.STAGES.family.income * 0.5, "family can just meet the 50% guide");
+  // a teen's first month by hand (seed chosen so month 1 has no surprise): parent loan has no interest
+  let seed = 1; while (B.eventFor(seed, 1, "teen")) seed++;
+  let t = B.step(B.initial(seed, "teen"));
+  const r1 = t.history[0];
+  assert.equal(r1.di, 0); assert.equal(r1.income, 420);
+  // cash 60 + 420 - 120 needs - 100 wants = 260; save 20 -> 240; min payment max(25, 3% of 150) = 25 -> 215
+  assert.equal(t.cash, 215); assert.equal(t.savings, 20); assert.equal(t.debt, 125);
+  // every stage: the parts of each month add up
+  for (const stage of B.STAGE_IDS) for (let sd = 1; sd <= 25; sd++) {
+    const r = makeRng(sd * 3), T0 = B.STAGES[stage];
+    let st = B.initial(sd, stage);
+    for (let m = 0; m < 12; m++) {
+      st.choices = { housing: r.pick(Object.keys(T0.housing)), food: r.pick(Object.keys(T0.food)), fun: r.int(0, T0.max.fun / T0.step) * T0.step, save: r.int(0, T0.max.save / T0.step) * T0.step, pay: r.int(0, T0.max.pay / T0.step) * T0.step };
+      const before = B.netWorth(st), prev = st;
+      st = B.step(st);
+      const rec = st.history[m];
+      near(B.netWorth(st) - before, rec.income - rec.needs - rec.wants + rec.eventAmt + rec.si - rec.di, `${stage} net worth sd${sd} m${m + 1}`);
+      assert.equal(rec.si, Math.round(prev.savings * T0.saveAPR / 12 * 100) / 100);
+      assert.equal(rec.di, Math.round(prev.debt * T0.debtAPR / 12 * 100) / 100);
+      assert.equal(rec.needs, T0.housing[st.choices.housing] + T0.food[st.choices.food] + T0.bills);
+      assert.ok(st.cash >= 0 && st.savings >= 0 && st.debt >= 0);
+      const ev = B.eventFor(sd, m + 1, stage); assert.equal(rec.eventAmt, ev ? ev.amt : 0);
+      if (ev) assert.ok(T0.events.includes(ev));
+    }
+    const d = B.describe(st);
+    assert.equal(d.stage, stage); assert.equal(d.income, T0.income); assert.equal(d.goal, T0.goal);
+    near(d.efMonths, Math.round(st.savings / d.needs * 100) / 100, "efMonths", 1e-9);
+  }
+  // 50/30/20 comparison
+  const cmp = B.compare503020(3200, 1500, 1100, 600);
+  assert.deepEqual(cmp.map((r) => [r.key, r.guide, r.guidePct]), [["needs", 1600, 50], ["wants", 960, 30], ["savings", 640, 20]]);
+  assert.deepEqual(cmp.map((r) => r.diff), [-100, 140, -40]);
+  near(cmp[0].pct, 1500 / 3200 * 100, "needs %", 0.006);
+  // emergency fund: months of needs covered
+  assert.equal(B.emergencyMonths(3600, 1200), 3); assert.equal(B.emergencyMonths(500, 0), 0);
+  // single loan: months from the amortisation formula n = -ln(1 - rB/P) / ln(1 + r), rounded up
+  const nIndep = (Bal, apr, P) => { const r = apr / 12; return Math.ceil(-Math.log(1 - r * Bal / P) / Math.log(1 + r) - 1e-9); };
+  assert.equal(B.amortMonths(1000, 0.12, 100), 11);                       // 10.59 -> 11
+  assert.equal(B.amortMonths(5000, 0.18, 200), nIndep(5000, 0.18, 200));  // 32 months
+  assert.equal(B.amortMonths(5000, 0.18, 200), 32);
+  assert.equal(B.amortMonths(1200, 0, 100), 12);
+  assert.equal(B.amortMonths(1000, 0.24, 20), Infinity, "payment equal to the monthly interest never pays it off");
+  for (const [Bal, apr, P] of [[1000, 0.12, 100], [5000, 0.18, 200], [2400, 0.24, 150], [800, 0.07, 75], [12000, 0.05, 400]]) {
+    const r = apr / 12, n = nIndep(Bal, apr, P);
+    // balance after k payments: B(1+r)^k - P((1+r)^k - 1)/r; the last payment clears what is left plus its interest
+    const left = Bal * (1 + r) ** (n - 1) - P * ((1 + r) ** (n - 1) - 1) / r;
+    const interest = (n - 1) * P + left * (1 + r) - Bal;
+    const res = B.payoff([{ balance: Bal, apr, min: P }], P);
+    assert.equal(res.months, n, `${Bal}@${apr}`); near(res.interest, Math.round(interest * 100) / 100, `${Bal}@${apr} interest`, 0.011);
+    assert.equal(B.payoff([{ balance: Bal, apr, min: 25 }], P, "snowball").months, n, "extra above the minimum counts too");
+  }
+  // several debts: an independent month-by-month simulation of both methods
+  const sim = (debts, budget, method) => {
+    const b = debts.map((d) => d.balance); let months = 0, interest = 0;
+    const order = [];
+    while (b.some((x) => x > 1e-9) && months < 600) {
+      months++;
+      b.forEach((x, i) => { if (x > 1e-9) { const it = x * debts[i].apr / 12; b[i] += it; interest += it; } });
+      let cash = budget;
+      b.forEach((x, i) => { if (x > 1e-9) { const p = Math.min(debts[i].min, b[i]); b[i] -= p; cash -= p; } });
+      for (;;) {
+        const live = b.map((x, i) => i).filter((i) => b[i] > 1e-9);
+        if (!live.length || cash <= 1e-9) break;
+        live.sort((i, j) => method === "snowball" ? b[i] - b[j] || debts[j].apr - debts[i].apr || i - j : debts[j].apr - debts[i].apr || b[i] - b[j] || i - j);
+        const p = Math.min(cash, b[live[0]]); b[live[0]] -= p; cash -= p;
+      }
+      b.forEach((x, i) => { if (x <= 1e-9 && !order.includes(i)) { b[i] = 0; order.push(i); } });
+    }
+    return { months, interest: Math.round(interest * 100) / 100, order };
+  };
+  const D = B.DEFAULT_DEBTS;
+  for (const method of ["avalanche", "snowball"]) {
+    const got = B.payoff(D, 450, method), want = sim(D, 450, method);
+    assert.equal(got.months, want.months); near(got.interest, want.interest, method, 0.011);
+    assert.deepEqual(got.order, want.order.map((i) => D[i].name));
+  }
+  assert.deepEqual(B.payoff(D, 450, "avalanche").order, ["Credit card", "Store card", "Car loan"], "avalanche: 24% card first");
+  assert.equal(B.payoff(D, 450, "snowball").order[0], "Store card", "snowball: smallest balance first");
+  assert.ok(B.payoff(D, 450, "avalanche").interest < B.payoff(D, 450, "snowball").interest);
+  const rr = makeRng(2024);
+  for (let k = 0; k < 150; k++) {
+    const debts = Array.from({ length: rr.int(2, 4) }, () => { const bal = rr.int(2, 60) * 100; return { balance: bal, apr: rr.int(0, 30) / 100, min: Math.max(25, Math.round(bal * 0.03)) }; });
+    const budget = debts.reduce((s, d) => s + d.min, 0) + rr.int(0, 20) * 25;
+    const a = B.payoff(debts, budget, "avalanche"), sn = B.payoff(debts, budget, "snowball");
+    const wa = sim(debts, budget, "avalanche");
+    if (!a.feasible) { assert.ok(wa.months >= 600 || a.reason === "never"); continue; }
+    assert.equal(a.months, wa.months); near(a.interest, wa.interest, "random avalanche", 0.011);
+    assert.ok(a.interest <= sn.interest + 0.011, "avalanche never pays more interest than snowball");
+  }
+  assert.deepEqual(B.payoff(D, 200, "avalanche"), { feasible: false, reason: "budget", minSum: 257 });
+  assert.equal(B.payoff([{ balance: 10000, apr: 0.3, min: 250 }], 250).reason, "never");
+});
+
 T("typing-trainer", "WPM, accuracy, fingers, comparing", () => {
   const Y = M("typing-trainer");
   assert.equal(Y.wpm(250, 60000), 50);       // 250 chars = 50 words in 1 minute
@@ -731,6 +835,67 @@ T("typing-trainer", "WPM, accuracy, fingers, comparing", () => {
     assert.equal(f.choices[f.a.index], Y.fingerFor(f.data.key));
     assert.equal(hr.choices[hr.a.index], hr.data.hand === "left" ? "A S D F" : "J K L ;");
   }
+});
+
+T("typing-trainer", "progressive levels, pass rules, unlocks, heat-map and saved progress", () => {
+  const Y = M("typing-trainer");
+  assert.deepEqual(Y.LEVELS.map((L) => L.id), ["home", "top", "bottom", "numbers", "caps", "punct", "common", "words", "para"]);
+  // drills only use keys taught so far (cumulative), until the free-text levels
+  const allowed = ["asdfghjkl; ", "qwertyuiop", "zxcvbnm,./", "1234567890", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+  let pool = "";
+  Y.LEVELS.slice(0, 5).forEach((L, i) => { pool += allowed[i]; for (const p of L.phrases) for (const ch of p) assert.ok(pool.includes(ch), `${L.id}: "${ch}" in "${p}" not taught yet`); });
+  assert.ok(Y.LEVELS[5].phrases.every((p) => /[.,;:'"?!()-]/.test(p)), "punctuation drills use punctuation");
+  assert.ok(Y.LEVELS[4].phrases.every((p) => /[A-Z]/.test(p)), "capital drills use capitals");
+  for (const L of Y.LEVELS) {
+    assert.ok(L.phrases.length >= 4, L.id + " drills");
+    assert.ok(L.pass.acc >= 95 && L.pass.wpm > 0, L.id + " pass rule");
+  }
+  for (let i = 1; i < Y.LEVELS.length; i++) assert.ok(Y.LEVELS[i].pass.wpm >= Y.LEVELS[i - 1].pass.wpm, "speed targets never drop");
+  const para = Y.LEVELS.find((L) => L.id === "para");
+  assert.equal(para.timed, 60); assert.ok(para.phrases.every((p) => p.length >= 200));
+  // a full minute of typing: WPM = correct characters / 5
+  assert.equal(Y.wpm(150, 60000), 30);
+  // pass rule needs both targets
+  assert.equal(Y.passes("home", 10, 95), true);
+  assert.equal(Y.passes("home", 9.9, 100), false);
+  assert.equal(Y.passes("home", 40, 94), false);
+  assert.equal(Y.passes(8, 25, 96), true); assert.equal(Y.passes("para", 24, 99), false);
+  // unlocking
+  assert.deepEqual(Y.unlocked([]), [0]);
+  assert.deepEqual(Y.unlocked(["home"]), [0, 1]);
+  assert.deepEqual(Y.unlocked(["home", "top", "numbers"]), [0, 1, 2, 4]);
+  assert.equal(Y.unlocked(Y.LEVELS.map((L) => L.id)).length, Y.LEVELS.length);
+  // heat-map: counted on the key that should have been pressed
+  let h = { tries: {}, errs: {} };
+  h = Y.recordKey(h, "a", "a"); h = Y.recordKey(h, "a", "s"); h = Y.recordKey(h, "A", "A"); h = Y.recordKey(h, "?", "/");
+  h = Y.recordKey(h, " ", " "); h = Y.recordKey(h, "j", "k"); h = Y.recordKey(h, "j", "j"); h = Y.recordKey(h, "j", "h");
+  assert.deepEqual(h.tries, { a: 3, "/": 1, " ": 1, j: 3 });
+  assert.deepEqual(h.errs, { a: 1, "/": 1, j: 2 });
+  assert.equal(Y.errorRate(h, "j"), 2 / 3); assert.equal(Y.errorRate(h, "q"), 0);
+  assert.deepEqual(Y.weakestKeys(h), ["j", "a"], "keys tried fewer than 3 times are ignored");
+  assert.deepEqual(Y.weakestKeys(h, 3, 1), ["/", "j", "a"]);
+  assert.equal(Y.baseKey("Q"), "q"); assert.equal(Y.baseKey('"'), "'");
+  // saved progress (fake storage)
+  assert.ok(Y.STORAGE_KEY.startsWith("freearithmetic."));
+  const mem = {}; const store = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); } };
+  assert.deepEqual(Y.loadProgress(store), { passed: [], heat: { tries: {}, errs: {} } });
+  assert.equal(Y.saveProgress(store, { passed: ["home", "top"], heat: h }), true);
+  assert.deepEqual(Y.loadProgress(store), { passed: ["home", "top"], heat: h });
+  mem[Y.STORAGE_KEY] = "{not json";
+  assert.deepEqual(Y.loadProgress(store).passed, []);
+  mem[Y.STORAGE_KEY] = JSON.stringify({ passed: ["home", "bogus"] });
+  assert.deepEqual(Y.loadProgress(store).passed, ["home"]);
+  const broken = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } };
+  assert.deepEqual(Y.loadProgress(broken).passed, []); assert.equal(Y.saveProgress(broken, { passed: [] }), false);
+  assert.deepEqual(Y.loadProgress(null).passed, []);
+  // describe: timed level shows the clock; challenge 6 needs a pass
+  const st = Y.initial(); st.level = 8; st.ms = 15500;
+  const d = Y.describe(st);
+  assert.equal(d.level, "para"); assert.equal(d.timed, 60); assert.equal(d.timeLeft, 45);
+  const sim = MODS["typing-trainer"].default;
+  assert.equal(sim.challenges.length, 6);
+  assert.equal(sim.challenges[5].check({ ...Y.initialState(), passed: ["home"] }), true);
+  assert.equal(sim.challenges[2].check({ ...Y.initialState(), levelsDone: ["words"] }), true, "old challenge still uses the 'words' level id");
 });
 
 T("market-sim", "equilibrium, shortage and surplus, shifts", () => {

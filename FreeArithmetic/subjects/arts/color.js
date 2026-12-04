@@ -52,7 +52,8 @@ G["art.colorName"] = {
 G["art.mixing"] = {
   lesson: (p = {}) => (p.mode === "tertiary"
     ? "**Tertiary colours** are made by mixing a primary colour with the secondary colour next to it on the colour wheel.\n\nThere are six: red-orange, yellow-orange, yellow-green, blue-green, blue-violet and red-violet. The primary colour's name comes first.\n\nExample: yellow + green = yellow-green, a fresh spring-leaf colour."
-    : "With paint, the three **primary colours** are **red, yellow and blue**. You cannot mix them from other paints.\n\n" +
+    : "On the traditional artist's colour wheel used for paint (the **RYB** wheel), the three **primary colours** are **red, yellow and blue**. You cannot mix any of them from the other two.\n\n" +
+      "(Light on a screen uses different primaries: red, green and blue. Printer inks use cyan, magenta and yellow.)\n\n" +
       "Mixing two primaries makes a **secondary colour**:\n**red + yellow = orange**\n**yellow + blue = green**\n**blue + red = purple (violet)**\n\n" +
       "On the colour wheel, each secondary colour sits halfway between the two primaries that make it."),
   gen(r, level, p = {}) {
@@ -88,7 +89,7 @@ G["art.colorWheel"] = {
   lesson: (p = {}) => (p.mode === "warmcool"
     ? "Colours can feel **warm** or **cool**.\n\n**Warm colours** are reds, oranges and yellows: they remind us of fire and sunshine and seem to jump forward in a picture.\n\n**Cool colours** are greens, blues and violets: they remind us of water, grass and shadows and seem calm and far away.\n\nOn the colour wheel the warm colours fill one half and the cool colours fill the other."
     : "The **colour wheel** arranges colours in a circle in rainbow order: red, red-orange, orange, yellow-orange, yellow, yellow-green, green, blue-green, blue, blue-violet, violet, red-violet, and back to red.\n\n" +
-      "**Primary** colours (red, yellow, blue) are evenly spaced, a third of the way round from each other. **Secondary** colours (orange, green, violet) sit halfway between two primaries. **Tertiary** colours fill the gaps and have two-part names such as blue-green.\n\n" +
+      "On this traditional artist's (RYB) wheel, the **primary** colours (red, yellow, blue) are evenly spaced, a third of the way round from each other. **Secondary** colours (orange, green, violet) sit halfway between two primaries. **Tertiary** colours fill the gaps and have two-part names such as blue-green.\n\n" +
       "Every tertiary name starts with its primary colour: red-orange, not orange-red."),
   gen(r, level, p = {}) {
     const mode = p.mode || "classify";
@@ -118,14 +119,14 @@ G["art.colorWheel"] = {
     const pool = p.set === "ps" ? L(level, [[0, 4, 8, 2, 6, 10], [0, 4, 8, 2, 6, 10], [0, 4, 8, 2, 6, 10], [0, 4, 8, 2, 6, 10, 1, 7], WHEEL.map((_, i) => i)]) : WHEEL.map((_, i) => i);
     if (p.set === "ps" && level <= 2) {
       const ans = r.pick([0, 4, 8]);
-      return mc(r, { q: "Which one is a **primary colour**?", correct: ans, wrongs: [2, 6, 10, 1, 5], n: L(level, [3, 4]), label: (x) => wname(x, "young"),
-        hints: ["There are three primary colours.", "Primary colours can't be mixed from other paints: red, yellow and blue."], steps: [`${cap(wname(ans, "young"))} is a primary colour.`], data: { idx: ans, mode, ask: "pick" } });
+      return mc(r, { q: "On the artist's paint colour wheel, which one is a **primary colour**?", correct: ans, wrongs: [2, 6, 10, 1, 5], n: L(level, [3, 4]), label: (x) => wname(x, "young"),
+        hints: ["There are three primary colours.", "For paint, the primary colours are red, yellow and blue."], steps: [`${cap(wname(ans, "young"))} is a primary colour.`], data: { idx: ans, mode, ask: "pick" } });
     }
     const i = r.pick(pool);
     const opts = ["primary", "secondary", "tertiary"];
-    return mc(r, { q: `Is **${wname(i, p.set === "ps" ? "young" : "full")}** a primary, secondary or tertiary colour?`, correct: kind(i), wrongs: opts, n: p.set === "ps" && level < 4 ? 2 : 3, label: (x) => x,
+    return mc(r, { q: `On the artist's (RYB) colour wheel, is **${wname(i, p.set === "ps" ? "young" : "full")}** a primary, secondary or tertiary colour?`, correct: kind(i), wrongs: opts, n: p.set === "ps" && level < 4 ? 2 : 3, label: (x) => x,
       visual: swatch([WHEEL_HEX[i]]),
-      hints: ["Primary: red, yellow, blue. Secondary: orange, green, violet.", "Tertiary colours have two-part names like blue-green."], steps: [`${cap(wname(i))} is a **${kind(i)}** colour.`], data: { idx: i, mode } });
+      hints: ["On the RYB wheel, primary: red, yellow, blue. Secondary: orange, green, violet.", "Tertiary colours have two-part names like blue-green."], steps: [`${cap(wname(i))} is a **${kind(i)}** colour.`], data: { idx: i, mode } });
   },
 };
 
@@ -324,7 +325,7 @@ function hueOf([R, G2, B]) {
 export const PHI = (1 + Math.sqrt(5)) / 2;
 G["art.proportion"] = {
   lesson: (p = {}) => ({
-    golden: "The **golden ratio** φ (phi) ≈ **1.618** has been used by artists and architects for centuries because many people find its proportions pleasing.\n\n" +
+    golden: "The **golden ratio** φ (phi) ≈ **1.618** is a proportion that some artists, architects and designers use on purpose, and that some people find especially pleasing (claims that it is hidden in every famous artwork are exaggerated).\n\n" +
       "A **golden rectangle** has long side ÷ short side = φ. To find the long side, multiply the short side by 1.618; to find the short side, divide the long side by 1.618.\n\n" +
       "A line is split in the golden ratio when whole ÷ larger part = larger part ÷ smaller part = φ. So larger part = whole ÷ φ.\n\nExample: a 10 cm short side needs a long side of 10 × 1.618 ≈ 16.2 cm.",
     thirds: "The **rule of thirds** divides a picture into a 3 × 3 grid with two vertical and two horizontal lines. Placing the main subject on a line, or where two lines cross, often makes a livelier picture than putting it dead centre.\n\n" +

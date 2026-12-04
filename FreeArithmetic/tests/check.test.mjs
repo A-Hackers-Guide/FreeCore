@@ -155,3 +155,16 @@ test("renderer: maths, markup, speech and plain text", () => {
   assert.match(tex("\\lim_{x \\to 0} \\frac{\\sin x}{x}"), /m-lims/);
   assert.doesNotMatch(md("<script>alert(1)</script>"), /<script>/);
 });
+
+test("order answers: identical tiles may swap and listed alternatives are accepted", async () => {
+  const { check: chk } = await import("../engine/check.js");
+  const p = { choices: ["the", "dog", "the", "sees", "cat."], a: { kind: "order", order: [0, 4, 3, 2, 1] } };
+  assert.equal(chk([0, 4, 3, 2, 1], p.a, p).ok, true);
+  assert.equal(chk([2, 4, 3, 0, 1], p.a, p).ok, true, "the two 'the' tiles are interchangeable");
+  assert.equal(chk([0, 1, 3, 2, 4], p.a, p).ok, false);
+  assert.equal(chk([0, 0, 3, 2, 1], p.a, p).ok, false, "a tile cannot be used twice");
+  const q = { choices: ["Hoy", "hace", "calor."], a: { kind: "order", order: [0, 1, 2], alts: [["Hace", "calor", "hoy."]] } };
+  assert.equal(chk([1, 2, 0], q.a, q).ok, true, "alternative order (case and final punctuation ignored)");
+  assert.equal(chk([2, 1, 0], q.a, q).ok, false);
+  assert.equal(chk([1, 2], q.a, q).ok, false);
+});

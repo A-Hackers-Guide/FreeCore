@@ -29,7 +29,7 @@ Who helps you learn at school? || teacher || farmer|firefighter|pilot|baker || T
 Who takes care of your teeth? || dentist || farmer|police officer|baker|pilot || Dentists check and clean teeth.
 Who helps keep people safe and directs traffic? || police officer || baker|librarian|artist|farmer || Police officers help keep the community safe.
 Who helps sick animals? || veterinarian || teacher|baker|bus driver|mail carrier || A veterinarian (vet) is an animal doctor.
-Who drives children to school in a big yellow vehicle? || bus driver || pilot|farmer|dentist|chef || The school bus driver takes children to school safely.
+Who drives children to school in a big bus? || bus driver || pilot|farmer|dentist|chef || The school bus driver takes children to school safely.
 Who helps you find books at the library? || librarian || dentist|firefighter|farmer|pilot || Librarians help people find books.
 Who bakes bread to sell? || baker || firefighter|dentist|librarian|pilot || Bakers make bread and cakes.
 Who picks up trash and recycling? || sanitation worker || chef|nurse|teacher|pilot || Sanitation workers keep the community clean.`));
@@ -113,7 +113,7 @@ Where does the President live and work? || the White House || the Statue of Libe
 Which statue in New York Harbor holds up a torch? || the Statue of Liberty || the Lincoln Memorial|Mount Rushmore|the Liberty Bell|the Washington Monument || The Statue of Liberty welcomes people arriving by sea.
 Which cracked bell in Philadelphia is a symbol of freedom? || the Liberty Bell || the Statue of Liberty|the White House|Mount Rushmore|the Golden Gate Bridge || The Liberty Bell has a famous crack.
 The 13 stripes on the flag stand for the first 13... || colonies || cities|rivers|holidays|mountains || The colonies became the first states.
-What is the promise to the flag many students say at school? || the Pledge of Allegiance || the Bill of Rights|the alphabet song|a lullaby || The Pledge of Allegiance is a promise of loyalty.
+In the United States, what is the promise to the flag many students say at school? || the Pledge of Allegiance || the Bill of Rights|the alphabet song|a lullaby || The Pledge of Allegiance is a promise of loyalty.
 Which mountain carving shows the faces of four presidents? || Mount Rushmore || the Statue of Liberty|the Liberty Bell|the White House|the Lincoln Memorial || Mount Rushmore is in South Dakota.
 What is the name of the U.S. national anthem? || The Star-Spangled Banner || Happy Birthday|Twinkle, Twinkle, Little Star|Row, Row, Row Your Boat || The national anthem is The Star-Spangled Banner.`));
 
@@ -122,13 +122,13 @@ add(F("holidays", "U.S. holidays",
   "Think about *why* people celebrate each holiday.",
   `Which holiday celebrates the birthday of the United States on July 4? || Independence Day || Thanksgiving|Labor Day|Memorial Day|Presidents' Day || The Declaration of Independence was adopted on July 4, 1776.
 In which month is Thanksgiving in the United States? || November || July|February|May|January || Thanksgiving is the fourth Thursday in November.
-Which holiday honours a leader who worked for civil rights and fair treatment? || Martin Luther King Jr. Day || Labor Day|Flag Day|Thanksgiving|New Year's Day || Dr. King led the civil rights movement.
+In the United States, which holiday honours a leader who worked for civil rights and fair treatment? || Martin Luther King Jr. Day || Labor Day|Flag Day|Thanksgiving|New Year's Day || Dr. King led the civil rights movement.
 On which date do many people celebrate New Year's Day? || January 1 || July 4|October 31|March 17|November 11 || New Year's Day is January 1.
-Which holiday honours workers and comes on the first Monday in September? || Labor Day || Thanksgiving|Memorial Day|Flag Day|Presidents' Day || Labor Day honours working people.
-Presidents' Day is in which month? || February || July|October|December|June || It honours presidents around Washington's February birthday.
+In the United States, which holiday honours workers and comes on the first Monday in September? || Labor Day || Thanksgiving|Memorial Day|Flag Day|Presidents' Day || Labor Day honours working people.
+In the United States, Presidents' Day is in which month? || February || July|October|December|June || It honours presidents around Washington's February birthday.
 Which holiday honours all people who have served in the U.S. military? || Veterans Day || Labor Day|New Year's Day|Thanksgiving|Valentine's Day || Veterans Day is November 11.
 Which holiday remembers U.S. military members who died while serving? || Memorial Day || Labor Day|Independence Day|New Year's Day|Thanksgiving || Memorial Day is the last Monday in May.
-What do many people watch on Independence Day? || fireworks || an egg hunt|trick-or-treaters|snow sculptures || Fireworks are a July 4 tradition.
+What do many Americans watch on Independence Day (July 4)? || fireworks || an egg hunt|trick-or-treaters|snow sculptures || Fireworks are a July 4 tradition.
 Flag Day, on June 14, honours the... || U.S. flag || first airplane|first library|ocean|moon || The flag was adopted on June 14, 1777.`));
 
 add(F("rulesWhy", "Rules and laws",
@@ -146,18 +146,18 @@ Who helps make sure people follow laws in a town? || police officers || bakers|p
 Why are there laws against littering? || to keep places clean and healthy || to make more trash|to feed birds|to fill up parks || Clean places are healthier for everyone.`));
 
 add(F("leaders", "Leaders and government",
-  "A **leader** helps a group make decisions and solve problems. A good leader listens and is fair.\n\nDifferent places have different leaders. A school has a **principal**. A city or town has a **mayor**. A state has a **governor**. The United States has a **President**.\n\nIn the United States, people choose many leaders by **voting**. Americans elect a President every 4 years.",
+  "A **leader** helps a group make decisions and solve problems. A good leader listens and is fair.\n\nDifferent places have different leaders. A school has a **principal**. A city or town has a **mayor**. In the United States, each state has a **governor**, and the whole country has a **President**.\n\nIn the United States, people choose many leaders by **voting**. Americans elect a President every 4 years.",
   "Match the leader to the place: school, city, state or country.",
   `Who is the leader of a school? || principal || mayor|governor|President|judge || The principal leads a school.
 Who is the leader of a city or town? || mayor || principal|governor|President|captain || A mayor leads a city or town.
-Who is the leader of a state? || governor || mayor|principal|President|captain || Each state has a governor.
+In the United States, who is the leader of a state? || governor || mayor|principal|President|captain || Each state has a governor.
 Who is the leader of the United States? || the President || a governor|a mayor|a principal|a judge || The President leads the country.
 How do Americans choose the President? || by voting in an election || by drawing names from a hat|the oldest person is chosen|by running a race || Citizens vote in elections.
 How often do Americans elect a President? || every 4 years || every year|every 10 years|every 2 years|every 6 years || Presidential elections are every four years.
 What does a good leader do? || listens to others and is fair || yells at everyone|breaks the rules|only helps friends || Good leaders are fair.
 In what building does a mayor often work? || city hall || the White House|the post office|the library|the fire station || City government meets at city hall.
-Who works in Congress making laws for the whole country? || senators and representatives || librarians|bus drivers|principals|bakers || Congress makes national laws.
-Where does the President live? || the White House || city hall|a state capitol|the Supreme Court building|the Pentagon || The White House is the President's home.`));
+Who works in the U.S. Congress making laws for the whole country? || senators and representatives || librarians|bus drivers|principals|bakers || Congress makes national laws.
+Where does the U.S. President live? || the White House || city hall|a state capitol|the Supreme Court building|the Pentagon || The White House is the President's home.`));
 
 add(F("mapTools", "Maps and globes",
   "A **map** is a drawing of a place as if you were looking down from above. A **globe** is a round model of Earth.\n\nMost maps have helpful parts. The **title** tells what the map shows. The **map key** (or legend) tells what the symbols mean. The **compass rose** shows directions: north, south, east and west. The **scale** helps you find real distances.\n\nOn most maps, north is at the top, and water is coloured blue.",

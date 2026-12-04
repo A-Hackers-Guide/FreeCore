@@ -47,14 +47,14 @@ export const ORDERS = {
     lesson: "A **cheque** (check) is a written instruction telling your bank to pay someone from your account.\n\nTo write one: fill in the **date**, the **payee** (who you are paying), the **amount in numbers**, the **amount in words** (with cents as a fraction over 100), an optional **memo**, and finally your **signature**. Then record it in your **check register** and subtract it from your balance.\n\nWriting the amount in words makes it hard for anyone to change the number.",
     hint: "The signature makes it valid, so it comes after everything else is filled in.",
     items: [
-      { q: "Put the steps for writing a cheque in order.", seq: ["Write the date", "Write the payee's name", "Write the amount in numbers", "Write the amount in words", "Add a memo (what it's for)", "Sign the cheque", "Record it in your register"], why: "Fill in every detail, sign last, then record it so your balance stays accurate." },
+      { q: "Fill in a cheque from top to bottom and left to right, then sign it and record it. Put the steps in that order.", seq: ["Write the date", "Write the payee's name", "Write the amount in numbers", "Write the amount in words", "Add a memo (what it's for)", "Sign the cheque", "Record it in your register"], why: "Fill in every detail, sign last, then record it so your balance stays accurate." },
     ],
   },
   scam_steps: {
     lesson: "If you think you've been targeted by a scam or your information was stolen, acting quickly limits the damage.\n\n**Stop** responding to the scammer. **Contact your bank or card company** using the number on your card (not one from the message). **Change passwords** and turn on two-factor authentication. **Report** it to the platform and, in the US, to the Federal Trade Commission. **Monitor** your accounts and credit reports for anything unusual.\n\nIt isn't embarrassing: scammers fool smart people every day.",
     hint: "Stop the bleeding first, then secure accounts, then report and keep watch.",
     items: [
-      { q: "You realise you typed your bank password into a fake website. Put these steps in order.", seq: ["Stop using the fake site and don't reply to the message", "Call your bank using the number on your card", "Change your password and turn on two-factor authentication", "Report the scam", "Keep checking your account for strange activity"], why: "Cut contact, secure the account, report, and monitor." },
+      { q: "You realise you typed your bank password into a fake website. Put these steps in order.", seq: ["Stop using the fake site and don't reply to the message", "Call your bank right away using the number on your card", "Once the bank has secured your account, change your password and turn on two-factor authentication", "With the account safe, report the scam (in the US, to the Federal Trade Commission)", "In the weeks afterwards, keep checking your account for strange activity"], why: "Cut contact, secure the account, report, and monitor." },
     ],
   },
 };
@@ -105,7 +105,7 @@ export const BANKS = {
       ["Sam has \\$5. A toy costs \\$8. Can Sam buy it today?", "No, Sam needs more money", ["Yes, easily", "Yes, with \\$3 left", "Yes, toys are free"], "\\$5 is less than \\$8.", "💵"],
       ["Ava spent her money on candy and now can't buy the ball she wanted. What can she learn?", "Think about what you want most before you spend", ["Always buy candy first", "Balls are bad", "Never save"], "Choosing carefully helps you get what matters most.", "⚽"],
       ["Which choice helps you save for a bigger goal?", "Skip a small treat today", ["Buy every treat you see", "Lose your money", "Borrow from everyone"], "Skipping small buys adds up.", "🐷"],
-      ["Two snacks cost the same. One is a fruit cup and one is a candy bar. Which is a need for your body?", "The fruit cup is the healthier choice", ["The candy bar is a need", "Neither is food", "Both are toys"], "Healthy food meets a need; treats are wants.", "🍎"],
+      ["Two snacks cost the same. One is a fruit cup and one is a candy bar. Which is the healthier choice for your body?", "The fruit cup", ["The candy bar", "Neither one is food", "Both are toys"], "Healthy food meets a need; treats are wants.", "🍎"],
     ],
   },
   bank_why: {
@@ -169,7 +169,7 @@ export const BANKS = {
     ],
   },
   income_types: {
-    lesson: "People receive money (**income**) in different ways.\n\n**Wages** are pay per hour worked. A **salary** is a fixed amount per year, paid in regular portions. **Tips** are extra money customers give for service. **Commission** is a percentage of sales a person makes. **Interest** is money earned on savings or paid for lending. **Dividends** are payments some companies make to shareholders. A **gift** or **allowance** is money given, not earned.\n\nEarned income comes from working; other income, like interest and dividends, comes from money you already have.",
+    lesson: "People receive money (**income**) in different ways.\n\n**Wages** are pay per hour worked. A **salary** is a fixed amount per year, paid in regular portions. **Tips** are extra money customers give for service. **Commission** is a percentage of sales a person makes. **Interest** is money earned on savings or from lending money to others. **Dividends** are payments some companies make to shareholders. A **gift** or **allowance** is money given, not earned.\n\nEarned income comes from working; other income, like interest and dividends, comes from money you already have.",
     hint: "How is the amount decided: by hours, by year, by sales, or by money you already have?",
     items: [
       ["Kira earns \\$15 for each hour she works at a café. This income is called...", "Wages", ["Salary", "Commission", "Dividends"], "Pay by the hour is a wage.", ""],
@@ -208,7 +208,7 @@ export const BANKS = {
     lesson: "**Identity theft** is when someone uses your personal information (name, birth date, Social Security number, account numbers, passwords) to pretend to be you, often to steal money or open accounts.\n\nProtect yourself: use **strong, unique passwords** and **two-factor authentication**; don't overshare online; shred documents with personal details; only enter information on secure sites you reached yourself; and be careful on public Wi-Fi.\n\nWarning signs include bills for things you didn't buy or accounts you didn't open. Act quickly by contacting the company and reporting it.",
     hint: "Protect personal information and keep accounts locked down.",
     items: [
-      ["Which piece of information is most important to keep private?", "Your Social Security number", ["Your favourite sport", "Your shoe size", "Your favourite food"], "SSNs can be used to open accounts in your name.", ""],
+      ["In the United States, which piece of information is most important to keep private?", "Your Social Security number", ["Your favourite sport", "Your shoe size", "Your favourite food"], "SSNs can be used to open accounts in your name.", ""],
       ["What is two-factor authentication?", "A second check (like a code) in addition to your password", ["Using two passwords that are the same", "Writing your password twice", "Sharing your password with two friends"], "It stops thieves who only know your password.", ""],
       ["What should you do with old bank letters?", "Shred them", ["Throw them whole in the recycling", "Post a photo online", "Leave them on a bus"], "Shredding protects your details.", ""],
       ["Which is a sign your identity may have been stolen?", "A bill for an account you never opened", ["Your birthday arrives", "Your phone battery is low", "Your bank's logo changed"], "Unknown accounts are a red flag.", ""],
@@ -293,7 +293,7 @@ export const BANKS = {
     hint: "Grants and scholarships are free money; loans are repaid with interest.",
     items: [
       ["Which type of aid usually does NOT need to be repaid?", "A grant", ["A federal student loan", "A private student loan", "A credit card"], "Grants are gift aid.", ""],
-      ["What does FAFSA stand for?", "Free Application for Federal Student Aid", ["Federal Agency for Student Accounts", "Financial Aid For Sports Athletes", "Fixed Annual Fee for Student Aid"], "It's the US form for federal aid.", ""],
+      ["In the US, what does FAFSA stand for?", "Free Application for Federal Student Aid", ["Federal Agency for Student Accounts", "Financial Aid For Sports Athletes", "Fixed Annual Fee for Student Aid"], "It's the US form for federal aid.", ""],
       ["A scholarship awarded for excellent grades is based on...", "Merit", ["Debt", "Interest", "Credit score"], "Merit scholarships reward achievement.", ""],
       ["Which aid involves working a part-time job while studying?", "Work-study", ["A grant", "A deduction", "A scholarship"], "Work-study provides earned income.", ""],
       ["A sensible order for paying for college is...", "Grants and scholarships first, then work and savings, then loans", ["Loans first, always", "Credit cards first", "Only private loans"], "Use free money before borrowing.", ""],
@@ -304,24 +304,24 @@ export const BANKS = {
     lesson: "Taxes pay for public services like roads, schools and emergency services.\n\nIn the US: when you start a job you fill in a **W-4** so your employer knows how much tax to **withhold** from each paycheck. After the year ends, your employer sends a **W-2** showing your earnings and taxes withheld. You then file a **tax return**; if too much was withheld you get a **refund**, and if too little, you owe the difference.\n\nA **deduction** lowers your **taxable income**; a **tax credit** lowers your **tax bill** directly, dollar for dollar. **FICA** taxes (Social Security and Medicare) are also withheld from pay.",
     hint: "Recall what each form or term does.",
     items: [
-      ["Which form do you fill in for a new employer so they know how much tax to withhold?", "W-4", ["W-2", "1099", "FAFSA"], "W-4 sets your withholding.", ""],
-      ["Which form shows your yearly earnings and taxes withheld from a job?", "W-2", ["W-4", "I-9", "1040-ES"], "Employers send W-2s after the year ends.", ""],
+      ["In the US, which form do you fill in for a new employer so they know how much tax to withhold?", "W-4", ["W-2", "1099", "FAFSA"], "W-4 sets your withholding.", ""],
+      ["In the US, which form shows your yearly earnings and taxes withheld from a job?", "W-2", ["W-4", "I-9", "1040-ES"], "Employers send W-2s after the year ends.", ""],
       ["A tax credit...", "Reduces your tax bill dollar for dollar", ["Increases your taxable income", "Is the same as a refund always", "Is a loan from the government"], "Credits cut the tax owed directly.", ""],
       ["A tax deduction...", "Reduces your taxable income", ["Reduces the tax bill dollar for dollar", "Is a penalty", "Is a type of wage"], "Deductions lower the income that's taxed.", ""],
       ["If more tax was withheld than you owe, you receive a...", "Refund", ["Bill", "Fine", "Loan"], "Over-withholding is returned.", ""],
-      ["FICA taxes fund...", "Social Security and Medicare", ["Your employer's profits", "Only city parks", "Private insurance companies"], "FICA = Federal Insurance Contributions Act.", ""],
+      ["In the US, FICA taxes fund...", "Social Security and Medicare", ["Your employer's profits", "Only city parks", "Private insurance companies"], "FICA = Federal Insurance Contributions Act.", ""],
     ],
   },
   retirement: {
-    lesson: "Retirement accounts help people save for when they stop working, often with **tax advantages**.\n\nA **401(k)** (or 403(b)) is offered through an employer; contributions come straight from your paycheck, and many employers add a **match**, which is extra money on top of yours. An **IRA** (Individual Retirement Account) is opened by an individual.\n\n**Traditional** accounts: contributions may reduce taxable income now; withdrawals in retirement are taxed. **Roth** accounts: contributions are made after tax; qualified withdrawals in retirement are tax-free. **Vesting** schedules decide when employer contributions fully belong to you. Starting early gives **compound growth** more time. This is general education, not advice.",
+    lesson: "Retirement accounts help people save for when they stop working, often with **tax advantages**. The account names below are from the United States; other countries have their own versions.\n\nA **401(k)** (or 403(b)) is offered through an employer; contributions come straight from your paycheck, and many employers add a **match**, which is extra money on top of yours. An **IRA** (Individual Retirement Account) is opened by an individual.\n\n**Traditional** accounts: contributions may reduce taxable income now; withdrawals in retirement are taxed. **Roth** accounts: contributions are made after tax; qualified withdrawals in retirement are tax-free. **Vesting** schedules decide when employer contributions fully belong to you. Starting early gives **compound growth** more time. This is general education, not advice.",
     hint: "Think about who offers the account and when taxes are paid.",
     items: [
-      ["Which retirement account is offered through an employer?", "A 401(k)", ["An IRA you open yourself", "A checking account", "A credit card"], "401(k)s are employer-sponsored.", ""],
-      ["In a Roth account, when are taxes paid?", "Before the money goes in; qualified withdrawals are tax-free", ["Only when you withdraw", "Never at all", "Twice"], "Roth contributions are after-tax.", ""],
+      ["In the US, which retirement account is offered through an employer?", "A 401(k)", ["An IRA you open yourself", "A checking account", "A credit card"], "401(k)s are employer-sponsored.", ""],
+      ["In a US Roth account (Roth IRA or Roth 401(k)), when are taxes paid?", "Before the money goes in; qualified withdrawals are tax-free", ["Only when you withdraw", "Never at all", "Twice"], "Roth contributions are after-tax.", ""],
       ["An employer 'match' is...", "Extra money the employer adds based on your contributions", ["A fee you pay", "A type of loan", "A tax penalty"], "Matching is often described as free money for saving.", ""],
       ["What does 'vesting' determine?", "When employer contributions fully become yours", ["Your interest rate", "Your salary", "Your tax bracket"], "Vesting schedules can take several years.", ""],
       ["Why does starting to save for retirement early help?", "Compound growth has more time to work", ["Interest rates are higher for young people", "Taxes are lower forever", "It doesn't matter"], "Time is a powerful ingredient in compounding.", ""],
-      ["In a traditional 401(k), contributions are usually made...", "Before income tax, and withdrawals are taxed later", ["After tax, and withdrawals are tax-free", "Only by the employer", "In cash at the bank"], "Traditional accounts defer tax.", ""],
+      ["In a traditional 401(k) (a US workplace plan), contributions are usually made...", "Before income tax, and withdrawals are taxed later", ["After tax, and withdrawals are tax-free", "Only by the employer", "In cash at the bank"], "Traditional accounts defer tax.", ""],
     ],
   },
   apr_apy: {

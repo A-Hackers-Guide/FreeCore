@@ -27,6 +27,38 @@ export function termsFor(GLOSSARY, p = {}) {
   const lo = GI[p.from ?? "prek"] ?? 0, hi = GI[p.to ?? "college"] ?? GRADES.length - 1;
   return GLOSSARY.filter((t) => (GI[t.grade] ?? 0) >= lo && (GI[t.grade] ?? 0) <= hi && (!p.cats || p.cats.includes(t.cat)));
 }
+// Broader terms that also "fit" a narrower one: never offer one as a wrong answer for the other
+// (evaporation IS a physical change; a square IS a rectangle). Lower-case, across all subjects.
+const BROADER = {
+  "physical change": ["evaporation", "condensation", "melting", "freezing", "boiling", "sublimation", "deposition", "dissolving"],
+  "chemical change": ["rusting", "burning", "combustion", "chemical reaction", "oxidation", "fermentation"],
+  "change of state": ["evaporation", "condensation", "melting", "freezing", "boiling", "sublimation", "deposition"],
+  "precipitation": ["rain", "snow", "sleet", "hail"],
+  "polygon": ["triangle", "quadrilateral", "pentagon", "hexagon", "octagon", "square", "rectangle", "rhombus", "trapezoid", "trapezium", "parallelogram", "kite", "regular polygon"],
+  "quadrilateral": ["square", "rectangle", "rhombus", "trapezoid", "trapezium", "parallelogram", "kite"],
+  "parallelogram": ["rectangle", "rhombus", "square"], "rectangle": ["square"], "rhombus": ["square"],
+  "triangle": ["right triangle", "isosceles triangle", "equilateral triangle", "scalene triangle", "acute triangle", "obtuse triangle"],
+  "isosceles triangle": ["equilateral triangle"],
+  "consumer": ["herbivore", "carnivore", "omnivore", "predator", "scavenger", "primary consumer", "secondary consumer"],
+  "vertebrate": ["mammal", "bird", "reptile", "amphibian", "fish"], "invertebrate": ["insect", "arachnid", "mollusk", "mollusc", "crustacean", "worm"],
+  "figurative language": ["simile", "metaphor", "personification", "hyperbole", "idiom", "onomatopoeia", "alliteration"],
+  "noun": ["proper noun", "common noun", "pronoun", "abstract noun", "collective noun"], "verb": ["action verb", "linking verb", "helping verb"],
+  "energy": ["kinetic energy", "potential energy", "thermal energy", "chemical energy", "electrical energy", "light energy", "sound energy"],
+  "rock": ["igneous rock", "sedimentary rock", "metamorphic rock"], "fossil fuel": ["coal", "oil", "natural gas", "petroleum"],
+  "natural resource": ["renewable resource", "nonrenewable resource", "water", "soil"],
+  "number": ["whole number", "integer", "fraction", "decimal", "prime number", "composite number", "rational number", "irrational number"],
+  "rational number": ["integer", "whole number", "fraction"], "integer": ["whole number"],
+};
+const NARROW = new Map(Object.entries(BROADER).map(([k, v]) => [k, new Set(v)]));
+const related = (a, b) => (NARROW.get(a) && NARROW.get(a).has(b)) || (NARROW.get(b) && NARROW.get(b).has(a));
+// A wrong option must not be a broader/narrower term of the answer, nor named in its definition
+// ("a quadrilateral with four right angles" -> "quadrilateral" would also be right).
+export function conflicts(t, x) {
+  const a = low(t.term), b = low(x.term);
+  if (related(a, b)) return true;
+  const wb = new RegExp("(^|[^a-z])" + escRe(b) + "($|[^a-z])"), wa = new RegExp("(^|[^a-z])" + escRe(a) + "($|[^a-z])");
+  return (b.length > 3 && wb.test(low(t.def))) || (a.length > 3 && wa.test(low(x.def)));
+}
 // Wrong options: prefer terms of the same category, then any other term from the pool/glossary.
 function distractors(r, GLOSSARY, pool, t, n, key) {
   const seen = new Set([low(t[key])]);
@@ -35,7 +67,7 @@ function distractors(r, GLOSSARY, pool, t, n, key) {
   for (const tier of tiers) {
     for (const x of r.shuffle(tier.slice())) {
       if (out.length >= n) break;
-      if (x === t || seen.has(low(x[key])) || low(x.term) === low(t.term)) continue;
+      if (x === t || seen.has(low(x[key])) || low(x.term) === low(t.term) || conflicts(t, x)) continue;
       seen.add(low(x[key])); out.push(x);
     }
   }
