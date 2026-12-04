@@ -14,7 +14,10 @@ import { reviewPage, exportCsv } from "./review.js";
 import { seriesPage, tbrShuffle, wrapDialog } from "./journal.js";
 import { opdsPage, opdsFeedPage } from "./opds.js";
 import { profilesDialog, profiles, currentProfile, switchProfile, applyProfileAttr, myBooks } from "./profiles.js";
-import { mountDock, rehost, toggle as audioToggle, current as audioCurrent, stopAudio } from "./audio.js";
+import { mountDock, rehost, toggle as audioToggle, current as audioCurrent, stopAudio, speedDialog, sleepMenu, setSleep, addAbMark, abMarksDialog, setSkip, openCar } from "./audio.js";
+import { clubPage, newClubDialog, joinDialog, clubReminder } from "./club.js";
+import { libraryToolsMenu, duplicatesDialog, exportLibrary, makeMissingCovers } from "./tools.js";
+import { startSelect } from "./libview.js";
 import { importFonts } from "./fonts.js";
 import { CURATED } from "./sources.js";
 import { emptyState, go, readHref } from "./ui.js";
@@ -36,6 +39,8 @@ const MORE = [
   { href: "#/opds", label: "Catalogs (OPDS)", icon: "cloud" },
   { href: "#/vocab", label: "Vocabulary & flashcards", icon: "textsize" },
   { href: "#/wikisource", label: "Wikisource & Wikipedia", icon: "globe" },
+  { href: "#/club", label: "Book clubs", icon: "chat" },
+  { label: "Library tools…", icon: "build", run: (e) => libraryToolsMenu(e, { select: () => { go("#/library"); setTimeout(startSelect, 150); } }) },
   { label: "Read it later: paste text…", icon: "file", run: () => pasteDialog() },
   { label: "Import Kindle highlights…", icon: "upload", run: () => importClippingsDialog() },
   { href: "#/browse", label: "Browse by language & subject", icon: "globe" },
@@ -56,12 +61,13 @@ const { main, dock } = shell({
     { href: "#/opds", label: "Catalogs (OPDS)", icon: "cloud" },
     { href: "#/vocab", label: "Vocabulary", icon: "textsize" },
     { href: "#/wikisource", label: "Wikisource", icon: "globe" },
+    { href: "#/club", label: "Book clubs", icon: "chat" },
     "-",
     { label: "Genres" },
     ...CURATED.slice(0, 9).map((c) => ({ href: "#/shelf/" + c.id, label: c.label, icon: c.icon })),
     { href: "#/browse", label: "Languages & subjects", icon: "globe" },
   ],
-  topActions: [iconBtn("upload", "Import books", () => importDialog()), iconBtn("menu", "More", (e) => menu(e, MORE.map((m) => ({ label: m.label, icon: m.icon, onclick: () => (m.run ? m.run() : go(m.href)) }))), "top-more")],
+  topActions: [iconBtn("upload", "Import books", () => importDialog()), iconBtn("menu", "More", (e) => menu(e, MORE.map((m) => ({ label: m.label, icon: m.icon, onclick: () => (m.run ? m.run(e) : go(m.href)) }))), "top-more")],
 });
 boot("books");
 applyProfileAttr();
@@ -87,6 +93,7 @@ router
   .add("/opds/feed", (p, q) => opdsFeedPage(q))
   .add("/vocab", (p, q) => vocabPage(q))
   .add("/wikisource", (p, q) => wikisourcePage(q))
+  .add("/club", (p, q) => clubPage(q))
   .add("/read/:id", async (p, q) => {
     const b = await getBook(p.id);
     return b && FIXED.has(b.format) ? pagesView(p.id, q) : readerView(p.id, q);
@@ -97,6 +104,7 @@ router.onChange((path) => {
   if (r !== "read") { closeReader(); closePages(); document.title = "FreeBooks"; setTimeout(rehost, 60); }
 });
 router.render();
+setTimeout(() => { try { clubReminder(); } catch (e) { console.warn(e); } }, 2500);
 
 /* ------------------------------------------------------- e-ink everywhere */
 const applyEink = () => document.documentElement.toggleAttribute("data-eink", !!readerPrefs().eink);
@@ -113,7 +121,7 @@ cmd("finished", "Finished books", "check", () => { store.set("libFilter", "finis
 cmd("notes", "Highlights & notes", "note", () => go("#/notes"), ["annotations", "quotes"]);
 cmd("stats", "Reading stats, goals & streak", "equalizer", () => go("#/stats"), ["time", "statistics"]);
 cmd("browse", "Browse by language or subject", "globe", () => go("#/browse"), ["french", "german", "spanish", "topic"]);
-cmd("import", "Import books: EPUB, PDF, comics (CBZ), FB2, TXT, HTML, Markdown", "upload", () => importDialog(), ["open", "file", "add", "pdf", "cbz", "comic", "fb2"]);
+cmd("import", "Import books: EPUB, PDF, comics (CBZ), FB2, TXT, HTML, Markdown, Word (DOCX)", "upload", () => importDialog(), ["open", "file", "add", "pdf", "cbz", "docx", "word", "comic", "fb2"]);
 cmd("review", "Daily highlights review", "history", () => go("#/review"), ["readwise", "spaced repetition", "flashcards", "remember"]);
 cmd("lists", "Reading lists", "star", () => go("#/lists"), ["curated", "school", "grade", "short"]);
 for (const l of LISTS) cmd("list:" + l.id, "Reading list: " + l.title, l.icon, () => go("#/lists?id=" + l.id), ["list"]);
@@ -141,6 +149,24 @@ cmd("clippings", "Import Kindle highlights (My Clippings.txt)", "upload", () => 
 cmd("heatmap", "Reading heatmap, forecasts & achievements", "equalizer", () => go("#/stats"), ["calendar", "badges", "awards", "finish date", "mix"]);
 cmd("continue", "Continue reading", "book", continueReading, ["resume", "last book"]);
 cmd("eink", "E-ink mode on/off", "contrast", () => { setReaderPref("eink", !readerPrefs().eink); toast(readerPrefs().eink ? "E-ink mode on." : "E-ink mode off."); }, ["kindle", "paper", "black and white"]);
+// Round 4: library tools, study, book clubs, audiobook player extras.
+cmd("libtools-select", "Select books in your library (bulk tag, shelve, remove)", "check", () => { go("#/library"); setTimeout(startSelect, 150); }, ["bulk", "multi", "batch", "tag", "calibre"]);
+cmd("duplicates", "Find duplicate books", "search", () => duplicatesDialog(), ["duplicate", "double", "clean up", "calibre"]);
+cmd("export-csv", "Export your library as a CSV spreadsheet", "download", () => exportLibrary("csv"), ["csv", "spreadsheet", "goodreads", "backup", "list"]);
+cmd("export-json", "Export your library as JSON", "download", () => exportLibrary("json"), ["json", "data", "backup"]);
+cmd("covers", "Make covers for books without one", "photo", () => makeMissingCovers(), ["cover", "generator", "artwork"]);
+cmd("clubs", "Book clubs: shared reading schedules", "chat", () => go("#/club"), ["club", "group", "schedule", "discussion", "class", "read together"]);
+cmd("club-new", "Start a book club", "add", () => newClubDialog(), ["club", "group", "schedule"]);
+cmd("club-join", "Join a book club with a link or code", "link", () => joinDialog(), ["club", "invite", "code"]);
+cmd("stickers", "Kids' sticker book", "star", () => go("#/kids"), ["stickers", "rewards", "children"]);
+const ab = (id, label, ic, run, keywords = []) => registerCommand({ id: "books:" + id, label, icon: ic, run, when: () => !!audioCurrent(), keywords: ["books", "audiobook", "librivox", ...keywords] });
+ab("ab-speed", "Audiobook speed…", "speed", () => speedDialog(), ["faster", "slower", "rate"]);
+ab("ab-sleep", "Audiobook sleep timer (15 minutes, fades out)", "sleep", () => setSleep(15), ["sleep", "bedtime", "timer"]);
+ab("ab-sleep-menu", "Audiobook sleep timer…", "sleep", () => sleepMenu(document.querySelector(".ab-bar") || document.body), ["sleep", "timer"]);
+ab("ab-mark", "Bookmark this moment in the audiobook", "bookmark", () => addAbMark(), ["bookmark", "note", "clip"]);
+ab("ab-marks", "Audiobook bookmarks", "bookmark", () => abMarksDialog(), ["bookmarks", "notes"]);
+ab("ab-skip", "Skip silence on/off", "forward10", () => setSkip(!store.get("abSkip", false)), ["silence", "trim", "pauses", "smart speed"]);
+ab("ab-car", "Car mode: big audiobook buttons", "car", () => openCar(), ["car", "driving", "big buttons", "drive"]);
 for (const c of CURATED) cmd("shelf:" + c.id, "Genre: " + c.label, c.icon, () => go("#/shelf/" + c.id), ["genre", "shelf"]);
 
 async function continueReading() {
@@ -206,7 +232,7 @@ if ("launchQueue" in window) {
 })();
 // Drag & drop anywhere (except while reading).
 let dragDepth = 0;
-const dropHint = h("div.drop-hint", h("div", h("span", { html: icon("upload"), style: "display:contents" }), h("p", "Drop EPUB, PDF, CBZ, FB2, TXT, HTML or Markdown files to add them")));
+const dropHint = h("div.drop-hint", h("div", h("span", { html: icon("upload"), style: "display:contents" }), h("p", "Drop EPUB, PDF, CBZ, FB2, DOCX, TXT, HTML or Markdown files to add them")));
 addEventListener("dragenter", (e) => { if (readerOpen() || !e.dataTransfer || ![...e.dataTransfer.types].includes("Files")) return; dragDepth++; document.body.append(dropHint); });
 addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; dropHint.remove(); } });
 addEventListener("dragover", (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) e.preventDefault(); });

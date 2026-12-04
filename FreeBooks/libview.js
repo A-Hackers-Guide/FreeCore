@@ -10,8 +10,14 @@ import { challengesSection, wrapDialog, starsText } from "./journal.js";
 import { exportCsv, quoteCardDialog } from "./review.js";
 import { heatmapCard, paceLine, forecastCard, forecastFor, mixCard, achievementsCard } from "./insights.js";
 import { extractTags, highlightsHtml } from "./logic.js";
+import { editBookDialog, bulkMenu, libraryToolsMenu, coverDialog } from "./tools.js";
 
-export const IMPORT_ACCEPT = ".epub,.pdf,.cbz,.fb2,.fbz,.zip,.txt,.text,.md,.markdown,.html,.htm,.xhtml,application/epub+zip,text/plain,text/markdown,text/html,application/pdf";
+// Library select mode (bulk actions); kept while you filter and sort.
+let selecting = false;
+const selected = new Set();
+export const startSelect = () => { selecting = true; selected.clear(); dispatchEvent(new HashChangeEvent("hashchange")); };
+
+export const IMPORT_ACCEPT = ".epub,.pdf,.cbz,.fb2,.fbz,.zip,.txt,.text,.md,.markdown,.html,.htm,.xhtml,.docx,application/epub+zip,text/plain,text/markdown,text/html,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 export async function importDialog() {
   const fs = await pickFiles({ accept: IMPORT_ACCEPT, multiple: true });
   if (!fs.length) return;
@@ -43,6 +49,9 @@ export function bookMenu(e, b, refresh) {
   menu(e, [
     b.downloaded ? { label: "Read", icon: "book", onclick: () => go(readHref(b.id)) } : b.source && b.source.kind === "clippings" ? { label: "Find a free copy", icon: "search", onclick: () => go("#/search?q=" + encodeURIComponent(b.title)) } : { label: "Download", icon: "download", onclick: () => download(itemFromRecord(b)).then(refresh, (er) => toast(er.message)) },
     { label: "Details", icon: "info", onclick: () => go(bookHref(b.id)) },
+    { label: "Edit details…", icon: "edit", onclick: () => editBookDialog(b.id).then((ok) => ok && refresh()) },
+    { label: "Make a cover…", icon: "photo", onclick: () => coverDialog(b.id).then(refresh) },
+    { label: "Cite / study guide…", icon: "note", onclick: () => import("./study.js").then((m) => m.studyDialog(b.id)) },
     { label: "Add to shelf…", icon: "library", onclick: () => shelfMenu(e, b.id) },
     "-",
     ...Object.entries(STATUS).filter(([k]) => k !== b.status).map(([k, l]) => ({ label: "Mark: " + l, icon: k === "finished" ? "check" : k === "reading" ? "book" : "bookmark", onclick: async () => { await patchBook(b.id, { status: k, finishedAt: k === "finished" ? Date.now() : b.finishedAt }); refresh(); } })),
@@ -77,6 +86,7 @@ export async function libraryPage(q = {}) {
   page.append(h("div.page-head", h("h1", "Your library"),
     multiProfile() ? h("button.chip.profile-chip", { type: "button", title: "Switch profile", onclick: () => profilesDialog() }, h("span.pf-dot", { style: { background: currentProfile().color || "var(--accent)" } }), currentProfile().name) : null,
     btn("primary", "upload", "Import", importDialog),
+    btn("ghost.lib-tools-btn", "build", "Tools", (e) => libraryToolsMenu(e, { select: startSelect })),
     h("button.icon-btn", { type: "button", title: view === "grid" ? "List view" : "Grid view", "aria-label": "Change view", html: icon(view === "grid" ? "queue" : "grid"), onclick: () => { store.set("libView", view === "grid" ? "list" : "grid"); refresh(); } })));
 
   // Goals card
@@ -89,7 +99,7 @@ export async function libraryPage(q = {}) {
     h("span.small.muted.see", "Stats ›")));
 
   if (!books.length) {
-    page.append(emptyState("book", "Your library is empty", "Find a free classic, or import your own EPUB, PDF, comic (CBZ), FB2, text, HTML or Markdown files. Drag them onto this window too.",
+    page.append(emptyState("book", "Your library is empty", "Find a free classic, or import your own EPUB, PDF, comic (CBZ), FB2, Word, text, HTML or Markdown files. Drag them onto this window too.",
       h("a.btn.primary", { href: "#/" }, "Discover books"), btn("", "upload", "Import files", importDialog)));
     return page;
   }
@@ -114,6 +124,7 @@ export async function libraryPage(q = {}) {
   page.append(
     h("div.chips.lib-chips", chip("all", `All ${counts.all}`), chip("reading", `Reading ${counts.reading}`), chip("want", `Want to read ${counts.want}`), chip("finished", `Finished ${counts.finished}`), counts.dnf ? chip("dnf", `Did not finish ${counts.dnf}`) : null,
       chip("downloaded", `On this device ${counts.downloaded}`), counts.mine ? chip("mine", `My files ${counts.mine}`) : null,
+      ...[...new Set(books.flatMap((b) => b.tags || []))].sort().map((t) => chip("tag:" + t, `#${t} ${books.filter((b) => (b.tags || []).includes(t)).length}`)),
       ...shelves.map((s) => chip("shelf:" + s.id, `${s.name} ${books.filter((b) => (b.shelves || []).includes(s.id)).length}`)),
       h("button.chip.add-chip", { type: "button", onclick: async () => { const n = await promptDialog("New shelf", { placeholder: "e.g. Summer reading", okLabel: "Create" }); if (n && n.trim()) { const s = await saveShelf({ name: n.trim() }); store.set("libFilter", "shelf:" + s.id); go("#/library?f=shelf:" + s.id); } } }, "+ Shelf")),
     h("div.row.lib-tools", h("div.search.grow", h("span", { html: icon("search"), style: "display:contents" }), search), sortSel));
@@ -123,6 +134,7 @@ export async function libraryPage(q = {}) {
     if (filter === "downloaded") return b.downloaded;
     if (filter === "mine") return b.source && b.source.kind === "local";
     if (filter.startsWith("shelf:")) return (b.shelves || []).includes(filter.slice(6));
+    if (filter.startsWith("tag:")) return (b.tags || []).includes(filter.slice(4));
     return b.status === filter;
   });
   const by = {
@@ -142,12 +154,13 @@ export async function libraryPage(q = {}) {
     btn("ghost.sm", "delete", "Delete shelf", async () => { if (await confirmDialog("Delete shelf?", `The books stay in your library.`, "Delete", true)) { await deleteShelf(shelfHead.id); store.set("libFilter", "all"); go("#/library"); } })));
   const render = () => {
     const needle = search.value.trim().toLowerCase();
-    const shown = needle ? list.filter((b) => (b.title + " " + (b.author || "")).toLowerCase().includes(needle)) : list;
+    const shown = needle ? list.filter((b) => (b.title + " " + (b.author || "") + " " + (b.tags || []).join(" ") + " " + ((b.series || {}).name || "")).toLowerCase().includes(needle)) : list;
+    renderBulk(shown);
     if (!shown.length) { box.replaceChildren(emptyState("library", needle ? "No matches" : "Nothing here yet", needle ? "" : filter === "want" ? "Tap \"Want to read\" on any book to save it here." : "")); return; }
     if (view === "list") {
       box.replaceChildren(h("div.list.lib-list", shown.map((b) => {
         const p = prog[b.id];
-        return h("div.item.lib-row",
+        return h("div.item.lib-row" + (selected.has(b.id) ? ".sel" : ""), { dataset: { bid: b.id } },
           h("a.thumb.cv", { href: b.downloaded ? readHref(b.id) : bookHref(b.id), "aria-label": b.title }, cover(b, { size: "mini" })),
           h("a.meta", { href: b.downloaded ? readHref(b.id) : bookHref(b.id) }, h("span.title", b.title), h("span.sub", [b.author, b.status ? STATUS[b.status] : null, b.rating ? starsText(b.rating) : null, b.series ? `${b.series.name}${b.series.n ? " #" + b.series.n : ""}` : null, p ? Math.floor(p.pct * 100) + "%" : null, !b.downloaded ? "Not downloaded" : null].filter(Boolean).join(" · "))),
           iconBtn("more", "Options", (e) => bookMenu(e, b, refresh)));
@@ -159,11 +172,36 @@ export async function libraryPage(q = {}) {
           badge: b.status === "finished" ? (b.rating ? starsText(b.rating) : "Finished") : b.status === "dnf" ? "DNF" : b.format === "pdf" ? "PDF" : b.format === "cbz" ? "Comic" : !b.downloaded ? "Cloud" : b.source && b.source.kind === "local" ? "Mine" : null,
           sub: p && b.status !== "finished" ? `${Math.floor(p.pct * 100)}% · ${b.author || ""}` : b.author || "Unknown author",
           onmenu: (e) => bookMenu(e, b, refresh) });
+        t.dataset.bid = b.id;
+        if (selecting) { t.classList.toggle("sel", selected.has(b.id)); t.setAttribute("aria-pressed", selected.has(b.id)); }
         t.querySelector(".art").append(h("button.tile-more", { type: "button", "aria-label": "Options for " + b.title, html: icon("more"), onclick: (e) => { e.preventDefault(); e.stopPropagation(); bookMenu(e, b, refresh); } }));
         return t;
       })));
     }
   };
+  // Select mode: tapping a book selects it; the bar offers bulk actions.
+  const bulk = h("div.bulk-bar", { role: "toolbar", "aria-label": "Selected books" });
+  const renderBulk = (shown) => {
+    page.classList.toggle("selecting", selecting);
+    if (!selecting) { bulk.remove(); return; }
+    const done = (removed) => { if (removed) selected.clear(); refresh(); };
+    bulk.replaceChildren(h("strong.grow", { "aria-live": "polite" }, selected.size ? plural(selected.size, "book") + " selected" : "Tap books to select them"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => { const all = shown.every((b) => selected.has(b.id)); shown.forEach((b) => (all ? selected.delete(b.id) : selected.add(b.id))); render(); } }, shown.length && shown.every((b) => selected.has(b.id)) ? "Select none" : "Select all"),
+      h("button.btn.primary.sm", { type: "button", disabled: !selected.size, onclick: (e) => bulkMenu(e, [...selected], done) }, "Actions"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => { selecting = false; selected.clear(); refresh(); } }, "Done"));
+    page.append(bulk);
+  };
+  box.addEventListener("click", (e) => {
+    if (!selecting) return;
+    const el = e.target.closest("[data-bid]");
+    if (!el || e.target.closest(".tile-more, .icon-btn")) return;
+    e.preventDefault(); e.stopPropagation();
+    const id = el.dataset.bid;
+    if (selected.has(id)) selected.delete(id); else selected.add(id);
+    el.classList.toggle("sel", selected.has(id));
+    el.setAttribute("aria-pressed", selected.has(id));
+    renderBulk(list.filter((b) => !search.value.trim() || box.querySelector(`[data-bid="${CSS.escape(b.id)}"]`)));
+  }, true);
   search.addEventListener("input", render);
   render();
   page.append(box);

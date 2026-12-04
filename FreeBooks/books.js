@@ -106,7 +106,7 @@ export async function importFiles(list, extra = {}) {
       if (clip.looksLikeClippings(text)) { await clip.importClippingsText(text); continue; }
     }
     const format = formatOf(f.name, f.type);
-    if (!format) { toast(`"${f.name}" isn't a book file FreeBooks can open (EPUB, PDF, CBZ, FB2, TXT, HTML or Markdown).`); continue; }
+    if (!format) { toast(`"${f.name}" isn't a book file FreeBooks can open (EPUB, PDF, CBZ, FB2, DOCX, TXT, HTML or Markdown).`); continue; }
     const id = "local:" + (await hashFile(f));
     let b = await getBook(id);
     if (b && b.downloaded) { out.push(b); continue; }

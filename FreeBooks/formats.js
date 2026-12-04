@@ -512,6 +512,7 @@ export function formatOf(name = "", type = "") {
   if (/\.cbz$/.test(n) || /comicbook\+zip|x-cbz/.test(type)) return "cbz";
   if (/\.fb2\.zip$|\.fbz$/.test(n)) return "fb2z";
   if (/\.fb2$/.test(n) || /fictionbook/.test(type)) return "fb2";
+  if (/\.docx$/.test(n) || /wordprocessingml\.document/.test(type)) return "docx";
   if (/\.(md|markdown|mdown)$/.test(n) || /markdown/.test(type)) return "md";
   if (/\.(x?html?)$/.test(n) || /html/.test(type)) return "html";
   if (/\.(txt|text)$/.test(n) || /^text\/plain/.test(type)) return "txt";
@@ -537,6 +538,7 @@ export async function openBookFile(blob, format, title = "Untitled") {
   }
   if (format === "cbz") return openComic(blob, title);
   if (format === "pdf") return openPdfInfo(blob, title);
+  if (format === "docx") return (await import("./docx.js")).openDocx(blob, title);
   const text = await decodeText(blob);
   if (format === "md") return markdownToBook(text, title);
   if (format === "html") return htmlToBook(text, title);

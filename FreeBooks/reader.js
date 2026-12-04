@@ -358,6 +358,9 @@ function wire(st) {
   cmd("timer", "Reading timer (read for 10–60 minutes)", "timer", () => ACTIONS.timer(), ["pomodoro", "session", "focus"]);
   cmd("html", "Export highlights as a printable web page", "file", () => exportHighlights("html"), ["html", "print", "pdf"]);
   cmd("vocab", "Vocabulary: words you looked up", "textsize", () => go("#/vocab"), ["words", "flashcards", "dictionary"]);
+  cmd("summary", "Write a summary of this chapter", "edit", () => import("./study.js").then((m) => m.summaryDialog(st.id, st.ch, chapterTitle(st.ch))), ["study", "recap", "notes", "chapter summary"]);
+  cmd("cite", "Cite this book (APA, MLA, Chicago, BibTeX)", "note", () => import("./study.js").then((m) => m.studyDialog(st.id, "cite")), ["citation", "bibliography", "reference", "apa", "mla", "chicago"]);
+  cmd("guide", "Study guide: summaries, highlights & vocabulary", "download", () => import("./study.js").then((m) => m.studyDialog(st.id, "guide")), ["study", "export", "revision", "notes"]);
   cmd("dnf", "Mark as did not finish", "close", () => patchBook(st.id, { status: "dnf" }).then(() => { st.record.status = "dnf"; toast("Marked as did not finish."); }), ["abandon", "dnf"]);
 
   st.offs.push(onStore("readerPrefs", (p) => {
@@ -913,6 +916,8 @@ function moreMenu(e) {
     { label: "Night shift: " + ({ off: "off", on: "on", night: "at night" }[st.prefs.warm || "off"]), icon: "moon", onclick: ACTIONS.warm },
     { label: st.readTimer ? "Reading timer: stop" : "Reading timer…", icon: "timer", onclick: ACTIONS.timer },
     "-",
+    { label: "Summary of this chapter…", icon: "edit", onclick: () => import("./study.js").then((m) => m.summaryDialog(st.id, st.ch, chapterTitle(st.ch))) },
+    { label: "Cite & study guide…", icon: "note", onclick: () => import("./study.js").then((m) => m.studyDialog(st.id)) },
     { label: "Export highlights (Markdown)", icon: "download", onclick: () => exportHighlights("file") },
     { label: "Export highlights (printable page)", icon: "file", onclick: () => exportHighlights("html") },
     { label: "Export highlights (CSV)", icon: "download", onclick: () => exportHighlights("csv") },

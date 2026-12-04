@@ -93,7 +93,7 @@ export async function homePage() {
     h("div.section", h("h2", "Read in another language")),
     h("div.chips.wrap", LANGS.slice(2).map(([code, name]) => h("a.chip", { href: "#/browse?lang=" + code }, name))),
     h("div.section", h("h2", "Your own books")),
-    h("div.card.import-card", h("div.grow", h("h3", "Read your own EPUB, PDF, comics (CBZ), FB2, TXT, HTML and Markdown files"), h("p.small.muted", "They stay on this device. Drag files onto this window, or open them with FreeBooks once it's installed.")),
+    h("div.card.import-card", h("div.grow", h("h3", "Read your own EPUB, PDF, comics (CBZ), FB2, Word, TXT, HTML and Markdown files"), h("p.small.muted", "They stay on this device. Drag files onto this window, or open them with FreeBooks once it's installed.")),
       h("a.btn.primary", { href: "#/library?import=1" }, h("span", { html: icon("upload"), style: "display:contents" }), "Import files")),
   );
   fill(fresh, randomPicks(mine), { limit: 18 });
@@ -298,6 +298,9 @@ export async function bookPage({ key }) {
       { label: "Add to a shelf…", icon: "library", onclick: async () => { if (!r) await addToLibrary(it, null); shelfMenu(e, key); } },
       ...Object.entries(STATUS).map(([k, l]) => ({ label: "Mark: " + l, icon: k === "finished" ? "check" : k === "reading" ? "book" : "bookmark", onclick: async () => { if (!r) await addToLibrary(it, k); else await patchBook(key, { status: k, finishedAt: k === "finished" ? Date.now() : r.finishedAt }); renderActions(); } })),
       "-",
+      { label: "Edit details…", icon: "edit", onclick: async () => { if (!r) await addToLibrary(it, null); const m = await import("./tools.js"); if (await m.editBookDialog(key)) dispatchEvent(new HashChangeEvent("hashchange")); } },
+      { label: "Cite, summaries & study guide…", icon: "note", onclick: async () => { if (!r) await addToLibrary(it, null); (await import("./study.js")).studyDialog(key); } },
+      { label: "Start a book club…", icon: "chat", onclick: async () => { if (!r) await addToLibrary(it, null); (await import("./club.js")).newClubDialog(key); } },
       { label: "Share", icon: "share", onclick: () => shareOrCopy({ title, text: `${title}${authors[0] ? " by " + authors[0].name : ""} — free in FreeBooks`, url: location.href }) },
       it.url ? { label: it.source === "se" ? "Open on Standard Ebooks" : it.source === "gutenberg" ? "Open on Project Gutenberg" : "Open source page", icon: "link", onclick: () => window.open(it.url, "_blank", "noopener") } : null,
       r && r.downloaded ? { label: "Remove download (keep notes)", icon: "delete", onclick: async () => { await removeBook(key, { keepRecord: true }); toast("Download removed."); renderActions(); } } : null,

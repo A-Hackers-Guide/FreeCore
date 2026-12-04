@@ -5,8 +5,12 @@
 // "read along": track <-> chapter matching so you can switch between reading
 // and listening at the same place (Whispersync-style). Positions are kept on
 // this device (localStorage "freebooks.audiopos").
-import { h, icon, iconBtn, toast, dialog, menu, fetchJSON, cached, fmt, clamp } from "../core/core.js";
+// Player extras: speed 0.5-3x, sleep timer that fades out, bookmarks with notes
+// ("freebooks.abmarks"), car mode (huge buttons) and skip silence (Web Audio
+// level meter; the Internet Archive serves the MP3s with CORS headers).
+import { h, icon, iconBtn, toast, dialog, menu, fetchJSON, cached, fmt, clamp, promptDialog, keepAwake, uid, plural } from "../core/core.js";
 import { store } from "./store.js";
+import { fadeGain, rmsLevel, silenceStep } from "./logic.js";
 
 const IA = "https://archive.org";
 const iaq = (s) => String(s || "").replace(/[():"\\^~*?[\]{}!+\-/]/g, " ").replace(/\s+/g, " ").trim();
@@ -86,7 +90,8 @@ let A = null;
 const audio = typeof Audio === "function" ? new Audio() : null;
 if (audio) audio.preload = "auto";
 const emit = () => dispatchEvent(new CustomEvent("fb:audio", { detail: state() }));
-export const state = () => (A ? { bookId: A.bookId, title: A.ab.title, track: A.track, trackTitle: A.ab.tracks[A.track].title, playing: !audio.paused, time: audio.currentTime, dur: audio.duration || A.ab.tracks[A.track].dur, tracks: A.ab.tracks.length, rate: audio.playbackRate, abId: A.ab.id } : null);
+export const state = () => (A ? { bookId: A.bookId, title: A.ab.title, track: A.track, trackTitle: A.ab.tracks[A.track].title, playing: !audio.paused, time: audio.currentTime, dur: audio.duration || A.ab.tracks[A.track].dur, tracks: A.ab.tracks.length, rate: baseRate(), abId: A.ab.id, sleep: sleepLeft() } : null);
+const baseRate = () => store.get("abRate", 1);
 export const audioPos = (bookId) => (store.get("audiopos", {})[bookId] || null);
 function savePos() {
   if (!A) return;
@@ -100,8 +105,9 @@ export async function playAudiobook(bookId, bookTitle, abId, { track = null, tim
   const pos = audioPos(bookId);
   const t = track != null ? track : pos && pos.abId === abId ? pos.track : 0;
   A = { bookId, bookTitle, ab, track: clamp(t, 0, ab.tracks.length - 1) };
+  if (store.get("abSkip", false)) prepareSkip();
   audio.src = ab.tracks[A.track].url;
-  audio.playbackRate = store.get("abRate", 1);
+  audio.playbackRate = baseRate();
   const start = time != null ? time : track == null && pos && pos.abId === abId ? pos.time : 0;
   audio.addEventListener("loadedmetadata", () => { if (start) audio.currentTime = Math.min(start, (audio.duration || start + 1) - 1); }, { once: true });
   stopSpeech();
@@ -117,16 +123,23 @@ export function goTrack(i, time = 0) {
   if (!A) return;
   A.track = clamp(i, 0, A.ab.tracks.length - 1);
   audio.src = A.ab.tracks[A.track].url;
+  audio.playbackRate = baseRate();
   if (time) audio.addEventListener("loadedmetadata", () => { audio.currentTime = time; }, { once: true });
   audio.play().catch(() => {});
   mediaSession(); emit();
 }
-export function stopAudio() { if (!A) return; savePos(); audio.pause(); audio.removeAttribute("src"); audio.load(); A = null; hideBar(); emit(); }
+export function stopAudio() { if (!A) return; savePos(); endSleep(); closeCar(); audio.pause(); audio.removeAttribute("src"); audio.load(); A = null; hideBar(); emit(); }
 export const current = () => A;
 function stopSpeech() { try { if (speechSynthesis.speaking) speechSynthesis.cancel(); } catch {} dispatchEvent(new CustomEvent("fb:audio-start")); }
 
 if (audio) {
-  audio.addEventListener("ended", () => { if (!A) return; if (A.track < A.ab.tracks.length - 1) goTrack(A.track + 1); else { toast("End of the audiobook."); savePos(); emit(); } });
+  audio.addEventListener("ended", () => {
+    if (!A) return;
+    if (SL.endOfTrack) { endSleep(); if (A.track < A.ab.tracks.length - 1) { A.track++; audio.src = A.ab.tracks[A.track].url; audio.playbackRate = baseRate(); savePos(); emit(); } toast("Sleep timer: stopped at the end of the chapter."); return; }
+    if (A.track < A.ab.tracks.length - 1) goTrack(A.track + 1); else { toast("End of the audiobook."); savePos(); emit(); }
+  });
+  // A new src resets the rate in some browsers.
+  audio.addEventListener("loadedmetadata", () => { if (Math.abs(audio.playbackRate - baseRate()) > 0.01 && !skipping) audio.playbackRate = baseRate(); });
   for (const ev of ["play", "pause", "ratechange", "loadedmetadata"]) audio.addEventListener(ev, () => { emit(); if (ev === "pause") savePos(); if ("mediaSession" in navigator && A) navigator.mediaSession.playbackState = audio.paused ? "paused" : "playing"; });
   audio.addEventListener("timeupdate", () => { if (!A) return; renderBarTime(); if (Date.now() - saveTimer > 5000) { saveTimer = Date.now(); savePos(); } });
   audio.addEventListener("error", () => { if (A && audio.getAttribute("src")) toast("Couldn't play this track (network problem?)."); });
@@ -182,7 +195,8 @@ function renderBar() {
   if (!bar || !A) return;
   els.play.innerHTML = icon(audio.paused ? "play" : "pause");
   els.title.textContent = A.ab.tracks[A.track].title;
-  els.sub.textContent = `${A.bookTitle || A.ab.title} · ${A.track + 1}/${A.ab.tracks.length} · LibriVox`;
+  const sl = sleepLeft();
+  els.sub.textContent = `${A.bookTitle || A.ab.title} · ${A.track + 1}/${A.ab.tracks.length}${baseRate() !== 1 ? " · " + baseRate() + "×" : ""}${sl ? " · 🌙 " + sl : ""}`;
   if (els.img.getAttribute("src") !== A.ab.cover) els.img.src = A.ab.cover;
   renderBarTime();
 }
@@ -194,10 +208,15 @@ function renderBarTime() {
 }
 function barMenu(e) {
   if (!A) return;
-  const rates = [0.75, 1, 1.25, 1.5, 1.75, 2];
+  const marks = abMarks(A.bookId).length;
   menu(e, [
     { label: "Chapters", icon: "queue", onclick: tracksDialog },
-    { label: `Speed: ${audio.playbackRate}×`, icon: "speed", onclick: () => { const r = rates[(rates.indexOf(audio.playbackRate) + 1) % rates.length] || 1; audio.playbackRate = r; store.set("abRate", r); toast(`Speed ${r}×`); } },
+    { label: `Speed: ${baseRate()}×…`, icon: "speed", onclick: speedDialog },
+    { label: sleepLeft() ? `Sleep timer: ${sleepLeft()}` : "Sleep timer…", icon: "sleep", onclick: (ev) => sleepMenu(ev) },
+    { label: "Bookmark this moment…", icon: "bookmark", onclick: addAbMark },
+    marks ? { label: `Bookmarks (${marks})`, icon: "bookmark", onclick: abMarksDialog } : null,
+    { label: store.get("abSkip", false) ? "Skip silence: on" : "Skip silence", icon: "forward10", onclick: () => setSkip(!store.get("abSkip", false)) },
+    { label: "Car mode (big buttons)", icon: "car", onclick: openCar },
     readAlongHandler ? { label: "Read along (show this chapter)", icon: "book", onclick: () => readAlongHandler(state(), true) } : { label: "Open the book", icon: "book", onclick: () => { location.hash = "#/read/" + encodeURIComponent(A.bookId) + "?listen=1"; } },
     { label: "About this recording", icon: "info", onclick: () => window.open(A.ab.page, "_blank", "noopener") },
   ]);
@@ -227,3 +246,171 @@ export async function chooseAudiobook(title, author) {
   await p;
   return chosen;
 }
+
+/* ------------------------------------------------------------------ speed */
+export function setRate(r) {
+  r = clamp(Math.round(r * 20) / 20, 0.5, 3);
+  store.set("abRate", r);
+  if (audio && !skipping) audio.playbackRate = r;
+  emit();
+  return r;
+}
+export function speedDialog() {
+  const out = h("strong.ab-rate-val", baseRate() + "×");
+  const range = h("input.range", { type: "range", min: "0.5", max: "3", step: "0.05", value: String(baseRate()), "aria-label": "Playback speed", oninput: () => { out.textContent = setRate(+range.value) + "×"; } });
+  const presets = h("div.chips", [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map((r) => h("button.chip", { type: "button", onclick: () => { range.value = String(r); out.textContent = setRate(r) + "×"; } }, r + "×")));
+  dialog({ title: "Listening speed", body: h("div.stack", h("div.row", h("span.grow", "Speed"), out), range, presets, h("p.small.muted", "Voices keep their pitch at any speed.")), actions: [{ label: "Done" }] });
+}
+
+/* ------------------------------------------------------------ sleep timer */
+// SL = { at: end time (ms) or 0, endOfTrack: bool, timer, fadeMs, vol }
+const SL = { at: 0, endOfTrack: false, timer: 0, fadeMs: 30000, vol: 1 };
+export function sleepLeft() {
+  if (SL.endOfTrack) return "end of chapter";
+  if (!SL.at) return "";
+  const s = Math.max(0, Math.round((SL.at - Date.now()) / 1000));
+  return s >= 60 ? Math.ceil(s / 60) + " min" : s + " s";
+}
+export function setSleep(min) {
+  endSleep(false);
+  if (!min) { toast("Sleep timer off."); emit(); return; }
+  SL.vol = audio.volume || 1;
+  if (min === "track") SL.endOfTrack = true; else SL.at = Date.now() + min * 60000;
+  SL.timer = setInterval(tickSleep, 250);
+  toast(min === "track" ? "Will stop at the end of this chapter." : `Will fade out and stop in ${plural(min, "minute")}.`);
+  emit();
+}
+function tickSleep() {
+  if (!A) { endSleep(); return; }
+  let rem;
+  if (SL.endOfTrack) rem = ((audio.duration || 1e9) - audio.currentTime) * 1000 / (audio.playbackRate || 1);
+  else rem = SL.at - Date.now();
+  if (gainNode) gainNode.gain.value = fadeGain(rem, SL.fadeMs); else audio.volume = clamp(SL.vol * fadeGain(rem, SL.fadeMs), 0, 1);
+  if (!SL.endOfTrack && rem <= 0) { audio.pause(); endSleep(); savePos(); toast("Sleep timer: paused. Good night."); }
+  if (Math.round(rem / 1000) % 15 === 0) renderBar();
+}
+function endSleep(restore = true) {
+  clearInterval(SL.timer);
+  if (restore || SL.at || SL.endOfTrack) { if (gainNode) gainNode.gain.value = 1; if (audio && (SL.at || SL.endOfTrack)) audio.volume = SL.vol || 1; }
+  SL.at = 0; SL.endOfTrack = false; SL.timer = 0;
+  emit();
+}
+// Shaking or touching the player during the fade gives five more minutes (like Audible); here: any player button press.
+function extendIfFading() { if (SL.at && SL.at - Date.now() < SL.fadeMs) { SL.at = Date.now() + 5 * 60000; audio.volume = SL.vol; toast("Sleep timer: 5 more minutes."); } }
+export function sleepMenu(e) {
+  menu(e, [
+    ...[5, 10, 15, 30, 45, 60, 90].map((m) => ({ label: plural(m, "minute"), icon: "sleep", onclick: () => setSleep(m) })),
+    { label: "End of this chapter", icon: "sleep", onclick: () => setSleep("track") },
+    SL.at || SL.endOfTrack ? { label: "Turn off", icon: "close", onclick: () => setSleep(0) } : null,
+  ]);
+}
+
+/* -------------------------------------------------------------- bookmarks */
+// "freebooks.abmarks" = { bookId: [{ id, abId, track, trackTitle, time, note, created }] }
+export const abMarks = (bookId) => (store.get("abmarks", {})[bookId] || []).slice().sort((a, b) => a.track - b.track || a.time - b.time);
+const setMarks = (bookId, list) => store.update("abmarks", {}, (m) => { const o = { ...m, [bookId]: list }; if (!list.length) delete o[bookId]; return o; });
+export async function addAbMark() {
+  if (!A) return;
+  const t = Math.floor(audio.currentTime || 0), tr = A.track, bookId = A.bookId, abId = A.ab.id, trackTitle = A.ab.tracks[tr].title;
+  const note = await promptDialog(`Bookmark at ${fmt.time(t)}`, { placeholder: "Add a note (optional)", okLabel: "Save bookmark" });
+  if (note == null) return;
+  setMarks(bookId, [...(store.get("abmarks", {})[bookId] || []), { id: uid(), abId, track: tr, trackTitle, time: t, note: note.trim(), created: Date.now() }]);
+  toast("Bookmarked.");
+}
+export function abMarksDialog() {
+  if (!A) return;
+  const bookId = A.bookId;
+  let close;
+  const box = h("div.list.toc-list");
+  const render = () => {
+    const list = abMarks(bookId);
+    if (!list.length) { box.replaceChildren(h("p.muted", "No bookmarks yet.")); return; }
+    box.replaceChildren(...list.map((m) => h("div.item",
+      h("button.meta", { type: "button", onclick: () => { close(); if (A && A.ab.id === m.abId) goTrack(m.track, m.time); else playAudiobook(bookId, A ? A.bookTitle : "", m.abId, { track: m.track, time: m.time }); } },
+        h("span.title", `${m.trackTitle} · ${fmt.time(m.time)}`), m.note ? h("span.sub", m.note) : h("span.sub", new Date(m.created).toLocaleDateString())),
+      iconBtn("edit", "Edit note", async () => { const n = await promptDialog("Bookmark note", { value: m.note || "" }); if (n == null) return; setMarks(bookId, (store.get("abmarks", {})[bookId] || []).map((x) => (x.id === m.id ? { ...x, note: n.trim() } : x))); render(); }),
+      iconBtn("delete", "Delete bookmark", async () => { setMarks(bookId, (store.get("abmarks", {})[bookId] || []).filter((x) => x.id !== m.id)); render(); }))));
+  };
+  render();
+  dialog({ title: "Audiobook bookmarks", body: box, actions: [{ label: "Close" }], onOpen: (_b, c) => { close = c; } });
+}
+
+/* ----------------------------------------------------------- skip silence */
+let actx = null, gainNode = null, analyser = null, skipTimer = 0, skipping = false;
+const skipState = { quietMs: 0, savedMs: 0 };
+function prepareSkip() {
+  // Web Audio needs CORS-readable media; set before the next src is loaded. Once routed, it stays routed.
+  if (audio.crossOrigin !== "anonymous") audio.crossOrigin = "anonymous";
+  if (actx) return true;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    actx = new AC();
+    const src = actx.createMediaElementSource(audio);
+    analyser = actx.createAnalyser(); analyser.fftSize = 1024;
+    gainNode = actx.createGain();
+    src.connect(analyser); analyser.connect(gainNode); gainNode.connect(actx.destination);
+    return true;
+  } catch (e) { console.warn(e); actx = null; return false; }
+}
+function startSkipLoop() {
+  clearInterval(skipTimer);
+  const buf = new Float32Array(analyser.fftSize);
+  skipTimer = setInterval(() => {
+    if (!A || audio.paused || !store.get("abSkip", false)) return;
+    analyser.getFloatTimeDomainData(buf);
+    const m = silenceStep(skipState, rmsLevel(buf), { boost: 3 });
+    const want = clamp(baseRate() * m, 0.5, 6);
+    skipping = m > 1;
+    if (Math.abs(audio.playbackRate - want) > 0.01) audio.playbackRate = want;
+  }, 50);
+}
+export function setSkip(on) {
+  if (!audio) return;
+  if (on) {
+    if (!(window.AudioContext || window.webkitAudioContext)) { toast("Skip silence isn't supported in this browser."); return; }
+    const needReload = A && audio.crossOrigin !== "anonymous";
+    if (!prepareSkip()) { toast("Skip silence isn't available here."); return; }
+    store.set("abSkip", true);
+    actx.resume().catch(() => {});
+    if (needReload) { const t = audio.currentTime, playing = !audio.paused; audio.src = A.ab.tracks[A.track].url; audio.addEventListener("loadedmetadata", () => { audio.currentTime = t; }, { once: true }); if (playing) audio.play().catch(() => {}); }
+    startSkipLoop();
+    toast("Skip silence on: pauses between sentences are shortened.");
+  } else {
+    store.set("abSkip", false);
+    clearInterval(skipTimer); skipping = false;
+    if (audio) audio.playbackRate = baseRate();
+    toast(skipState.savedMs > 60000 ? `Skip silence off. It saved you ${fmt.duration(skipState.savedMs / 1000)}.` : "Skip silence off.");
+  }
+  emit();
+}
+if (audio) audio.addEventListener("play", () => { if (store.get("abSkip", false) && actx) { actx.resume().catch(() => {}); if (!skipTimer) startSkipLoop(); } });
+
+/* --------------------------------------------------------------- car mode */
+let car = null;
+export function openCar() {
+  if (!A || car) return;
+  const t = h("div.car-title"), sub = h("div.car-sub"), time = h("div.car-time"), play = h("button.car-btn.car-play", { type: "button", "aria-label": "Play or pause", onclick: () => { extendIfFading(); toggle(); } });
+  const b = (ic, label, fn) => h("button.car-btn", { type: "button", "aria-label": label, onclick: () => { extendIfFading(); fn(); } }, h("span", { html: icon(ic), style: "display:contents" }), h("span.car-lbl", label));
+  car = h("div.ab-car", { role: "dialog", "aria-modal": "true", "aria-label": "Car mode", dataset: { nav: "capture" } },
+    h("div.car-top", h("button.car-close", { type: "button", onclick: closeCar, "aria-label": "Close car mode" }, "✕ Close"), h("div.grow"), b("sleep", "Sleep", () => setSleep(sleepLeft() ? 0 : 15)), b("bookmark", "Bookmark", () => { if (!A) return; setMarks(A.bookId, [...(store.get("abmarks", {})[A.bookId] || []), { id: uid(), abId: A.ab.id, track: A.track, trackTitle: A.ab.tracks[A.track].title, time: Math.floor(audio.currentTime), note: "", created: Date.now() }]); toast("Bookmarked."); })),
+    h("div.car-info", t, sub, time),
+    h("div.car-row", b("prev", "Previous chapter", () => goTrack(A.track - 1)), b("replay10", "Back 30 s", () => seek(-30)), play, b("forward10", "Forward 30 s", () => seek(30)), b("next", "Next chapter", () => goTrack(A.track + 1))),
+    h("div.car-row.car-small", b("speed", "Speed", () => { const rs = [0.75, 1, 1.25, 1.5, 1.75, 2]; setRate(rs[(rs.indexOf(baseRate()) + 1) % rs.length] || 1); toast(`Speed ${baseRate()}×`); })));
+  const render = () => {
+    if (!A || !car) return;
+    t.textContent = A.ab.tracks[A.track].title; sub.textContent = `${A.bookTitle || A.ab.title} · ${A.track + 1}/${A.ab.tracks.length}${baseRate() !== 1 ? " · " + baseRate() + "×" : ""}${sleepLeft() ? " · 🌙 " + sleepLeft() : ""}`;
+    play.innerHTML = icon(audio.paused ? "play" : "pause");
+    const d = audio.duration || A.ab.tracks[A.track].dur || 0;
+    time.textContent = `${fmt.time(audio.currentTime || 0)}${d ? " / " + fmt.time(d) : ""}`;
+  };
+  car._render = render;
+  const onKey = (e) => { if (e.key === "Escape" || e.key === "BrowserBack") { e.preventDefault(); closeCar(); } else if (e.key === " " || e.key === "MediaPlayPause") { e.preventDefault(); toggle(); } else if (e.key === "ArrowLeft") seek(-30); else if (e.key === "ArrowRight") seek(30); };
+  car._off = () => { removeEventListener("fb:audio", render); audio.removeEventListener("timeupdate", render); removeEventListener("keydown", onKey, true); };
+  addEventListener("fb:audio", render); audio.addEventListener("timeupdate", render); addEventListener("keydown", onKey, true);
+  document.body.append(car);
+  keepAwake(true, "books-car");
+  render();
+  play.focus();
+}
+export function closeCar() { if (!car) return; car._off(); car.remove(); car = null; keepAwake(false, "books-car"); }
+export const carOpen = () => !!car;

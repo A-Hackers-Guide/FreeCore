@@ -641,3 +641,73 @@ body > .ab-bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + e
 .ws-first { font-family: Georgia, serif; line-height: 1.55; }
 .paste-ta { min-height: 200px; font: 15px/1.5 Georgia, serif; }
 :root[data-form="tv"] .badge-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+
+/* Round 4: library tools (select mode, editor, covers, duplicates) */
+.library.selecting .book-tile, .library.selecting .lib-row { cursor: pointer; }
+.library.selecting .book-tile .art::after { content: ""; position: absolute; top: 6px; left: 6px; width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.35); z-index: 4; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+.library.selecting .book-tile.sel .art::after { background: var(--accent); content: "✓"; color: #fff; font: 700 14px/20px system-ui, sans-serif; text-align: center; }
+.library.selecting .tbadge, .library.selecting .tile-more { display: none; }
+.library.selecting .book-tile.sel .cover { outline: 3px solid var(--accent); outline-offset: 2px; }
+.library.selecting .lib-row.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.bulk-bar { position: sticky; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 20; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 16px; padding: 10px 12px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); }
+:root[data-size="s"] .bulk-bar, :root[data-form="phone"] .bulk-bar { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+.edit-top { align-items: flex-start; gap: 14px; }
+.edit-cover { width: 110px; flex: none; }
+.edit-book .field { flex: 1 1 160px; min-width: 0; }
+@media (max-width: 520px) { .edit-top { flex-direction: column; } .edit-cover { width: 90px; } }
+.cover-styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
+.cover-style { display: grid; gap: 6px; justify-items: center; padding: 6px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; }
+.cover-style:hover, .cover-style:focus-visible { border-color: var(--accent); }
+.cover-style canvas { width: 100%; height: auto; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+.dup-group { padding: 12px 14px; display: grid; gap: 6px; }
+.dup-group .thumb { width: 36px; }
+
+/* Study tools */
+.study-tabs { margin-bottom: 4px; }
+.cite-out { padding: 12px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); font: 16px/1.55 Georgia, "Iowan Old Style", serif; padding-left: calc(14px + 1.5em); text-indent: -1.5em; overflow-wrap: anywhere; user-select: text; }
+.cite-out pre { margin: 0; text-indent: 0; font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+.summary-input { min-height: 160px; font: 16px/1.5 Georgia, serif; }
+.summary-list .meta { display: grid; gap: 2px; text-align: left; }
+
+/* Book clubs */
+.club-item .club-dot { font-size: 26px; width: 40px; text-align: center; flex: none; }
+.club-sessions { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 12px; }
+.club-session { padding: 14px 16px; display: grid; gap: 8px; }
+.club-session.now { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.club-session.read { opacity: .8; }
+.club-session p { margin: 0; }
+.club-q { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+.club-actions { gap: 8px; margin: 10px 0; }
+.club-pace { margin: 6px 0; font-weight: 600; }
+.club-pace.behind { color: var(--danger, #c0392b); }
+.club-pace.ahead, .club-pace.on { color: var(--ok, #1f9d6b); }
+
+/* Kids' sticker book */
+.sticker-book { margin: 8px 0 20px; }
+.stickers { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; border-radius: 16px; background: var(--panel-2); border: 2px dashed var(--line); }
+.sticker { font-size: 30px; width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%; background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+.sticker.big { font-size: 40px; width: 62px; height: 62px; }
+.sticker.new { animation: sticker-pop .6s ease-out; outline: 3px solid var(--accent); }
+@keyframes sticker-pop { 0% { transform: scale(.2) rotate(-20deg); } 70% { transform: scale(1.15) rotate(6deg); } 100% { transform: none; } }
+:root[data-reducemotion] .sticker.new { animation: none; }
+
+/* Audiobook car mode */
+.ab-car { position: fixed; inset: 0; z-index: 1500; background: #0d0f12; color: #f2f2f2; display: grid; grid-template-rows: auto 1fr auto auto; gap: 16px; padding: calc(16px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px)); }
+.car-top { display: flex; gap: 10px; align-items: center; }
+.car-close { font: 600 18px system-ui, sans-serif; color: #fff; background: #2a2e35; border: 0; border-radius: 12px; padding: 12px 18px; min-height: 52px; cursor: pointer; }
+.car-info { align-self: center; text-align: center; display: grid; gap: 10px; }
+.car-title { font: 700 clamp(24px, 5vw, 44px)/1.2 system-ui, sans-serif; }
+.car-sub { font-size: clamp(15px, 2.6vw, 22px); color: #b8bcc4; }
+.car-time { font: 600 clamp(20px, 4vw, 34px) system-ui, sans-serif; font-variant-numeric: tabular-nums; color: #dfe2e6; }
+.car-row { display: flex; gap: 12px; justify-content: center; align-items: center; flex-wrap: wrap; }
+.car-btn { display: grid; place-items: center; gap: 4px; min-width: 84px; min-height: 84px; border-radius: 22px; border: 0; background: #22262c; color: #fff; cursor: pointer; padding: 10px; }
+.car-btn svg { width: 40px; height: 40px; fill: currentColor; }
+.car-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.car-play { min-width: 128px; min-height: 128px; border-radius: 50%; background: var(--accent); }
+.car-play svg { width: 64px; height: 64px; }
+.car-lbl { font-size: 13px; color: #c9ccd2; }
+.car-top .car-btn { min-height: 52px; min-width: 64px; border-radius: 12px; }
+.car-top .car-btn svg { width: 24px; height: 24px; }
+.car-small .car-btn { min-height: 60px; }
+@media (max-width: 520px) { .car-row { flex-wrap: nowrap; gap: 8px; } .car-btn { min-width: 56px; min-height: 64px; padding: 6px; } .car-btn svg { width: 32px; height: 32px; } .car-row:not(.car-small) .car-lbl { display: none; } .car-play { min-width: 96px; min-height: 96px; } .car-small .car-btn { min-width: 120px; } }
+:root[data-form="tv"] .car-btn { min-width: 110px; min-height: 110px; }

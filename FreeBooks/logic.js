@@ -328,3 +328,217 @@ export function vocabCsv(list = []) {
   for (const v of list) rows.push([v.word, v.def || "", v.context || "", v.bookTitle || "", v.author || "", new Date(v.added || 0).toISOString().slice(0, 10), v.mastered ? "yes" : ""]);
   return "﻿" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n");
 }
+
+/* ===================================================== library tools */
+// Normalised title/author keys for spotting the same book twice.
+export function normTitle(t = "") {
+  return String(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s*[:;(\[].*$/, "").replace(/^(the|a|an|le|la|les|der|die|das|el|il)\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+const normAuthor = (a = "") => { const s = String(a).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z, ]/g, " "); const last = s.includes(",") ? s.split(",")[0] : s.trim().split(/\s+/).pop(); return (last || "").trim(); };
+// Groups of 2+ records that look like the same book (same normalised title and author surname, or same file).
+export function findDuplicates(books = []) {
+  const groups = new Map();
+  for (const b of books) {
+    const k = normTitle(b.title) + "|" + normAuthor(b.author);
+    if (!normTitle(b.title)) continue;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(b);
+  }
+  // Same imported file name + size also counts.
+  const files = new Map();
+  for (const b of books) if (b.fileName && b.size) { const k = b.fileName.toLowerCase() + "|" + b.size; if (!files.has(k)) files.set(k, []); files.get(k).push(b); }
+  const out = [...groups.values(), ...files.values()].filter((g) => g.length > 1);
+  const seen = new Set();
+  return out.filter((g) => { const k = g.map((b) => b.id).sort().join(","); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+// Which record of a duplicate group to keep: downloaded, with notes/progress, most recently read.
+export function keeperOf(group = [], score = () => 0) {
+  return [...group].sort((a, b) => (b.downloaded ? 1 : 0) - (a.downloaded ? 1 : 0) || score(b) - score(a) || (b.lastOpened || 0) - (a.lastOpened || 0) || (a.added || 0) - (b.added || 0))[0];
+}
+export function normTags(input = "") {
+  const list = Array.isArray(input) ? input : String(input).split(/[,#\n]/);
+  return [...new Set(list.map((t) => String(t).trim().replace(/\s+/g, " ").toLowerCase()).filter((t) => t && t.length <= 40))];
+}
+const STATUS_LABEL = { want: "Want to read", reading: "Reading", finished: "Finished", dnf: "Did not finish" };
+export function libraryRows(books = [], { progress = {}, shelves = [] } = {}) {
+  const shelfName = Object.fromEntries(shelves.map((s) => [s.id, s.name]));
+  return books.map((b) => ({
+    id: b.id, title: b.title || "", author: b.author || "", series: b.series && b.series.name ? b.series.name : "", seriesNumber: b.series && b.series.n != null ? b.series.n : "",
+    status: STATUS_LABEL[b.status] || "", rating: b.rating || "", progress: progress[b.id] ? Math.round((progress[b.id].pct || 0) * 100) : "",
+    tags: (b.tags || []).join("; "), shelves: (b.shelves || []).map((s) => shelfName[s]).filter(Boolean).join("; "), language: b.lang || "", year: b.year || "",
+    format: b.format || "", source: (b.source && b.source.kind) || "", url: (b.source && b.source.url) || "", added: b.added ? new Date(b.added).toISOString().slice(0, 10) : "",
+    finished: b.finishedAt ? new Date(b.finishedAt).toISOString().slice(0, 10) : "", readingMinutes: b.readSec ? Math.round(b.readSec / 60) : "", onDevice: b.downloaded ? "yes" : "",
+  }));
+}
+export function libraryCsv(books = [], opts = {}) {
+  const rows = libraryRows(books, opts);
+  const head = ["id", "title", "author", "series", "seriesNumber", "status", "rating", "progress", "tags", "shelves", "language", "year", "format", "source", "url", "added", "finished", "readingMinutes", "onDevice"];
+  return "\ufeff" + [head, ...rows.map((r) => head.map((k) => r[k]))].map((r) => r.map(csvCell).join(",")).join("\r\n");
+}
+
+/* =========================================================== book clubs */
+// A club: { v: 1, id, name, book: { title, author, key, url }, start: "YYYY-MM-DD", every: days, sessions: [{ date, from, to, label, q: [] }] }
+const DQ = [
+  "What surprised you most in this part?",
+  "Which character do you understand best so far, and why?",
+  "Pick a passage you highlighted. What made it stand out?",
+  "What do you think will happen next?",
+  "How does the setting shape what happens?",
+  "Did anything change your mind about a character?",
+  "What questions would you ask the author?",
+  "Which theme feels strongest in this section?",
+  "How did the ending of this part make you feel?",
+  "Looking back, what was the turning point of the book?",
+];
+export function planClub({ chapters = [], sessions = 4, start = ymd(), every = 7, name = "", book = {}, questions = true } = {}) {
+  const n = Math.max(1, Math.min(52, sessions | 0 || 1));
+  const total = Math.max(1, chapters.length);
+  // Skip front matter (titles without a number or a word like "chapter") when we can tell.
+  const real = chapters.findIndex((t) => /\b(chapter|chap\.|book|part|letter|stave|canto|act)\b|^\s*([ivxlc]+|\d+)\b/i.test(t || ""));
+  const first = real > 0 && real < total / 3 ? real : 0;
+  const span = total - first;
+  const out = [];
+  const d0 = new Date(start + "T12:00:00");
+  for (let i = 0; i < n; i++) {
+    const from = first + Math.floor((i * span) / n), to = Math.max(from, first + Math.floor(((i + 1) * span) / n) - 1);
+    const d = addDaysTo(d0, i * every);
+    const label = from === to ? (chapters[from] || `Section ${from + 1}`) : `${chapters[from] || "Section " + (from + 1)} – ${chapters[to] || "Section " + (to + 1)}`;
+    out.push({ date: ymd(d), from, to, label: label.slice(0, 120), q: questions ? [DQ[(i * 3) % DQ.length], DQ[(i * 3 + 1) % DQ.length], i === n - 1 ? DQ[DQ.length - 1] : DQ[(i * 3 + 2) % DQ.length]] : [] });
+  }
+  return { v: 1, name: name || (book.title ? book.title + " club" : "Book club"), book, start, every, sessions: out };
+}
+// Index of the session to read for now (the next meeting on/after today), or -1 when the club is over, plus days to it.
+export function clubNow(club = {}, now = new Date()) {
+  const t = ymd(now);
+  const i = (club.sessions || []).findIndex((s) => s.date >= t);
+  if (i < 0) return { index: -1, days: 0, today: false };
+  const days = Math.round((new Date(club.sessions[i].date + "T12:00:00") - new Date(t + "T12:00:00")) / 864e5);
+  return { index: i, days, today: days === 0 };
+}
+// Are you on track? ch = your current chapter index.
+export function clubPace(club = {}, ch = 0, now = new Date()) {
+  const { index } = clubNow(club, now);
+  if (index < 0) return "done";
+  const s = club.sessions[index];
+  if (ch > s.to) return "ahead";
+  if (ch >= s.from) return "on";
+  const prev = club.sessions[index - 1];
+  return !prev || ch > prev.to ? "on" : "behind";
+}
+const b64u = {
+  enc(str) { const bytes = new TextEncoder().encode(str); let bin = ""; for (const x of bytes) bin += String.fromCharCode(x); return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); },
+  dec(s) { const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)); return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))); },
+};
+// Compact, link-safe share code (no server: it travels in the link itself).
+export function encodeClub(c) {
+  const o = { v: 1, n: c.name, b: [c.book.title || "", c.book.author || "", c.book.key || "", c.book.url || ""], e: c.every, s: c.sessions.map((s) => [s.date, s.from, s.to, s.label, s.q || []]) };
+  return "FBC1." + b64u.enc(JSON.stringify(o));
+}
+export function decodeClub(code = "") {
+  const m = /FBC1\.([A-Za-z0-9_-]+)/.exec(String(code));
+  if (!m) throw new Error("That isn't a FreeBooks club code.");
+  let o;
+  try { o = JSON.parse(b64u.dec(m[1])); } catch { throw new Error("That club code is damaged or incomplete."); }
+  if (!o || o.v !== 1 || !Array.isArray(o.s) || !Array.isArray(o.b)) throw new Error("That club code is from a newer FreeBooks.");
+  const str = (x, n = 300) => String(x ?? "").slice(0, n);
+  const sessions = o.s.slice(0, 52).map((s) => ({ date: /^\d{4}-\d\d-\d\d$/.test(s[0]) ? s[0] : ymd(), from: Math.max(0, s[1] | 0), to: Math.max(0, s[2] | 0), label: str(s[3], 160), q: (Array.isArray(s[4]) ? s[4] : []).slice(0, 12).map((q) => str(q, 400)) }));
+  const url = str(o.b[3], 400);
+  return { v: 1, name: str(o.n, 120) || "Book club", book: { title: str(o.b[0], 200), author: str(o.b[1], 200), key: str(o.b[2], 120), url: /^https:\/\//.test(url) ? url : "" }, every: o.e | 0 || 7, start: sessions[0] ? sessions[0].date : ymd(), sessions };
+}
+
+/* ========================================================= kids stickers */
+const STICKERS = ["🦊", "🐼", "🦁", "🐸", "🐙", "🦄", "🐢", "🦉", "🐝", "🐬", "🦋", "🐧", "🐨", "🦖", "🐳", "🦜", "🐞", "🐹", "🦔", "🐯", "🌈", "⭐", "🚀", "🌻", "🍀", "🎈", "🏰", "🧁", "🍉", "⚽"];
+const hashStr = (s = "") => { let x = 2166136261; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; };
+// One sticker per finished book and one per day with 10+ minutes of reading (newest first).
+export function stickersFor(books = [], stats = {}, { min = 600 } = {}) {
+  const out = [];
+  for (const b of books) if (b.status === "finished") out.push({ id: "b:" + b.id, emoji: STICKERS[hashStr(b.id) % STICKERS.length], label: `Finished "${b.title}"`, date: b.finishedAt ? ymd(new Date(b.finishedAt)) : "", big: true });
+  for (const [d, s] of Object.entries(stats)) if (/^\d{4}-\d\d-\d\d$/.test(d) && s && s.sec >= min) out.push({ id: "d:" + d, emoji: STICKERS[hashStr(d) % STICKERS.length], label: `Read ${Math.round(s.sec / 60)} minutes`, date: d, big: false });
+  return out.sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.big ? 1 : 0) - (a.big ? 1 : 0));
+}
+
+/* ====================================================== audiobook player */
+// Volume factor while a sleep timer runs out: full until the last `fade` ms, then a smooth ramp to 0.
+export function fadeGain(remainingMs, fadeMs = 30000) {
+  if (remainingMs <= 0) return 0;
+  if (remainingMs >= fadeMs) return 1;
+  const x = remainingMs / fadeMs;
+  return x * x * (3 - 2 * x);
+}
+// Root-mean-square level of a time-domain buffer (0..1 floats or 0..255 bytes centred on 128).
+export function rmsLevel(buf) {
+  if (!buf || !buf.length) return 0;
+  let s = 0;
+  const bytes = buf instanceof Uint8Array;
+  for (let i = 0; i < buf.length; i++) { const v = bytes ? (buf[i] - 128) / 128 : buf[i]; s += v * v; }
+  return Math.sqrt(s / buf.length);
+}
+// Skip-silence state machine: returns the playback-rate multiplier to use after this sample.
+export function silenceStep(state, level, { threshold = 0.012, holdMs = 350, dtMs = 50, boost = 3 } = {}) {
+  state.quietMs = level < threshold ? (state.quietMs || 0) + dtMs : 0;
+  const skipping = state.quietMs >= holdMs;
+  if (skipping) state.savedMs = (state.savedMs || 0) + dtMs * (1 - 1 / boost);
+  return skipping ? boost : 1;
+}
+
+/* ========================================================= study guide */
+// guide: { record, citation: { style, text }, summaries: { [ch]: { title, text } }, highlights: [], vocab: [], date }
+export function studyGuideMarkdown({ record = {}, citation = null, summaries = {}, highlights = [], vocab = [], date = new Date() } = {}) {
+  const out = [`# ${record.title || "Untitled"}`, ""];
+  if (record.author) out.push(`*${record.author}*`, "");
+  if (citation) out.push(`**Citation (${citation.style}):** ${citation.text}`, "");
+  const chs = new Set([...Object.keys(summaries).map(Number), ...highlights.map((x) => x.ch || 0)]);
+  const order = [...chs].sort((a, b) => a - b);
+  if (order.length) out.push("## Chapter by chapter", "");
+  for (const ch of order) {
+    const s = summaries[ch];
+    const hl = highlights.filter((x) => (x.ch || 0) === ch).sort((a, b) => a.start - b.start);
+    const title = (s && s.title) || (hl[0] && hl[0].chTitle) || `Section ${ch + 1}`;
+    out.push(`### ${title}`, "");
+    if (s && s.text.trim()) out.push("**Summary.** " + s.text.trim().replace(/\n{2,}/g, "\n\n"), "");
+    for (const x of hl) { out.push("> " + x.text.replace(/\n+/g, " ").trim()); if (x.note) out.push("", "- " + x.note.replace(/\n+/g, " ")); out.push(""); }
+  }
+  if (vocab.length) {
+    out.push("## Vocabulary", "");
+    for (const v of vocab) out.push(`- **${v.word}**${v.def ? " — " + v.def.replace(/\n+/g, " ") : ""}${v.context ? ` _(“${v.context.replace(/\n+/g, " ").slice(0, 160)}”)_` : ""}`);
+    out.push("");
+  }
+  out.push(`---`, `Study guide made with FreeBooks on ${date.toISOString().slice(0, 10)}.`);
+  return out.join("\n");
+}
+export function studyGuideHtml(guide = {}) {
+  const md = studyGuideMarkdown(guide);
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/\*(.+?)\*/g, "<em>$1</em>").replace(/_\((.+?)\)_/g, "<em>($1)</em>");
+  const body = md.split("\n").map((l) => {
+    if (/^### /.test(l)) return `<h3>${inline(l.slice(4))}</h3>`;
+    if (/^## /.test(l)) return `<h2>${inline(l.slice(3))}</h2>`;
+    if (/^# /.test(l)) return `<h1>${inline(l.slice(2))}</h1>`;
+    if (/^> /.test(l)) return `<blockquote>${inline(l.slice(2))}</blockquote>`;
+    if (/^- /.test(l)) return `<li>${inline(l.slice(2))}</li>`;
+    if (l === "---") return "<hr>";
+    return l.trim() ? `<p>${inline(l)}</p>` : "";
+  }).join("\n").replace(/(<li>[\s\S]*?<\/li>)(?!\n<li>)/g, "$1").replace(/((?:<li>.*<\/li>\n?)+)/g, "<ul>$1</ul>");
+  const r = guide.record || {};
+  return `<!doctype html><html lang="${esc(r.lang || "en")}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(r.title || "Study guide")} - study guide</title>
+<style>body{font:17px/1.6 Georgia,"Iowan Old Style",serif;max-width:740px;margin:40px auto;padding:0 20px;color:#222;background:#fff}h2,h3{font-family:system-ui,sans-serif}h2{border-bottom:2px solid #ddd;padding-bottom:4px;margin-top:2em}h3{color:#7a5230}blockquote{margin:.8em 0;padding:.1em 0 .1em 1em;border-left:4px solid #e9c46a;color:#333}li{margin:.3em 0}hr{border:0;border-top:1px solid #ddd;margin:2em 0 .5em}@media print{body{margin:0}}</style></head><body>
+${body}
+</body></html>`;
+}
+
+// Calendar file (iCalendar) with one all-day event per club meeting.
+export function clubIcs(club = {}, stamp = new Date()) {
+  const icsEsc = (s) => String(s ?? "").replace(/[\;,]/g, (c) => "\\" + c).replace(/\r?\n/g, "\n");
+  const fold = (l) => { const out = []; while (l.length > 74) { out.push(l.slice(0, 74)); l = " " + l.slice(74); } out.push(l); return out.join("\r\n"); };
+  const dt = (d) => d.replace(/-/g, "");
+  const next = (d) => { const x = new Date(d + "T12:00:00"); x.setDate(x.getDate() + 1); return ymd(x).replace(/-/g, ""); };
+  const st = stamp.toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//FreeBooks//Book club//EN", "CALSCALE:GREGORIAN"];
+  (club.sessions || []).forEach((s, i) => {
+    lines.push("BEGIN:VEVENT", `UID:${(club.id || "club")}-${i}@freebooks`, `DTSTAMP:${st}`, `DTSTART;VALUE=DATE:${dt(s.date)}`, `DTEND;VALUE=DATE:${next(s.date)}`,
+      fold(`SUMMARY:${icsEsc(`${club.name || "Book club"}: meeting ${i + 1}`)}`),
+      fold(`DESCRIPTION:${icsEsc(`${(club.book || {}).title || ""}\nRead: ${s.label}${(s.q || []).length ? "\n\nQuestions:\n- " + s.q.join("\n- ") : ""}`)}`), "END:VEVENT");
+  });
+  lines.push("END:VCALENDAR");
+  return lines.join("\r\n") + "\r\n";
+}

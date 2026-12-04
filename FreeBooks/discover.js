@@ -2,7 +2,9 @@
 // checked against Project Gutenberg and its Internet Archive mirror), authors
 // born on this day (Wikipedia "On this day"), a kids' corner, "books like this"
 // from shared subjects, and random picks.
-import { h, icon, toast, fetchJSON, cached, shuffleArray } from "../core/core.js";
+import { h, icon, toast, fetchJSON, cached, shuffleArray, celebrate, plural } from "../core/core.js";
+import { store, allStats } from "./store.js";
+import { stickersFor } from "./logic.js";
 import { searchGutenberg, searchStandard, gutendexDown, personName } from "./sources.js";
 import { myBooks, currentProfile } from "./profiles.js";
 import { tile, skeletons, emptyState, btn, go, bookHref, readHref, authorHref, errorBox } from "./ui.js";
@@ -97,6 +99,7 @@ export async function kidsPage() {
   const age = prof.kid ? prof.age || 7 : 0;
   page.append(h("div.hero.kids-hero", h("div.grow", h("p.eyebrow", prof.kid ? `Hi ${prof.name}!` : "Kids' corner"), h("h1", "Stories for young readers"),
     h("p.muted", "Picture books, fairy tales and adventures, free and safe to read. Read-aloud works on every book."))));
+  page.append(await stickerBook(prof));
   const picture = h("div.shelf.books", skeletons(8));
   const fairy = h("div.shelf.books", skeletons(8));
   const se = h("div.shelf.books", skeletons(8));
@@ -158,4 +161,19 @@ export async function randomPage() {
   const b = books[Math.floor(Math.random() * books.length)];
   const ch = Math.floor(Math.random() * Math.max(1, b.chapters || 1));
   go(readHref(b.id).split("?")[0] + `?ch=${ch}&off=${Math.floor(Math.random() * 4000)}`);
+}
+
+/* --------------------------------------------------------- sticker book */
+// Kids earn a sticker for every book they finish and every day they read 10+ minutes.
+export async function stickerBook(prof = currentProfile()) {
+  const [books, stats] = await Promise.all([myBooks(), allStats()]);
+  const list = stickersFor(books, stats);
+  const key = "stickersSeen:" + (prof.id || "main");
+  const seen = store.get(key, 0);
+  if (list.length > seen) { store.set(key, list.length); if (seen && prof.kid) setTimeout(() => celebrate(list.length - seen === 1 ? "You earned a new sticker!" : `You earned ${list.length - seen} new stickers!`), 300); }
+  const sec = h("section.sticker-book", { "aria-label": "Sticker book" },
+    h("div.section", h("h2", prof.kid ? "Your sticker book" : "Sticker book"), h("span.small.muted", plural(list.length, "sticker"))));
+  if (!list.length) { sec.append(h("p.small.muted", "Finish a book or read for 10 minutes in a day to earn your first sticker.")); return sec; }
+  sec.append(h("div.stickers", list.slice(0, 60).map((x, i) => h("span.sticker" + (x.big ? ".big" : "") + (seen && i < list.length - seen ? ".new" : ""), { title: `${x.label}${x.date ? " · " + x.date : ""}`, role: "img", "aria-label": x.label }, x.emoji))));
+  return sec;
 }

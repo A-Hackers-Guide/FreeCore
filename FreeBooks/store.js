@@ -18,7 +18,8 @@ export function emit(evt, data) { (subs.get(evt) || []).forEach((f) => { try { f
 // { id, title, author, lang, cover (url) | hasCover (blob in files), source: { kind, id, url, page },
 //   format: epub|txt|html|md|fb2|fb2z|pdf|cbz, size, downloaded, added, updated, lastOpened, status: want|reading|finished|dnf|null,
 //   shelves: [shelfId], subjects: [], readSec, finishedAt, note,
-//   rating (0.5-5), review, moods: [], pace: slow|medium|fast, series: { name, n }, profile: id|"*", pages, rtl }
+//   rating (0.5-5), review, moods: [], pace: slow|medium|fast, series: { name, n }, profile: id|"*", pages, rtl,
+//   tags: [lower-case strings], year, publisher, translator, edition, citeUrl (round 4: metadata editor; all optional) }
 export async function allBooks() { return (await db.all("books")) || []; }
 export const getBook = (id) => db.get("books", id);
 export async function saveBook(book) {
@@ -61,6 +62,9 @@ export async function coverUrl(book) {
 
 /* ---------------------------------------------------------- progress */
 // { ch, off, pct, chPct, updated, chapters }
+// Drop a cached cover object URL (after the cover was replaced or removed).
+export function forgetCover(id) { const u = coverUrls.get(id); if (u) { URL.revokeObjectURL(u); coverUrls.delete(id); } }
+
 export const getProgress = (id) => db.get("progress", id);
 export async function saveProgress(id, p) { p.updated = Date.now(); await db.put("progress", id, p); emit("progress", { id, ...p }); }
 export async function allProgress() { return Object.fromEntries(await db.entries("progress")); }

@@ -147,6 +147,9 @@
         "application/x-fictionbook+xml": [
           ".fb2",
           ".fbz"
+        ],
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [
+          ".docx"
         ]
       },
       "launch_type": "single-client"
@@ -177,7 +180,9 @@
             "application/vnd.comicbook+zip",
             ".cbz",
             ".fb2",
-            ".fbz"
+            ".fbz",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".docx"
           ]
         }
       ]
