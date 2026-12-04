@@ -104,7 +104,13 @@ const emitState = () => {
 };
 
 /* ------------------------------------------------------------- web audio */
-let ctx = null, preamp, eqNodes = [], analyser, master, comp, makeup;
+let ctx = null, preamp, eqNodes = [], analyser, master, comp, makeup, fxIn, fxOut;
+// Audio effects (effects.js) plug in between fxIn and fxOut once the graph exists.
+const graphHooks = [];
+let fxWanted = () => false;
+export const graphParts = () => (ctx ? { ctx, fxIn, fxOut } : null);
+export function onGraph(fn) { graphHooks.push(fn); if (ctx) fn(graphParts()); }
+export function setFxWanted(fn) { fxWanted = fn; }
 const eqDefault = { enabled: false, preset: "flat", gains: PRESETS.flat.g.slice() };
 let eq = { ...eqDefault, ...store.get("eq", {}) };
 const eqActive = () => eq.enabled && eq.gains.some((g) => g !== 0);
@@ -138,7 +144,11 @@ export function ensureGraph() {
     for (const f of eqNodes) { n.connect(f); n = f; }
     n.connect(comp);
     comp.connect(makeup);
-    makeup.connect(analyser);
+    fxIn = ctx.createGain();
+    fxOut = ctx.createGain();
+    makeup.connect(fxIn);
+    fxIn.connect(fxOut);
+    fxOut.connect(analyser);
     analyser.connect(master);
     master.connect(ctx.destination);
     for (const el of [A, B]) {
@@ -150,6 +160,7 @@ export function ensureGraph() {
     applyEQ();
     applyNormalize();
     applyLevels();
+    for (const f of graphHooks) { try { f(graphParts()); } catch (e) { console.warn(e); } }
     if (state.playing || ctx.state !== "running") ctx.resume().catch(() => {});
     return true;
   } catch (e) {
@@ -209,6 +220,15 @@ function applyLevels() {
   if (ctx) master.gain.value = base;
 }
 
+// "Vinyl" style speed changes: pitch follows the speed when preservesPitch is off.
+let keepPitch = true;
+export function setPreservePitch(on) {
+  keepPitch = !!on;
+  for (const el of [A, B]) el.preservesPitch = el.mozPreservesPitch = el.webkitPreservesPitch = keepPitch;
+}
+// The element playing right now (DJ mode pauses it; BPM detection reads its track).
+export const activeElement = () => cur;
+
 /* -------------------------------------------------------------- elements */
 function setSrc(el, url) {
   if (el._blob && el._blob !== url) URL.revokeObjectURL(el._blob);
@@ -248,6 +268,7 @@ async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true }
   flushListen();
   index = i;
   ab = null;
+  if (chapters.length) { chapters = []; emit("chapters", []); }
   clearTimeout(stallTimer);
   const old = cur;
   const plain = needsPlain(t);
@@ -284,6 +305,7 @@ async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true }
     el._qid = t.qid;
   }
   el.defaultPlaybackRate = el.playbackRate = rateFor(t);
+  if (el !== R) el.preservesPitch = el.mozPreservesPitch = el.webkitPreservesPitch = isSpoken(t) ? true : keepPitch;
   el._outro = false;
   applyLevels();
   if (at > 0 && !isStream(t)) seekWhenReady(el, at);
@@ -298,7 +320,7 @@ function seekWhenReady(el, at) {
 }
 async function doPlay() {
   if (!cur) return;
-  if (cur !== R && (eqActive() || prefs.normalize)) ensureGraph();
+  if (cur !== R && (eqActive() || prefs.normalize || fxWanted())) ensureGraph();
   if (ctx && cur !== R && ctx.state !== "running") ctx.resume().catch(() => {});
   try { await cur.play(); }
   catch (e) {
@@ -483,6 +505,37 @@ function failed(t, msg, permission = false) {
 
 /* --------------------------------------------------------- media session */
 const iconURL = () => new URL("icon-512.png", location.href).href;
+const ART_SIZES = [96, 128, 192, 256, 384, 512];
+// Lock screens / car displays pick the size they like best, so offer several.
+// Apple podcast art (mzstatic) can be asked for at any size; others are one image.
+function artworkList(art) {
+  if (!art) return [{ src: new URL("icon-192.png", location.href).href, sizes: "192x192", type: "image/png" }, { src: iconURL(), sizes: "512x512", type: "image/png" }];
+  if (/mzstatic\.com\/.+\/\d+x\d+[a-z]*\.(jpg|png|webp)$/i.test(art)) return ART_SIZES.map((n) => ({ src: art.replace(/\/\d+x\d+([a-z]*)\.(jpg|png|webp)$/i, `/${n}x${n}$1.$2`), sizes: `${n}x${n}` }));
+  const type = /\.png(\?|$)/i.test(art) ? "image/png" : /^blob:/.test(art) ? undefined : "image/jpeg";
+  return ART_SIZES.map((n) => ({ src: art, sizes: `${n}x${n}`, ...(type ? { type } : {}) }));
+}
+// Chapter marks (podcast chapters, audiobook bookmarks): shown on lock screens
+// that support MediaMetadata.chapterInfo, and used by next/previous for spoken word.
+let chapters = []; // [{ t: seconds, title }]
+export function setChapters(list, forId) {
+  const t = current();
+  if (forId && (!t || t.id !== forId)) return;
+  chapters = (list || []).filter((c) => isFinite(c.t)).sort((a, b) => a.t - b.t);
+  emit("chapters", chapters.slice());
+  updateMediaSession();
+}
+export const getChapters = () => chapters.slice();
+export function chapterAt(time = times().time) { let i = -1; chapters.forEach((c, k) => { if (c.t <= time + 0.5) i = k; }); return i; }
+export function skipChapter(dir) {
+  if (!chapters.length) return false;
+  const i = chapterAt();
+  const now = times().time;
+  if (dir < 0 && i >= 0 && now - chapters[i].t > 4) { seek(chapters[i].t); return true; }
+  const c = chapters[i + (dir < 0 ? -1 : 1)];
+  if (!c) return false;
+  seek(c.t);
+  return true;
+}
 async function updateMediaSession() {
   if (!("mediaSession" in navigator)) return;
   const t = current();
@@ -491,14 +544,22 @@ async function updateMediaSession() {
   if (!art && t.artId) art = (await artURL(t.artId)) || "";
   if (current() !== t) return;
   try {
-    navigator.mediaSession.metadata = new MediaMetadata({
+    const md = {
       title: t.title || "", artist: t.artist || "", album: t.kind === "radio" ? "Live radio · FreeMusic" : t.album || "",
-      artwork: art ? [{ src: art, sizes: "512x512" }] : [{ src: iconURL(), sizes: "512x512", type: "image/png" }],
-    });
+      artwork: artworkList(art),
+    };
+    if (chapters.length && typeof MediaMetadata !== "undefined" && "chapterInfo" in MediaMetadata.prototype) {
+      md.chapterInfo = chapters.map((c) => ({ title: c.title || "Chapter", startTime: c.t, artwork: artworkList(art).slice(-1) }));
+    }
+    navigator.mediaSession.metadata = new MediaMetadata(md);
   } catch {}
   const seekable = !isStream(t);
   const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
-  set("seekto", seekable ? (d) => { if (d.fastSeek && "fastSeek" in cur) cur.fastSeek(d.seekTime); else seek(d.seekTime); } : null);
+  set("seekto", seekable ? (d) => {
+    if (d.seekTime == null) return;
+    if (d.fastSeek && cur && "fastSeek" in cur) { try { cur.fastSeek(d.seekTime); positionState(); return; } catch {} }
+    seek(d.seekTime);
+  } : null);
   const sp = isSpoken(t);
   set("seekbackward", seekable ? (d) => seekBy(-(d.seekOffset || (sp ? 15 : 10))) : null);
   set("seekforward", seekable ? (d) => seekBy(d.seekOffset || (sp ? 30 : 10)) : null);
@@ -516,8 +577,9 @@ if ("mediaSession" in navigator) {
   set("play", () => play());
   set("pause", () => pause());
   set("stop", () => pause());
-  set("previoustrack", () => prev());
-  set("nexttrack", () => next());
+  // With chapter marks, spoken word skips between chapters first.
+  set("previoustrack", () => { if (!(isSpoken(current()) && skipChapter(-1))) prev(); });
+  set("nexttrack", () => { if (!(isSpoken(current()) && skipChapter(1))) next(); });
 }
 
 /* ----------------------------------------------------------- persistence */

@@ -4,11 +4,12 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freemusic",
-  version: 2,
+  version: 3,
   shell: ["./", "index.html", "style.css", "app.js", "player.js", "store.js", "sources.js", "library.js", "tags.js", "ui.js",
     "views.js", "radio.js", "libview.js", "nowplaying.js", "offline.js", "downloads.js", "stats.js", "smart.js", "podcasts.js",
-    "books.js", "radiofrom.js", "karaoke.js", "pip.js", "car.js", "alarm.js", "manifest.webmanifest", "icon.svg",
+    "books.js", "radiofrom.js", "karaoke.js", "pip.js", "car.js", "alarm.js", "commands.js", "concerts.js", "classical.js", "info.js",
+    "ambience.js", "tools.js", "effects.js", "dj.js", "listenbrainz.js", "libtools.js", "chapters.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
     "icons/radio.svg", "icons/podcast.svg", "icons/bookmark.svg", "icons/library.svg", "icons/search.svg", "icons/car.svg", "icons/music.svg"],
-  runtime: [/^https:\/\/archive\.org\/services\/img\//, /^https:\/\/is\d-ssl\.mzstatic\.com\//],
+  runtime: [/^https:\/\/archive\.org\/services\/img\//, /^https:\/\/is\d-ssl\.mzstatic\.com\//, /^https:\/\/(upload|thumb)\.wikimedia\.org\//],
   runtimeMax: 250,
 });

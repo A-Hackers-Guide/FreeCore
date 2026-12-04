@@ -22,9 +22,24 @@ import { alarmPage, arm as armAlarm } from "./alarm.js";
 import { openKaraoke, openAmbient, startAmbientIdle } from "./karaoke.js";
 import { canPiP, openPiP } from "./pip.js";
 import { isAudioFile } from "./tags.js";
+import { concertsPage, bandPage } from "./concerts.js";
+import { classicalPage, composerPage } from "./classical.js";
+import { soundsPage } from "./ambience.js";
+import { toolsPage } from "./tools.js";
+import { djPage } from "./dj.js";
+import { listenBrainzPage, lbSettings } from "./listenbrainz.js";
+import { duplicatesPage, startWatching } from "./libtools.js";
+import { openEffects, fxSummary } from "./effects.js";
+import "./chapters.js";
+import "./commands.js";
 
 // Secondary destinations: side nav on big screens, the ☰ menu on phones.
 const MORE = [
+  { href: "#/concerts", label: "Live concerts", icon: "record" },
+  { href: "#/classical", label: "Classical", icon: "album" },
+  { href: "#/sounds", label: "Sleep & focus sounds", icon: "sleep" },
+  { href: "#/dj", label: "Party mode", icon: "equalizer" },
+  { href: "#/tools", label: "Musician tools", icon: "mic" },
   { href: "#/books", label: "Audiobooks", icon: "bookmark" },
   { href: "#/playlists", label: "Playlists", icon: "playlist" },
   { href: "#/liked", label: "Liked songs", icon: "heart" },
@@ -45,6 +60,13 @@ const { main, dock } = shell({
     { href: "#/library", label: "Your library", short: "Library", icon: "library", tab: true },
     { href: "#/books", label: "Audiobooks", icon: "bookmark" },
     { href: "#/playlists", label: "Playlists", icon: "playlist" },
+    "-",
+    { label: "Discover" },
+    { href: "#/concerts", label: "Live concerts", icon: "record" },
+    { href: "#/classical", label: "Classical", icon: "album" },
+    { href: "#/sounds", label: "Sleep & focus", icon: "sleep" },
+    { href: "#/dj", label: "Party mode", icon: "equalizer" },
+    { href: "#/tools", label: "Musician tools", icon: "mic" },
     "-",
     { label: "Your music" },
     { href: "#/liked", label: "Liked songs", icon: "heart" },
@@ -74,6 +96,7 @@ router
   .add("/radio/station/:id", (p) => stationPage(p))
   .add("/search", (p, q) => searchPage(q))
   .add("/library", () => libraryPage({ tab: "songs" }))
+  .add("/library/duplicates", () => duplicatesPage())
   .add("/library/:tab", (p) => libraryPage(p))
   .add("/album/:id", (p) => archiveAlbumPage(p))
   .add("/archive/:shelf", (p, q) => archiveCollectionPage(p, q))
@@ -92,7 +115,15 @@ router
   .add("/history", () => historyPage())
   .add("/car", () => carPage())
   .add("/alarm", () => alarmPage())
-  .add("/now", (p, q) => nowPage(q));
+  .add("/now", (p, q) => nowPage(q))
+  .add("/concerts", (p, q) => concertsPage(q))
+  .add("/concerts/band/:id", (p, q) => bandPage(p, q))
+  .add("/classical", (p, q) => classicalPage(q))
+  .add("/composer/:id", (p) => composerPage(p))
+  .add("/sounds", (p, q) => soundsPage(q))
+  .add("/tools", (p, q) => toolsPage(q))
+  .add("/dj", () => djPage())
+  .add("/listenbrainz", (p, q) => listenBrainzPage(q));
 router.onChange((path) => { document.documentElement.dataset.route = path.split("/")[1] || "home"; });
 
 // Window title follows what's playing.
@@ -106,6 +137,7 @@ on("state", setTitle);
 P.restore();
 router.render();
 loadLibrary().then(() => setTimeout(backfillDurations, 4000));
+startWatching(); // quiet re-scans of linked folders that still have permission
 
 /* ------------------------------------------------- device adaptations */
 // Phones turned sideways while playing: offer car mode (once per session).
@@ -204,7 +236,6 @@ shortcut(";", "Forward 30 seconds", () => P.seekBy(30));
 shortcut("<", "Slower", () => stepRate(-1));
 shortcut(">", "Faster", () => stepRate(1));
 shortcut("/", "Search", focusSearch);
-shortcut("ctrl+k", "Search", focusSearch);
 shortcut("l", "Like / unlike what's playing", () => { if (P.player.current) toggleLike(P.player.current); });
 shortcut("b", "Bookmark this spot (podcasts, audiobooks)", () => bookmarkNow());
 shortcut("a", "A-B repeat: set A / set B / clear", () => { const r = P.cycleAB(); toast(!r ? "A-B repeat off" : r.b == null ? "A set" : "Repeating A-B", { ms: 1200 }); });
@@ -234,6 +265,7 @@ extraSettings.music = () => {
   return h("div.stack.music-settings",
     h("h3.settings-h", "FreeMusic"),
     h("div.setting", h("div.grow", h("div", "Equalizer"), h("div.muted.small", eq.enabled ? "On · " + (P.PRESETS[eq.preset] ? P.PRESETS[eq.preset].name : "Custom") : "Off")), btn("tune", "Open", () => openEQ(), "ghost sm")),
+    h("div.setting", h("div.grow", h("div", "Audio effects"), h("div.muted.small", fxSummary() || "Off · vocal remover, 8D, bass boost, reverb, key shift, mono, balance")), btn("tune", "Open", () => openEffects(), "ghost sm")),
     toggle("normalize", false, "Volume normalisation", "Evens out loud and quiet songs (free music, your library, downloads).", (on) => P.setNormalize(on)),
     toggle("smartShuffle", true, "Smart shuffle", "Shuffle plays liked songs a little sooner, avoids repeats and the same artist twice in a row."),
     select("fade", 0, "Crossfade between songs", [[0, "Off (gapless)"], [2, "2 seconds"], [4, "4 seconds"], [6, "6 seconds"], [8, "8 seconds"], [12, "12 seconds"]], Number),
@@ -241,6 +273,7 @@ extraSettings.music = () => {
     toggle("autoSkip", true, "Skip broken radio stations", "When a station can't be reached, move on to the next one in the list."),
     toggle("screensaver", false, "Ambient screensaver", "Show big artwork and lyrics after a few idle minutes while playing (always on for TVs)."),
     location.protocol === "https:" ? toggle("showInsecure", false, "Show HTTP-only stations", "Some stations only stream over insecure HTTP. Browsers usually block them on secure pages.") : null,
+    lbSettings(),
     usage,
     h("div.row.wrap",
       btn("download", "Downloads", () => go("#/downloads"), "ghost sm"),

@@ -479,3 +479,160 @@ html[data-route="car"] main { grid-row: 1 / -1; grid-column: 1 / -1; }
   .np-main > .np-top { grid-column: 1 / -1; }
   .np-main > .np-stage { grid-row: 2 / span 5; width: 38vh; }
 }
+
+/* ======================================================= round 3 features */
+.tiny { font-size: 11px; }
+.small-h { font-size: 17px; margin: 14px 0 8px; }
+.lg-btn { min-height: 52px; padding-inline: 22px; font-size: 17px; }
+
+/* ---------- concerts ---------- */
+.badge.rec-sbd { background: color-mix(in srgb, #2e9d5b 20%, transparent); color: #2e9d5b; }
+.badge.rec-aud { background: color-mix(in srgb, #d08a1d 22%, transparent); color: #c27d10; }
+.badge.rec-mtx { background: color-mix(in srgb, #6b5be0 22%, transparent); color: #6b5be0; }
+.eyebrow .badge { vertical-align: 1px; }
+.show-row .show-date { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 12px; background: var(--panel-2); flex: none; line-height: 1.1; }
+.show-row .show-date strong { font-size: 16px; }
+.show-row .show-date span { font-size: 12px; color: var(--muted); }
+.show-where { margin: 4px 0; }
+.year-picker { display: grid; gap: 8px; margin-bottom: 8px; }
+.year-picker .decade { display: grid; grid-template-columns: 52px 1fr; align-items: center; gap: 8px; }
+.year-picker .chip { min-width: 54px; justify-content: center; }
+.grid.bands .art img { object-fit: cover; }
+
+/* ---------- artist info / classical ---------- */
+.about { display: flex; gap: 16px; align-items: flex-start; }
+.about-img { width: 120px; height: 120px; object-fit: cover; border-radius: 14px; flex: none; }
+.about-text { line-height: 1.55; margin: 6px 0 10px; }
+.about-links { display: flex; gap: 14px; flex-wrap: wrap; }
+@media (max-width: 560px) { .about { flex-direction: column; } .about-img { width: 96px; height: 96px; } }
+.period-desc { margin: -4px 0 12px; }
+.composers .art img { object-fit: cover; }
+
+/* ---------- sleep & focus ---------- */
+.sound-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.sound-card { display: grid; gap: 10px; padding: 12px; transition: background .2s, box-shadow .2s; }
+.sound-card.on { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.sound-toggle { all: unset; cursor: pointer; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center; border-radius: 10px; padding: 4px; }
+.sound-toggle:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.sound-ic { grid-row: span 2; font-size: 28px; width: 44px; height: 44px; display: grid; place-items: center; background: var(--panel-2); border-radius: 12px; }
+.sound-name { font-weight: 700; }
+.sound-sub { font-size: 12px; color: var(--muted); }
+.sound-card .range { width: 100%; }
+.presets .chip svg { width: 16px; height: 16px; fill: currentColor; }
+.focus-view { align-items: center; text-align: center; }
+.focus-dial { position: relative; width: min(320px, 80vw); aspect-ratio: 1; margin: 8px auto; }
+.focus-ring, .focus-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.focus-ring svg { transform: rotate(-90deg); }
+.focus-ring circle { fill: none; stroke-width: 7; }
+.focus-ring .bg { stroke: var(--panel-2); }
+.focus-ring .fg { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .5s linear; }
+.sounds-page[data-phase="short"] .focus-ring .fg, .sounds-page[data-phase="long"] .focus-ring .fg { stroke: #2e9d5b; }
+.focus-center { position: absolute; inset: 0; display: grid; place-content: center; gap: 4px; }
+.focus-time { font-size: clamp(44px, 12vw, 72px); font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.focus-phase { font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: .08em; font-size: 13px; }
+.focus-view .card { width: 100%; text-align: left; }
+.focus-num { width: 120px; }
+
+/* ---------- musician tools ---------- */
+.tuner-face { position: relative; display: grid; justify-items: center; gap: 2px; padding: 8px 0 12px; }
+.tuner-dial { width: min(420px, 92%); }
+.tuner-dial svg { width: 100%; display: block; }
+.tuner-dial .arc { fill: none; stroke: var(--panel-2); stroke-width: 10; stroke-linecap: round; }
+.tuner-dial .tick { stroke: var(--muted); stroke-width: 2; }
+.tuner-dial .tick.mid { stroke: #2e9d5b; stroke-width: 4; }
+.tuner-dial .needle { transform-origin: 100px 110px; transition: transform .12s ease-out; }
+.tuner-dial .needle line { stroke: var(--accent); stroke-width: 4; stroke-linecap: round; }
+.tuner-dial .needle circle { fill: var(--accent); }
+.tools-page.in-tune .tuner-dial .needle line, .tools-page.in-tune .tuner-dial .needle circle { stroke: #2e9d5b; fill: #2e9d5b; }
+.tuner-note { font-size: clamp(56px, 16vw, 96px); font-weight: 800; line-height: 1; margin-top: -10px; }
+.tuner-note sub { font-size: .35em; font-weight: 600; color: var(--muted); }
+.tools-page.in-tune .tuner-note { color: #2e9d5b; }
+.tuner-cents { font-weight: 600; min-height: 1.3em; }
+.tuner-strings { justify-content: center; }
+.tuner-strings .chip sub { font-size: 10px; opacity: .7; }
+.met-face { display: grid; justify-items: center; gap: 2px; padding: 12px 0; }
+.met-bpm { font-size: clamp(64px, 18vw, 120px); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; transition: transform .08s; }
+.met-bpm.pulse { transform: scale(1.04); color: var(--accent); }
+.met-word { font-style: italic; }
+.met-dots { display: flex; gap: 12px; margin-top: 12px; }
+.met-dots i { width: 22px; height: 22px; border-radius: 50%; background: var(--panel-2); transition: background .05s, transform .05s; }
+.met-dots i.accent { box-shadow: inset 0 0 0 2px var(--accent); }
+.met-dots i.on { background: var(--accent); transform: scale(1.2); }
+.met-steps { gap: 6px; flex-wrap: nowrap; }
+.met-steps .range { flex: 1; min-width: 80px; }
+.tap-btn.flash { background: var(--accent); color: #fff; }
+.metronome .card .field, .tuner .card .field { min-width: 140px; }
+
+/* ---------- audio effects sheet ---------- */
+.fx-sheet { gap: 10px; }
+.fx-slider { display: grid; gap: 4px; }
+.fx-slider .range { width: 100%; }
+.fx-val { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
+
+/* ---------- party / DJ ---------- */
+.dj-decks { display: grid; grid-template-columns: 1fr minmax(220px, 280px) 1fr; gap: 14px; align-items: stretch; }
+.dj-deck { display: grid; gap: 10px; padding: 14px; transition: box-shadow .2s, opacity .2s; opacity: .8; }
+.dj-deck.loud { opacity: 1; box-shadow: inset 0 0 0 2px var(--accent); }
+.dj-deck.live .dj-letter { background: var(--accent); color: #fff; }
+.dj-head { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.dj-letter { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--panel-2); font-weight: 800; flex: none; }
+.dj-art .dj-cover { width: 64px; height: 64px; border-radius: 10px; flex: none; }
+.dj-cover.empty-art { display: grid; place-items: center; background: var(--panel-2); }
+.dj-cover.empty-art svg { width: 28px; height: 28px; fill: var(--muted); }
+.dj-meta { min-width: 0; }
+.dj-title { font-weight: 700; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dj-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dj-bar { height: 10px; border-radius: 5px; background: var(--panel-2); overflow: hidden; cursor: pointer; }
+.dj-bar:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.dj-bar i { display: block; height: 100%; background: var(--accent); width: 0; }
+.dj-time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
+.dj-controls { gap: 8px; flex-wrap: wrap; }
+.dj-tempo-row { gap: 8px; }
+.dj-tempo { flex: 1; }
+.dj-tempo-v { width: 56px; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+.dj-center { display: grid; gap: 10px; align-content: center; padding: 14px; text-align: center; }
+.dj-xf-labels { display: flex; justify-content: space-between; align-items: center; font-weight: 800; }
+.dj-xfader { width: 100%; }
+.dj-next { min-height: 2.6em; }
+.dj-pick { max-height: 55vh; overflow: auto; }
+@media (max-width: 900px) { .dj-decks { grid-template-columns: 1fr 1fr; } .dj-center { grid-column: 1 / -1; order: 3; } }
+@media (max-width: 600px) { .dj-decks { grid-template-columns: 1fr; } .dj-center { order: 0; } }
+
+/* ---------- library power ---------- */
+.select-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; margin-bottom: 10px; }
+.select-bar[hidden] { display: none; }
+.selecting .track { position: relative; padding-left: 44px; }
+.selecting .track::before { content: ""; position: absolute; left: 12px; top: 50%; width: 20px; height: 20px; margin-top: -10px; border-radius: 6px; border: 2px solid var(--muted); box-sizing: border-box; }
+.selecting .track.sel { background: var(--accent-soft); }
+.selecting .track.sel::before { background: var(--accent); border-color: var(--accent); }
+.selecting .track.sel::after { content: ""; position: absolute; left: 19px; top: 50%; width: 5px; height: 10px; margin-top: -7px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.dupe-group { margin-bottom: 12px; display: grid; gap: 8px; }
+.dupe-group .item.dupe { cursor: pointer; }
+.dupe-group input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
+.tag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.chap-time { font-variant-numeric: tabular-nums; width: 64px; color: var(--muted); }
+.list .item.on { background: var(--accent-soft); }
+
+/* ---------- ListenBrainz ---------- */
+.lb-settings .input[type=password] { width: 100%; }
+
+/* ---------- devices: TV, watch, low-end ---------- */
+:root[data-form="tv"] .dj-title { font-size: calc(22px * var(--text-scale)); }
+:root[data-form="tv"] .dj-art .dj-cover { width: 96px; height: 96px; }
+:root[data-form="tv"] .dj-bar { height: 16px; }
+:root[data-form="tv"] .sound-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+:root[data-form="tv"] .sound-toggle:focus, :root[data-form="tv"] .dj-bar:focus { outline: 4px solid var(--accent); }
+:root[data-form="tv"] .met-bpm, :root[data-form="tv"] .tuner-note { font-size: 140px; }
+:root[data-form="tv"] .show-row:focus { background: var(--accent-soft); }
+:root[data-form="watch"] .sound-grid { grid-template-columns: 1fr; }
+:root[data-form="watch"] .sound-sub, :root[data-form="watch"] .dj-tempo-row, :root[data-form="watch"] .tuner .card, :root[data-form="watch"] .metronome .card { display: none; }
+:root[data-form="watch"] .met-bpm, :root[data-form="watch"] .tuner-note { font-size: 48px; }
+:root[data-form="watch"] .focus-dial { width: 70vw; }
+:root[data-form="watch"] .focus-view .card { display: none; }
+:root[data-lowend] .focus-ring .fg, :root[data-lowend] .tuner-dial .needle, :root[data-lowend] .met-bpm { transition: none; }
+:root[data-reducemotion] .met-bpm.pulse, :root[data-reducemotion] .met-dots i.on { transform: none; }
+.grid.composers { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)) !important; }
+.grid.composers .title { font-size: 13px; }
+.sounds-page .card .row > span > svg, .tools-page .card .row > span > svg { width: 22px; height: 22px; fill: currentColor; flex: none; }
+.sounds-page .card > .row > .range { flex: 1 1 160px; min-width: 120px; }
+.sounds-page .card > .row > strong { flex: 1 1 auto; }

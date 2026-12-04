@@ -1,5 +1,5 @@
 // Home, search, Internet Archive album/collection pages, playlists and Liked songs.
-import { h, icon, iconBtn, clear, debounce, menu, promptDialog, confirmDialog, toast, shareOrCopy, fmt } from "../core/core.js";
+import { h, icon, iconBtn, clear, debounce, menu, promptDialog, confirmDialog, toast, shareOrCopy, sendToMessenger, fmt } from "../core/core.js";
 import * as P from "./player.js";
 import { store, history as hist, favStations, liked, onWhile, stationTrack, norm, plural, isStream, hrefFor as hrefOf, positions } from "./store.js";
 import { smartLists, smartArt, editSmart } from "./smart.js";
@@ -12,6 +12,8 @@ import { searchPodcasts } from "./podcasts.js";
 import { bookQuery, cleanBookTitle } from "./books.js";
 import { canVoice, listen } from "./car.js";
 import { startRadio } from "./radiofrom.js";
+import { concertBody, onThisDayShelf } from "./concerts.js";
+import { filterSortBar } from "./libtools.js";
 
 const offlineNote = (what) => h("div.card.offline-card", h("span", { html: icon("wifiOff"), style: "display:contents" }), h("div", h("strong", "You're offline. "), `${what} will appear when you're back online. Your library still plays.`));
 const hrefFor = (t) => t.kind === "local" ? "#/local-album/" + albumKey(t) : hrefOf(t) || "#/now";
@@ -33,6 +35,11 @@ export function homePage() {
       h("a.card.collection", { href: "#/podcasts" }, h("span.disc-ic", { html: icon("podcast") }), h("h3", "Podcasts"), h("p.muted.small", "Top shows, subscriptions, new episodes, offline listening.")),
       h("a.card.collection", { href: "#/books" }, h("span.disc-ic", { html: icon("bookmark") }), h("h3", "Audiobooks"), h("p.muted.small", "20,000+ free LibriVox classics with chapters and bookmarks.")),
       h("a.card.collection", { href: "#/stats" }, h("span.disc-ic", { html: icon("equalizer") }), h("h3", "Your year in review"), h("p.muted.small", "Top artists, songs, stations and hours, worked out on this device.")),
+      h("a.card.collection", { href: "#/concerts" }, h("span.disc-ic", { html: icon("record") }), h("h3", "Live concerts"), h("p.muted.small", "Thousands of soundboard and audience recordings of trading-friendly bands.")),
+      h("a.card.collection", { href: "#/classical" }, h("span.disc-ic", { html: icon("album") }), h("h3", "Classical"), h("p.muted.small", "Public-domain recordings by period and composer, with biographies.")),
+      h("a.card.collection", { href: "#/sounds" }, h("span.disc-ic", { html: icon("sleep") }), h("h3", "Sleep & focus"), h("p.muted.small", "Rain, ocean, noise and binaural beats made on your device, plus a focus timer.")),
+      h("a.card.collection", { href: "#/dj" }, h("span.disc-ic", { html: icon("equalizer") }), h("h3", "Party mode"), h("p.muted.small", "Two decks, a crossfader and auto-mix for parties and the big screen.")),
+      h("a.card.collection", { href: "#/tools" }, h("span.disc-ic", { html: icon("mic") }), h("h3", "Musician tools"), h("p.muted.small", "Tuner, metronome and the tempo of any song.")),
       h("a.card.collection", { href: "#/car" }, h("span.disc-ic", { html: icon("car") }), h("h3", "Car mode"), h("p.muted.small", "Giant buttons, big text and voice search for the road.")))),
     section("Browse radio by genre", "#/radio", h("div.chips.wrap", GENRES.slice(0, 14).map((g) => h("a.chip", { href: "#/radio/tag/" + encodeURIComponent(g) }, g)))),
     trending, shelves);
@@ -83,7 +90,7 @@ export function homePage() {
 
   if (navigator.onLine === false) { trending.append(offlineNote("Trending stations and free music")); return page; }
   const trendBox = h("div");
-  trending.append(section("Trending stations", "#/radio", trendBox));
+  trending.append(section("Trending stations", "#/radio", trendBox), onThisDayShelf());
   loadInto(trendBox, skeletonTiles(8, true), async () => {
     const list = await trendingStations(18);
     return list.length ? h("div.shelf", list.map((s) => stationTile(s, list))) : emptyState("radio", "No stations right now", "");
@@ -239,6 +246,7 @@ export function archiveAlbumPage({ id }) {
   const page = h("div.page");
   loadInto(page, h("div", h("div.hero", h("div.hero-art.skeleton"), h("div.hero-meta", h("div.skeleton.line", { style: { width: "40%", height: "28px" } }), h("div.skeleton.line", { style: { width: "25%" } }))), skeletonRows(8)), async () => {
     const a = await archiveItem(id);
+    if (a.collection.includes("etree")) return concertBody(a);
     const tracks = a.tracks;
     const desc = a.description;
     return h("div",
@@ -260,6 +268,7 @@ export function archiveAlbumPage({ id }) {
               { label: "Start radio from this album", icon: "radio", onclick: () => startRadio(tracks[0]) },
               { label: "Like all songs", icon: "heart", onclick: () => { const have = new Set(liked.all().map((t) => t.id)); const add = tracks.filter((t) => !have.has(t.id)); liked.set([...add.map((t) => ({ ...t, likedAt: Date.now() })), ...liked.all()]); toast(add.length ? `Added ${plural(add.length, "song")} to Liked songs.` : "All of these are already liked."); } },
               { label: "Share", icon: "share", onclick: () => shareOrCopy({ title: a.title, text: `${a.title}${a.creator ? " by " + a.creator : ""}`, url: location.origin + location.pathname + "#/album/" + encodeURIComponent(a.id) }) },
+              { label: "Send in FreeMessenger", icon: "chat", onclick: () => sendToMessenger({ text: `${a.title}${a.creator ? " by " + a.creator : ""}`, url: location.origin + location.pathname + "#/album/" + encodeURIComponent(a.id) }) },
               { label: "Open on archive.org", icon: "link", onclick: () => window.open(archiveDetails(a.id), "_blank", "noopener") },
             ]))) : null)),
       desc ? h("details.desc", h("summary", "About this recording"), h("p.pre", desc), a.license ? h("p.small", h("a", { href: a.license, target: "_blank", rel: "noopener noreferrer" }, "License")) : null) : null,
@@ -315,8 +324,11 @@ function tracksHeader({ title, eyebrow, art, tracks, extraActions = [] }) {
 
 export function playlistPage({ id }) {
   const page = h("div.page");
+  // Filter / sort (the custom order with drag-to-reorder is "Custom order").
+  const bar = filterSortBar("playlist", () => render());
   const render = async () => {
     const prevFocus = page._inner && page._inner.dataset.refocus;
+    const typing = bar.el.contains(document.activeElement) ? document.activeElement : null;
     const p = await playlists.get(id);
     if (!p) { clear(page).append(emptyState("playlist", "Playlist not found", "It may have been deleted.", h("a.btn", { href: "#/playlists" }, "All playlists"))); return; }
     const more = iconBtn("more", "Playlist options", (e) => menu(e, [
@@ -326,12 +338,17 @@ export function playlistPage({ id }) {
       { label: "Export as M3U", icon: "download", onclick: () => exportPlaylist(p.name, p.tracks, "m3u") },
       { label: "Export as PLS", icon: "download", onclick: () => exportPlaylist(p.name, p.tracks, "pls") },
       { label: "Export as JSON", icon: "download", onclick: () => exportPlaylist(p.name, p.tracks, "json") },
+      { label: "Send list in FreeMessenger", icon: "chat", onclick: () => sendToMessenger({ text: `${p.name}:\n` + p.tracks.slice(0, 40).map((t) => `${t.title} · ${t.artist || ""}`).join("\n") }) },
       p.tracks.some(canDownload) ? { label: "Download for offline", icon: "download", onclick: () => download(p.tracks) } : null,
       "-",
       { label: "Delete playlist", icon: "delete", danger: true, onclick: async () => { if (await confirmDialog(`Delete "${p.name}"?`, "The songs themselves aren't deleted.", "Delete", true)) { await playlists.remove(p.id); go("#/playlists"); } } },
     ]));
     const listBox = h("div");
-    if (p.tracks.length) {
+    const filtered = !!bar.q || bar.sort !== "default";
+    if (p.tracks.length && filtered) {
+      const shown = await bar.apply(p.tracks);
+      listBox.append(shown.length ? trackList(shown) : emptyState("search", "No songs match", "Try a different filter."));
+    } else if (p.tracks.length) {
       const list = trackList(p.tracks, {
         drag: true,
         ctxFor: (t, i) => ({ extra: [{ label: "Remove from this playlist", icon: "remove", onclick: () => playlists.removeAt(p.id, i) },
@@ -346,8 +363,10 @@ export function playlistPage({ id }) {
     clear(page).append(
       h("a.back-link", { href: "#/playlists" }, h("span", { html: icon("back"), style: "display:contents" }), "Playlists"),
       tracksHeader({ title: p.name, eyebrow: "Playlist", art: playlistArt(p, "hero-art"), tracks: p.tracks, extraActions: [more] }),
+      p.tracks.length > 5 ? bar.el : null,
       listBox);
     if (prevFocus != null && page._inner) { page._inner.dataset.refocus = prevFocus; refocus(page._inner); }
+    if (typing && typing.isConnected) { typing.focus(); if (typing.setSelectionRange && typing.type === "search") { const n = typing.value.length; try { typing.setSelectionRange(n, n); } catch {} } }
   };
   page.append(skeletonRows(8));
   render();
@@ -357,6 +376,12 @@ export function playlistPage({ id }) {
 
 export function likedPage() {
   const page = h("div.page");
+  const listBox = h("div");
+  const bar = filterSortBar("liked", () => drawList(), { sorts: [["default", "Recently liked"], ["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["year", "Year"], ["duration", "Duration"], ["plays", "Most played"]] });
+  const drawList = async () => {
+    const shown = await bar.apply(liked.all());
+    clear(listBox).append(liked.all().length ? (shown.length ? trackList(shown) : emptyState("search", "No songs match", "Try a different filter.")) : emptyState("heart", "Songs you like will appear here", "Tap the heart on any song, or press L while it plays."));
+  };
   const render = () => {
     const tracks = liked.all();
     clear(page).append(
@@ -366,8 +391,11 @@ export function likedPage() {
           { label: "Save as a playlist…", icon: "playlistAdd", onclick: () => tracks.length && addToPlaylist(tracks) },
           { label: "Export as M3U", icon: "download", onclick: () => exportPlaylist("Liked songs", tracks, "m3u") },
           { label: "Export as JSON", icon: "download", onclick: () => exportPlaylist("Liked songs", tracks, "json") },
+          { label: "Send list in FreeMessenger", icon: "chat", onclick: () => sendToMessenger({ text: "My liked songs:\n" + tracks.slice(0, 40).map((t) => `${t.title} · ${t.artist || ""}`).join("\n") }) },
         ]))] }),
-      tracks.length ? trackList(tracks) : emptyState("heart", "Songs you like will appear here", "Tap the heart on any song, or press L while it plays."));
+      tracks.length > 5 ? bar.el : null,
+      listBox);
+    drawList();
   };
   render();
   onWhile(page, "liked", debounce(render, 50));

@@ -182,12 +182,14 @@ async function* walk(dir, prefix = "") {
   }
 }
 
-export async function rescanFolder(dirId) {
+// quiet: background re-scan of a watched folder (no prompt, no progress sheet,
+// a toast only when something changed).
+export async function rescanFolder(dirId, { quiet = false } = {}) {
   const d = await db.get("dirs", dirId);
   if (!d) return;
-  if (!(await ensurePermission(d.handle))) { toast(`FreeMusic needs permission to read "${d.name}".`); return; }
+  if (!(await ensurePermission(d.handle, !quiet))) { if (!quiet) toast(`FreeMusic needs permission to read "${d.name}".`); return; }
   const L = await loadLibrary();
-  const ui = progressSheet(`Scanning "${d.name}"`);
+  const ui = quiet ? { set() {}, close() {} } : progressSheet(`Scanning "${d.name}"`);
   const seen = new Set();
   let added = 0, updated = 0, n = 0, batch = [];
   const flush = async () => {
@@ -209,7 +211,13 @@ export async function rescanFolder(dirId) {
       if (old && old.size === file.size && old.mtime === file.lastModified) continue;
       try {
         const rec = await buildRecord(file, { id, path, dirId, source: "handle" });
-        if (old) { rec.added = old.added; updated++; } else added++;
+        if (old) {
+          rec.added = old.added; updated++;
+          // Keep what the user edited in the tag editor, the found cover and the measured BPM.
+          if (old.tagEdits) Object.assign(rec, old.tagEdits, { tagEdits: old.tagEdits });
+          if (!rec.artId && old.artId) rec.artId = old.artId;
+          if (old.bpm) rec.bpm = old.bpm;
+        } else added++;
         rec._handle = handle;
         batch.push(rec);
         if (batch.length >= 25) await flush();
@@ -224,7 +232,7 @@ export async function rescanFolder(dirId) {
   await db.put("dirs", dirId, { ...d, scanned: Date.now(), count: seen.size });
   ui.close();
   emit("dirs");
-  toast(`"${d.name}": ${added} new, ${updated} updated${gone.length ? `, ${gone.length} removed` : ""}. ${seen.size} songs in total.`);
+  if (!quiet || added || updated || gone.length) toast(`"${d.name}": ${added} new, ${updated} updated${gone.length ? `, ${gone.length} removed` : ""}. ${seen.size} songs in total.`);
   backfillDurations();
 }
 

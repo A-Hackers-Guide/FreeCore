@@ -10,6 +10,8 @@ import { bookmarkNow } from "./books.js";
 import { openKaraoke, openAmbient } from "./karaoke.js";
 import { canPiP, openPiP } from "./pip.js";
 import { startRadio } from "./radiofrom.js";
+import { openEffects } from "./effects.js";
+import { chaptersSheet } from "./chapters.js";
 
 const RATES = [0.5, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const SLEEP = [5, 10, 15, 30, 45, 60, 90, 120];
@@ -29,6 +31,9 @@ export function playerMenu(e) {
     "-",
     { label: "Alarm clock…", icon: "timer", onclick: () => go("#/alarm") },
     { label: "Equalizer…", icon: "tune", onclick: () => openEQ() },
+    { label: "Audio effects…", icon: "tune", onclick: () => openEffects() },
+    isSpoken(t) ? { label: P.getChapters().length ? `Chapters (${P.getChapters().length})` : "Chapters", icon: "listView", onclick: () => chaptersSheet() } : null,
+    { label: "Sleep & focus sounds", icon: "sleep", onclick: () => go("#/sounds") },
     "-",
     { label: "Song options…", icon: "more", onclick: () => setTimeout(() => trackMenu(e, t), 0) },
   ]);
@@ -500,9 +505,10 @@ export function openEQ() {
     h("label.row.setting", h("div.grow", h("div", "Volume normalisation"), h("div.muted.small", "Evens out loud and quiet songs (Internet Archive, your library, downloads).")),
       h("span.switch", h("input", { type: "checkbox", checked: P.player.normalize, onchange: (e) => P.setNormalize(e.target.checked), "aria-label": "Volume normalisation" }), h("i"))),
     h("div.eq-bands", { role: "group", "aria-label": "Equalizer bands" }, sliders.map((s) => s.el)),
-    h("div.row.wrap", btn("history", "Reset to flat", () => { P.setEQ({ preset: "flat" }); preset.value = "flat"; syncSliders(); }, "ghost sm"), h("span.grow"), h("span.muted.small", "Saved automatically")),
+    h("div.row.wrap", btn("history", "Reset to flat", () => { P.setEQ({ preset: "flat" }); preset.value = "flat"; syncSliders(); }, "ghost sm"), btn("tune", "Audio effects…", () => { eqClose && eqClose(); setTimeout(openEffects, 50); }, "ghost sm"), h("span.grow"), h("span.muted.small", "Saved automatically")),
     t && isStream(t) ? h("p.note.small", h("span", { html: icon("info") }), "The equalizer works on your own music and Internet Archive songs. Radio stations don't allow browsers to process their audio, so it doesn't apply to them.") : null,
     !(window.AudioContext || window.webkitAudioContext) ? h("p.note.small", "This browser doesn't support Web Audio, so the equalizer isn't available.") : null);
-  dialog({ title: "Equalizer", body, wide: true });
+  let eqClose;
+  dialog({ title: "Equalizer", body, wide: true, onOpen: (_, c) => { eqClose = c; } });
 }
 const fmtDb = (v) => (v > 0 ? "+" : "") + (Math.round(v * 10) / 10) + " dB";

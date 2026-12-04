@@ -4,8 +4,10 @@ import { h, icon, clear, pickFiles, confirmDialog, fmt, debounce, menu } from ".
 import * as P from "./player.js";
 import { store, onWhile, norm, collator, plural } from "./store.js";
 import { libraryTracks, albumsOf, artistsOf, albumKey, byDiscTrack, importFiles, addFolder, canPickFolder, folders, rescanFolder, removeFolder, storageInfo, removeTracks } from "./library.js";
-import { archiveSearch } from "./sources.js";
+import { archiveSearch, CURATED } from "./sources.js";
 import { trackList, tile, emptyState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, addToPlaylist, totalTime, go } from "./ui.js";
+import { selection, selectionBar, editTags, rescanAll, sortTracks } from "./libtools.js";
+import { artistInfo, coverForAlbum, findMissingCovers } from "./info.js";
 
 const TABS = [["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["folders", "Folders"]];
 const ACCEPT = "audio/*,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.wav,.webm";
@@ -45,7 +47,7 @@ function emptyLibrary() {
     h("p.small.muted", "MP3, FLAC, Ogg/Opus, M4A, WAV. You can also drag and drop files here."));
 }
 
-const SONG_SORTS = [["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["added", "Recently added"], ["duration", "Duration"]];
+const SONG_SORTS = [["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["year", "Year"], ["genre", "Genre"], ["added", "Recently added"], ["duration", "Duration"], ["plays", "Most played"], ["bpm", "Tempo (BPM)"]];
 const ALBUM_SORTS = [["title", "Title"], ["artist", "Artist"], ["year", "Year"], ["added", "Recently added"]];
 
 function controls(kind, sorts, onChange) {
@@ -87,36 +89,73 @@ export function libraryPage(params) {
 }
 
 function songsView(all) {
-  const out = h("div");
+  const out = h("div.songs-view");
   const list = h("div");
   const count = h("span.muted.small");
   const c = controls("songs", SONG_SORTS, () => draw());
   let shown = [];
-  const draw = () => {
+  // Multi-select: checkboxes on every row, Shift extends, Ctrl+A all, Escape done.
+  const sel = selection(() => shown, () => { markSel(); bar.sync(); });
+  const bar = selectionBar(sel, { onExit: () => setSelecting(false), onRemoved: () => {} });
+  const setSelecting = (on) => {
+    sel.active = on;
+    out.classList.toggle("selecting", on);
+    bar.el.hidden = !on;
+    if (!on) sel.none();
+    draw();
+  };
+  const markSel = () => list.querySelectorAll("[data-tid]").forEach((r) => { const on = sel.sel.has(r.dataset.tid); r.classList.toggle("sel", on); r.setAttribute("aria-pressed", sel.active ? String(on) : null); if (!sel.active) r.removeAttribute("aria-pressed"); });
+  const genre = h("select.input.sort", { "aria-label": "Genre" }, h("option", { value: "" }, "All genres"),
+    [...new Set(all.map((t) => (t.genre || "").trim()).filter(Boolean))].sort(collator.compare).slice(0, 200).map((g) => h("option", { value: g, selected: store.get("filter.genre", "") === g }, g)));
+  genre.addEventListener("change", () => { store.set("filter.genre", genre.value); draw(); });
+  const draw = async () => {
     const q = norm(c.filter.value);
     const key = c.sort.value;
-    shown = all.filter((t) => match(q, t.title, t.artist, t.album, t.genre));
+    const g = genre.value;
+    let res = all.filter((t) => match(q, t.title, t.artist, t.album, t.genre, t.year) && (!g || (t.genre || "").trim() === g));
     const cmp = {
       title: (a, b) => collator.compare(a.title, b.title),
       artist: (a, b) => collator.compare(a.artist, b.artist) || collator.compare(a.album, b.album) || byDiscTrack(a, b),
       album: (a, b) => collator.compare(a.album, b.album) || byDiscTrack(a, b),
+      year: (a, b) => (parseInt(b.year, 10) || 0) - (parseInt(a.year, 10) || 0) || collator.compare(a.album, b.album) || byDiscTrack(a, b),
+      genre: (a, b) => collator.compare(a.genre || "\uffff", b.genre || "\uffff") || collator.compare(a.artist, b.artist),
       added: (a, b) => (b.added || 0) - (a.added || 0),
       duration: (a, b) => (b.duration || 0) - (a.duration || 0),
+      bpm: (a, b) => (a.bpm || 999) - (b.bpm || 999),
     }[key];
-    shown.sort(cmp);
+    res = cmp ? res.sort(cmp) : await sortTracks(res, key);
+    shown = res;
     count.textContent = `${plural(shown.length, "song")}${totalTime(shown) ? " · " + totalTime(shown) : ""}`;
-    clear(list).append(shown.length ? trackList(shown) : emptyState("search", "No songs match", "Try a different filter."));
+    clear(list).append(shown.length ? trackList(shown, {
+      onPlay: (t, i) => (sel.active ? sel.toggle(t, i) : P.setQueue(shown, i)),
+      ctxFor: (t) => ({ extra: [{ label: "Edit tags…", icon: "edit", onclick: () => editTags([t]) }, { label: "Select", icon: "check", onclick: () => { if (!sel.active) setSelecting(true); sel.sel.add(t.id); markSel(); bar.sync(); } }] }),
+    }) : emptyState("search", "No songs match", "Try a different filter."));
+    markSel();
   };
+  out.addEventListener("keydown", (e) => {
+    if (!sel.active) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { e.preventDefault(); sel.all(); }
+    else if (e.key === "Escape") { e.preventDefault(); setSelecting(false); }
+  });
+  bar.el.hidden = true;
+  c.el.append(genre);
   out.append(c.el, h("div.row.wrap.toolbar",
     btn("play", "Play", () => shown.length && P.setQueue(shown, 0, { shuffle: false }), "primary sm"),
     btn("shuffle", "Shuffle", () => shown.length && P.setQueue(shown, 0, { shuffle: true }), "sm"),
+    btn("check", "Select", () => setSelecting(!sel.active), "ghost sm"),
     btn("more", "More", (e) => menu(e, [
       { label: "Add all to queue", icon: "queue", onclick: () => shown.length && P.addToQueue(shown) },
       { label: "Add all to a playlist…", icon: "playlistAdd", onclick: () => addToPlaylist(shown) },
+      { label: "Edit tags of these songs…", icon: "edit", onclick: () => shown.length && editTags(shown) },
+      "-",
+      { label: "Find duplicates", icon: "album", onclick: () => go("#/library/duplicates") },
+      { label: "Find missing album covers", icon: "search", onclick: () => findMissingCovers() },
+      { label: "Re-scan linked folders", icon: "history", onclick: () => rescanAll() },
+      "-",
       { label: "Remove these from library…", icon: "delete", danger: true, onclick: async () => {
         if (shown.length && await confirmDialog("Remove songs?", `Remove ${plural(shown.length, "song")} from FreeMusic? Files on your device aren't touched.`, "Remove", true)) removeTracks(shown.map((t) => t.id));
       } },
-    ]), "ghost sm"), h("span.grow"), count), list);
+    ]), "ghost sm"), h("span.grow"), count), bar.el, list);
   draw();
   return out;
 }
@@ -173,7 +212,9 @@ async function foldersView() {
     btn("delete", "Remove", async () => {
       if (await confirmDialog(`Remove "${d.name}"?`, "Its songs are removed from FreeMusic. Your files aren't touched.", "Remove", true)) removeFolder(d.id);
     }, "ghost sm")));
+  const watch = h("input", { type: "checkbox", checked: store.get("watchFolders", true), onchange: () => store.set("watchFolders", watch.checked) });
   return h("div.stack",
+    dirs.length ? h("div.row.wrap", btn("history", "Re-scan all", () => rescanAll(), "sm"), h("label.setting.grow", h("div.grow", h("div", "Watch folders"), h("div.muted.small", "Re-scan linked folders quietly every 30 minutes while FreeMusic is open (when the browser still has permission).")), h("span.switch", watch, h("i")))) : null,
     canPickFolder()
       ? h("p.muted", "Folders you add are linked, not copied: FreeMusic reads them from your device and can re-scan them for new or changed songs. After a restart your browser may ask again for permission to read them.")
       : h("p.muted", "This browser can't link folders, so songs you add are copied into FreeMusic's storage on this device."),
@@ -202,7 +243,11 @@ export function localAlbumPage({ key }) {
             btn("play", "Play", () => P.setQueue(tracks, 0, { shuffle: false }), "primary"),
             btn("shuffle", "Shuffle", () => P.setQueue(tracks, 0, { shuffle: true })),
             btn("queue", "Add to queue", () => P.addToQueue(tracks), "ghost"),
-            btn("playlistAdd", "Save to playlist", () => addToPlaylist(tracks), "ghost")))),
+            btn("playlistAdd", "Save to playlist", () => addToPlaylist(tracks), "ghost"),
+            btn("more", "More", (e) => menu(e, [
+              { label: "Edit album tags…", icon: "edit", onclick: () => editTags(tracks) },
+              { label: a.artId ? "Replace cover from Cover Art Archive" : "Find the cover online", icon: "album", onclick: () => coverForAlbum(tracks) },
+            ]), "ghost")))),
       trackList(tracks, { numbers: true, art: false, numberOf: (t, i) => (discs && t.disc ? t.disc + "." : "") + (t.track || i + 1), sub: undefined }));
   };
   page.append(skeletonRows(8));
@@ -217,7 +262,7 @@ export function artistPage({ name }) {
   const local = h("div");
   page.append(h("a.back-link", { href: "#/library/artists", onclick: (e) => { e.preventDefault(); history.length > 1 ? history.back() : go("#/library/artists"); } }, h("span", { html: icon("back"), style: "display:contents" }), "Back"),
     h("div.hero.artist-hero", artBox({ title: name }, "hero-art.round"), h("div.hero-meta", h("p.eyebrow", "Artist"), h("h1", name), h("div.row.wrap.actions.artist-actions"))),
-    local, online);
+    artistInfo(name), local, online);
   const actions = page.querySelector(".artist-actions");
   (async () => {
     const mine = (await libraryTracks()).filter((t) => norm(t.artist) === norm(name) || norm(t.albumArtist) === norm(name));
@@ -233,7 +278,7 @@ export function artistPage({ name }) {
     }
     if (navigator.onLine === false) { if (!mine.length) online.append(emptyState("wifiOff", "You're offline", "Connect to search the Internet Archive for this artist.")); return; }
     loadInto(online, skeletonTiles(6), async () => {
-      const q = `creator:("${name.replace(/["\\]/g, "")}") AND mediatype:(audio OR etree)`;
+      const q = `creator:("${name.replace(/["\\]/g, "")}") AND mediatype:(audio OR etree) AND ${CURATED}`;
       const r = await archiveSearch(q, { rows: 24 });
       if (!r.items.length) return mine.length ? null : emptyState("person", "Nothing found", `No songs by ${name} in your library or on the Internet Archive.`);
       return section("Free on the Internet Archive", r.total > 24 ? h("a.small", { href: "#/search?q=" + encodeURIComponent(name) + "&in=archive" }, "See all") : null,

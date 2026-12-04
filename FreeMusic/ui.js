@@ -1,6 +1,6 @@
 // Shared FreeMusic UI pieces: artwork, track/station rows, tiles, menus,
 // dialogs, drag-to-reorder, loading / empty / error states.
-import { h, icon, iconBtn, menu, dialog, toast, promptDialog, confirmDialog, lazyImg, hashColor, fmt, shareOrCopy, clear, $$ } from "../core/core.js";
+import { h, icon, iconBtn, menu, dialog, toast, promptDialog, confirmDialog, lazyImg, hashColor, fmt, shareOrCopy, sendToMessenger, clear, $$ } from "../core/core.js";
 import * as P from "./player.js";
 import { liked, favStations, stationTrack, onWhile, on, trackSub, compactStation, plural, hrefFor } from "./store.js";
 import { artURL, playlists, albumKey, removeTracks } from "./library.js";
@@ -81,7 +81,10 @@ export function trackMenu(e, t, ctx = {}) {
   if (t.kind === "radio" && t.station) items.push({ label: "Station details", icon: "info", onclick: () => stationSheet(t.station) });
   // Share links open the same station / album / book / podcast inside FreeMusic.
   const href = hrefFor(t);
-  if (href && t.kind !== "local") items.push({ label: "Share", icon: "share", onclick: () => shareOrCopy({ title: t.title, text: t.kind === "radio" ? `${t.title} (live radio)` : `${t.title}${t.artist ? " · " + t.artist : ""}`, url: location.origin + location.pathname + href }) });
+  const shareText = t.kind === "radio" ? `${t.title} (live radio)` : `${t.title}${t.artist ? " · " + t.artist : ""}`;
+  if (href && t.kind !== "local") items.push({ label: "Share", icon: "share", onclick: () => shareOrCopy({ title: t.title, text: shareText, url: location.origin + location.pathname + href }) });
+  items.push({ label: "Send in FreeMessenger", icon: "chat", onclick: () => sendToMessenger({ text: shareText + (href && t.kind !== "local" ? "" : " (FreeMusic)"), url: href && t.kind !== "local" ? location.origin + location.pathname + href : "" }) });
+  if (t.kind === "local") items.push({ label: "Edit tags…", icon: "edit", onclick: () => import("./libtools.js").then((m) => m.editTags([t])) });
   if ((t.kind === "archive" || t.kind === "book") && t.ident) items.push({ label: "Open on archive.org", icon: "link", onclick: () => window.open(archiveDetails(t.ident), "_blank", "noopener") });
   if (ctx.extra && ctx.extra.length) items.push("-", ...ctx.extra);
   if (t.kind === "local" && !ctx.noRemove) {

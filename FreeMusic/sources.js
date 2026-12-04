@@ -116,18 +116,23 @@ export const GENRES = ["pop", "rock", "jazz", "classical", "news", "talk", "danc
   "ambient", "lounge", "oldies", "80s", "90s", "metal", "blues", "soul", "reggae", "latin", "folk", "house", "techno", "christmas", "sports"];
 
 /* ========================================================= Internet Archive */
-const AFL = ["identifier", "title", "creator", "downloads", "year", "date"];
+const AFL = ["identifier", "title", "creator", "downloads", "year", "date", "venue", "coverage", "source", "avg_rating"];
 export const SHELVES = [
   { id: "etree", title: "Live concerts", sub: "Live Music Archive: soundboard and audience recordings", q: "collection:(etree) AND mediatype:(etree)" },
   { id: "georgeblood", title: "78 rpm records", sub: "The Great 78 Project: early 20th-century recordings", q: "collection:(georgeblood) AND mediatype:(audio)" },
   { id: "netlabels", title: "Netlabel releases", sub: "Free Creative Commons albums from independent labels", q: "collection:(netlabels) AND mediatype:(audio)" },
   { id: "freemusicarchive", title: "Free Music Archive", sub: "Creative Commons music from independent artists", q: "collection:(freemusicarchive) AND mediatype:(audio)" },
   { id: "musopen", title: "Classical", sub: "Musopen: public-domain classical recordings", q: "collection:(musopen) AND mediatype:(audio)" },
-  { id: "cc_music", title: "Popular free music", sub: "Most-played Creative Commons and public-domain music", q: "collection:(audio_music) AND mediatype:(audio) AND " + "(licenseurl:*creativecommons* OR licenseurl:*publicdomain*)" },
+  { id: "cc_music", title: "Popular free music", sub: "Most-played Creative Commons and public-domain music", q: "collection:(netlabels OR freemusicarchive) AND mediatype:(audio)" },
 ];
 // Only music that's legal to stream: curated collections, or items carrying a
 // Creative Commons / public-domain licence. Keeps user re-uploads out.
-export const LEGAL = "(collection:(etree OR georgeblood OR 78rpm OR netlabels OR freemusicarchive OR musopen) OR licenseurl:*creativecommons* OR licenseurl:*publicdomain*)";
+// A licence field alone isn't trusted: commercial albums get re-uploaded with a wrong CC
+// licence, so only curated collections count.
+export const LEGAL = "collection:(etree OR georgeblood OR 78rpm OR netlabels OR freemusicarchive OR musopen)";
+// Stricter: curated free-music collections only. Used where mislabelled uploads of
+// famous commercial albums (which can carry a wrong CC licence) are most likely.
+export const CURATED = "collection:(etree OR georgeblood OR 78rpm OR netlabels OR freemusicarchive OR musopen)";
 export const ARCHIVE_SORTS = [["downloads desc", "Most played"], ["week desc", "Trending this week"], ["addeddate desc", "Newest"]];
 
 const LUCENE = /([+\-&|!(){}[\]^"~*?:\\/])/g;
@@ -150,6 +155,7 @@ export async function archiveSearch(q, { rows = 24, page = 1, sort = "downloads 
       id: d.identifier, title: one(d.title) || d.identifier, creator: one(d.creator, ", "),
       year: one(d.year) || String(one(d.date) || "").slice(0, 4), downloads: d.downloads || 0,
       art: archiveArt(d.identifier),
+      date: String(one(d.date) || "").slice(0, 10), venue: one(d.venue) || "", coverage: one(d.coverage) || "", source: one(d.source, " ") || "", rating: d.avg_rating || 0,
     })),
   };
 }
@@ -216,6 +222,9 @@ export async function archiveItem(id) {
     collection: [].concat(m.collection || []), license: m.licenseurl || "",
     subject: [].concat(m.subject || []).flatMap((x) => String(x).split(/[;,]/)).map((x) => x.trim()).filter(Boolean).slice(0, 12),
     runtime: one(m.runtime) || "",
+    // Live Music Archive details (empty for other items).
+    venue: one(m.venue) || "", coverage: one(m.coverage) || "", source: one(m.source, " ") || "", lineage: String(one(m.lineage, " ") || "").slice(0, 400),
+    taper: one(m.taper) || "", notes: String(one(m.notes, "\n") || "").slice(0, 3000),
   };
 }
 

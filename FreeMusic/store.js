@@ -42,7 +42,7 @@ export const prefs = {
 //   { id, kind: "local" | "archive" | "radio" | "url" | "podcast" | "book", title, artist, album, duration, art?, artId?, ... }
 // podcast: { podId, guid, pubDate, feed }   book: an Internet Archive LibriVox chapter (ident/file like "archive")
 const KEEP = ["id", "kind", "title", "artist", "album", "albumArtist", "duration", "art", "artId", "src", "ident", "file",
-  "uuid", "station", "path", "name", "track", "disc", "year", "dirId", "genre", "podId", "guid", "pubDate", "transient"];
+  "uuid", "station", "path", "name", "track", "disc", "year", "dirId", "genre", "podId", "guid", "pubDate", "transient", "chapters", "chaptersUrl"];
 export function snapshot(t) {
   const o = {};
   for (const k of KEEP) if (t[k] != null && t[k] !== "") o[k] = t[k];
