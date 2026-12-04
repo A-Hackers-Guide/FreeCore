@@ -1,0 +1,62 @@
+/* FreeTools round 3: files3 tools (PDF info/text/N-up/crop, hex viewer, file type, Base64, duplicates, folder sizes, encodings, splitter) */
+.f3-note { margin: 0; }
+.f3-pad { padding: 12px 14px; }
+.f3-pad > summary { cursor: pointer; font-weight: 600; }
+.f3-break { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
+.btn.f3-prev svg { transform: rotate(180deg); }
+
+/* N-up sheet previews */
+.f3-sheets { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+.f3-sheet { margin: 0; display: grid; gap: 4px; justify-items: center; }
+.f3-sheet > div { width: 100%; }
+.f3-sheet svg { display: block; width: 100%; height: auto; max-height: 260px; filter: drop-shadow(0 2px 6px rgba(0,0,0,.18)); }
+
+/* Crop preview */
+.f3-crop { max-width: 320px; width: 100%; margin: 0 auto; }
+.f3-crop svg { display: block; width: 100%; height: auto; max-height: 52vh; }
+
+/* Hex viewer */
+.f3-hexbar { display: grid; gap: 8px; }
+.f3-hexbar .row { gap: 8px; align-items: center; flex-wrap: wrap; }
+.f3-hexbar .input { flex: 1 1 160px; min-width: 0; }
+.f3-hex { --per: 16; position: relative; height: min(60vh, 560px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius, 10px); background: var(--panel);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; overscroll-behavior: contain; }
+.f3-hex:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.f3-hex-sp { position: relative; min-width: 100%; width: max-content; }
+.f3-hex-rows { position: absolute; left: 0; right: 0; top: 0; }
+.f3-hr { display: flex; gap: 12px; height: 24px; align-items: center; padding: 0 10px; white-space: pre; }
+.f3-off { color: var(--muted, #888); user-select: none; }
+.f3-hx { display: grid; grid-template-columns: repeat(var(--per), 2.2ch); column-gap: .45ch; }
+.f3-as { display: grid; grid-template-columns: repeat(var(--per), 1ch); color: var(--muted, #888); }
+.f3-hx span, .f3-as span { cursor: pointer; border-radius: 3px; text-align: center; }
+.f3-hx span:hover, .f3-as span:hover { background: var(--panel-2); }
+.f3-hx span.on, .f3-as span.on { background: var(--accent); color: #fff; }
+:root[data-size="xs"] .f3-hex, :root[data-form="phone"] .f3-hex { font-size: 12px; }
+:root[data-form="tv"] .f3-hex { font-size: 16px; }
+:root[data-form="tv"] .f3-hr { height: 24px; }
+
+/* File type & lists */
+.f3-ft-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.badge.f3-ok { background: color-mix(in srgb, var(--ok, #2e7d32) 18%, transparent); color: var(--ok, #2e7d32); }
+.badge.f3-bad { background: color-mix(in srgb, var(--warn, #b26a00) 20%, transparent); color: var(--warn, #b26a00); white-space: normal; }
+.f3-paths { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; }
+.f3-prev-img:empty { display: none; }
+.f3-prev-img img { max-width: 100%; max-height: 260px; border-radius: 8px; border: 1px solid var(--line); background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+.f3-pre { margin: 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; background: var(--panel-2); border-radius: 8px; font-size: 13px; }
+
+/* Folder sizes */
+.f3-split { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.f3-split > .stack { align-content: start; }
+@media (min-width: 980px) { .f3-split { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
+.f3-crumbs { gap: 6px; align-items: center; font-size: 15px; }
+.f3-dirlist .item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; text-align: left; width: 100%; }
+.f3-ico { font-size: 20px; }
+.f3-sz { display: grid; justify-items: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.f3-bar { height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; margin-top: 4px; }
+.f3-bar span { display: block; height: 100%; background: var(--accent); }
+.f3-exts { display: grid; gap: 8px; }
+.f3-ext { display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.f3-ext .f3-bar { margin: 0; }
+.f3-ext-n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.f3-four { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 640px) { .f3-four { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

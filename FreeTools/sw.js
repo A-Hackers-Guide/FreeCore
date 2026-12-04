@@ -3,11 +3,14 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freetools",
-  version: 2,
+  version: 3,
   shell: ["./", "index.html", "style.css", "app.js", "registry.js", "data.js", "ui.js", "services.js",
     "tools/clock.js", "tools/code.js", "tools/convert.js", "tools/dev.js", "tools/device.js", "tools/files.js",
     "tools/hardware.js", "tools/life.js", "tools/math.js", "tools/media.js", "tools/pdf2.js", "tools/science.js",
     "tools/text.js", "tools/time.js", "tools/web.js",
+    "tools/calc3.js", "tools/play.js", "tools/text3.js", "tools/dev3.js", "tools/files3.js", "tools/image3.js", "tools/audio3.js", "tools/life3.js", "tools/device3.js",
+    "lib/calc3.js", "lib/play.js", "lib/text3.js", "lib/dev3.js", "lib/pdf3.js", "lib/files3.js", "lib/image3.js", "lib/audio3.js", "lib/life3.js", "lib/device3.js",
+    "styles/calc3.css", "styles/play.css", "styles/text3.css", "styles/dev3.css", "styles/files3.css", "styles/image3.css", "styles/audio3.css", "styles/life3.css", "styles/device3.css",
     "lib/barcode.js", "lib/base.js", "lib/cal.js", "lib/codefmt.js", "lib/color.js", "lib/cron.js",
     "lib/datefmt.js", "lib/datemath.js", "lib/escape.js", "lib/exif.js", "lib/expr.js", "lib/gif.js",
     "lib/hwtext.js", "lib/ico.js", "lib/jsontools.js", "lib/jwt.js", "lib/life.js", "lib/matrix.js", "lib/md5.js",

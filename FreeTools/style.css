@@ -460,7 +460,8 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .pin-v { font: 600 1.25rem/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
 .hist-list .item { text-align: left; }
 .disclaimer { display: flex; gap: 6px; align-items: flex-start; }
-.disclaimer .ic { flex: none; }
+.disclaimer .ic { flex: none; display: inline-flex; width: 16px; height: 16px; }
+.disclaimer .ic svg { width: 16px; height: 16px; fill: currentColor; }
 
 /* pdf2 tools: PDF stamp / sign / compress / images / forms, ZIP, subtitles */
 .pdfx-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 340px); gap: 16px; align-items: start; }

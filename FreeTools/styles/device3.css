@@ -1,0 +1,21 @@
+/* FreeTools round 3: device3 tools (touch, mouse, refresh, sensors, gps, ppi) */
+.dv3-touch { position: relative; height: min(62vh, 560px); min-height: 260px; border: 2px dashed var(--line); border-radius: var(--radius-lg); background: var(--panel); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dv3-touch:fullscreen { height: 100vh; border: 0; border-radius: 0; background: var(--bg); }
+.dv3-touch-c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.dv3-touch-hint { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; font-size: 1.1rem; text-align: center; padding: 16px; }
+.dv3-kv4 { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.dv3-mouse { border: 2px dashed var(--line); border-radius: var(--radius-lg); background: var(--panel); padding: 18px; display: grid; gap: 14px; user-select: none; -webkit-user-select: none; cursor: crosshair; min-height: 220px; align-content: center; transition: border-color .1s; }
+.dv3-mouse.wheel, .dv3-mouse:focus-visible { border-color: var(--accent); }
+.dv3-mouse-msg { text-align: center; color: var(--muted); }
+.dv3-mbtns { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+.dv3-mbtn { border: 2px solid var(--line); border-radius: var(--radius); padding: 10px; text-align: center; background: var(--bg); transition: background .08s, border-color .08s; min-width: 0; }
+.dv3-mbtn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text, #fff); }
+.dv3-mbn { font-size: .85rem; }
+.dv3-mbc { font-size: 1.8rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dv3-mbx { color: var(--danger); min-height: 1.2em; }
+.dv3-mbtn.on .dv3-mbx { color: inherit; }
+.dv3-hzbox { text-align: center; padding: 8px 0; }
+.dv3-hz { font-size: clamp(2.6rem, 10vw, 5rem); font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; color: var(--accent); }
+.dv3-graph { width: 100%; height: 140px; display: block; background: var(--bg); border-radius: var(--radius); }
+.dv3-motion { width: 100%; height: 210px; display: block; background: var(--bg); border-radius: var(--radius); }
+:root[data-form="tv"] .dv3-motion { height: 300px; }

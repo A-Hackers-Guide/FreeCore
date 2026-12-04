@@ -1,0 +1,19 @@
+/* FreeTools round 3: audio3 tools (tone generator, spectrum, hearing, speaker test) */
+.a3-readout { text-align: center; display: grid; gap: 2px; }
+.a3-big { font-size: clamp(34px, 9vw, 60px); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; letter-spacing: -.01em; }
+.a3-note { font-size: 16px; min-height: 1.3em; }
+.a3-live { font-size: 15px; }
+.a3-steps { justify-content: center; gap: 6px; }
+.a3-canvases { display: grid; gap: 8px; }
+.a3-spec, .a3-gram { width: 100%; display: block; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); }
+.a3-spec { height: 180px; }
+.a3-gram { height: 200px; background: #10103a; }
+.a3-bar { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.a3-bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .1s linear; }
+.a3-stage { display: flex; align-items: center; justify-content: center; gap: clamp(16px, 8vw, 60px); padding: 10px 0; }
+.a3-spk { width: 72px; height: 72px; border-radius: 18px; border: 3px solid var(--line); display: grid; place-items: center; font-size: 26px; font-weight: 700; color: var(--muted); transition: all .15s; }
+.a3-spk.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); transform: scale(1.08); box-shadow: 0 0 0 8px var(--accent-soft); }
+.a3-head { width: 56px; height: 56px; border-radius: 50%; background: var(--panel); border: 1px solid var(--line); display: grid; place-items: center; }
+.a3-head svg { width: 32px; height: 32px; fill: var(--muted); }
+.a3-lr { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.a3-lr .btn { justify-content: center; min-height: 52px; }

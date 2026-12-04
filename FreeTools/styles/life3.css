@@ -1,0 +1,58 @@
+/* FreeTools round 3: life3 tools (pace, zones, sizes, home, lists, habits) */
+.l3-tbl tr.l3-hl td { background: var(--accent-soft); font-weight: 700; }
+.l3-nowrap { flex-wrap: nowrap; gap: 6px; }
+.l3-nowrap > .input:first-child { flex: 1 1 60px; min-width: 0; }
+.l3-race { flex: 0 1 130px; min-width: 0; }
+
+/* heart-rate zones */
+.l3-zones { display: grid; gap: 6px; }
+.l3-zone { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius, 10px); background: var(--panel); border-left: 6px solid var(--zc); }
+.l3-zone-n { font-weight: 700; min-width: 4.2em; color: var(--zc); }
+.l3-zone-t { font-weight: 600; }
+.l3-zone-v { font-weight: 700; font-size: 1.15em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* sleep */
+.l3-sleep { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.l3-sleep-t { padding: 12px; border-radius: var(--radius, 10px); background: var(--panel); border: 1px solid var(--line); }
+.l3-sleep-t.good { border-color: var(--accent); background: var(--accent-soft); }
+.l3-sleep-v { font-size: 1.6em; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* editable list rows: text + three numbers/select + remove */
+.l3-row4 { display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)) 36px; gap: 6px; align-items: center; }
+.l3-row3 { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.1fr) 36px; gap: 6px; align-items: center; }
+@media (max-width: 560px) {
+  .l3-row4 { grid-template-columns: repeat(3, minmax(0, 1fr)) 36px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  .l3-row4 > :first-child { grid-column: 1 / 4; }
+  .l3-row4 > :last-child { grid-column: 4; grid-row: 1; }
+  .l3-row3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 36px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  .l3-row3 > :first-child { grid-column: 1 / 3; }
+  .l3-row3 > :last-child { grid-column: 3; grid-row: 1; }
+  .l3-head { padding: 0; border: 0; }
+  .l3-head > :first-child, .l3-head > :last-child { display: none; }
+  .l3-row3.l3-head { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 36px; }
+}
+.input.l3-used { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* budget bars */
+.l3-bud .row { gap: 6px; flex-wrap: wrap; align-items: baseline; }
+.l3-bar { position: relative; height: 10px; border-radius: 5px; background: var(--panel-2, var(--line)); margin-top: 6px; }
+.l3-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 5px; background: var(--accent); }
+.l3-bar b { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text, currentColor); opacity: .7; }
+
+/* group expenses */
+.l3-person { gap: 4px; }
+.l3-x { border: 0; background: none; color: inherit; font-size: 1.1em; line-height: 1; cursor: pointer; padding: 0 2px; opacity: .7; }
+.l3-x:hover, .l3-x:focus-visible { opacity: 1; }
+.l3-settle strong { font-variant-numeric: tabular-nums; }
+
+/* habits */
+.l3-hab-head { gap: 8px; align-items: center; flex-wrap: wrap; }
+.l3-hab-head h3 { margin: 0; }
+.l3-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.l3-day { aspect-ratio: 1; min-height: 34px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: inherit; font: inherit; font-size: .85em; cursor: pointer; padding: 0; }
+.l3-day.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.l3-day.today { box-shadow: 0 0 0 2px var(--accent) inset; }
+.l3-day.on.today { box-shadow: 0 0 0 2px var(--accent-text) inset; }
+.l3-day:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+:root[data-form="tv"] .l3-days { grid-template-columns: repeat(7, minmax(0, 64px)); }
+.l3-disc svg { width: 18px; height: 18px; fill: currentColor; flex: none; margin-top: 1px; }

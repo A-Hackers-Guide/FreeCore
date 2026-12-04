@@ -1,0 +1,57 @@
+/* FreeTools round 3: calc3 tools (sig figs, ratio, triangle, plots, bits, charts) */
+.c3-plot { border: 1px solid var(--line); border-radius: var(--radius, 12px); background: var(--panel); overflow: hidden; color: var(--muted, currentColor); }
+.c3-plot svg { display: block; width: 100%; height: auto; }
+.c3-plot .c3-plot-svg { aspect-ratio: 600 / 300; height: auto; max-height: 52vh; }
+.c3-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted, inherit); }
+.c3-key { display: inline-flex; align-items: center; gap: 6px; }
+.c3-key::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: var(--k, var(--accent)); }
+.c3-key.dash::before { background: repeating-linear-gradient(90deg, var(--k) 0 5px, transparent 5px 9px); }
+.c3-key.area::before { height: 12px; background: var(--accent); opacity: .3; }
+.c3-solved { border-color: var(--accent) !important; }
+.c3-solved::placeholder { color: var(--accent); opacity: 1; font-weight: 600; }
+.c3-prop { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; align-items: center; }
+.c3-prop > span { font-weight: 700; font-size: 1.2em; text-align: center; }
+.c3-prop .input { min-width: 0; text-align: center; }
+.c3-tri-row { display: grid; grid-template-columns: minmax(0, 260px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.c3-tri-wrap { padding: 6px; }
+.c3-tri polygon { fill: color-mix(in srgb, var(--accent) 18%, transparent); stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; }
+.c3-tri text { fill: var(--text, currentColor); font-size: 15px; font-weight: 700; }
+.c3-tri text.side { font-style: italic; font-weight: 600; fill: var(--accent); }
+.c3-big { padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 2px; min-width: 0; }
+.c3-big-v { font-size: 1.05rem; font-weight: 600; word-break: break-all; cursor: pointer; }
+.c3-wrap { word-break: break-word; }
+.c3-argand-wrap { max-width: 240px; }
+.c3-argand line { stroke: var(--line); stroke-width: 1.5; }
+.c3-argand .ring { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
+.c3-argand .pt { fill: var(--accent); }
+.c3-roots { margin: 0; padding-left: 1.6em; display: grid; gap: 4px; font-size: 14px; }
+.c3-bits-wrap { overflow-x: auto; padding-bottom: 4px; }
+.c3-bits { display: grid; grid-template-columns: repeat(8, minmax(30px, 1fr)); gap: 4px; max-width: 520px; }
+.c3-bit { display: grid; place-items: center; padding: 6px 0 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font: inherit; font-family: ui-monospace, Consolas, monospace; cursor: pointer; color: inherit; min-height: 44px; }
+.c3-bit span { font-size: 16px; font-weight: 700; }
+.c3-bit small { font-size: 10px; opacity: .6; }
+.c3-bit.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.c3-bittbl td:first-child { font-family: inherit; font-weight: 600; }
+.c3-fbits { display: flex; flex-wrap: wrap; word-break: break-all; font-size: 14px; letter-spacing: 1px; line-height: 1.6; }
+.c3-fbits span { padding: 2px 4px; border-radius: 6px; }
+.c3-fbits .s { background: color-mix(in srgb, #e03131 22%, transparent); }
+.c3-fbits .e { background: color-mix(in srgb, #2f9e44 22%, transparent); }
+.c3-fbits .m { background: color-mix(in srgb, #3d6fd8 18%, transparent); flex: 1 1 auto; min-width: 0; }
+.c3-chart-grid { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.c3-chart { border: 1px solid var(--line); border-radius: var(--radius, 12px); background: var(--panel); padding: 8px; min-width: 0; }
+.c3-chart svg { display: block; width: 100%; height: auto; }
+.c3-colors { gap: 8px 12px; }
+.c3-color { display: inline-flex; align-items: center; gap: 6px; max-width: 150px; min-width: 0; }
+.c3-color input[type=color] { width: 38px; height: 34px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: none; cursor: pointer; flex: none; }
+@media (max-width: 760px) {
+  .c3-chart-grid { grid-template-columns: minmax(0, 1fr); }
+  .c3-chart { order: -1; }
+}
+@media (max-width: 560px) {
+  .c3-tri-row { grid-template-columns: minmax(0, 1fr); }
+  .c3-tri-wrap { max-width: 320px; }
+}
+:root[data-form="tv"] .c3-bit { min-height: 56px; }
+/* Grid cards must not grow with wide tables/bit grids inside (they scroll instead). */
+:is([data-tool="sigfig"], [data-tool="ratio"], [data-tool="triangle"], [data-tool="geometry"], [data-tool="combinatorics"], [data-tool="normal"], [data-tool="regression"], [data-tool="calculus"], [data-tool="complex"], [data-tool="bitwise"], [data-tool="sequences"], [data-tool="modcalc"], [data-tool="chart"]) :is(.tcard, .stack) > * { min-width: 0; }
+.c3-big .kv-l { max-width: none; }
