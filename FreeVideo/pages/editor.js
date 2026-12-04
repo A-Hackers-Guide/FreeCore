@@ -37,7 +37,9 @@ export function editorListPage() {
         { label: "Rename…", icon: "edit", onclick: async () => { const n = await promptDialog("Rename project", { value: p.name, okLabel: "Rename" }); if (n && n.trim()) { projects.save({ ...p, name: n.trim().slice(0, 80) }); draw(); } } },
         { label: "Duplicate", icon: "add", onclick: () => { projects.save({ ...T.sanitizeProject(p), id: T.newId("ed"), name: p.name + " (copy)" }); draw(); } },
         { label: "Delete", icon: "delete", onclick: async () => { if (await confirmDialog("Delete this project?", `“${p.name}” will be removed. Your videos in My videos stay.`, "Delete", true)) { projects.remove(p.id); draw(); } } },
-      ]) }, vi("more")))) : [emptyBox("movie", "No projects yet", "Put clips from My videos on a timeline, trim and split them, add titles, transitions and music, then export a new video. Everything happens on this device.")]));
+      ]) }, vi("more")))) : [emptyBox("movie", "No projects yet", "Put clips from My videos on a timeline, trim and split them, add titles, transitions and music, then export a new video. Everything happens on this device.",
+        h("button.btn.primary", { type: "button", onclick: () => newProject() }, vi("add"), "Start a project"),
+        h("a.btn.ghost", { href: "#/library" }, vi("folder"), "Add videos first"))]));
   };
   draw();
   root.append(pageHead("Video editor", h("a.btn.ghost.sm", { href: "#/studio" }, vi("back"), "Studio"),
@@ -143,10 +145,11 @@ export function editorPage({ id }) {
         const th = rec ? local.thumbURL(rec) : "";
         const b = h("button.ed-clip" + (sel && sel.kind === "clip" && sel.id === c.id ? ".on" : "") + (rec ? "" : ".missing"), {
           type: "button", style: { left: 12 + e.start * k + "px", width: Math.max(14, (e.end - e.start) * k) + "px", backgroundImage: th ? `url("${th}")` : "" },
-          title: `${c.name || "Clip"} · ${fmt.time(e.end - e.start)}`, "aria-label": `Clip ${e.i + 1}: ${c.name || "video"}, ${fmt.time(e.end - e.start)}`,
+          title: `${c.name || "Clip"} · ${fmt.time(e.end - e.start)}`, "aria-label": `Clip ${e.i + 1}: ${c.name || "video"}, ${fmt.time(e.end - e.start)}` + (T.clipSoundNote(c) ? ", silent at this speed" : ""),
           onclick: (ev) => { if (b._dragged) return; sel = { kind: "clip", id: c.id }; drawAll(); if (!eng.playing) eng.seek(Math.max(e.start, Math.min(eng.t, e.end - 0.05))); ev.stopPropagation(); } },
           h("span.ed-clip-n", c.name || "Clip"),
           c.speed !== 1 || c.speedEnd != null ? h("span.ed-badge", c.speedEnd != null ? `${c.speed}→${c.speedEnd}×` : c.speed + "×") : null,
+          T.clipSoundNote(c) ? h("span.ed-badge.mute", { title: "No sound at this speed in most browsers", "aria-label": "silent at this speed" }, "🔇") : null,
           e.i > 0 && c.trans.type !== "cut" ? h("span.ed-trans", { title: T.TRANSITIONS[c.trans.type] }, c.trans.type === "crossfade" ? "⨯" : c.trans.type === "fade" ? "◐" : "▸") : null);
         dragReorder(b, c, k);
         return b;
@@ -252,7 +255,8 @@ export function editorPage({ id }) {
           field(ramp ? "Speed at start" : "Speed", speedSel(c.speed, (v) => commit(T.setClip(p, c.id, { speed: v })))),
           ramp ? field("Speed at end", speedSel(c.speedEnd, (v) => commit(T.setClip(p, c.id, { speedEnd: v })))) : null,
           h("label.row.setting.ed-ramp", h("span", "Speed ramp"), h("span.switch", h("input", { type: "checkbox", checked: ramp, onchange: (e) => commit(T.setClip(p, c.id, { speedEnd: e.target.checked ? (c.speed === 1 ? 2 : 1) : null })) }), h("i")))),
-        field("Clip volume", (() => { const r = h("input.range", { type: "range", min: "0", max: "2", step: "0.05", value: String(c.vol), "aria-label": "Clip volume", onchange: () => commit(T.setClip(p, c.id, { vol: +r.value })) }); return r; })(), Math.round(c.vol * 100) + "% · fast clips (over 4×) play silently in most browsers"),
+        field("Clip volume", (() => { const r = h("input.range", { type: "range", min: "0", max: "2", step: "0.05", value: String(c.vol), "aria-label": "Clip volume", onchange: () => commit(T.setClip(p, c.id, { vol: +r.value })) }); return r; })(), Math.round(c.vol * 100) + "%"),
+        T.clipSoundNote(c) ? h("p.ed-note", { role: "note" }, vi("warning"), T.clipSoundNote(c)) : null,
         i > 0 ? h("div.row.wrap",
           field("Transition from previous clip", h("select.input", { onchange: (e) => commit(T.setClip(p, c.id, { trans: { type: e.target.value } })) },
             Object.entries(T.TRANSITIONS).map(([k2, l]) => h("option", { value: k2, selected: k2 === c.trans.type }, l)))),
@@ -350,10 +354,11 @@ export function editorPage({ id }) {
   async function musicDialog() {
     const vids = (await local.list()).filter((r) => local.isAvailable(r));
     let close = null;
-    const choose = async (src, name, url) => {
+    const choose = async (src, name, url, temp = false) => {
       close && close();
       status.textContent = "Reading the music…";
       const d = await mediaDuration(url, "audio");
+      if (temp) URL.revokeObjectURL(url); // only needed to read the length
       status.textContent = "";
       sel = { kind: "music" };
       commit(T.setMusic(p, { ...(p.music || { vol: 0.6, duck: 0.3, fade: 1.5 }), src, name, srcDur: d }));
@@ -364,7 +369,7 @@ export function editorPage({ id }) {
         const files = await pickFiles({ accept: "audio/*,.mp3,.m4a,.ogg,.opus,.wav,.flac,.aac" });
         if (!files || !files[0]) return;
         const f = await saveMusicFile(files[0]);
-        await choose(f.id, f.name, URL.createObjectURL(files[0]));
+        await choose(f.id, f.name, URL.createObjectURL(files[0]), true);
       } }, vi("music"), "Pick a music file…"),
       vids.length ? h("details", h("summary", "…or use the sound of a video"), h("div.list.ed-pick", vids.slice(0, 200).map((r) => h("button.item", { type: "button", onclick: async () => choose(r.id, r.title || r.name, await local.urlFor(r)) },
         h("div.meta", h("div.title", r.title || r.name), h("div.sub", r.duration ? fmt.time(r.duration) : "")))))) : null);
@@ -383,7 +388,8 @@ export function editorPage({ id }) {
     const dlg = dialog({ title: "Exporting “" + p.name + "”", body, wide: true, onOpen: (_, c) => { closeDlg = c; }, actions: [{ label: "Cancel", value: "cancel" }] });
     dlg.then(() => { if (!finished && job) job.cancel(); });
     try {
-      job = eng.exportVideo({ onProgress: (x) => { prog.value = x; } });
+      const msg = info.textContent;
+      job = eng.exportVideo({ onProgress: (x, why) => { prog.value = x; info.textContent = why === "hidden" ? "Paused while this tab is hidden. It carries on when you come back." : msg; } });
       const out = await job.promise;
       finished = true;
       body.replaceChildren(resultBox(out.blob, p.name, { folder: "Edits", onDone: () => closeDlg && closeDlg() }));

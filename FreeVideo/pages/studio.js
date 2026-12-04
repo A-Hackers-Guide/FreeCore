@@ -6,7 +6,8 @@ import { prefs, store } from "../ctx.js";
 import * as T from "../timeline.js";
 import * as local from "../local.js";
 import { canRecord, canScreen, canCamera, screenStream, cameraStream, recordStream, extFor, exportClip, makeGif, frameAt } from "../media.js";
-import { emptyBox, vi, pageHead } from "../ui.js";
+import { emptyBox, vi, pageHead, ownURL } from "../ui.js";
+import { storageErrorText } from "../robust.js";
 import { hms } from "../learn.js";
 
 const stamp = () => new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "-");
@@ -20,15 +21,18 @@ export async function saveToLibrary(blob, title, folder = "Recordings") {
 
 // Result card: preview + Save / Download / Discard.
 export function resultBox(blob, title, { onDone, folder = "Recordings", saved = null } = {}) {
-  const url = URL.createObjectURL(blob);
   const isGif = blob.type === "image/gif";
-  const media = isGif ? h("img.result-media", { src: url, alt: title }) : h("video.result-media", { src: url, controls: true, playsInline: true });
+  const media = isGif ? h("img.result-media", { alt: title }) : h("video.result-media", { controls: true, playsInline: true });
+  // Freed when the result leaves the page (it used to be freed only on Discard).
+  const own = ownURL(blob, media);
+  const url = own.url;
+  media.src = url;
   let savedRec = saved;
   const saveBtn = isGif ? null : h("button.btn.primary", { type: "button", onclick: async () => {
     if (savedRec) { location.hash = `/watch/local/${encodeURIComponent(savedRec.id)}`; return; }
     saveBtn.disabled = true;
     try { savedRec = await saveToLibrary(blob, title, folder); toast("Saved to My videos"); saveBtn.replaceChildren(vi("play"), "Open in My videos"); }
-    catch (e) { toast("Couldn't save: " + (e.message || e)); }
+    catch (e) { toast("Couldn't save: " + storageErrorText(e, "this video") + (isGif ? "" : " You can still use Download.")); }
     saveBtn.disabled = false;
   } }, vi("folder"), "Save to My videos");
   return h("div.stack.result",
@@ -36,7 +40,7 @@ export function resultBox(blob, title, { onDone, folder = "Recordings", saved = 
     h("div.muted.small", `${fmt.bytes(blob.size)} · ${isGif ? "GIF" : blob.type.split("/")[1].toUpperCase()}`),
     h("div.row.wrap", saveBtn,
       h("button.btn.ghost", { type: "button", onclick: () => downloadBlob(blob, isGif ? title.replace(/[\\/:*?"<>|]+/g, " ") + ".gif" : fileName(title, blob.type)) }, vi("download"), "Download"),
-      onDone ? h("button.btn.ghost", { type: "button", onclick: () => { URL.revokeObjectURL(url); onDone(); } }, vi("close"), savedRec ? "Done" : "Discard") : null));
+      onDone ? h("button.btn.ghost", { type: "button", onclick: () => { own.revoke(); onDone(); } }, vi("close"), savedRec ? "Done" : "Discard") : null));
 }
 
 /* ---------------------------------------------------------------- page */
@@ -201,8 +205,9 @@ export function clipDialog(player, r, at = player.time) {
     try {
       if (mode === "poster") {
         const blob = await frameAt(url, a, { cors });
-        const img = URL.createObjectURL(blob);
-        body.replaceChildren(h("img.result-media", { src: img, alt: "Frame at " + hms(a) }),
+        const imgEl = h("img.result-media", { alt: "Frame at " + hms(a) });
+        imgEl.src = ownURL(blob, imgEl).url;
+        body.replaceChildren(imgEl,
           h("div.row.wrap",
             media.local && media.key.startsWith("local:") ? h("button.btn.primary", { type: "button", onclick: async () => {
               const id = media.key.slice(6);

@@ -8,6 +8,7 @@
 import { openDB, uid } from "../core/core.js";
 import { toVtt, subInfoFromName } from "./subs.js";
 import { posterFor, nfoFor, parseNFO, parseEpisode } from "./ownmedia.js";
+import { isQuotaError } from "./robust.js";
 
 export const db = openDB("freevideo", ["videos", "dirs"]);
 const COPY_LIMIT = 300 * 1024 * 1024;
@@ -17,7 +18,8 @@ const session = new Map();   // id -> File (this session only)
 const urls = new Map();      // id -> object URL
 const listeners = new Set();
 export const onChange = (f) => { listeners.add(f); return () => listeners.delete(f); };
-const changed = () => listeners.forEach((f) => { try { f(); } catch {} });
+// ids: the records that changed (undefined = could be anything).
+const changed = (ids) => listeners.forEach((f) => { try { f(ids); } catch {} });
 
 export const hasDirPicker = () => typeof window !== "undefined" && "showDirectoryPicker" in window;
 export const hasFilePicker = () => typeof window !== "undefined" && "showOpenFilePicker" in window;
@@ -55,13 +57,27 @@ export async function importFiles(files, { folder = "", copy = false, title = ""
   const vids = files.filter((f) => VIDEO_RE.test(f.name) || (f.type || "").startsWith("video/"));
   const subs = files.filter((f) => SUB_RE.test(f.name));
   const existing = await list();
+  // Re-link lookup by name + size (a Map: big libraries made this O(n) per file).
+  const byKey = new Map();
+  for (const r of existing) if (!r.handle) byKey.set(r.name + "" + r.size, r);
   const added = [];
+  let noRoom = 0;
+  // Save; if the browser is out of storage, keep the record without its copy
+  // (it plays this session and can be re-linked later) instead of failing.
+  const save = async (rec) => {
+    try { await db.put("videos", rec.id, rec); }
+    catch (e) {
+      if (!isQuotaError(e) || !rec.blob || copy) throw e; // recordings have no file to re-link: report it
+      delete rec.blob; rec.relink = true; noRoom++;
+      await db.put("videos", rec.id, rec);
+    }
+  };
   for (const f of vids) {
     // Re-link: same name + size as a record whose file is gone.
-    const old = existing.find((r) => r.name === f.name && r.size === f.size && !r.handle);
+    const old = byKey.get(f.name + "" + f.size);
     if (old) {
       session.set(old.id, f);
-      if (!old.blob && f.size <= COPY_LIMIT) { old.blob = f; old.relink = false; await db.put("videos", old.id, old); }
+      if (!old.blob && f.size <= COPY_LIMIT) { old.blob = f; old.relink = false; await save(old); }
       added.push(old);
       continue;
     }
@@ -73,12 +89,12 @@ export async function importFiles(files, { folder = "", copy = false, title = ""
     if (f.size <= COPY_LIMIT || copy) rec.blob = f; // recordings / clips are always kept
     else rec.relink = true;
     session.set(rec.id, f);
-    await db.put("videos", rec.id, rec);
+    await save(rec);
     added.push(rec);
   }
   changed();
   queueThumbs(added);
-  return { added, subsOnly: !vids.length && subs.length };
+  return { added, subsOnly: !vids.length && subs.length, noRoom };
 }
 
 // File System Access file handles (Chromium): persistent, no copy needed.
@@ -181,7 +197,7 @@ export async function scanDir(dir, onProgress) {
     await db.put("videos", rec.id, rec);
     added.push(rec);
   }
-  for (const r of existing) if (!seen.has(r.path)) await db.del("videos", r.id);
+  for (const r of existing) if (!seen.has(r.path)) { await db.del("videos", r.id); revoke(r.id); }
   dir.scanned = Date.now();
   dir.count = vids.length;
   await db.put("dirs", dir.id, dir);
@@ -242,7 +258,7 @@ export async function removeDir(id) {
   changed();
 }
 export async function remove(id) { await db.del("videos", id); session.delete(id); revoke(id); changed(); }
-export async function update(id, patch) { const r = await get(id); if (!r) return; Object.assign(r, patch); await db.put("videos", id, r); changed(); return r; }
+export async function update(id, patch) { const r = await get(id); if (!r) return; Object.assign(r, patch); await db.put("videos", id, r); changed([id]); return r; }
 export async function addSubtitle(id, file) {
   const r = await get(id);
   if (!r) return;
@@ -279,7 +295,7 @@ export async function urlFor(rec) {
   urls.set(rec.id, u);
   return u;
 }
-function revoke(id) { const u = urls.get(id); if (u) { URL.revokeObjectURL(u); urls.delete(id); } }
+function revoke(id) { const u = urls.get(id); if (u) { URL.revokeObjectURL(u); urls.delete(id); } revokeThumb(id); }
 export const isAvailable = (rec) => session.has(rec.id) || !!rec.blob || !!rec.handle;
 
 /* ----------------------------------------------------------- thumbnails */
@@ -351,7 +367,7 @@ async function runQueue() {
       if (!cur) continue;
       Object.assign(cur, { duration: p.duration || cur.duration, width: p.width, height: p.height, thumb: p.thumb, playable: p.playable, probed: true });
       await db.put("videos", id, cur);
-      changed();
+      changed([id]);
     } catch {}
   }
   running = false;
@@ -363,18 +379,26 @@ export async function refreshMissingThumbs() {
   queueThumbs(all.filter((r) => !r.probed && isAvailable(r)));
 }
 
+// id -> { k, url }: one object URL per video, revoked when the picture
+// changes or the video is removed (they used to pile up for the session).
 const thumbURLs = new Map();
 export function thumbURL(rec) {
   const img = rec.art || rec.thumb; // a sidecar poster wins over the generated frame
   if (!img) return "";
-  const k = rec.id + ":" + (rec.art ? "a" : "t") + img.size;
-  if (!thumbURLs.has(k)) thumbURLs.set(k, URL.createObjectURL(img));
-  return thumbURLs.get(k);
+  const k = (rec.art ? "a" : "t") + img.size;
+  const cur = thumbURLs.get(rec.id);
+  if (cur && cur.k === k) return cur.url;
+  if (cur) URL.revokeObjectURL(cur.url);
+  const url = URL.createObjectURL(img);
+  thumbURLs.set(rec.id, { k, url });
+  return url;
 }
+function revokeThumb(id) { const cur = thumbURLs.get(id); if (cur) { URL.revokeObjectURL(cur.url); thumbURLs.delete(id); } }
 
-export function toCard(rec) {
+// noPoster: leave the picture out (big grids add it lazily, see vgrid.js lazyArt).
+export function toCard(rec, { noPoster = false } = {}) {
   return {
-    source: "local", id: rec.id, title: (rec.nfo && rec.nfo.title) || rec.title || rec.name, poster: thumbURL(rec), ratio: "16/9", runtime: rec.duration || 0,
+    source: "local", id: rec.id, title: (rec.nfo && rec.nfo.title) || rec.title || rec.name, poster: noPoster ? "" : thumbURL(rec), ratio: "16/9", runtime: rec.duration || 0,
     sub: [rec.nfo && rec.nfo.year, rec.nfo && rec.nfo.rating, rec.height ? rec.height + "p" : "", rec.folder].filter(Boolean).join(" · "), year: (rec.nfo && rec.nfo.year) || "",
     type: "video", description: (rec.nfo && rec.nfo.plot) || "", rating: (rec.nfo && rec.nfo.rating) || "",
   };

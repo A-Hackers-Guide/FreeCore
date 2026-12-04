@@ -2,6 +2,7 @@
 // files saved into IndexedDB (they all allow cross-origin downloads; Archive
 // files are fetched through its /cors/ path). Played back from a Blob URL.
 import { openDB, persistStorage, toast } from "../core/core.js";
+import { isQuotaError, storageErrorText } from "./robust.js";
 
 const db = openDB("freevideo-offline", ["meta", "blobs"]);
 const urls = new Map();        // key -> object URL
@@ -33,6 +34,12 @@ export async function start(rec) {
   try {
     // The first download asks the browser to keep our storage.
     if (!localStorage.getItem("freevideo.persistAsked")) { localStorage.setItem("freevideo.persistAsked", "1"); persistStorage(); }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) throw new Error("You're offline. Connect to the internet to download.");
+    // Known size and clearly not enough room: say so before downloading it all.
+    try {
+      const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
+      if (est && est.quota && st.total && est.quota - (est.usage || 0) < st.total * 1.05) throw Object.assign(new Error("quota"), { name: "QuotaExceededError" });
+    } catch (e) { if (isQuotaError(e)) throw e; }
     const r = await fetch(rec.quality.downloadUrl || rec.quality.url, { signal: st.ctl.signal, mode: "cors" });
     if (!r.ok) throw new Error("The server answered " + r.status + ".");
     st.total = +r.headers.get("content-length") || st.total;
@@ -57,10 +64,13 @@ export async function start(rec) {
     }
     await db.put("blobs", rec.key, blob);
     const { quality, ...rest } = rec;
-    await db.put("meta", rec.key, { ...rest, subs, size: blob.size, label: quality.label, height: quality.height || 0, mime: blob.type, at: Date.now() });
+    try { await db.put("meta", rec.key, { ...rest, subs, size: blob.size, label: quality.label, height: quality.height || 0, mime: blob.type, at: Date.now() }); }
+    catch (e) { await db.del("blobs", rec.key).catch(() => {}); throw e; } // no orphaned video without its details
     toast(`Downloaded “${rec.title}”.`);
   } catch (e) {
-    if (e.name !== "AbortError") toast(`Download failed: ${e.message || e}`);
+    if (e.name === "AbortError") return;
+    const net = e instanceof TypeError && !isQuotaError(e);
+    toast("Download failed: " + (net ? (navigator.onLine === false ? "you're offline." : "couldn't reach the server (network or CORS).") : storageErrorText(e, "this download")));
   } finally {
     active.delete(rec.key);
     changed(rec.key);

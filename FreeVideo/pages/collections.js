@@ -106,7 +106,8 @@ export function collectionsPage() {
         const first = p.items.find((x) => x.poster);
         return h("a.cat.lib", { href: `#/collection/${p.id}`, style: first ? `--img:url("${String(first.poster).replace(/"/g, "%22")}")` : "--c:#7a4dff" },
           h("span.cat-ic", vi("playlist")), h("strong", p.name), h("span", p.items.length + " video" + (p.items.length === 1 ? "" : "s")));
-      })) : emptyBox("playlist", "No collections yet", "Make your own playlists: use “Save” on any video. Collections play in order, shuffled or on a loop."));
+      })) : emptyBox("playlist", "No collections yet", "Make your own playlists: use “Save” on any video, or bring in an M3U playlist of your files. Collections play in order, shuffled or on a loop.",
+        h("a.btn.primary", { href: "#/browse" }, vi("search"), "Find something to save"), h("a.btn.ghost", { href: "#/library" }, vi("folder"), "My videos")));
   };
   draw();
   return root;
@@ -175,7 +176,7 @@ export function collectionPage({ id }) {
         vbtn("arrowUp", "Move up", () => { S.playlists.move(p.id, i, i - 1); draw(); }),
         vbtn("arrowDown", "Move down", () => { S.playlists.move(p.id, i, i + 1); draw(); }),
         vbtn("close", "Remove", () => { S.playlists.removeAt(p.id, i); draw(); }))))
-        : emptyBox("playlist", "Empty collection", "Use “Save” on any video to add it here."));
+        : emptyBox("playlist", "Empty collection", "Use “Save” on any video to add it here.", h("a.btn.ghost", { href: "#/browse" }, "Browse")));
   };
   draw();
   return root;

@@ -16,6 +16,7 @@ import { chooseQuality, fallbackQuality, MIN_RESUME } from "../state.js";
 import { getText, htmlToText } from "../sources/net.js";
 import { corsURL, thumbURL as archiveThumb } from "../sources/archive.js";
 import { channelById, channelsFor, programAt, upNext, neighborChannel, channelNumber } from "../channels.js";
+import { liveResync } from "../robust.js";
 import { ratingAllowed } from "../recs.js";
 import { parseEpisode, showKey, epCmp, epLabel } from "../ownmedia.js";
 import { companionDialog } from "../companion.js";
@@ -630,7 +631,9 @@ export function watchPage({ source, id }, query, isCurrent) {
     // Chapters written in the description ("0:00 Intro") when the source has none.
     if (!(media.chapters && media.chapters.length) && info.description) { const ch = chaptersFromText(info.description); if (ch.length) media.chapters = ch; }
     const at = +query.at || 0;
-    player.load(media, { startAt, askResume, autoplay: !at });
+    // Channels: the start point is taken from the clock when the file is ready
+    // (liveTune), not now, so slow loading doesn't leave the viewer behind.
+    player.load(media, { startAt, askResume, autoplay: !at, liveTune: !!r.channel });
     if (startAt === 0 && query.t != null) S.resume.remove(media.key);
     // "Start together" links: wait for (or catch up with) the shared start time.
     if (at) player.v.addEventListener("loadedmetadata", () => applySyncedStart(player, startAt, at), { once: true });
@@ -647,9 +650,21 @@ export function watchPage({ source, id }, query, isCurrent) {
       const c = media.channel;
       player.v.addEventListener("loadedmetadata", () => player.flash("tv", `${c.num} · ${c.name}`, 2600), { once: true });
       // Stay in step with the schedule: once the programme should be over, tune to what's on now.
+      // Pausing is time-shifting on purpose: don't snap back after that.
+      player.v.addEventListener("pause", () => { if (!player.v.ended && player.v.readyState > 2) player._userShift = true; });
       const tick = setInterval(() => {
         if (player.destroyed || nav.player !== player) { clearInterval(tick); return; }
-        if (Date.now() > c.stop + 15000 && !player.v.paused) { clearInterval(tick); retune(); }
+        if (Date.now() > c.stop + 15000 && !player.v.paused) { clearInterval(tick); retune(); return; }
+        // Drift: long stalls leave the picture behind the schedule. Jump back
+        // in step (only when the viewer hasn't paused or seeked themselves).
+        const v = player.v, d = v.duration;
+        if (v.readyState < 3 || v.seeking) return;
+        let edge = media.liveEdge();
+        if (isFinite(d) && d > 0) edge = Math.min(edge, d - 1);
+        if (liveResync({ edge, current: v.currentTime, paused: v.paused, userShifted: player._userShift })) {
+          v.currentTime = Math.max(0, edge);
+          player.flash("tv", "Back in step with the schedule", 1800);
+        }
       }, 5000);
     }
   }

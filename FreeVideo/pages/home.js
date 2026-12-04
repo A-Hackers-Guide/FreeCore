@@ -107,6 +107,14 @@ export function homePage() {
       h("span", { html: searchIcon, style: "display:contents" }),
       h("input.input", { name: "q", type: "search", placeholder: "Search films, NASA, your videos…", "aria-label": "Search" })));
   root.append(top);
+  // Offline: one clear notice (instead of every shelf failing on its own),
+  // pointing at what works without a connection. Shelves refill when online.
+  const offNote = h("div.offline-note", { role: "status", hidden: navigator.onLine !== false },
+    vi("wifiOff"), h("div", h("strong", "You're offline."), " Downloads, your own videos and your history still work; the rest comes back when you reconnect."),
+    h("div.row.wrap", h("a.btn.sm.primary", { href: "#/downloads" }, "Downloads"), h("a.btn.sm.ghost", { href: "#/library" }, "My videos"), h("a.btn.sm.ghost", { href: "#/history" }, "History")));
+  const onNet = () => { if (!offNote.isConnected) { removeEventListener("online", onNet); removeEventListener("offline", onNet); return; } offNote.hidden = navigator.onLine !== false; };
+  addEventListener("online", onNet); addEventListener("offline", onNet);
+  root.append(offNote);
   if (kids) root.append(kidsCorner(prof));
   featured(root);
 

@@ -306,3 +306,36 @@ export function makeProjects(store, now = () => Date.now()) {
 
 // Sources a project needs (for "missing file" warnings).
 export const projectSources = (p) => [...new Set([...(p.clips || []).map((c) => c.src), ...(p.music ? [p.music.src] : [])].filter(Boolean))];
+
+/* ------------------------------------------------- playback (round 6) */
+
+// The editor's clock for the next frame. Following the wall clock alone made
+// the picture drift from the playing <video> and the engine then hard-seeked
+// it (visible stutter). Instead the clock follows the video that's on top
+// while it plays smoothly, and falls back to the wall clock otherwise.
+//   t: current time; dt: wall seconds since the last frame; busy: a source
+//   is seeking (time stands still); start: timeline start of the top layer's
+//   clip; clip: that clip; videoTime: its <video>.currentTime (or null).
+export function nextEditorTime({ t = 0, dt = 0, busy = false, start = null, clip = null, videoTime = null, maxGap = 0.25 } = {}) {
+  if (busy) return t;
+  const wall = t + Math.max(0, dt);
+  if (clip == null || start == null || videoTime == null || !isFinite(videoTime)) return wall;
+  const off = videoTime - num(clip.in);
+  if (off < 0 || off > Math.max(0, num(clip.out) - num(clip.in)) + 0.05) return wall;
+  const fromVideo = start + outAtSrcOffset(clip, off);
+  // Far apart = the video is mid-seek or stalled: trust the wall clock (the
+  // engine re-seeks the video). Never step backwards.
+  if (Math.abs(fromVideo - wall) > maxGap) return wall;
+  return Math.max(t, fromVideo);
+}
+
+// Browsers drop a clip's sound at very high speeds (Firefox and Safari mute
+// above 4×, Chrome's pitch keeping gives up near it), so the clip may be
+// silent in the preview and the export. -> a short note, or "".
+export const SOUND_SAFE_MAX = 4;
+export function clipSoundNote(c) {
+  if (!c) return "";
+  const top = Math.max(s0(c), s1(c));
+  if (top >= SOUND_SAFE_MAX) return `At ${+top.toFixed(2)}× most browsers play no sound for this clip, so it will be silent in the preview and the export. Use background music, or a speed below ${SOUND_SAFE_MAX}× to keep its sound.`;
+  return "";
+}

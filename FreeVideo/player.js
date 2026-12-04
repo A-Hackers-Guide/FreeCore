@@ -23,6 +23,20 @@ import { EQ_PRESETS, presetOf } from "./extras.js";
 import { heatCurve, heatBin, HEAT_BINS } from "./state.js";
 import { CAPTION_PRESETS, SUB_FONTS, SUB_EDGES, captionPresetOf, nextCueChoices, tapSyncDelay } from "./a11y.js";
 import { SPEED_PRESETS } from "./learn.js";
+import { pickDefaultSub } from "./a11y.js";
+
+// Live players. Subtitle-style prefs are watched once per prefs object (core
+// stores can't unsubscribe), so destroyed players don't pile up as listeners.
+const LIVE = new Set();
+const HOOKED = new WeakSet();
+const SUB_KEYS = ["subSize", "subBg", "subColor", "subPos", "subFont", "subEdge"];
+function hookSubStyle(prefs) {
+  if (HOOKED.has(prefs) || !prefs.on) return;
+  HOOKED.add(prefs);
+  for (const k of SUB_KEYS) prefs.on(k, () => { for (const p of LIVE) if (p.prefs === prefs && !p.destroyed) p.applySubStyle(); });
+}
+// Words for icon-only on-screen messages, for screen readers.
+const SAY = { play: "Playing", pause: "Paused", replay10: "", forward10: "", volumeOff: "Muted", fullscreen: "", fullscreenExit: "" };
 
 const IS_TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
 const FOCUSABLE = "button:not([disabled]):not([hidden]), input:not([disabled]), [tabindex='0']";
@@ -59,13 +73,17 @@ export class Player {
     this.hlsCtl = null;
     this.heatBins = null;      // this session's replay bins (merged into the heatmap on flush)
     this.statsOn = false;
+    this._userShift = 0;       // last time the viewer seeked on purpose (live channels re-sync otherwise)
+    LIVE.add(this);
     this.build();
   }
 
   /* ------------------------------------------------------------- DOM */
   build() {
     this.subsEl = h("div.vp-subs", { "aria-live": "off" });
-    this.osd = h("div.vp-osd", { "aria-live": "polite" });
+    this.osd = h("div.vp-osd", { "aria-hidden": "true" });
+    // One polite live region for screen readers: play state, seeks, menus' results, errors.
+    this.sr = h("div.sr-only.vp-sr", { role: "status", "aria-live": "polite", "aria-atomic": "true" });
     this.spinner = h("div.vp-spin", h("div.spinner"));
     this.overlay = h("div.vp-overlay");
     this.overlay.hidden = true;
@@ -101,7 +119,7 @@ export class Player {
     this.nextBtn = btn("next", "Next (n)", () => this.o.onNext && this.o.onNext());
     this.muteBtn = btn("volume", "Mute (m)", () => this.toggleMute());
     this.vol = h("input.range.vp-vol", { type: "range", min: "0", max: "1", step: "0.05", "aria-label": "Volume" });
-    this.timeEl = h("button.vp-time", { type: "button", title: "Toggle remaining time", onclick: () => { this.showRemaining = !this.showRemaining; this.updateTime(); } }, "0:00 / 0:00");
+    this.timeEl = h("button.vp-time", { type: "button", title: "Toggle remaining time", "aria-label": "Time (press to switch between elapsed and remaining)", onclick: () => { this.showRemaining = !this.showRemaining; this.updateTime(); } }, "0:00 / 0:00");
     this.chapEl = h("button.vp-chap.ellipsis", { type: "button", title: "Chapters", onclick: () => this.openPanel("chapters", true) });
     this.chapEl.hidden = true;
     this.liveBtn = h("button.vp-live", { type: "button", title: "Jump to live", onclick: () => this.goLive() }, h("i"), "LIVE");
@@ -140,11 +158,11 @@ export class Player {
     this.statsEl.hidden = true;
     this.el = h("div.vp", { tabindex: "-1", role: "region", "aria-label": "Video player" },
       this.surface, this.subsEl, this.statsEl, this.spinner, this.rippleL, this.rippleR, this.bigPlay, this.osd, this.gestureEl, this.skipBtn,
-      this.audioArt, this.top, this.controls, this.overlay, this.panel, this.miniBar, this.miniPlay, this.miniResize);
+      this.audioArt, this.top, this.controls, this.overlay, this.panel, this.miniBar, this.miniPlay, this.miniResize, this.sr);
     this.makeVideo();
     this.applySubStyle();
     // Subtitle style can also be changed from the Settings dialog while playing.
-    for (const k of ["subSize", "subBg", "subColor", "subPos", "subFont", "subEdge"]) this.prefs.on(k, () => { if (!this.destroyed) this.applySubStyle(); });
+    hookSubStyle(this.prefs);
     this.bindUI();
     this.updateButtons();
     const hasCast = ("remote" in HTMLMediaElement.prototype) || typeof window.PresentationRequest === "function" || "webkitShowPlaybackTargetPicker" in HTMLMediaElement.prototype;
@@ -155,7 +173,7 @@ export class Player {
       if (this.destroyed || !this.media) return;
       const pip = document.pictureInPictureElement === this.v;
       if (document.visibilityState === "hidden") {
-        if (this.prefs.get("autoPiP") && !this.v.paused && !pip && !this.audioOnly && this.v.requestPictureInPicture && this.v.videoWidth) {
+        if (this.prefs.get("autoPiP") && !this.v.paused && !pip && !this.audioOnly && !this.mini && this.v.requestPictureInPicture && this.v.videoWidth && this.v.readyState >= 1 && !this.v.disablePictureInPicture) {
           this.v.requestPictureInPicture().then(() => { this._autoPip = true; }).catch(() => {});
         }
       } else if (this._autoPip && pip) { this._autoPip = false; document.exitPictureInPicture().catch(() => {}); }
@@ -184,8 +202,8 @@ export class Player {
     const on = (ev, f) => v.addEventListener(ev, (e) => { if (!this.destroyed && v === this.v) f(e); });
     on("play", () => { if (this.locked) { v.pause(); return; } this.updateButtons(); this.poke(); if (!this.audioOnly) keepAwake(true, "video"); this.cueLoop(); this._wall = performance.now(); if (this.fx) this.fx.resume(); });
     on("pause", () => { this.updateButtons(); this.showControls(); keepAwake(false, "video"); this.flushWatch(); this.o.onProgress && this.o.onProgress(this.time, this.duration, true); });
-    on("waiting", () => this.el.classList.add("buffering"));
-    on("playing", () => { this.el.classList.remove("buffering"); this.hideOverlayIf("error"); });
+    on("waiting", () => { this.el.classList.add("buffering"); this.say("Buffering…", 1500); });
+    on("playing", () => { this.el.classList.remove("buffering"); this.hideOverlayIf("error"); if (this._said === "Buffering…") { clearTimeout(this._sayT); this.sr.textContent = ""; this._said = ""; } });
     on("canplay", () => this.el.classList.remove("buffering"));
     on("seeking", () => this.el.classList.add("buffering"));
     on("seeked", () => this.el.classList.remove("buffering"));
@@ -193,7 +211,7 @@ export class Player {
     on("progress", () => this.updateBuffered());
     on("durationchange", () => { this.updateLive(); this.updateTime(); this.updateBuffered(); this.drawTicks(); if (this.preview) this.preview.setDuration(this.duration); });
     on("loadedmetadata", () => { this.updateLive(); this.updateTime(); this.mediaSessionPosition(); this.el.classList.toggle("portrait", v.videoHeight > v.videoWidth); this.drawTicks(); this.measureFps(); this.measureDuration(); });
-    on("volumechange", () => { this.updateButtons(); this.vol.value = v.muted ? 0 : v.volume; this.setVolFill(); });
+    on("volumechange", () => { this.updateButtons(); this.vol.value = v.muted ? 0 : v.volume; this.vol.setAttribute("aria-valuetext", v.muted ? "Muted" : Math.round(v.volume * 100) + "%"); this.setVolFill(); });
     on("ratechange", () => this.mediaSessionPosition());
     on("ended", () => {
       this.updateButtons(); this.showControls(); this.flushWatch();
@@ -201,8 +219,11 @@ export class Player {
       this.o.onEnded && this.o.onEnded();
     });
     on("error", () => this.onError());
-    on("enterpictureinpicture", () => this.syncNativeTrack());
+    on("enterpictureinpicture", () => { this.syncNativeTrack(); this.say("Picture-in-picture"); });
     on("leavepictureinpicture", () => this.syncNativeTrack());
+    // iPhone: the native fullscreen player shows our subtitles through a text track.
+    on("webkitbeginfullscreen", () => this.syncNativeTrack());
+    on("webkitendfullscreen", () => { this.syncNativeTrack(); this.onFs && this.onFs(); });
     if (v.remote) {
       try {
         v.remote.onconnect = () => this.flash("cast", "Casting", 2000);
@@ -242,8 +263,8 @@ export class Player {
     this.seek.addEventListener("pointercancel", end);
     this.seek.addEventListener("pointerleave", () => { if (!dragging) this.tip.classList.remove("on"); });
     this.seek.addEventListener("keydown", (e) => {
-      if (e.key === "Home") { e.preventDefault(); this.seekTo(0); }
-      if (e.key === "End") { e.preventDefault(); this.seekTo(this.duration - 1); }
+      if (e.key === "Home") { e.preventDefault(); this._userShift = performance.now(); this.seekTo(0); this.sayTime(); }
+      if (e.key === "End") { e.preventDefault(); this._userShift = performance.now(); this.seekTo(this.duration - 1); this.sayTime(); }
     });
     this.seek.addEventListener("blur", () => this.tip.classList.remove("on"));
 
@@ -437,9 +458,14 @@ export class Player {
   // media: { key, title, subtitle, poster, qualities:[{label,url,mime,kind,restartAt}], qualityIndex,
   //          subs:[{label,lang,load()}], duration, hasNext, hasPrev, local, cors, chapters, seriesKey,
   //          audio:[{label,select()}], audioNote, previewUrl, castable }
-  load(media, { startAt = 0, autoplay = true, askResume = 0 } = {}) {
+  load(media, { startAt = 0, autoplay = true, askResume = 0, liveTune = false } = {}) {
     this.media = media;
     this.tried = new Set();
+    this._corsRetry = false;
+    this.fps = 0;
+    this._userShift = 0;
+    // Live channels: seek to the schedule's position when the file is ready (not when the page opened).
+    this._liveTune = !!(liveTune && media.liveEdge);
     this.qi = clamp(media.qualityIndex ?? 0, 0, Math.max(0, media.qualities.length - 1));
     this.titleEl.textContent = media.title || "";
     this.subtitleEl.textContent = media.subtitle || "";
@@ -488,13 +514,17 @@ export class Player {
     if (wantCors) v.crossOrigin = "anonymous"; else v.removeAttribute("crossorigin");
     const token = (this._srcToken = {});
     this._pendingAt = q.kind === "restart" ? 0 : at;
+    if (this._afterMeta) v.removeEventListener("loadedmetadata", this._afterMeta);
     const after = () => {
+      this._afterMeta = null;
       if (token !== this._srcToken) return;
-      const t = this._pendingAt; this._pendingAt = 0;
+      let t = this._pendingAt; this._pendingAt = 0;
+      if (this._liveTune) { this._liveTune = false; const e = this.media.liveEdge(); if (isFinite(e)) t = Math.max(0, e); }
       if (t > 0 && isFinite(v.duration)) { try { v.currentTime = Math.min(t, Math.max(0, v.duration - 1)); } catch {} }
       if (play) this.play();
       else this.el.classList.remove("buffering");
     };
+    this._afterMeta = after;
     v.addEventListener("loadedmetadata", after, { once: true });
     // HLS: hls.js where Media Source Extensions exist, the browser's own player otherwise.
     const url = q.kind === "restart" ? "" : q.url;
@@ -504,6 +534,12 @@ export class Player {
         startAt: at > 0 ? at : -1,
         onFatal: (msg) => { if (token === this._srcToken) this.streamFail(msg); },
         onLevels: () => { if (token === this._srcToken && this.panelPage === "quality") this.openPanel("quality"); },
+        onStatus: (st, n) => {
+          if (token !== this._srcToken || this.destroyed) return;
+          if (st === "retry") this.flash("refresh", n > 1 ? `Reconnecting to the stream (try ${n})…` : "Reconnecting to the stream…", 2500);
+          else if (st === "offline") { this.el.classList.remove("buffering"); this.flash("warning", "You're offline. The stream continues when you're back online.", 5000); }
+          else if (st === "online") this.flash("refresh", "Back online: reconnecting…", 2000);
+        },
       }).then((ctl) => {
         if (token !== this._srcToken || this.destroyed) { ctl.destroy(); return; }
         this.hlsCtl = ctl;
@@ -581,7 +617,9 @@ export class Player {
     t.src = src;
   }
 
-  get time() { return this.offset + (this.v.currentTime || 0); }
+  // Before the file's metadata arrives the element sits at 0 while a resume /
+  // switch position is pending: report that position (saves, quality switches).
+  get time() { return this.offset + (this._pendingAt > 0 && this.v.readyState < 1 ? this._pendingAt : (this.v.currentTime || 0)); }
   get duration() {
     const q = this.media && this.media.qualities[this.qi];
     if (q && q.kind === "restart") return this.media.duration || 0;
@@ -608,10 +646,15 @@ export class Player {
     this.updateTime(t);
     this.mediaSessionPosition();
   }
-  skip(s) { this.seekTo(this.time + s); this.flash(s < 0 ? "replay10" : "forward10", (s > 0 ? "+" : "") + s + "s"); this.poke(); }
+  skip(s) { this._userShift = performance.now(); this.seekTo(this.time + s); this.flash(s < 0 ? "replay10" : "forward10", (s > 0 ? "+" : "") + s + "s"); this.sayTime(); this.poke(); }
+  // Announces the position after keyboard seeks (debounced so held keys don't chatter).
+  sayTime() {
+    clearTimeout(this._sayTimeT);
+    this._sayTimeT = setTimeout(() => { if (this.destroyed || this.isLive()) return; const d = this.duration; this.say(fmt.time(this.time) + (d ? " of " + fmt.time(d) : "")); }, 450);
+  }
   scrubTo(t, commit) {
     this.updateTime(t);
-    if (commit) { this.seekTo(t); return; }
+    if (commit) { this._userShift = performance.now(); this.seekTo(t); return; }
     const q = this.media && this.media.qualities[this.qi];
     if (q && q.kind === "restart") return; // transcoded stream: seek once on release
     const now = performance.now();
@@ -619,7 +662,7 @@ export class Player {
     this._scrubT = now;
     try { if (this.v.fastSeek) this.v.fastSeek(t); else this.v.currentTime = t; } catch {}
   }
-  seekPercent(p) { if (this.duration) this.seekTo(this.duration * p); }
+  seekPercent(p) { if (this.duration) { this._userShift = performance.now(); this.seekTo(this.duration * p); this.sayTime(); } }
 
   // Frame-by-frame (pauses first). fps is measured with requestVideoFrameCallback when available.
   frameStep(dir) {
@@ -687,6 +730,7 @@ export class Player {
   chapterJump(dir) {
     const t = chapterJump(this.chapters, this.time, dir);
     if (t == null) { this.flash("warning", this.chapters.length ? "No more chapters" : "No chapters — add a marker from the menu", 1500); return; }
+    this._userShift = performance.now();
     this.seekTo(t);
     const ch = this.chapters[chapterIndex(this.chapters, t)];
     this.flash("bookmark", ch ? ch.title : fmt.time(t));
@@ -845,12 +889,9 @@ export class Player {
 
   /* -------------------------------------------------------- subtitles */
 
+  // The last chosen language, or (with "always show subtitles") the best track for this device's languages.
   async autoSubs() {
-    const want = this.prefs.get("subLang");
-    const subs = this.media.subs || [];
-    if (!want || !subs.length) return;
-    const i = subs.findIndex((s) => s.lang === want && !s.auto);
-    const j = i >= 0 ? i : subs.findIndex((s) => s.lang === want);
+    const j = pickDefaultSub(this.media.subs || [], { want: this.prefs.get("subLang"), always: !!this.prefs.get("subsAlways"), langs: typeof navigator !== "undefined" ? navigator.languages || [navigator.language] : [] });
     if (j >= 0) this.selectSub(j, true);
   }
 
@@ -864,8 +905,11 @@ export class Player {
       return;
     }
     const s = subs[i];
+    const m = this.media;
     this.subIndex = i;
     this.updateButtons();
+    // Switching tracks (or videos) while one is still loading: only the latest choice wins.
+    const stale = () => this.destroyed || this.media !== m || this.subIndex !== i;
     try {
       if (!s.cues) {
         if (!quiet) this.flash("subtitles", "Loading subtitles…");
@@ -873,14 +917,15 @@ export class Player {
         s.cues = parseSubtitles(text, s.name || "");
         if (!s.cues.length) throw new Error("The subtitle file has no cues.");
       }
-      if (this.subIndex !== i) return;
+      if (stale()) return;
       this.cues = s.cues;
       this.syncNativeTrack();
       this.updateCues();
       this.el.dispatchEvent(new CustomEvent("vp:cues"));
       if (!quiet) { this.prefs.set("subLang", s.lang || ""); this.flash("subtitles", s.label); }
     } catch (e) {
-      if (this.subIndex === i) { this.subIndex = -1; this.cues = []; this.updateButtons(); }
+      if (stale()) return;
+      this.subIndex = -1; this.cues = []; this.updateButtons();
       this.flash("warning", s.failHint || ("Couldn't load subtitles: " + (e.message || e)), 5000);
     }
   }
@@ -889,15 +934,18 @@ export class Player {
     const subs = (this.media && this.media.subs) || [];
     if (i < 0 || !subs[i]) { this.subIndex2 = -1; this.cues2 = []; this.updateCues(); if (!quiet) this.flash("subtitles", "Second subtitles off"); return; }
     const s = subs[i];
+    const m = this.media;
     this.subIndex2 = i;
+    const stale = () => this.destroyed || this.media !== m || this.subIndex2 !== i;
     try {
       if (!s.cues) { s.cues = parseSubtitles(await s.load(), s.name || ""); if (!s.cues.length) throw new Error("The subtitle file has no cues."); }
-      if (this.subIndex2 !== i) return;
+      if (stale()) return;
       this.cues2 = s.cues;
       this.updateCues();
       if (!quiet) this.flash("subtitles", "Second: " + s.label);
     } catch (e) {
-      if (this.subIndex2 === i) { this.subIndex2 = -1; this.cues2 = []; }
+      if (stale()) return;
+      this.subIndex2 = -1; this.cues2 = [];
       this.flash("warning", "Couldn't load subtitles: " + (e.message || e), 4000);
     }
   }
@@ -971,7 +1019,7 @@ export class Player {
   }
   // A native text track mirrors the cues so subtitles also show in picture-in-picture.
   syncNativeTrack() {
-    const pip = document.pictureInPictureElement === this.v;
+    const pip = document.pictureInPictureElement === this.v || !!this.v.webkitDisplayingFullscreen || this.v.webkitPresentationMode === "picture-in-picture";
     try {
       if (!this.track) { this.track = this.v.addTextTrack("subtitles", "Subtitles", "und"); this.track.mode = "hidden"; }
       const tr = this.track;
@@ -1303,7 +1351,18 @@ export class Player {
     this.preview = new SeekPreview(url, this.duration || m.duration, { crossOrigin: !!m.cors });
   }
 
+  // Polite announcement for screen readers (deduplicated within `ms`).
+  say(text, ms = 700) {
+    if (!text || this.destroyed) return;
+    const now = performance.now();
+    if (text === this._said && now - (this._saidAt || 0) < ms) return;
+    this._said = text; this._saidAt = now;
+    this.sr.textContent = "";
+    clearTimeout(this._sayT);
+    this._sayT = setTimeout(() => { this.sr.textContent = text; }, 30);
+  }
   flash(iconName, text = "", ms = 900) {
+    this.say(text || SAY[iconName] || "");
     clearTimeout(this._osdT);
     this.osd.replaceChildren(h("div.vp-osd-box", iconName ? vi(iconName) : null, text ? h("span", text) : null));
     this.osd.classList.add("on");
@@ -1389,6 +1448,8 @@ export class Player {
     this.overlay.hidden = false;
     this.el.classList.add("has-overlay");
     this.showControls();
+    const head = this.overlay.querySelector("h3");
+    if (head) this.say(head.textContent + (this.overlay.querySelector("p") ? ". " + this.overlay.querySelector("p").textContent : ""), 0);
     const b = this.overlay.querySelector(".btn.primary") || this.overlay.querySelector("button");
     b && b.focus({ preventScroll: true });
   }
@@ -1468,9 +1529,14 @@ export class Player {
   /* ------------------------------------------------ fullscreen & co */
 
   isFullscreen() { return (document.fullscreenElement || document.webkitFullscreenElement) === this.el; }
+  // Element fullscreen where allowed; iPhone (and anything that refuses the
+  // element) falls back to the video's own fullscreen player, which shows our
+  // subtitles through a native text track.
   async toggleFullscreen() {
     const el = this.el, v = this.v;
+    const native = () => { if (!v.webkitEnterFullscreen) return false; if (!v.readyState) { this.flash("warning", "Start the video first, then go fullscreen.", 2000); return true; } this.syncNativeTrack(); v.webkitEnterFullscreen(); return true; };
     try {
+      if (v.webkitDisplayingFullscreen && v.webkitExitFullscreen) { v.webkitExitFullscreen(); return; }
       if (this.isFullscreen()) {
         await (document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen());
       } else if (el.requestFullscreen) {
@@ -1478,10 +1544,10 @@ export class Player {
         this.lockLandscape();
       } else if (el.webkitRequestFullscreen) {
         el.webkitRequestFullscreen();
-      } else if (v.webkitEnterFullscreen) {
-        v.webkitEnterFullscreen(); // iPhone: native player (custom subtitles not shown there)
+      } else if (!native()) {
+        this.flash("warning", "Fullscreen isn't available here.", 2000);
       }
-    } catch (e) { this.flash("warning", "Fullscreen isn't available here.", 2000); }
+    } catch (e) { if (!native()) this.flash("warning", "Fullscreen isn't available here.", 2000); }
   }
   async lockLandscape() {
     if (!IS_TOUCH || !screen.orientation || !screen.orientation.lock) return;
@@ -1491,6 +1557,8 @@ export class Player {
   }
   async togglePiP() {
     const v = this.v;
+    if (document.pictureInPictureElement !== v && v.readyState < 1) { this.flash("warning", "Start the video first, then pop it out.", 2000); return; }
+    if (this.audioOnly && document.pictureInPictureElement !== v) this.toggleAudioOnly(false);
     try {
       if (document.pictureInPictureElement === v) await document.exitPictureInPicture();
       else if (v.requestPictureInPicture) await v.requestPictureInPicture();
@@ -1645,6 +1713,9 @@ export class Player {
     if (this.destroyed) return;
     this.flushWatch();
     this.destroyed = true;
+    LIVE.delete(this);
+    clearTimeout(this._sayT); clearTimeout(this._sayTimeT);
+    if (this._afterMeta) { this.v.removeEventListener("loadedmetadata", this._afterMeta); this._afterMeta = null; }
     if (this.media && this.v.getAttribute("src")) this.o.onProgress && this.o.onProgress(this.time, this.duration, true, true);
     clearInterval(this._countT); clearTimeout(this._idleT); clearTimeout(this._osdT); cancelAnimationFrame(this._raf); clearInterval(this._sleepFade);
     document.removeEventListener("fullscreenchange", this.onFs);

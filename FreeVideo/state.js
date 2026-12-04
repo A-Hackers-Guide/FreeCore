@@ -16,6 +16,7 @@ export const PREF_DEFAULTS = {
   muted: false,
   theater: false,
   subLang: "",         // last chosen subtitle language ("" = off)
+  subsAlways: false,   // turn subtitles on whenever a track exists (round 6)
   subPos: "bottom",    // bottom | raised | top
   autoSkipIntro: false,
   miniPlayer: true,    // keep playing in a small player while browsing

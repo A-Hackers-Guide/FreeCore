@@ -47,7 +47,8 @@ export function historyPage() {
             h("a.thumb.wide", { href: e.href, "aria-label": "Play " + e.title }, poster ? h("img", { src: poster, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : vi(SOURCES[e.source]?.icon || "movie"), prog > 0.01 ? h("span.prog", { style: { width: prog * 100 + "%" } }) : null),
             h("a.meta", { href: e.href }, h("div.title", e.title), h("div.sub", [SOURCES[e.source]?.short, e.sub, fmt.clock(new Date(e.at)), r ? fmt.time(r.pos) + " / " + fmt.time(r.dur) : S.resume.watched(e.key) ? "Watched" : ""].filter(Boolean).join(" · "))),
             vbtn("close", "Remove from history", () => { S.history.remove(e.key); draw(); }));
-        })))) : emptyBox("history", "No history yet", "Videos you watch show up here. History is stored only on this device."));
+        })))) : emptyBox("history", "No history yet", "Videos you watch show up here, so you can pick up where you left off. History is stored only on this device.",
+          h("a.btn.primary", { href: "#/browse" }, "Browse"), h("a.btn.ghost", { href: "#/live" }, "Live TV")));
   };
   draw();
   return root;

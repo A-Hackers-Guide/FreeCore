@@ -1,6 +1,6 @@
 // FreeVideo — free films, open movies, NASA, Wikimedia Commons, PeerTube,
 // your own videos and your own media server.
-import { h, shell, boot, makeRouter, shortcut, shortcutsHelp, extraSettings, iconBtn, menu, confirmDialog, toast, closeTopDialog, device, gamepadMap } from "../core/core.js";
+import { h, shell, boot, makeRouter, shortcut, shortcutsHelp, extraSettings, iconBtn, menu, confirmDialog, toast, closeTopDialog, device, gamepadMap, registerCommand } from "../core/core.js";
 import { S, prefs, nav, jfInfo, jfDisconnect, profiles, isKids } from "./ctx.js";
 import { emptyBox } from "./ui.js";
 import { avatarSVG } from "./avatars.js";
@@ -8,28 +8,42 @@ import { wbConfig, wbSummary } from "./wellbeing.js";
 import { shareTargetRoute, fileKind, SUB_SIZES, SUB_COLORS, SUB_BGS, SUB_POS } from "./logic.js";
 import * as local from "./local.js";
 import { homePage } from "./pages/home.js";
-import { browsePage, collectionPage, nasaTopicPage, curatedPage, commonsTopicPage, peertubeTopicPage, locTopicPage, classicsPage } from "./pages/browse.js";
-import { searchPage } from "./pages/search.js";
-import { libraryPage, importPicked, importFolder } from "./pages/library.js";
-import { streamPage, streamListPage } from "./pages/stream.js";
-import { studioPage } from "./pages/studio.js";
-import { registerAppCommands } from "./commands.js";
-import { PLAYER_ACTIONS, currentKeymap, keysDialog } from "./keys.js";
-import { serverPage, serverLibPage, serverItemPage } from "./pages/server.js";
-import { itemPage } from "./pages/item.js";
-import { watchPage } from "./pages/watch.js";
-import { laterPage, historyPage } from "./pages/lists.js";
-import { collectionsPage, collectionPage as playlistPage, exportAllCollections, importCollectionsFile } from "./pages/collections.js";
-import { downloadsPage, statsPage, profilesDialog } from "./pages/me.js";
 import { livePage } from "./pages/live.js";
 import { showsPage, showPage, importPlaylistFile } from "./pages/shows.js";
-import { learnPage } from "./pages/learnhub.js";
+import { registerAppCommands } from "./commands.js";
+import { PLAYER_ACTIONS, currentKeymap, keysDialog } from "./keys.js";
 import { SUB_FONTS, SUB_EDGES } from "./a11y.js";
 import { channelsFor } from "./channels.js";
-import { diaryPage } from "./pages/diary.js";
-import { editorListPage, editorPage } from "./pages/editor.js";
-import { subEditorPage } from "./pages/subeditor.js";
-import { festivalPage, programmePage } from "./pages/festival.js";
+import { installOverlayGuards } from "./overlays.js";
+import { startTour, resetTour } from "./tour.js";
+
+// Screens other than Home load on first use (the editor, Studio, the player
+// and the rest stay off the first load). They're all in the service worker's
+// shell, so this works offline once the app has been opened online.
+const PAGES = {
+  browse: () => import("./pages/browse.js"), search: () => import("./pages/search.js"), library: () => import("./pages/library.js"),
+  stream: () => import("./pages/stream.js"), studio: () => import("./pages/studio.js"), server: () => import("./pages/server.js"),
+  item: () => import("./pages/item.js"), watch: () => import("./pages/watch.js"), lists: () => import("./pages/lists.js"),
+  collections: () => import("./pages/collections.js"), me: () => import("./pages/me.js"), learn: () => import("./pages/learnhub.js"),
+  diary: () => import("./pages/diary.js"), editor: () => import("./pages/editor.js"), subeditor: () => import("./pages/subeditor.js"),
+  festival: () => import("./pages/festival.js"),
+};
+const lazy = (mod, name) => async (params, query, isCurrent) => {
+  let m;
+  try { m = await PAGES[mod](); }
+  catch (e) {
+    const off = navigator.onLine === false;
+    return h("div.page", emptyBox("warning", "Couldn't open this screen",
+      off ? "You're offline and this part of FreeVideo isn't saved on this device yet. Connect to the internet and try again." : "Part of FreeVideo didn't load. Reloading usually fixes it.",
+      h("button.btn.primary", { type: "button", onclick: () => location.reload() }, "Reload"), h("a.btn.ghost", { href: "#/" }, "Home")));
+  }
+  return m[name](params, query, isCurrent);
+};
+// Functions other modules call before their screen was opened.
+const later = (mod, name) => async (...a) => (await PAGES[mod]())[name](...a);
+const importPicked = later("library", "importPicked"), importFolder = later("library", "importFolder");
+const profilesDialog = later("me", "profilesDialog");
+const exportAllCollections = later("collections", "exportAllCollections"), importCollectionsFile = later("collections", "importCollectionsFile");
 
 /* --------------------------------------------------------------- profile */
 
@@ -98,40 +112,41 @@ nav.router = router;
 
 router
   .add("/", homePage)
-  .add("/browse", browsePage)
-  .add("/browse/nasa/:topic", nasaTopicPage)
-  .add("/browse/curated/:id", curatedPage)
-  .add("/browse/commons/:topic", commonsTopicPage)
-  .add("/browse/peertube/:topic", peertubeTopicPage)
-  .add("/browse/loc/:topic", locTopicPage)
-  .add("/classics", classicsPage)
-  .add("/stream", streamPage)
-  .add("/stream/list/:id", streamListPage)
-  .add("/studio", studioPage)
-  .add("/studio/edit", editorListPage)
-  .add("/studio/edit/:id", editorPage)
-  .add("/studio/subs", subEditorPage)
-  .add("/diary", diaryPage)
-  .add("/festival", festivalPage)
-  .add("/festival/:id", programmePage)
-  .add("/browse/:collection", collectionPage)
-  .add("/search", searchPage)
-  .add("/library", libraryPage)
-  .add("/server", serverPage)
-  .add("/server/lib/:id", serverLibPage)
-  .add("/server/item/:id", serverItemPage)
-  .add("/later", laterPage)
-  .add("/history", historyPage)
-  .add("/collections", collectionsPage)
-  .add("/collection/:id", playlistPage)
-  .add("/downloads", downloadsPage)
-  .add("/stats", statsPage)
+  .add("/browse", lazy("browse", "browsePage"))
+  .add("/browse/nasa/:topic", lazy("browse", "nasaTopicPage"))
+  .add("/browse/curated/:id", lazy("browse", "curatedPage"))
+  .add("/browse/commons/:topic", lazy("browse", "commonsTopicPage"))
+  .add("/browse/peertube/:topic", lazy("browse", "peertubeTopicPage"))
+  .add("/browse/loc/:topic", lazy("browse", "locTopicPage"))
+  .add("/classics", lazy("browse", "classicsPage"))
+  .add("/stream", lazy("stream", "streamPage"))
+  .add("/stream/list/:id", lazy("stream", "streamListPage"))
+  .add("/studio", lazy("studio", "studioPage"))
+  .add("/studio/edit", lazy("editor", "editorListPage"))
+  .add("/studio/edit/:id", lazy("editor", "editorPage"))
+  .add("/studio/subs", lazy("subeditor", "subEditorPage"))
+  .add("/diary", lazy("diary", "diaryPage"))
+  .add("/festival", lazy("festival", "festivalPage"))
+  .add("/festival/:id", lazy("festival", "programmePage"))
+  .add("/browse/:collection", lazy("browse", "collectionPage"))
+  .add("/search", lazy("search", "searchPage"))
+  .add("/library", lazy("library", "libraryPage"))
+  .add("/server", lazy("server", "serverPage"))
+  .add("/server/lib/:id", lazy("server", "serverLibPage"))
+  .add("/server/item/:id", lazy("server", "serverItemPage"))
+  .add("/later", lazy("lists", "laterPage"))
+  .add("/history", lazy("lists", "historyPage"))
+  .add("/collections", lazy("collections", "collectionsPage"))
+  .add("/collection/:id", lazy("collections", "collectionPage"))
+  .add("/downloads", lazy("me", "downloadsPage"))
+  .add("/stats", lazy("me", "statsPage"))
   .add("/live", livePage)
   .add("/shows", showsPage)
   .add("/show/:key", showPage)
-  .add("/learn", learnPage)
-  .add("/item/:source/:id", itemPage)
-  .add("/watch/:source/:id", watchPage);
+  .add("/learn", lazy("learn", "learnPage"))
+  .add("/item/:source/:id", lazy("item", "itemPage"))
+  .add("/watch/:source/:id", lazy("watch", "watchPage"));
+installOverlayGuards(router);
 
 /* ----------------------------------------------------------- mini-player */
 // Leaving the watch page while a video plays shrinks it into a mini-player
@@ -146,7 +161,9 @@ nav.closeMini = () => {
   document.documentElement.classList.remove("has-mini");
 };
 nav.onAdopt = () => document.documentElement.classList.remove("has-mini");
-const canMini = (p) => prefs.get("miniPlayer") && !device.tenFoot && p.media && !p.v.ended && !p.destroyed && !!p.v.getAttribute("src") && nav.mini;
+// Picture-in-picture keeps playing while you browse even with the mini-player off.
+const inPiP = (p) => document.pictureInPictureElement === p.v;
+const canMini = (p) => (prefs.get("miniPlayer") || inPiP(p)) && !device.tenFoot && p.media && !p.v.ended && !p.destroyed && !!p.v.getAttribute("src") && nav.mini;
 
 router.onChange((path) => {
   const watching = path.startsWith("/watch/");
@@ -156,7 +173,7 @@ router.onChange((path) => {
       // Same video again (back from the mini-player): the page adopts it.
       if (!(p.mini && nav.mini && nav.mini.path === path)) nav.closeMini();
     } else if (!p.mini) {
-      if (canMini(p) && !p.v.paused) {
+      if (canMini(p) && (!p.v.paused || inPiP(p))) {
         // Synchronous move between two in-document parents: playback continues.
         p.setMini(true);
         dock.append(p.el);
@@ -238,7 +255,20 @@ if ("launchQueue" in window) {
   });
 }
 
-router.render();
+router.render().then(() => {
+  // First visit: a short tour of the main tabs (on Home only, never over a shared link).
+  const onHome = () => (location.hash.slice(1) || "/").split("?")[0] === "/";
+  // Only if the viewer is still on Home when it's due (not over another screen or a player).
+  if (onHome()) setTimeout(() => { if (onHome() && !nav.player) startTour(); }, 1200);
+});
+registerCommand({ id: "video.tour", label: "Take the FreeVideo tour", icon: "help", keywords: ["onboarding", "help", "intro", "welcome"], run: () => { resetTour(); location.hash = "/"; setTimeout(() => startTour({ force: true }), 400); } });
+// Warm the player in the background once the first screen is up (skipped when saving data).
+(() => {
+  const conn = navigator.connection || {};
+  if (prefs.get("dataSaver") || conn.saveData || device.lowEnd) return;
+  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 1));
+  setTimeout(() => idle(() => PAGES.watch().catch(() => {})), 5000);
+})();
 
 /* ----------------------------------------------------- keyboard shortcuts */
 // Registered once with core shortcut(); they only act while a full player is
@@ -252,6 +282,9 @@ addEventListener("keydown", (e) => {
   if (!PLAYER_KEYS.has(k) || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target;
   if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  // The welcome tour uses ← / → / Enter itself (they were swallowed here, so
+  // the tour couldn't be stepped through from the keyboard or a TV remote).
+  if (document.querySelector(".fc-tour-layer")) return;
   const blocked = !playerOn() || document.querySelector(".backdrop, .menu") ||
     // let Space/Enter press a focused button inside the player's menus and cards
     (k === " " && t && t.closest && t.closest(".vp-panel, .vp-overlay")) ||
@@ -361,6 +394,7 @@ extraSettings.video = () => {
     sw("smartDelete", "…and delete the finished episode", "Frees space automatically (with smart downloads)."),
     sw("diaryAuto", "Log finished videos in my diary", "Adds a diary entry (without a rating) when you watch something to the end."),
     sw("loudNorm", "Normalise loudness", "Keeps videos at a similar volume where the host allows sound processing (your files, NASA, Commons, PeerTube)."),
+    sw("subsAlways", "Always show subtitles", "Turns captions on whenever a video has them, in your device's language when there's a choice."),
     sel("speed", "Default playback speed", [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => [s, s === 1 ? "Normal" : s + "×"])),
     sel("quality", "Preferred quality", [["auto", "Automatic (best that plays reliably, up to 1080p)"], ["high", "Highest available"], ["low", "Lowest (save data)"]]),
     sw("dataSaver", "Data saver", "Always start with the smallest version of a video." + (device.lowEnd ? " (On automatically on this device.)" : "")),
@@ -375,7 +409,8 @@ extraSettings.video = () => {
       h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear watch history?", "This profile's list of watched videos on this device will be deleted. Recommendations start fresh.", "Clear", true)) { S.history.clear(); toast("History cleared"); } } }, "Clear history"),
       h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear resume positions?", "Continue watching and “watched” marks will be reset for this profile.", "Clear", true)) { S.resume.clear(); toast("Resume data cleared"); } } }, "Clear resume data"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); shortcutsHelp(); } }, "Keyboard shortcuts"),
-      device.touch ? null : h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); nav.keysDialog(); } }, "Change player keys")),
+      device.touch ? null : h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); nav.keysDialog(); } }, "Change player keys"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); resetTour(); location.hash = "/"; setTimeout(() => startTour({ force: true }), 400); } }, "Show the welcome tour")),
     h("div.row.setting", h("div.grow", h("div", "Screen time & wellbeing"), h("div.muted.small", wbSummary(wbConfig(p)) + " · set per profile (daily limit, bedtime, “still watching?”, breaks)")),
       isKids() ? null : h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); profilesDialog(); } }, "Edit profiles")),
     h("div.row.setting",

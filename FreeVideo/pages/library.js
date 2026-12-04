@@ -3,6 +3,8 @@ import * as local from "../local.js";
 import { S } from "../ctx.js";
 import { tile, emptyBox, vi, vbtn, pageHead } from "../ui.js";
 import { importPlaylistFile } from "./shows.js";
+import { virtualGrid, lazyArt } from "../vgrid.js";
+import { makeIndex, filterSort, storageErrorText } from "../robust.js";
 
 const SORTS = { added: "Recently added", name: "Name", duration: "Length", size: "File size", folder: "Folder" };
 
@@ -15,13 +17,13 @@ export async function importPicked() {
       res = await local.importFiles(files);
     }
     report(res);
-  } catch (e) { toast("Couldn't import: " + (e.message || e)); }
+  } catch (e) { toast("Couldn't import: " + storageErrorText(e, "these videos")); }
 }
 function report(res) {
   if (!res) return;
   if (res.subsOnly) toast("Pick the video together with its subtitle file, or add subtitles from the video's page.");
   else if (res.added && res.added.length) {
-    toast(`Added ${res.added.length} video${res.added.length === 1 ? "" : "s"}.` + (res.added.some((r) => r.relink) ? " Large files are kept for this session only." : ""));
+    toast(`Added ${res.added.length} video${res.added.length === 1 ? "" : "s"}.` + (res.noRoom ? ` The browser is out of storage space, so ${res.noRoom === 1 ? "one was" : res.noRoom + " were"} not copied: they play this session and can be re-linked later.` : res.added.some((r) => r.relink) ? " Large files are kept for this session only." : ""));
     local.persist();
   } else if (res.total === 0) toast("No videos found in that folder.");
 }
@@ -41,16 +43,22 @@ export async function importFolder() {
 export function libraryPage(_, query, isCurrent) {
   let sort = query.sort in SORTS ? query.sort : "added";
   let filter = "";
-  const grid = h("div.grid.vgrid");
+  // Big libraries (thousands of videos): a windowed grid, a reusable search
+  // index and a debounced filter keep this screen fast (round 6).
+  const index = makeIndex();
+  let shown = [];
+  const vg = virtualGrid({ render: (r) => tileFor(r), label: "My videos" });
+  const grid = vg.el.firstElementChild;
+  let filterT = 0;
   const dirBox = h("div.dirs");
   const status = h("div.muted.small.lib-status", { "aria-live": "polite" });
-  const filterIn = h("input.input", { type: "search", placeholder: "Filter", "aria-label": "Filter videos", oninput: () => { filter = filterIn.value.trim().toLowerCase(); draw(); } });
+  const filterIn = h("input.input", { type: "search", placeholder: "Filter", "aria-label": "Filter videos", oninput: () => { clearTimeout(filterT); filterT = setTimeout(() => { filter = filterIn.value.trim().toLowerCase(); draw(); }, recs.length > 300 ? 150 : 0); } });
   const sortSel = h("select.input", { "aria-label": "Sort by", onchange: () => { sort = sortSel.value; history.replaceState(null, "", "#/library?sort=" + sort); draw(); } },
     Object.entries(SORTS).map(([k, l]) => h("option", { value: k, selected: k === sort }, l)));
   // Bulk actions: select several videos, then add them to a collection, move them to a folder or remove them.
   const sel = new Set();
   let selecting = false;
-  const selectBtn = h("button.btn.ghost.sm", { type: "button", "aria-pressed": "false", onclick: () => { selecting = !selecting; sel.clear(); selectBtn.setAttribute("aria-pressed", String(selecting)); selectBtn.classList.toggle("on", selecting); draw(); } }, vi("doneAll"), "Select");
+  const selectBtn = h("button.btn.ghost.sm", { type: "button", "aria-pressed": "false", onclick: () => { selecting = !selecting; sel.clear(); selectBtn.setAttribute("aria-pressed", String(selecting)); selectBtn.classList.toggle("on", selecting); vg.refresh(); draw(); } }, vi("doneAll"), "Select");
   const bulkBar = h("div.bulk-bar", { hidden: true, role: "toolbar", "aria-label": "Selected videos" });
   const tools = h("div.lib-tools", filterIn, sortSel, selectBtn, status);
   const content = h("div");
@@ -78,6 +86,7 @@ export function libraryPage(_, query, isCurrent) {
   let recs = [];
   async function load() {
     recs = await local.list();
+    index.update(recs);
     const ds = await local.dirs();
     drawDirs(ds);
     draw();
@@ -106,36 +115,34 @@ export function libraryPage(_, query, isCurrent) {
         h("p.muted.small.center", local.hasDirPicker() ? "Tip: drag and drop files onto this page." : "Your browser can't keep folder access, so files over 300 MB are kept for this session only (re-link them by adding them again)."));
       return;
     }
-    let list = recs.filter((r) => !filter || (r.title + " " + r.name + " " + (r.folder || "")).toLowerCase().includes(filter));
-    const cmp = {
-      added: (a, b) => b.added - a.added,
-      name: (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }),
-      duration: (a, b) => (b.duration || 0) - (a.duration || 0),
-      size: (a, b) => b.size - a.size,
-      folder: (a, b) => (a.folder || "").localeCompare(b.folder || "") || a.title.localeCompare(b.title, undefined, { numeric: true }),
-    }[sort];
-    list.sort(cmp);
+    const list = filterSort(recs, { q: filter, sort, hays: index.hays });
+    shown = list;
     drawBulk(list);
     grid.classList.toggle("selecting", selecting);
-    grid.replaceChildren(...list.map((r) => {
-      const prog = S.resume.progress("local:" + r.id);
-      const t = tile(local.toCard(r), { progress: prog, badge: !local.isAvailable(r) ? "Re-link" : r.playable === false ? "May not play" : null });
-      const more = vbtn("more", "More actions", (e) => { e.preventDefault(); e.stopPropagation(); itemMenu(e, r); }, "tile-more");
-      t.querySelector(".art").append(more);
-      t.addEventListener("contextmenu", (e) => { e.preventDefault(); itemMenu(e, r); });
-      if (selecting) {
-        const box = h("span.sel-box", { "aria-hidden": "true" }, vi("check"));
-        t.querySelector(".art").append(box);
-        t.classList.toggle("selected", sel.has(r.id));
-        t.setAttribute("aria-pressed", String(sel.has(r.id)));
-        t.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (sel.has(r.id)) sel.delete(r.id); else sel.add(r.id); t.classList.toggle("selected", sel.has(r.id)); t.setAttribute("aria-pressed", String(sel.has(r.id))); drawBulk(list); }, true);
-      }
-      return t;
-    }));
+    vg.set(list);
     const total = recs.reduce((s, r) => s + (r.size || 0), 0);
     const pending = local.thumbsPending();
     status.textContent = `${recs.length} video${recs.length === 1 ? "" : "s"} · ${fmt.bytes(total)}` + (pending ? ` · reading ${pending}…` : "");
-    content.replaceChildren(list.length ? grid : emptyBox("search", "No matches", "Try another filter."));
+    const want = list.length ? vg.el : emptyBox("search", "No matches for “" + filter + "”", "Every word must appear in the title, file name or folder. Try fewer words, or clear the filter.",
+      h("button.btn.ghost", { type: "button", onclick: () => { filterIn.value = ""; filter = ""; draw(); filterIn.focus(); } }, "Clear filter"));
+    if (content.firstChild !== want) content.replaceChildren(want);
+  }
+
+  function tileFor(r) {
+    const prog = S.resume.progress("local:" + r.id);
+    // The thumbnail's object URL is made only once the tile settles on screen.
+    const t = lazyArt(tile({ ...local.toCard(r, { noPoster: true }) }, { progress: prog, badge: !local.isAvailable(r) ? "Re-link" : r.playable === false ? "May not play" : null }), () => local.thumbURL(r));
+    const more = vbtn("more", "More actions", (e) => { e.preventDefault(); e.stopPropagation(); itemMenu(e, r); }, "tile-more");
+    t.querySelector(".art").append(more);
+    t.addEventListener("contextmenu", (e) => { e.preventDefault(); itemMenu(e, r); });
+    if (selecting) {
+      const box = h("span.sel-box", { "aria-hidden": "true" }, vi("check"));
+      t.querySelector(".art").append(box);
+      t.classList.toggle("selected", sel.has(r.id));
+      t.setAttribute("aria-pressed", String(sel.has(r.id)));
+      t.addEventListener("click", (e) => { if (!selecting) return; e.preventDefault(); e.stopPropagation(); if (sel.has(r.id)) sel.delete(r.id); else sel.add(r.id); t.classList.toggle("selected", sel.has(r.id)); t.setAttribute("aria-pressed", String(sel.has(r.id))); drawBulk(shown); }, true);
+    }
+    return t;
   }
 
   function drawBulk(list) {
@@ -145,7 +152,7 @@ export function libraryPage(_, query, isCurrent) {
     const n = sel.size;
     bulkBar.replaceChildren(
       h("strong", n ? `${n} selected` : "Tap videos to select them"),
-      h("button.btn.ghost.sm", { type: "button", onclick: () => { const all = list.every((r) => sel.has(r.id)); list.forEach((r) => (all ? sel.delete(r.id) : sel.add(r.id))); draw(); } }, list.every((r) => sel.has(r.id)) && list.length ? "Select none" : "Select all"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => { const all = list.every((r) => sel.has(r.id)); list.forEach((r) => (all ? sel.delete(r.id) : sel.add(r.id))); vg.refresh(); draw(); } }, list.every((r) => sel.has(r.id)) && list.length ? "Select none" : "Select all"),
       h("button.btn.ghost.sm", { type: "button", disabled: !n, onclick: (e) => bulkCollect(e, picked()) }, vi("playlistAdd"), "Add to collection"),
       h("button.btn.ghost.sm", { type: "button", disabled: !n, onclick: async () => {
         const f = await promptDialog("Move to folder", { label: "Folder name (empty = no folder)", value: (picked()[0] || {}).folder || "" });
@@ -169,7 +176,23 @@ export function libraryPage(_, query, isCurrent) {
     ]);
   }
 
-  const off = local.onChange(throttle(() => { if (!root.isConnected) { off(); return; } load(); }, 800));
+  // A thumbnail or rename only touches a few records: update just those
+  // (every probed thumbnail used to re-read and re-render the whole library).
+  let dirtyIds = new Set(), fullReload = false;
+  const flush = throttle(async () => {
+    if (!root.isConnected) { off(); vg.destroy(); return; }
+    const ids = [...dirtyIds], full = fullReload; dirtyIds = new Set(); fullReload = false;
+    if (full || !ids.length) { load(); return; }
+    const pos = new Map(recs.map((r, i) => [r.id, i]));
+    for (const id of ids) {
+      const r = await local.get(id);
+      if (!r || !pos.has(id)) { load(); return; }
+      recs[pos.get(id)] = r;
+    }
+    index.update(recs);
+    draw();
+  }, 800);
+  const off = local.onChange((ids) => { if (ids && ids.length) ids.forEach((id) => dirtyIds.add(id)); else fullReload = true; flush(); });
   load();
   local.refreshMissingThumbs();
   return root;

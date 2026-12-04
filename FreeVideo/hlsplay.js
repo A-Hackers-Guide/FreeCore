@@ -1,3 +1,5 @@
+import { hlsErrorAction } from "./robust.js";
+
 // HLS (.m3u8) playback: hls.js (vendored, Apache-2.0, loaded only when a
 // stream needs it) wherever Media Source Extensions exist; the browser's own
 // HLS player otherwise (iPhone Safari). Streams must allow CORS for hls.js.
@@ -23,7 +25,7 @@ export function loadHls() {
 
 // Attaches url to video. -> { hls (or null for native), destroy(), levels(), setLevel(i), level() }
 // onFatal(message) is called when the stream can't be played.
-export async function attachHls(video, url, { onFatal, onLevels, startAt = -1, lowLatency = false } = {}) {
+export async function attachHls(video, url, { onFatal, onLevels, onStatus, startAt = -1, lowLatency = false } = {}) {
   const preferNative = !hasMSE() && canNativeHls();
   if (preferNative) {
     video.src = url;
@@ -35,23 +37,36 @@ export async function attachHls(video, url, { onFatal, onLevels, startAt = -1, l
     throw new Error("This browser can't play HLS streams.");
   }
   const hls = new Hls({ enableWorker: true, lowLatencyMode: lowLatency, startPosition: startAt, backBufferLength: 60, maxBufferLength: 30, capLevelToPlayerSize: true });
-  let mediaRetry = 0, netRetry = 0;
+  // Fatal errors: back-off retries (counters reset once fragments flow again),
+  // wait for the connection when offline, media recovery then a codec swap.
+  let mediaRetry = 0, netRetry = 0, swapped = false, timer = 0, dead = false, onOnline = null;
+  const later = (ms, f) => { clearTimeout(timer); timer = setTimeout(() => { if (!dead) f(); }, ms); };
   hls.on(Hls.Events.ERROR, (_, data) => {
-    if (!data || !data.fatal) return;
-    if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netRetry < 2 && data.details !== "manifestLoadError") { netRetry++; hls.startLoad(); return; }
-    if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetry < 2) { mediaRetry++; hls.recoverMediaError(); return; }
-    const why = data.details === "manifestLoadError" || data.details === "manifestParsingError"
-      ? (data.response && data.response.code ? `The stream answered ${data.response.code}.` : "The stream couldn't be loaded. Its server may not allow playback from web pages (CORS), or the link has expired.")
-      : data.type === Hls.ErrorTypes.NETWORK_ERROR ? "The stream stopped loading (network or CORS error)."
-      : "The stream couldn't be decoded by this browser.";
-    onFatal && onFatal(why, data);
+    if (!data || dead) return;
+    const act = hlsErrorAction({ type: data.type, details: data.details, fatal: !!data.fatal, netRetry, mediaRetry, swapped,
+      online: typeof navigator === "undefined" || navigator.onLine !== false, code: data.response && data.response.code });
+    if (act.kind === "ignore") return;
+    if (act.kind === "retry") { netRetry++; onStatus && onStatus("retry", netRetry); later(act.delay, () => hls.startLoad()); return; }
+    if (act.kind === "reload") { netRetry++; onStatus && onStatus("retry", netRetry); later(act.delay, () => hls.loadSource(url)); return; }
+    if (act.kind === "recover") { mediaRetry++; hls.recoverMediaError(); return; }
+    if (act.kind === "swap") { swapped = true; try { hls.swapAudioCodec(); } catch {} hls.recoverMediaError(); return; }
+    if (act.kind === "wait-online") {
+      onStatus && onStatus("offline");
+      if (!onOnline) {
+        onOnline = () => { removeEventListener("online", onOnline); onOnline = null; if (dead) return; netRetry = 0; onStatus && onStatus("online"); hls.startLoad(); };
+        addEventListener("online", onOnline);
+      }
+      return;
+    }
+    onFatal && onFatal(act.why, data);
   });
+  hls.on(Hls.Events.FRAG_BUFFERED, () => { if (netRetry || mediaRetry) { netRetry = 0; mediaRetry = 0; onStatus && onStatus("ok"); } });
   hls.on(Hls.Events.MANIFEST_PARSED, () => onLevels && onLevels(hls.levels));
   hls.loadSource(url);
   hls.attachMedia(video);
   return {
     hls, native: false,
-    destroy() { try { hls.destroy(); } catch {} },
+    destroy() { dead = true; clearTimeout(timer); if (onOnline) removeEventListener("online", onOnline); try { hls.destroy(); } catch {} },
     levels: () => (hls.levels || []).map((l, i) => ({ i, height: l.height || 0, bitrate: l.bitrate || 0, label: (l.height ? l.height + "p" : "Level " + (i + 1)) + (l.bitrate ? ` · ${(l.bitrate / 1e6).toFixed(1)} Mbps` : "") })),
     setLevel(i) { hls.currentLevel = i; },
     level: () => hls.autoLevelEnabled ? -1 : hls.currentLevel,

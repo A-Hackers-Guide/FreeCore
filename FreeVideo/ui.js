@@ -82,8 +82,25 @@ export function errorText(e) {
   return e.message || String(e);
 }
 export function errorBox(e, retry) {
-  return h("div.empty.error-box", vi("warning"), h("h3", "Couldn't load this"), h("p", errorText(e)),
-    retry ? h("button.btn.primary", { type: "button", onclick: retry }, vi("refresh"), "Try again") : null);
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  const box = h("div.empty.error-box", { role: "alert" }, vi(offline ? "wifiOff" : "warning"), h("h3", offline ? "You're offline" : "Couldn't load this"), h("p", errorText(e)),
+    h("div.row.wrap.center",
+      retry ? h("button.btn.primary", { type: "button", onclick: retry }, vi("refresh"), "Try again") : null,
+      offline ? h("a.btn.ghost", { href: "#/downloads" }, vi("download"), "Downloads") : null,
+      offline ? h("a.btn.ghost", { href: "#/library" }, vi("folder"), "My videos") : null));
+  // Back online: retry by itself (once, and only while still on screen).
+  if (offline && retry) addEventListener("online", () => { if (box.isConnected) retry(); }, { once: true });
+  return box;
+}
+
+// An object URL that's freed when `el` leaves the page (checked lazily on the
+// next call, and when the returned revoke() is called).
+const owned = new Set();
+export function ownURL(blob, el) {
+  for (const o of [...owned]) if (!o.el.isConnected && o.seen) { URL.revokeObjectURL(o.url); owned.delete(o); } else if (o.el.isConnected) o.seen = true;
+  const o = { url: URL.createObjectURL(blob), el, seen: false };
+  owned.add(o);
+  return { url: o.url, revoke: () => { if (owned.delete(o)) URL.revokeObjectURL(o.url); } };
 }
 
 // A shelf (horizontal row) section that loads itself.
@@ -100,7 +117,11 @@ export function shelf({ title, href, load, ratio = "16/9", tileW, tileOpts, empt
       row.replaceChildren(...items.map((c) => tile(c, tileOpts ? tileOpts(c) : {})));
     } catch (e) {
       if (e && e.name === "AbortError") return;
-      row.replaceChildren(h("div.shelf-err", h("span.muted", errorText(e)), h("button.btn.sm.ghost", { type: "button", onclick: run }, "Retry")));
+      const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+      // Offline: one quiet line per shelf (the page shows a single offline
+      // notice) and the shelf fills itself in when the connection returns.
+      row.replaceChildren(h("div.shelf-err", h("span.muted", offline ? "Waiting for a connection…" : errorText(e)), h("button.btn.sm.ghost", { type: "button", onclick: run }, "Retry")));
+      if (offline) addEventListener("online", () => { if (sec.isConnected) run(); }, { once: true });
     }
   };
   run();

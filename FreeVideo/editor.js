@@ -11,6 +11,7 @@ import { recordStream, pickMime } from "./media.js";
 // Music files picked from the device (not videos): kept out of backups.
 export const filesDB = openDB("freevideo-files", ["blobs"]);
 const urls = new Map();
+const ownURLs = new Set(); // object URLs this module made (music): freed with the editor
 
 // Duration of a media URL (WebM recordings can report Infinity until seeked to the end).
 export function mediaDuration(url, kind = "video") {
@@ -147,9 +148,18 @@ export class EditorEngine {
     if (!this.playing) await this.seek(Math.min(this.t, T.totalDuration(p)));
   }
   dropEl(e) { try { e.v.pause(); e.v.removeAttribute("src"); e.v.load(); } catch {} try { e.node && e.node.disconnect(); e.gain && e.gain.disconnect(); } catch {} }
-  dropMusic() { const m = this.music; if (!m) return; try { m.a.pause(); m.a.removeAttribute("src"); m.a.load(); m.node && m.node.disconnect(); m.gain.disconnect(); } catch {} this.music = null; }
+  dropMusic() { const m = this.music; if (!m) return; try { m.a.pause(); m.a.removeAttribute("src"); m.a.load(); m.node && m.node.disconnect(); m.gain && m.gain.disconnect(); } catch {} this.music = null; }
 
   async urlOf(src) { if (!urls.has(src)) urls.set(src, await this.resolve(src)); return urls.get(src); }
+  // A play() that's still pending isn't asked again every frame (a rejected
+  // one used to be retried 60 times a second).
+  kick(el) {
+    if (el._playing) return;
+    el._playing = true;
+    const p = el.play();
+    const done = () => { el._playing = false; };
+    if (p && p.then) p.then(done, done); else done();
+  }
 
   async prepare() {
     this.ensureAudio();
@@ -195,7 +205,7 @@ export class EditorEngine {
       const drift = Math.abs(v.currentTime - l.src);
       if (hard || drift > (this.playing ? 0.3 + 0.1 * rate : 0.02)) { try { v.currentTime = l.src; } catch {} }
       if (v.seeking || v.readyState < 2) busy = true;
-      if (this.playing && v.paused && !v.seeking) v.play().catch(() => {});
+      if (this.playing && v.paused && !v.seeking) this.kick(v);
       if (!this.playing && !v.paused) v.pause();
     }
     // Pre-roll the next clip so cuts don't stall; pause everything else.
@@ -224,7 +234,7 @@ export class EditorEngine {
       if (this.playing) {
         const want = T.musicSrcAt({ srcDur: this.p.music.srcDur || a.duration || 0 }, this.t);
         if (Math.abs(a.currentTime - want) > 0.4) { try { a.currentTime = want; } catch {} }
-        if (a.paused) a.play().catch(() => {});
+        if (a.paused) this.kick(a);
       } else if (!a.paused) a.pause();
     }
   }
@@ -275,7 +285,12 @@ export class EditorEngine {
       const f = T.frameAt(this.p, this.t);
       const busy = this.sync(f);
       if (busy !== wasBusy) { wasBusy = busy; onBusy && onBusy(busy); }
-      if (!busy) this.t += dt;
+      // Follow the top clip's video so the clock and the picture agree.
+      const top = f.layers[f.layers.length - 1];
+      const te = top && this.els.get(top.clip.id);
+      const lay = top && T.layout(this.p)[top.i];
+      this.t = T.nextEditorTime({ t: this.t, dt, busy, start: lay ? lay.start : null, clip: top ? top.clip : null,
+        videoTime: te && te.ok && !te.v.paused && !te.v.seeking && te.v.readyState >= 3 ? te.v.currentTime : null });
       this.mixAudio(f, dt);
       this.draw(f);
       this.onTime(this.t);
@@ -297,10 +312,14 @@ export class EditorEngine {
 
   // Real-time export -> { promise: Promise<{ blob, durationMs }>, cancel() }.
   exportVideo({ onProgress, bitrate } = {}) {
-    let cancelled = false, rec = null;
+    let cancelled = false, rec = null, hidden = false;
+    const cancelErr = () => Object.assign(new Error("Cancelled"), { code: "cancel" });
     const promise = (async () => {
       this.pause();
       await this.seek(0);
+      // Cancelled (or the editor closed) while seeking to the start: stop here
+      // (this used to go on and record the whole video anyway).
+      if (cancelled || this.destroyed) throw cancelErr();
       const fps = this.p.fps || 30;
       const vtrack = this.canvas.captureStream(fps).getVideoTracks()[0];
       let dest = null;
@@ -312,27 +331,50 @@ export class EditorEngine {
       const total = this.duration;
       const done = new Promise((res) => { this.ended = res; });
       const tick = setInterval(() => onProgress && onProgress(Math.min(1, this.t / Math.max(0.01, total))), 250);
-      this.play({ onBusy: (busy) => { if (busy) rec.pause(); else rec.resume(); } });
+      const onBusy = (busy) => { if (busy || hidden) rec.pause(); else rec.resume(); };
+      // A hidden tab stops animation frames, so the canvas froze while the
+      // recorder kept going (a still picture in the file). Pause both and
+      // carry on when the tab is visible again.
+      const onVis = () => {
+        if (cancelled || this.destroyed) return;
+        if (document.hidden) { hidden = true; rec.pause(); this.pause(); onProgress && onProgress(Math.min(1, this.t / Math.max(0.01, total)), "hidden"); }
+        else if (hidden) {
+          hidden = false;
+          if (this.t >= this.duration - 0.05) { if (this.ended) this.ended(); return; } // finished while hidden
+          this.play({ onBusy }); rec.resume();
+        }
+      };
+      document.addEventListener("visibilitychange", onVis);
+      this.play({ onBusy });
+      if (document.hidden) onVis();
       await done;
+      document.removeEventListener("visibilitychange", onVis);
       clearInterval(tick);
       this.ended = null;
+      this._cancelExport = null;
       const out = await rec.stop();
       stream.getTracks().forEach((t) => t.stop());
       if (dest) try { this.master.disconnect(dest); } catch {}
-      if (cancelled) throw Object.assign(new Error("Cancelled"), { code: "cancel" });
+      if (cancelled) throw cancelErr();
       onProgress && onProgress(1);
       return out;
     })();
-    return { promise, cancel: () => { cancelled = true; this.pause(); if (this.ended) this.ended(); } };
+    const cancel = () => { cancelled = true; this.pause(); if (this.ended) this.ended(); };
+    this._cancelExport = cancel;
+    promise.catch(() => {}).finally(() => { if (this._cancelExport === cancel) this._cancelExport = null; });
+    return { promise, cancel };
   }
 
   destroy() {
+    // Closing the editor mid-export stops the recorder and its stream too.
+    if (this._cancelExport) this._cancelExport();
     this.destroyed = true;
     this.pause();
     for (const e of this.els.values()) this.dropEl(e);
     this.els.clear();
     this.dropMusic();
     if (this.ac) this.ac.close().catch(() => {});
+    for (const [src, u] of urls) if (ownURLs.has(u)) { URL.revokeObjectURL(u); ownURLs.delete(u); urls.delete(src); }
   }
 }
 
@@ -345,5 +387,7 @@ export async function saveMusicFile(file) {
 export async function musicURL(id) {
   const r = await filesDB.get("blobs", id);
   if (!r || !r.blob) throw new Error("That music file is no longer on this device.");
-  return URL.createObjectURL(r.blob);
+  const u = URL.createObjectURL(r.blob);
+  ownURLs.add(u);
+  return u;
 }

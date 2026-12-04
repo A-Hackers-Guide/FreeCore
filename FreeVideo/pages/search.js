@@ -3,16 +3,19 @@ import { store, jf, jfVisible, isKids, profiles, archiveSearch, nasaSearch, comm
 import * as local from "../local.js";
 import { tile, skeletonTiles, emptyBox, errorText, SOURCES } from "../ui.js";
 import { pagedGrid } from "./browse.js";
+import { virtualGrid, lazyArt } from "../vgrid.js";
+import { filterSort, queryWords } from "../robust.js";
 
 const SRCS = [["all", "All"], ["archive", "Films & TV"], ["nasa", "NASA"], ["commons", "Commons"], ["peertube", "PeerTube"], ["loc", "Library of Congress"], ["local", "My videos"], ["jellyfin", "My server"]];
 const localOK = () => !isKids() || !!profiles.current().allowLocal;
 const srcOK = (k) => (k !== "jellyfin" || jfVisible()) && (k !== "local" || localOK());
 const SUGGEST = ["Charlie Chaplin", "Buster Keaton", "Popeye", "Superman", "Night of the Living Dead", "Hitchcock", "Apollo 11", "Mars rover", "Hubble", "Twilight", "Western", "Sherlock Holmes"];
 
+// Matching records (every word must appear; best-known first). Cards are made
+// only for the tiles actually shown, so thousands of matches stay cheap.
 async function localSearch(q) {
-  const t = q.toLowerCase();
-  const recs = await local.list();
-  return recs.filter((r) => (r.title + " " + r.name + " " + (r.folder || "")).toLowerCase().includes(t)).map(local.toCard);
+  if (!queryWords(q).length) return [];
+  return filterSort(await local.list(), { q, sort: "name" });
 }
 
 export function searchPage(_, query) {
@@ -60,7 +63,7 @@ export function searchPage(_, query) {
         ["commons", () => commonsSearch({ q, limit: 18 })],
         ["peertube", () => peertubeSearch({ q, count: 18 })],
         ["loc", () => locSearch({ q, rows: 18 })],
-        ...(localOK() ? [["local", async () => ({ items: await localSearch(q) })]] : []),
+        ...(localOK() ? [["local", async () => { const recs = await localSearch(q); return { items: recs.slice(0, 18).map((r) => local.toCard(r)) }; }]] : []),
         ...(jfVisible() ? [["jellyfin", () => jf().items({ search: q, limit: 18, types: "Movie,Series,Episode,Video" })]] : []),
       ];
       const nodes = sections.map(([k, load]) => {
@@ -79,10 +82,13 @@ export function searchPage(_, query) {
     }
     if (src === "local") {
       results.replaceChildren(h("div.grid.vgrid", skeletonTiles(6)));
-      localSearch(q).then((items) => {
+      localSearch(q).then((recs) => {
         if (my !== token) return;
-        results.replaceChildren(items.length ? h("div.grid.vgrid", items.map((c) => tile(c))) : emptyBox("folder", "No matches in your videos", "Search looks at titles, file names and folders."));
-      });
+        if (!recs.length) { results.replaceChildren(emptyBox("folder", "No matches in your videos", "Search looks at titles, file names and folders, and every word must appear. Try fewer words.", h("a.btn.ghost", { href: "#/library" }, "Open My videos"), h("button.btn.ghost", { type: "button", onclick: () => { src = "all"; drawChips(); run(q, false); } }, "Search everywhere"))); return; }
+        const vg = virtualGrid({ render: (r) => lazyArt(tile(local.toCard(r, { noPoster: true })), () => local.thumbURL(r)), label: `${recs.length} of your videos match` });
+        results.replaceChildren(h("p.muted.small", `${recs.length} match${recs.length === 1 ? "" : "es"}`), vg.el);
+        vg.set(recs);
+      }).catch((e) => { if (my === token) results.replaceChildren(emptyBox("warning", "Couldn't search your videos", errorText(e))); });
       return;
     }
     const empty = () => emptyBox("search", "No results", `Nothing matched “${q}”. Try fewer or different words.`);

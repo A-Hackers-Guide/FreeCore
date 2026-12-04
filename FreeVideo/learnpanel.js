@@ -3,6 +3,8 @@
 // export as Markdown. The transcript comes from the video's subtitle tracks;
 // click a line to jump there, search inside it.
 import { h, toast, downloadBlob, debounce, confirmDialog } from "../core/core.js";
+// Smooth scrolling only when motion isn't reduced (OS setting or FreeCore's Motion preference).
+const smooth = () => (document.documentElement.hasAttribute("data-reducemotion") ? "auto" : "smooth");
 import { S, appURL, watchPath } from "./ctx.js";
 import { transcriptLines, searchTranscript, lineAt, hms, notesMarkdown } from "./learn.js";
 import { parseSubtitles } from "./subs.js";
@@ -17,7 +19,7 @@ export function learnPanel(player, r) {
   const body = h("div.learn-body");
   const root = h("section.learn", { id: "learn" }, h("div.section", h("h2", vi("edit"), "Notes & transcript"), tabs), body);
 
-  const seek = (t) => { player.seekTo(t); player.play(); player.el.scrollIntoView({ block: "nearest", behavior: "smooth" }); };
+  const seek = (t) => { player.seekTo(t); player.play(); player.el.scrollIntoView({ block: "nearest", behavior: smooth() }); };
   const link = (t) => (info.noShare ? null : appURL(watchPath(info.source, info.id, info.ep, t)));
   const chapters = () => player.chapters || [];
 
@@ -145,6 +147,6 @@ export function learnPanel(player, r) {
   draw();
   return {
     el: root,
-    open(which = "notes") { tab = which; draw(); root.scrollIntoView({ block: "start", behavior: "smooth" }); if (which === "notes") setTimeout(() => input && input.focus({ preventScroll: true }), 300); },
+    open(which = "notes") { tab = which; draw(); root.scrollIntoView({ block: "start", behavior: smooth() }); if (which === "notes") setTimeout(() => input && input.focus({ preventScroll: true }), 300); },
   };
 }

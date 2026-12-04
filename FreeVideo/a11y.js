@@ -42,3 +42,24 @@ export function tapSyncDelay(cueStart, heardAt) {
   const d = Math.round(((+heardAt || 0) - (+cueStart || 0)) * 10) / 10;
   return Math.max(-600, Math.min(600, d));
 }
+
+// Which subtitle track to turn on when a video starts, or -1.
+//   want: the language last chosen ("" = the viewer turned them off / never chose);
+//   always: "Always show subtitles" (accessibility); langs: the device's languages.
+// Human-made tracks beat automatic ones; with `always` and no match, the first
+// human-made track (or any) is used so captions are never silently missing.
+export function pickDefaultSub(subs = [], { want = "", always = false, langs = [] } = {}) {
+  if (!subs.length) return -1;
+  const base = (l) => String(l || "").toLowerCase().split(/[-_]/)[0];
+  const find = (lang) => {
+    if (!lang) return -1;
+    const b = base(lang);
+    const i = subs.findIndex((s) => base(s.lang) === b && !s.auto);
+    return i >= 0 ? i : subs.findIndex((s) => base(s.lang) === b);
+  };
+  if (want) { const i = find(want); if (i >= 0 || !always) return i; }
+  if (!always) return -1;
+  for (const l of langs) { const i = find(l); if (i >= 0) return i; }
+  const human = subs.findIndex((s) => !s.auto);
+  return human >= 0 ? human : 0;
+}

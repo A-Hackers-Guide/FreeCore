@@ -890,3 +890,60 @@ a.chip { text-decoration: none; display: inline-flex; align-items: center; }
 /* TV / 10-foot */
 :root[data-form="tv"] .ed-clip, :root[data-form="tv"] .ed-title { font-size: 14px; }
 :root[data-form="tv"] .subed-tap { min-height: 64px; }
+
+/* ===================================================== round 6: quality */
+/* Virtual grid (big libraries): the wrapper holds the full height, the grid
+   is shifted down to the rows being shown. */
+.vgrid-wrap { position: relative; contain: layout; }
+.vgrid-wrap > .grid { will-change: transform; }
+.vgrid-wrap .tile { scroll-margin: 96px 0; }
+.offline-note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; margin: 0 0 18px; border-radius: 14px; background: var(--panel-2); border: 1px solid var(--line, rgba(127,127,127,.3)); }
+.offline-note[hidden] { display: none; }
+.offline-note > div:first-of-type { flex: 1 1 260px; }
+.offline-note svg { width: 24px; height: 24px; fill: currentColor; flex: none; }
+.error-box .row { margin-top: 8px; }
+.ed-note { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, #f5a524 18%, transparent); font-size: 13px; line-height: 1.4; }
+.ed-note svg { width: 18px; height: 18px; fill: #f5a524; flex: none; margin-top: 1px; }
+.ed-badge.mute { margin-left: 2px; }
+
+/* Reduced motion (OS setting or FreeCore's Motion preference): no smooth
+   scrolling, no hover lifts or zooms. */
+@media (prefers-reduced-motion: reduce) {
+  html, main, .transcript, .shelf { scroll-behavior: auto !important; }
+  .tile:hover .art img, .kid-tile:hover, .kid-tile:focus-visible, .profile .avatar:hover, .profile .avatar:focus-visible { transform: none !important; }
+}
+:root[data-reducemotion] main, :root[data-reducemotion] .transcript, :root[data-reducemotion] .shelf { scroll-behavior: auto !important; }
+:root[data-reducemotion] .tile:hover .art img, :root[data-reducemotion] .kid-tile:hover, :root[data-reducemotion] .kid-tile:focus-visible { transform: none !important; }
+
+/* High contrast (FreeCore theme "contrast" or the OS asking for more). */
+:root[data-theme="contrast"] .vp-cue { background: #000 !important; color: #fff; text-shadow: none; outline: 1px solid #fff; }
+:root[data-theme="contrast"] .vp-track { background: rgba(255,255,255,.55); height: 6px; }
+:root[data-theme="contrast"] .vp-played { background: #ffd400; }
+:root[data-theme="contrast"] .tile .art { outline: 2px solid #fff; outline-offset: -2px; }
+:root[data-theme="contrast"] .vp-btn, :root[data-theme="contrast"] .vp-osd { text-shadow: 0 0 2px #000; }
+:root[data-theme="contrast"] .ed-clip, :root[data-theme="contrast"] .ed-title, :root[data-theme="contrast"] .ed-music { border: 2px solid #fff; }
+@media (prefers-contrast: more) {
+  .vp-cue { background: #000; text-shadow: none; }
+  .vp-track { background: rgba(255,255,255,.55); }
+  .tile .art { outline: 1px solid currentColor; outline-offset: -1px; }
+  .muted { opacity: 1; }
+}
+/* Windows High Contrast / forced colours: keep focus, controls and the seek
+   bar visible with system colours. */
+@media (forced-colors: active) {
+  .vp-btn, .vp-row, .chip, .tile, .ed-clip, .ed-title, .ed-music, .kid-tile, .btn { forced-color-adjust: auto; border: 1px solid ButtonText; }
+  .vp-track { background: GrayText; forced-color-adjust: none; }
+  .vp-played, .vp-buffered { background: Highlight; forced-color-adjust: none; }
+  .vp-knob { background: Highlight; forced-color-adjust: none; }
+  .vp-cue { background: Canvas; color: CanvasText; forced-color-adjust: none; }
+  :focus-visible, .tile:focus-visible .art { outline: 3px solid Highlight !important; outline-offset: 2px; }
+  .vp-icon svg, .icon-btn svg, .btn svg { fill: ButtonText; }
+}
+
+/* TV / ten-foot: a strong, unmistakable focus ring on everything focusable
+   that didn't have one, and focused tiles stay clear of the edges. */
+:root[data-form="tv"] .chip:focus-visible, :root[data-form="tv"] .ed-clip:focus-visible, :root[data-form="tv"] .ed-title:focus-visible,
+:root[data-form="tv"] .ed-music:focus-visible, :root[data-form="tv"] .kid-tile:focus-visible, :root[data-form="tv"] .item:focus-visible,
+:root[data-form="tv"] .btn:focus-visible, :root[data-form="tv"] .icon-btn:focus-visible, :root[data-form="tv"] .input:focus-visible { outline: 4px solid var(--accent); outline-offset: 3px; }
+:root[data-form="tv"] .tile:focus-visible .art { box-shadow: 0 0 0 5px var(--accent), 0 8px 24px rgba(0,0,0,.5); }
+:root[data-form="tv"] .tile, :root[data-form="tv"] .item, :root[data-form="tv"] .chip { scroll-margin: 120px 80px; }

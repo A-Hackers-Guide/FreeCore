@@ -7,6 +7,7 @@ import { h, toast, promptDialog, fmt } from "../core/core.js";
 import { S, profiles, pinHash } from "./ctx.js";
 import { wbConfig, wbActive, wellbeingCheck, dayKey } from "./wellbeing.js";
 import { vi } from "./ui.js";
+import { contAfter } from "./robust.js";
 
 const SS = { get(k, d) { try { const v = sessionStorage.getItem("fv.wb." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { sessionStorage.setItem("fv.wb." + k, JSON.stringify(v)); } catch {} } };
@@ -22,8 +23,15 @@ function takeInARow() {
 }
 const resetInARow = () => SS.set("inarow", 0);
 
-// Continuous watching (survives page changes; a 10-minute gap counts as a break).
-function cont() { const c = SS.get("cont", { sec: 0, last: 0 }); if (Date.now() - c.last > 10 * 60000) c.sec = 0; return c; }
+// Continuous watching and the last warning shown: kept per profile in
+// localStorage (round 6), so reloading or opening a new tab no longer resets
+// the break reminder or repeats the wind-down warning. A 10-minute gap
+// counts as a break.
+const LS = { key: (k) => "fv.wb." + k + "." + (profiles.current().id || "main"),
+  get(k, d) { try { const v = localStorage.getItem(LS.key(k)); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(LS.key(k), JSON.stringify(v)); } catch {} } };
+const cont = () => contAfter(LS.get("cont", null), Date.now());
+const addCont = (sec) => { const c = contAfter(LS.get("cont", null), Date.now(), sec); LS.set("cont", c); return c; };
 
 async function askPin(profile, why) {
   if (!profile.pin) return true;
@@ -39,9 +47,8 @@ export function guardPlayer(player) {
   const cfg = wbConfig(profile);
   if (!wbActive(cfg)) return { stop() {} };
   let inARow = takeInARow();
-  let warned = SS.get("warned", "");
+  let warned = LS.get("warned", "");
   let lastTick = performance.now();
-  let pending = 0; // watched seconds not yet in the stats
 
   // On-screen countdown for the last minutes before the limit / bedtime.
   let chip = null, endsAt = 0, chipTimer = 0;
@@ -50,11 +57,14 @@ export function guardPlayer(player) {
     if (!chip) {
       chip = h("div.wb-count", { role: "timer", "aria-live": "off" }, vi(kind === "bedtime" ? "sleep" : "timer"), h("span"));
       player.el.append(chip);
-      chipTimer = setInterval(() => {
+      const paint = () => {
+        if (!chip) return;
         const s = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
         chip.lastChild.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} ${kind === "bedtime" ? "to bedtime" : "left"}`;
         chip.classList.toggle("last", s <= 60);
-      }, 1000);
+      };
+      paint(); // straight away (it used to stay empty for the first second)
+      chipTimer = setInterval(paint, 1000);
     }
   };
   const hideCount = () => { if (chip) { clearInterval(chipTimer); chip.remove(); chip = null; } };
@@ -66,7 +76,7 @@ export function guardPlayer(player) {
     ...[15, 30].map((m) => h("button.btn" + (m === 15 ? ".primary" : ".ghost"), { type: "button", onclick: async () => {
       if (!(await askPin(profile, kind === "bedtime" ? "PIN to stay up a little longer" : "PIN to add screen time"))) return;
       if (kind === "bedtime") S.wb.allowBedtime(m); else S.wb.addExtra(dayKey(), m);
-      warned = ""; SS.set("warned", "");
+      warned = ""; LS.set("warned", "");
       player.unlock(); player.play();
       toast(`${m} more minutes`);
     } }, vi("add"), `${m} more min`)),
@@ -84,8 +94,7 @@ export function guardPlayer(player) {
     const playing = !player.v.paused && !player.v.ended;
     const dt = Math.min(5, (now - lastTick) / 1000);
     lastTick = now;
-    const c = cont();
-    if (playing) { pending += dt; c.sec += dt; c.last = Date.now(); SS.set("cont", c); }
+    const c = playing ? addCont(dt) : cont();
     const r = wellbeingCheck({ now: new Date(), usedSec: S.wb.today() + (player._watchAcc || 0), cfg, continuousSec: c.sec, inARow, extraMin: S.wb.extra(dayKey()), bedOkUntil: S.wb.bedOkUntil() });
     if (r.block) { hideCount(); blockUI(r.block); return; }
     if (r.warn) showCount(r.warn.leftSec, r.warn.kind); else hideCount();
@@ -94,7 +103,7 @@ export function guardPlayer(player) {
       const mins = Math.max(1, Math.ceil(r.warn.leftSec / 60));
       const tag = r.warn.kind + ":" + dayKey() + ":" + (mins <= 1 ? 1 : "w");
       if (warned !== tag) {
-        warned = tag; SS.set("warned", tag);
+        warned = tag; LS.set("warned", tag);
         const msg = r.warn.kind === "bedtime" ? `Bedtime in ${mins} min` : `${mins} min of screen time left today`;
         player.flash("timer", msg, 4000);
         toast(msg + (mins > 1 ? ". Time to find a good place to stop." : "."));
@@ -109,7 +118,7 @@ export function guardPlayer(player) {
     }
     if (r.breakDue && playing && !player.locked) {
       player.lock("break", vi("sun"), h("h3", "Time for a short break"), h("p.muted", `You've been watching for ${fmt.duration(c.sec)}. Stretch, drink some water and rest your eyes.`),
-        h("div.row.wrap.center", h("button.btn.primary", { type: "button", onclick: () => { SS.set("cont", { sec: 0, last: Date.now() }); player.unlock(); player.play(); } }, vi("play"), "Continue")));
+        h("div.row.wrap.center", h("button.btn.primary", { type: "button", onclick: () => { LS.set("cont", { sec: 0, last: Date.now() }); player.unlock(); player.play(); } }, vi("play"), "Continue")));
     }
   }
   const t = setInterval(check, 5000);
