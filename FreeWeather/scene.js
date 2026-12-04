@@ -4,6 +4,19 @@
 // saver, or when the user turns animation off in Settings.
 import { device } from "../core/core.js";
 import { codeKind, store } from "./wx.js";
+import { heroInk, scrimCSS } from "./contrast.js";
+
+// Text colour + scrim so everything written over the sky meets WCAG AA
+// (contrast.js works out the lightest scrim per sky). `opts.scene: false`
+// when there's no animated canvas, `opts.ink` to force light / dark text.
+export function applyInk(el, code, isDay, opts = {}) {
+  const r = heroInk(codeKind(code), isDay, opts);
+  el.classList.remove("ink-light", "ink-dark");
+  el.classList.add("ink-" + r.ink);
+  el.style.setProperty("--scrim", scrimCSS(r));
+  el.dataset.contrast = String(r.ratio);
+  return r;
+}
 
 export function skyClass(code, isDay) {
   const k = codeKind(code);

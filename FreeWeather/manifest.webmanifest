@@ -54,6 +54,19 @@
       ]
     },
     {
+      "name": "Mini forecast",
+      "short_name": "Mini",
+      "description": "Widget-sized forecast for the home screen",
+      "url": "./#/mini",
+      "icons": [
+        {
+          "src": "icons/today.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
       "name": "Rain radar",
       "short_name": "Radar",
       "description": "Animated rain radar",

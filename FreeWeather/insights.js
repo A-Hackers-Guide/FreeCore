@@ -7,6 +7,8 @@
 import { T, W, P, S, D, codeLabel, isSnowy, isStorm, tTime, tDay, tempVal, uvInfo, usAqi, pollenLevel, POLLEN, store, localHour } from "./wx.js";
 import { hourIndex, dayIndex, nextHours, nowcast } from "./model.js";
 import { offsetFn, localHourAt, localMidnight, atLocal } from "./tz.js";
+import { hourKind } from "./precip.js";
+import { windscreenFrost } from "./roads.js";
 
 /* ------------------------------------------------------ precipitation type */
 export const PTYPE = {
@@ -17,15 +19,8 @@ export const PTYPE = {
   freezing: { label: "Freezing rain", color: "#d9489e" },
   thunder: { label: "Thunder", color: "#f2b705" },
 };
-export function ptype(r) {
-  const c = r.weather_code, p = r.precipitation ?? 0;
-  if (isStorm(c)) return "thunder";
-  if ([56, 57, 66, 67].includes(c)) return "freezing";
-  if (isSnowy(c)) return (r.rain ?? 0) > 0.1 && (r.snowfall ?? 0) > 0 ? "mix" : "snow";
-  if (c >= 51) return (r.temperature_2m ?? 5) <= 0.5 && (r.snowfall ?? 0) > 0 ? "mix" : "rain";
-  if (p >= 0.1) return (r.temperature_2m ?? 5) <= 0 ? "snow" : (r.temperature_2m ?? 5) <= 2 ? "mix" : "rain";
-  return "none";
-}
+// One source of truth for the type (precip.js, unit-tested).
+export const ptype = (r) => hourKind(r);
 
 /* -------------------------------------------------------- thunderstorm risk */
 // CAPE (convective available potential energy, J/kg) says how much fuel the
@@ -142,11 +137,16 @@ export function allergyAdvice(aq) {
 }
 
 /* ---------------------------------------------------------------- commute */
-// Commute settings: { on, out: "08:00", back: "17:30", days: [1..5], mode }.
-export const commute = () => store.get("commute", { on: false, out: "08:00", back: "17:30", days: [1, 2, 3, 4, 5], mode: "walk" });
+// Commute settings: { on, out: "08:00", back: "17:30", days: [1..5], mode,
+// from: place id | null (null = the place you're looking at), to: place id |
+// null (no second place), dur: journey minutes }.
+export const commute = () => ({ from: null, to: null, dur: 30, ...store.get("commute", { on: false, out: "08:00", back: "17:30", days: [1, 2, 3, 4, 5], mode: "walk" }) });
 const hm = (s) => { const [a, b] = String(s || "0:0").split(":").map(Number); return (a || 0) * 3600 + (b || 0) * 60; };
-// Next outbound / return trips with the weather then and a better leave time if one exists.
-export function commutePlan(fc, c = commute()) {
+// Next outbound / return trips with the weather then and a better leave time
+// if one exists. With `work` (the second place's forecast) the trip out
+// leaves from `fc` and arrives at `work` `dur` minutes later; the trip back
+// leaves from `work`. Morning trips by car also get a windscreen frost check.
+export function commutePlan(fc, c = commute(), { work = null } = {}) {
   if (!c.on) return [];
   const off = offsetFn(fc), now = Date.now() / 1000;
   const localMid = localMidnight(now, off); // place's local midnight (unix), DST-aware
@@ -159,17 +159,28 @@ export function commutePlan(fc, c = commute()) {
       if (t > now - 600 && trips.length < 2) trips.push({ kind, t });
     }
   }
+  const dur = Math.max(5, Math.min(240, +c.dur || 30)) * 60;
   return trips.map((tr) => {
-    const at = conditionsAt(fc, tr.t);
+    const dep = tr.kind === "back" && work ? work : fc, arr = work ? (tr.kind === "out" ? work : fc) : null;
+    const at = conditionsAt(dep, tr.t);
     // Look 60 min either side (15-minute steps) for a drier slot.
     let better = null;
     if (at.wet) {
       for (const dt of [-900, 900, -1800, 1800, -2700, 2700, -3600, 3600]) {
-        const alt = conditionsAt(fc, tr.t + dt);
+        const alt = conditionsAt(dep, tr.t + dt);
         if (!alt.wet && tr.t + dt > now) { better = { t: tr.t + dt, dt }; break; }
       }
     }
-    return { ...tr, ...at, better };
+    const arrive = arr ? { t: tr.t + dur, ...conditionsAt(arr, tr.t + dur) } : null;
+    // Frost on a parked car: the night before a morning trip.
+    let screen = null;
+    if (c.mode === "car") {
+      const i1 = hourIndex(dep, tr.t), rows = [];
+      for (let i = Math.max(0, i1 - 8); i <= i1; i++) rows.push({ t: dep.hourly.time[i], temperature_2m: dep.hourly.temperature_2m[i], dew_point_2m: dep.hourly.dew_point_2m?.[i], cloud_cover: dep.hourly.cloud_cover?.[i], wind_speed_10m: dep.hourly.wind_speed_10m?.[i] });
+      const wf = windscreenFrost(rows);
+      if (wf.level >= 2) screen = wf;
+    }
+    return { ...tr, ...at, better, arrive, screen };
   });
 }
 function conditionsAt(fc, t) {

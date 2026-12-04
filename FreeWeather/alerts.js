@@ -2,17 +2,20 @@
 // cold, frost, storms, gusts, heavy rain/snow, fog, UV, poor air), merged with
 // official NWS alerts for US places. Optional browser notifications while the
 // app is open (each alert is notified once).
-import { h, icon, toast, notify } from "../core/core.js";
+import { h, icon, toast, notify, closeTopDialog } from "../core/core.js";
 import { T, W, P, S, D, tDay, tTime, store, usAqi, isStorm } from "./wx.js";
 import { dayIndex, hourIndex, nextHours } from "./model.js";
+import { dedupeAlerts } from "./dedupe.js";
+import { explainerFor } from "./severe.js";
 
 const LEVEL = { advisory: 1, warning: 2, severe: 3 };
 
 export function computeAlerts(fc, aq) {
   const out = [], tz = fc.timezone, d0 = dayIndex(fc), dl = fc.daily;
-  const add = (id, level, title, text, start, ic = "warning") => out.push({ id, level, title, text, start, icon: ic });
+  let day = null; // set while walking the days: lets dedupe.js merge a multi-day spell into one card
+  const add = (id, level, title, text, start, ic = "warning") => out.push({ id, level, title, text, start, icon: ic, day });
   for (let d = d0; d < Math.min(dl.time.length, d0 + 3); d++) {
-    const day = d === d0 ? "today" : d === d0 + 1 ? "tomorrow" : tDay(dl.time[d], tz);
+    day = d === d0 ? "today" : d === d0 + 1 ? "tomorrow" : tDay(dl.time[d], tz);
     const amax = dl.apparent_temperature_max[d], tmin = dl.temperature_2m_min[d], amin = dl.apparent_temperature_min[d];
     if (amax >= 40) add(`heat3:${d}`, "severe", "Extreme heat", `Feels like ${T(amax)} ${day}. Avoid the sun, drink water, check on older neighbours.`, dl.time[d], "sun");
     else if (amax >= 35) add(`heat2:${d}`, "warning", "Heat warning", `Feels like up to ${T(amax)} ${day}. Limit strenuous activity at midday.`, dl.time[d], "sun");
@@ -30,6 +33,7 @@ export function computeAlerts(fc, aq) {
     else if (rain - (snow || 0) / 1.4 >= 25) add(`rain1:${d}`, "advisory", "Heavy rain", `${P(rain)} of rain expected ${day}.`, dl.time[d], "cloud");
     if (dl.uv_index_max[d] >= 8 && d <= d0 + 1) add(`uv:${d}`, dl.uv_index_max[d] >= 11 ? "warning" : "advisory", "High UV", `UV index up to ${Math.round(dl.uv_index_max[d])} ${day}. Sunscreen, hat, shade at midday.`, dl.time[d], "sun");
   }
+  day = null;
   // Next 48 h hourly signals.
   const next = nextHours(fc, 48);
   const storm = next.find((r) => isStorm(r.weather_code));
@@ -44,12 +48,12 @@ export function computeAlerts(fc, aq) {
     const a = usAqi(aq.current.us_aqi);
     add(`aqi:${a.level}`, aq.current.us_aqi > 150 ? "warning" : "advisory", "Air quality: " + a.label.toLowerCase(), `US AQI ${aq.current.us_aqi}. ${a.advice}`, Date.now() / 1000, "warning");
   }
-  return out.sort((a, b) => LEVEL[b.level] - LEVEL[a.level] || a.start - b.start);
+  return dedupeAlerts(out);
 }
 
 export function mergeAlerts(computed, official) {
-  // An official alert of the same kind beats ours.
-  return [...(official || []), ...computed].filter((a, i, arr) => arr.findIndex((b) => b.id === a.id) === i);
+  // An official alert of the same kind beats ours; one card per hazard.
+  return dedupeAlerts([...(official || []), ...computed]);
 }
 
 export const levelWord = (l) => (l === "severe" ? "Severe" : l === "warning" ? "Warning" : "Advisory");
@@ -68,7 +72,8 @@ export function alertDetail(a, tz) {
     h("p", a.text),
     a.detail ? h("p.prewrap", a.detail) : null,
     a.end ? h("p.small.muted", `Until ${tDay(a.end, tz)} ${tTime(a.end, tz)}`) : null,
-    !a.official ? h("p.small.muted", "These are automatic hints from forecast thresholds, not official warnings. Always follow your national weather service.") : null);
+    !a.official ? h("p.small.muted", "These are automatic hints from forecast thresholds, not official warnings. Always follow your national weather service.") : null,
+    (() => { const e = explainerFor(a); return e ? h("a.btn.ghost.sm.explain-link", { href: "#/explain/" + e.id, onclick: () => closeTopDialog() }, h("span", { html: icon("info"), style: "display:contents" }), `${e.title}: what it means and what to do`) : null; })());
 }
 
 /* -------------------------------------------------------- notifications */

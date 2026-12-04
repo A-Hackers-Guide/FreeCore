@@ -10,6 +10,7 @@ import { T, tTime, tDay, store } from "./wx.js";
 import { solarPlane, peek, normalsFor } from "./api.js";
 import { chart } from "./charts.js";
 import { tile, empty, loading, pageHead, placeLine, seg } from "./ui.js";
+import { offsetFn, localStampAt } from "./tz.js";
 import { toOmAzimuth, defaultFacing, defaultTilt, pvPower, pvDaily, sunnyWindows, typicalYield, degreeDays, energyCost } from "./energy.js";
 
 const FACINGS = [["90", "E"], ["135", "SE"], ["180", "S"], ["225", "SW"], ["270", "W"], ["315", "NW"], ["0", "N"], ["45", "NE"]];
@@ -52,15 +53,15 @@ export async function energyPage(place, s) {
   page.append(heatingCard(place, s, p));
   try {
     const r = (await solarPlane(place, p.tilt, toOmAzimuth(p.facing))).v;
-    const hy = r.hourly, off = r.utc_offset_seconds || 0;
+    const hy = r.hourly, off = offsetFn(r); // DST-aware local days (tz.js)
     const power = hy.time.map((t, k) => pvPower(hy.global_tilted_irradiance[k], hy.temperature_2m[k], p.kWp, p.loss));
     const days = pvDaily(hy.time, hy.global_tilted_irradiance, hy.temperature_2m, p.kWp, p.loss, off);
-    const now = Date.now() / 1000, d0 = Math.max(0, days.findIndex((d) => d.day + 86400 > now));
+    const now = Date.now() / 1000, d0 = Math.max(0, days.findLastIndex((d) => d.day <= now)); // days can be 23 or 25 h long
     const today = days[d0], tomorrow = days[d0 + 1];
     const clearDay = Math.max(...days.map((d) => d.kwh));
     const typical = typicalYield(lat) * p.kWp / 365;
     const i0 = Math.max(0, hy.time.findIndex((t) => t > now) - 1);
-    const windows = sunnyWindows(hy.time.slice(i0, i0 + 72).map((t) => t + off), power.slice(i0, i0 + 72), 0.6, 2).map((w) => ({ ...w, from: w.from - off, to: w.to - off }));
+    const windows = sunnyWindows(hy.time.slice(i0, i0 + 72), power.slice(i0, i0 + 72), 0.6, 2, off);
     const week = days.slice(d0, d0 + 7).reduce((a, d) => a + d.kwh, 0);
     clear(solarBox).append(
       !p.set ? h("p.card.small", h("strong", "Using a typical 4 kWp roof facing the equator. "), h("button.btn.sm.primary", { type: "button", onclick: async () => { if (await setupDialog(lat)) location.hash = "#/energy?v=" + Date.now().toString(36); } }, "Enter your panels")) : null,
@@ -97,7 +98,8 @@ function heatingCard(place, s, p) {
   // Normal degree days for these dates, only if the 30-year history is already saved.
   peek("climate", place).then((c) => {
     if (!c?.v?.rows) { normalLine.textContent = "Open Records & climate once to compare with a normal week."; return; }
-    const nm = idx.map((k) => { const d = new Date((dl.time[k] + (fc.utc_offset_seconds || 0) + 43200) * 1000); const n = normalsFor(c.v, d.getUTCMonth() + 1, d.getUTCDate()); return n ? (n.hi + n.lo) / 2 : null; });
+    const ofs = offsetFn(fc);
+    const nm = idx.map((k) => { const [, mo, da] = localStampAt(dl.time[k] + 43200, ofs, false).split("-").map(Number); const n = normalsFor(c.v, mo, da); return n ? (n.hi + n.lo) / 2 : null; });
     const nd = degreeDays(nm);
     const cmp = (a, b, word) => (b < 1 ? "" : Math.abs(a - b) / b < 0.1 ? `about normal ${word}` : a > b ? `${Math.round((a / b - 1) * 100)}% more ${word} than normal` : `${Math.round((1 - a / b) * 100)}% less ${word} than normal`);
     normalLine.textContent = [cmp(dd.hdd, nd.hdd, "heating"), cmp(dd.cdd, nd.cdd, "cooling")].filter(Boolean).join(" · ").replace(/^./, (x) => x.toUpperCase()) || "A mild week either way.";

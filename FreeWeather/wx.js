@@ -79,6 +79,8 @@ export const BFT = ["Calm", "Light air", "Light breeze", "Gentle breeze", "Moder
 export const windVal = (kmh, u = units()) => U.windVal(kmh, u);
 export const windUnit = (u = units()) => U.windUnit(u);
 export const W = (kmh, u = units()) => U.W(kmh, u);
+// A wind speed typed in the user's unit → km/h (Beaufort: the middle of the force).
+export const windFromUser = (n, u = units()) => U.windFromUser(n, u);
 export const P = (mm, u = units()) => U.P(mm, u);
 export const precipVal = (mm, u = units()) => U.precipVal(mm, u);
 export const precipUnit = (u = units()) => U.precipUnit(u);
@@ -129,31 +131,8 @@ export const localHour = (ts, fcOrOffset) => localHourAt(ts, typeof fcOrOffset =
 export const dur = (sec) => { const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return `${h} h ${m} min`; };
 
 /* ------------------------------------------------------- sun & moon */
-const RAD = Math.PI / 180;
-// Sun altitude in degrees (NOAA-style approximation, good to ~0.5°).
-export function sunAltitude(date, lat, lon) {
-  const d = date / 86400000 - 10957.5; // days since J2000
-  const g = (357.529 + 0.98560028 * d) * RAD;
-  const q = 280.459 + 0.98564736 * d;
-  const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * RAD;
-  const e = (23.439 - 0.00000036 * d) * RAD;
-  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
-  const dec = Math.asin(Math.sin(e) * Math.sin(L));
-  const gmst = (18.697374558 + 24.06570982441908 * d) % 24;
-  const ha = (gmst * 15 + lon) * RAD - ra;
-  return Math.asin(Math.sin(lat * RAD) * Math.sin(dec) + Math.cos(lat * RAD) * Math.cos(dec) * Math.cos(ha)) / RAD;
-}
-// Time ranges (unix s) in [from, to) when the sun altitude is within [lo, hi].
-export function sunWindows(from, to, lat, lon, lo, hi, step = 300) {
-  const out = []; let start = null;
-  for (let t = from; t <= to; t += step) {
-    const a = sunAltitude(t * 1000, lat, lon), inside = a >= lo && a <= hi;
-    if (inside && start == null) start = t;
-    if (!inside && start != null) { out.push([start, t]); start = null; }
-  }
-  if (start != null) out.push([start, to]);
-  return out;
-}
+// Sun altitude and windows live in light.js (pure, unit-tested).
+export { sunAltitude, sunWindows } from "./light.js";
 const SYNODIC = 29.530588853;
 const NEW_MOON = Date.UTC(2000, 0, 6, 18, 14) / 1000;
 export function moon(ts = Date.now() / 1000) {

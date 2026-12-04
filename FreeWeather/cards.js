@@ -10,19 +10,23 @@ import { chart } from "./charts.js";
 import { wxIcon } from "./ui.js";
 import { PTYPE, ptype, thunderRisk, fogRisk, frostRisk, snowAccum, wearAdvice, umbrellaAdvice, sunscreenAdvice, allergyAdvice, commutePlan, commute, voiceLine, recordCompare } from "./insights.js";
 import { peek } from "./api.js";
+import * as places from "./places.js";
+import { airingAdvice } from "./airing-ui.js";
+import { windscreenFrost, blackIce } from "./roads.js";
 
 const ic = (n) => h("span.adv-ic", { html: icon(n) });
 
 /* ----------------------------------------------------------------- advice */
 export function adviceCard(s) {
   const fc = s.fc;
-  const wear = wearAdvice(fc), umb = umbrellaAdvice(fc), sun = sunscreenAdvice(fc), alg = allergyAdvice(s.aq);
+  const wear = wearAdvice(fc), umb = umbrellaAdvice(fc), sun = sunscreenAdvice(fc), alg = allergyAdvice(s.aq), win = airingAdvice(s);
   const col = (lvl) => ["#1fa463", "#e6b800", "#e5484d"][lvl] || "var(--muted)";
   const items = [
     wear && h("div.adv", ic("person"), h("div", h("h3", "What to wear"), h("p.small", wear.text))),
     umb && h("div.adv", ic("cloud"), h("div", h("h3", "Umbrella? ", h("strong", { style: { color: col(umb.level) } }, umb.word)), h("p.small", umb.text))),
     sun && h("div.adv", ic("sun"), h("div", h("h3", "Sunscreen: ", h("strong", { style: { color: sun.color } }, sun.word)), h("p.small", sun.text))),
-    alg && h("div.adv", ic("globe"), h("div", h("h3", "Allergies: ", h("strong", { style: { color: alg.color } }, alg.word)), h("p.small", alg.text))),
+    alg && h("div.adv", ic("globe"), h("div", h("h3", "Allergies: ", h("strong", { style: { color: alg.color } }, alg.word)), h("p.small", alg.text), h("a.small", { href: "#/pollen" }, "Pollen calendar"))),
+    win && h("div.adv", ic("home"), h("div", h("h3", "Windows"), h("p.small", win), h("a.small", { href: "#/windows" }, "Hour by hour"))),
   ].filter(Boolean);
   if (!items.length) return null;
   return h("section.card.wx-card.advice-card", h("div.card-h", h("h2", "Today's advice"), h("a.small", { href: "#/activities" }, "Best times")), h("div.advice", items));
@@ -30,26 +34,58 @@ export function adviceCard(s) {
 
 /* ---------------------------------------------------------------- commute */
 const MODES = { walk: "Walk", bike: "Cycle", car: "Drive", transit: "Bus / train" };
-export function commuteCard(s) {
+// Two places: the forecasts for the "from" / "to" places come from memory or
+// the offline cache first, then the network (api.js: cached 10 min, polite
+// retries), and the card fills in when they arrive.
+async function fcFor(place, cur, s) {
+  if (!place || (cur && place.id === cur.id)) return s.fc;
+  const mem = (await import("./data.js")).get(place);
+  if (mem?.fc) return mem.fc;
+  const { forecast } = await import("./api.js");
+  return (await forecast(place)).v;
+}
+function tripWarnings(t, c) {
+  const warn = [];
+  if (t.wet) warn.push(`${PTYPE[t.type === "none" ? "rain" : t.type].label} expected${t.pp >= 20 ? ` (${t.pp}% chance)` : ""}`);
+  if ((t.gust ?? 0) >= 50) warn.push(`gusts ${W.W(t.gust)}`);
+  if (c.mode === "bike" && (t.wind ?? 0) >= 25) warn.push("a tough headwind is possible");
+  if ((c.mode === "car" || c.mode === "bike") && t.vis != null && t.vis < 1000) warn.push(`fog (visibility ${W.D(t.vis)})`);
+  if ((c.mode === "car" || c.mode === "bike") && (t.temp ?? 5) <= 1 && t.type !== "none") warn.push("icy patches");
+  return warn;
+}
+export function commuteCard(s, place = null) {
   const c = commute();
   if (!c.on) return null;
-  const fc = s.fc, tz = fc.timezone, trips = commutePlan(fc, c);
-  if (!trips.length) return null;
-  return h("section.card.wx-card.commute",
-    h("div.card-h", h("h2", "Commute"), h("button.small.linkish", { type: "button", onclick: () => import("./settings-ui.js").then((m) => m.commuteDialog()) }, "Edit")),
-    h("div.trips", trips.map((t) => {
-      const warn = [];
-      if (t.wet) warn.push(`${PTYPE[t.type === "none" ? "rain" : t.type].label} expected${t.pp >= 20 ? ` (${t.pp}% chance)` : ""}`);
-      if ((t.gust ?? 0) >= 50) warn.push(`gusts ${W.W(t.gust)}`);
-      if (c.mode === "bike" && (t.wind ?? 0) >= 25) warn.push("a tough headwind is possible");
-      if ((c.mode === "car" || c.mode === "bike") && t.vis != null && t.vis < 1000) warn.push(`fog (visibility ${W.D(t.vis)})`);
-      if ((c.mode === "car" || c.mode === "bike") && (t.temp ?? 5) <= 1 && t.type !== "none") warn.push("icy patches");
+  const fc = s.fc, tz = fc.timezone;
+  const box = h("div.trips");
+  const card = h("section.card.wx-card.commute",
+    h("div.card-h", h("h2", "Commute"), h("button.small.linkish", { type: "button", onclick: () => import("./settings-ui.js").then((m) => m.commuteDialog()) }, "Edit")), box);
+  const draw = (trips, from, to) => {
+    if (!trips.length) { card.hidden = true; return; }
+    card.hidden = false;
+    box.replaceChildren(...trips.map((t) => {
+      const warn = tripWarnings(t, c), dep = t.kind === "out" ? from : to, arr = t.kind === "out" ? to : from;
+      const aw = t.arrive ? tripWarnings(t.arrive, c) : [];
       return h("div.trip",
-        h("div.trip-h", h("strong", t.kind === "out" ? "Leaving" : "Heading home"), h("span.small.muted", ` ${tDay(t.t, tz)} ${tTime(t.t, tz)} · ${MODES[c.mode] || ""}`)),
-        h("div.row", wxIcon(t.code, t.isDay, "sm"), h("strong", T(t.temp)), h("span.small.muted", `feels ${T(t.feels)} · ${codeLabel(t.code).toLowerCase()}`)),
+        h("div.trip-h", h("strong", t.kind === "out" ? "Leaving" : "Heading home"), h("span.small.muted", ` ${tDay(t.t, tz)} ${tTime(t.t, tz)} · ${MODES[c.mode] || ""}${dep && arr ? ` · ${dep.name} → ${arr.name}` : ""}`)),
+        h("div.row", wxIcon(t.code, t.isDay, "sm"), h("strong", T(t.temp)), h("span.small.muted", `feels ${T(t.feels)} · ${codeLabel(t.code).toLowerCase()}${dep && arr ? " at " + dep.name : ""}`)),
         warn.length ? h("p.small.warn", warn.join(", ") + ".") : h("p.small.ok", "Looks fine."),
+        t.screen ? h("p.small.warn", `Frost on the windscreen ${t.screen.level >= 3 ? "is likely" : "is possible"}: allow 10 minutes to clear it.`) : null,
+        t.arrive && arr ? h("p.small", h("strong", `Arriving at ${arr.name} ~${tTime(t.arrive.t, tz)}: `), `${T(t.arrive.temp)}, ${codeLabel(t.arrive.code).toLowerCase()}`, aw.length ? h("span.warn", ` · ${aw.join(", ")}`) : "") : null,
         t.better ? h("p.small", h("strong", t.better.dt < 0 ? "Leave earlier: " : "Leave later: "), `around ${tTime(t.better.t, tz)} should be dry.`) : null);
-    })));
+    }));
+  };
+  const cur = place;
+  const from = c.from ? places.byId(c.from) : null, to = c.to ? places.byId(c.to) : null;
+  if (!to && !from) draw(commutePlan(fc, c), null, null);
+  else {
+    box.append(h("p.small.muted", "Getting the forecast for both places…"));
+    const home = from || cur;
+    Promise.all([fcFor(home, cur, s), to ? fcFor(to, cur, s) : null])
+      .then(([fh, fw]) => draw(commutePlan(fh, c, { work: fw }), home, to))
+      .catch(() => draw(commutePlan(fc, c), null, null));
+  }
+  return card;
 }
 
 /* -------------------------------------------------------------- timeline */
@@ -87,8 +123,19 @@ export function riskTiles(s) {
     h("section.card.wx-tile", h("h3.tile-h", h("span", { html: icon("cloud"), style: "display:contents" }), "Fog risk"), lvl(fog.word, fog.color),
       h("p.small.muted", fog.level && fog.t ? `From around ${tTime(fog.t, tz)}${fog.vis != null && fog.vis < 5000 ? ` · visibility ${W.D(fog.vis)}` : ""}. Air close to its dew point with light winds.` : "Air stays well above its dew point.")),
     h("section.card.wx-tile", h("h3.tile-h", h("span", { html: icon("star"), style: "display:contents" }), "Frost tonight"), lvl(fr.word, fr.color),
-      h("p.small.muted", fr.min != null ? `Low of ${T(fr.min)}${fr.t ? " around " + tTime(fr.t, tz) : ""}.${fr.level ? " Cover tender plants, check the car windscreen." : ""}` : "")),
+      h("p.small.muted", fr.min != null ? `Low of ${T(fr.min)}${fr.t ? " around " + tTime(fr.t, tz) : ""}.${fr.level ? " Cover tender plants, check the car windscreen." : ""}` : ""), h("a.small", { href: "#/plants" }, "My plants")),
+    roadsTile(fc, tz),
   ];
+}
+
+// Icy roads and frost on the windscreen over the next 24 hours.
+function roadsTile(fc, tz) {
+  const rows = nextHours(fc, 24), ice = blackIce(rows), scr = windscreenFrost(rows);
+  const lvl = Math.max(ice.level, scr.level >= 2 ? 1 : 0);
+  const color = ["#2fb344", "#e6b800", "#ff8a00", "#e5383b"][lvl];
+  return h("section.card.wx-tile", h("h3.tile-h", h("span", { html: icon("car"), style: "display:contents" }), "Icy roads"), h("p.big", { style: { color } }, ice.word),
+    h("p.small.muted", ice.level ? `${ice.why[0].toUpperCase() + ice.why.slice(1)} around ${tDay(ice.t, tz)} ${tTime(ice.t, tz)}.` : "No ice expected on roads."),
+    h("p.small", `Windscreen frost: ${scr.word.toLowerCase()}${scr.level && scr.t ? ` (${tTime(scr.t, tz)})` : ""}.`), ice.level ? h("a.small", { href: "#/explain/ice" }, "What to do") : null);
 }
 
 /* ------------------------------------------------- personality & records */

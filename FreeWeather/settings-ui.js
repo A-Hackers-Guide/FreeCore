@@ -2,8 +2,9 @@
 // FreeWeather rows added to the suite Settings dialog (voice, clock, week,
 // nudges, morning summary). Everything is saved in localStorage (freeweather.*).
 import { h, icon, dialog, toast, confirmDialog, uid, haptic } from "../core/core.js";
-import { store, units, tempVal, windVal, windUnit, tempUnit } from "./wx.js";
+import { store, units, tempVal, windVal, windUnit, tempUnit, windFromUser } from "./wx.js";
 import { commute } from "./insights.js";
+import * as places from "./places.js";
 import { customDefs, saveCustomDefs } from "./activities.js";
 
 const field = (label, input, hint) => h("label.field", h("span", label), input, hint ? h("span.small.muted", hint) : null);
@@ -17,15 +18,21 @@ export async function commuteDialog() {
   const mode = h("select.input", { "aria-label": "How you travel" }, [["walk", "Walk"], ["bike", "Cycle"], ["car", "Drive"], ["transit", "Bus / train"]].map(([v, l]) => h("option", { value: v, selected: c.mode === v }, l)));
   const names = Array.from({ length: 7 }, (_, d) => new Date(Date.UTC(2023, 0, 1 + d)).toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" })); // 2023-01-01 was a Sunday
   const days = new Set(c.days || []);
+  const saved = places.all();
+  const placeSel = (val, none, label) => h("select.input", { "aria-label": label }, [["", none], ...saved.map((p) => [p.id, p.name])].map(([v, l]) => h("option", { value: v, selected: (val || "") === v }, l)));
+  const from = placeSel(c.from, "The place I'm viewing", "Leave from"), to = placeSel(c.to, "Same place (one forecast)", "Going to");
+  const dur = h("input.input", { type: "number", min: "5", max: "240", step: "5", inputmode: "numeric", value: String(c.dur || 30), "aria-label": "Journey time in minutes" });
   const dayBox = h("div.chips", names.map((n, d) => { const b = h("button.chip" + (days.has(d) ? ".on" : ""), { type: "button", "aria-pressed": String(days.has(d)), onclick: () => { days.has(d) ? days.delete(d) : days.add(d); b.classList.toggle("on", days.has(d)); b.setAttribute("aria-pressed", String(days.has(d))); } }, n); return b; }));
   const body = h("div.stack",
     h("label.row", h("span.grow", h("strong", "Show my commute on the home screen")), h("span.switch", on, h("i"))),
     h("div.row.wrap", field("Leave at", out), field("Head home at", back), field("Travel by", mode)),
     h("div.field", h("span", "Days"), dayBox),
-    h("p.small.muted", "FreeWeather checks the forecast for those times and suggests a drier time to leave when rain is due. Saved on this device only."));
+    h("div.row.wrap", field("From (home)", from), field("To (work, school…)", to), field("Journey (min)", dur)),
+    h("p.small.muted", "FreeWeather checks the forecast for those times (at both places if you pick two) and suggests a drier time to leave when rain is due. Saved on this device only."));
   const ok = await dialog({ title: "Commute", body, actions: [{ label: "Cancel", value: false }, { label: "Save", value: true, primary: true }] });
   if (!ok) return false;
-  store.set("commute", { on: on.checked, out: out.value || "08:00", back: back.value || "17:30", mode: mode.value, days: [...days].sort() });
+  store.set("commute", { on: on.checked, out: out.value || "08:00", back: back.value || "17:30", mode: mode.value, days: [...days].sort(),
+    from: from.value || null, to: to.value || null, dur: Math.max(5, Math.min(240, Math.round(+dur.value || 30))) });
   toast(on.checked ? "Commute saved." : "Commute card hidden.");
   location.hash.startsWith("#/") && window.dispatchEvent(new Event("hashchange"));
   return true;
@@ -37,7 +44,7 @@ export async function activityDialog(def = null) {
   const u = units();
   const p = { id: uid(), name: "", icon: "star", tMin: 10, tMax: 25, windMax: 25, rainMax: 30, dry: true, light: "day", uvMax: 11, from: 0, to: 24, aqiMax: 500, min: 1, ...(def || {}) };
   const tv = (c) => Math.round(tempVal(c, u)), tc = (v) => (u.temp === "f" ? ((+v - 32) * 5) / 9 : +v);
-  const wv = (k) => Math.round(windVal(k, u)), wk = (v) => ({ kmh: +v, mph: v * 1.609344, ms: v * 3.6, kn: v * 1.852, bft: [0, 3, 9, 16, 24, 34, 44, 56, 68, 82, 96, 110, 120][Math.max(0, Math.min(12, v | 0))] })[u.wind];
+  const wv = (k) => Math.round(windVal(k, u)), wk = (v) => windFromUser(v, u);
   const num = (v, a = {}) => h("input.input", { type: "number", value: String(v), inputmode: "numeric", ...a });
   const name = h("input.input", { value: p.name, placeholder: "e.g. Kite flying, Tennis, Painting the fence", maxlength: 40 });
   const tMin = num(tv(p.tMin)), tMax = num(tv(p.tMax)), wind = num(wv(p.windMax), { min: 0 }), rain = num(p.rainMax, { min: 0, max: 100 });

@@ -3,6 +3,7 @@
 // ("Rain starting in about 20 min"), pressure trend, daylight change...
 import { codeLabel, isWet, isSnowy, T, tTime, tDay, P, W, dur, tempVal, units } from "./wx.js";
 import { dayIndexAt } from "./tz.js";
+import { dayKind, kindWord } from "./precip.js";
 
 export const nowTs = () => Date.now() / 1000;
 
@@ -104,7 +105,7 @@ export function dayRange(fc, n) {
 export function shareText(place, fc) {
   const c = fc.current, d = dayIndex(fc), dl = fc.daily;
   return `${place.name}: ${T(c.temperature_2m)} and ${codeLabel(c.weather_code).toLowerCase()} (feels like ${T(c.apparent_temperature)}). ` +
-    `Today ${T(dl.temperature_2m_max[d])} / ${T(dl.temperature_2m_min[d])}, ${dl.precipitation_probability_max[d] ?? 0}% chance of rain${dl.precipitation_sum[d] ? " (" + P(dl.precipitation_sum[d]) + ")" : ""}. ` +
+    `Today ${T(dl.temperature_2m_max[d])} / ${T(dl.temperature_2m_min[d])}, ${dl.precipitation_probability_max[d] ?? 0}% chance of ${kindWord(dayKind(dl, d))}${dl.precipitation_sum[d] ? " (" + P(dl.precipitation_sum[d]) + ")" : ""}. ` +
     `${tDay(dl.time[d + 1], fc.timezone)}: ${T(dl.temperature_2m_max[d + 1])} / ${T(dl.temperature_2m_min[d + 1])}, ${codeLabel(dl.weather_code[d + 1]).toLowerCase()}.`;
 }
 

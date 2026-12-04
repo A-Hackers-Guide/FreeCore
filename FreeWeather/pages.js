@@ -208,7 +208,7 @@ export function airPage(place, s) {
   // Pollen.
   const keys = Object.keys(POLLEN);
   const hasPollen = keys.some((k) => c[k] != null);
-  page.append(h("div.section", h("h2", "Pollen & allergies")));
+  page.append(h("div.section.row", h("h2.grow", "Pollen & allergies"), h("a.small", { href: "#/pollen" }, "Pollen calendar")));
   if (!hasPollen) page.append(h("div.card", h("p", "Pollen forecasts (CAMS) cover Europe only. There's no pollen data for this place."), h("p.small.muted", "Tip: the UV, humidity and wind graphs still help plan outdoor time.")));
   else {
     const worst = keys.map((k) => pollenLevel(k, c[k])).sort((x, y) => y.level - x.level)[0];
@@ -416,7 +416,7 @@ export function activitiesPage(place, s) {
   const blue = W.sunWindows(fc.daily.time[d0], fc.daily.time[d0] + 86400, lat, lon, -6, -4);
   const dark = W.sunWindows(fc.daily.time[d0] + 43200, fc.daily.time[d0] + 86400 + 43200, lat, lon, -90, -18);
   const mn = moon();
-  page.append(h("div.card.sunwins", h("h3", "Light today"),
+  page.append(h("div.card.sunwins", h("div.row", h("h3.grow", "Light today"), h("a.small", { href: "#/light" }, "Week of photo light")),
     h("p", h("strong", "Golden hour: "), golden.map(([a, b]) => `${tTime(a, tz)}–${tTime(b, tz)}`).join(", ") || "none"),
     h("p", h("strong", "Blue hour: "), blue.map(([a, b]) => `${tTime(a, tz)}–${tTime(b, tz)}`).join(", ") || "none"),
     h("p", h("strong", "Astronomical darkness: "), dark.length ? dark.map(([a, b]) => `${tTime(a, tz)}–${tTime(b, tz)}`).join(", ") : "none tonight (it never gets fully dark)", ` · Moon ${Math.round(mn.illum * 100)}% lit`)));
@@ -435,6 +435,7 @@ export function alertsPage(place, s) {
     empty("check", "No alerts", "Nothing notable in the next few days. FreeWeather checks heat, frost, wind, heavy rain and snow, storms, fog, UV and air quality whenever the forecast updates. Want a heads-up for something of your own, like frost on the tomatoes?", h("a.btn.primary", { href: "#/rules" }, "Make my own alert")));
   const sw = h("input", { type: "checkbox", checked: notifyOn(), onchange: async () => { if (sw.checked) sw.checked = await enableNotify(); else store.set("notify", false); } });
   page.append(h("div.card.stack",
+    h("a.row.rules-link", { href: "#/explain" }, h("span", { html: icon("info"), style: "display:contents" }), h("span.grow", h("strong", "Severe weather explained"), h("br"), h("span.small.muted", "What each warning means, the signs, and what to do")), h("span", { html: icon("chevron"), style: "display:contents" })),
     h("a.row.rules-link", { href: "#/rules" }, h("span", { html: icon("flag"), style: "display:contents" }), h("span.grow", h("strong", "My alerts"), h("br"), h("span.small.muted", allRules().length ? `${allRules().length} rule${allRules().length === 1 ? "" : "s"}: frost, rain, wind, UV… your own thresholds` : "Set your own: frost tonight, rain in the next hour, strong gusts…")), h("span", { html: icon("chevron"), style: "display:contents" })),
     h("label.row", h("span.grow", h("strong", "Notify me"), h("br"), h("span.small.muted", "Show a notification for new warnings while FreeWeather is open (or installed and running).")), h("span.switch", sw, h("i"))),
     h("p.small.muted", "FreeWeather computes alerts from forecast thresholds: extreme heat and cold, frost, damaging winds, heavy rain and snow, thunderstorms, freezing rain, dense fog, high UV and poor air. In the United States it also shows official National Weather Service alerts. Always follow your national weather service's warnings.")));

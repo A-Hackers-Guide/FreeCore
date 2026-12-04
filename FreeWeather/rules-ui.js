@@ -27,7 +27,7 @@ function toUser(kind, v) {
 function fromUser(kind, x) {
   const u = W.units(), n = +x;
   if (kind === "temp") return u.temp === "f" ? ((n - 32) * 5) / 9 : n;
-  if (kind === "wind") return { kmh: n, mph: n * 1.609344, ms: n * 3.6, kn: n * 1.852, bft: [0, 3, 9, 16, 24, 34, 44, 56, 68, 82, 96, 110, 120][Math.max(0, Math.min(12, n | 0))] }[u.wind];
+  if (kind === "wind") return W.windFromUser(n, u);
   if (kind === "mm") return u.precip === "in" ? n * 25.4 : n;
   if (kind === "cm") return u.precip === "in" ? n * 2.54 : n;
   if (kind === "dist") return u.dist === "mi" ? n * 1609.344 : n * 1000;

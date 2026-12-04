@@ -6,7 +6,7 @@ import { h, icon, iconBtn, fmt, toast, shareOrCopy, sendToMessenger, menu, clear
 import * as W from "./wx.js";
 import { codeLabel, T, P, PR, D, tTime, tHour, tDay, tDayLong, tDate, moon, moonSVG, uvInfo, usAqi, euAqi, dewComfort, visLabel, dirName, BFT, beaufort } from "./wx.js";
 import { hourIndex, dayIndex, nextHours, summary, pressureTrend, daylight, dayRange, shareText, nowcast } from "./model.js";
-import { makeScene, skyClass } from "./scene.js";
+import { makeScene, skyClass, applyInk } from "./scene.js";
 import { alertBanner, alertDetail } from "./alerts.js";
 import { chart } from "./charts.js";
 import { wxIcon, tile, compass, sunArc, rangeBar, windArrow, updated, placeLine, go, empty, loading } from "./ui.js";
@@ -17,14 +17,17 @@ import { a11yCard, fullSummary } from "./a11y.js";
 import { sunFor } from "./tz.js";
 import { moonTimes } from "./astro.js";
 import { storyCard, changesCard } from "./story-ui.js";
+import { plantsCard } from "./plants-ui.js";
 import { feelsWhy } from "./story.js";
 import { burnMinutes, burnText, skinById } from "./health.js";
 import { wxFmt } from "./ui.js";
+import { dayKind, hourChanceKind, kindWord } from "./precip.js";
 
 /* ----------------------------------------------------------------- hero */
 function hero(place, s, { onRefresh }) {
   const c = s.fc.current, d = dayIndex(s.fc), dl = s.fc.daily;
   const el = h("section.wx-hero." + skyClass(c.weather_code, c.is_day).split(" ").join("."), { "aria-label": `Now in ${place.name}` });
+  applyInk(el, c.weather_code, !!c.is_day);
   const scene = makeScene(c.weather_code, !!c.is_day);
   const placeBtn = h("button.hero-place", { type: "button", title: "Switch place", onclick: (e) => placeMenu(e) },
     place.gps ? h("span", { html: icon("myLocation"), class: "pin" }) : null, h("span.ellipsis", place.name), h("span", { html: icon("chevron"), class: "chev" }));
@@ -82,7 +85,7 @@ function hourlyStrip(s) {
   const strip = h("div.hourly", { role: "list", "aria-label": "Next 27 hours. Use the arrow keys to move hour by hour." });
   rows.forEach((r, i) => {
     const temp = i === 0 ? fc.current.temperature_2m : r.temperature_2m, pp = r.precipitation_probability ?? 0;
-    const say = `${i === 0 ? "Now" : tDay(r.t, tz) + " " + tHour(r.t, tz)}: ${T(temp)}, ${codeLabel(r.weather_code).toLowerCase()}${pp >= 10 ? `, ${pp}% chance of rain` : ""}, wind ${W.W(r.wind_speed_10m)} from ${dirName(r.wind_direction_10m) || "–"}`;
+    const say = `${i === 0 ? "Now" : tDay(r.t, tz) + " " + tHour(r.t, tz)}: ${T(temp)}, ${codeLabel(r.weather_code).toLowerCase()}${pp >= 10 ? `, ${pp}% chance of ${kindWord(hourChanceKind(r))}` : ""}, wind ${W.W(r.wind_speed_10m)} from ${dirName(r.wind_direction_10m) || "–"}`;
     strip.append(h("div.hr", { role: "listitem", tabindex: "-1", "aria-label": say },
       h("span.hr-t", { "aria-hidden": "true" }, i === 0 ? "Now" : tHour(r.t, tz)),
       wxIcon(r.weather_code, !!r.is_day),
@@ -120,7 +123,7 @@ function dailyList(s, n = 16) {
   const list = h("div.daily", { role: "list", "aria-label": `${days} days. Up and down arrow keys move between days; Enter opens one.` });
   for (let k = 0; k < days; k++) {
     const d = d0 + k, pp = dl.precipitation_probability_max[d] ?? 0;
-    const say = `${k === 0 ? "Today" : tDayLong(dl.time[d], tz)}: ${codeLabel(dl.weather_code[d]).toLowerCase()}, high ${T(dl.temperature_2m_max[d])}, low ${T(dl.temperature_2m_min[d])}${pp >= 10 ? `, ${pp}% chance of rain` : ""}`;
+    const say = `${k === 0 ? "Today" : tDayLong(dl.time[d], tz)}: ${codeLabel(dl.weather_code[d]).toLowerCase()}, high ${T(dl.temperature_2m_max[d])}, low ${T(dl.temperature_2m_min[d])}${pp >= 10 ? `, ${pp}% chance of ${kindWord(dayKind(dl, d))}` : ""}`;
     list.append(h("a.dayrow", { href: "#/day/" + k, role: "listitem", "aria-label": say },
       h("span.day-n", k === 0 ? "Today" : k === 1 && false ? "Tomorrow" : tDay(dl.time[d], tz), h("span.small.muted.day-date", tDate(dl.time[d], tz))),
       wxIcon(dl.weather_code[d], true),
@@ -206,7 +209,7 @@ export function homePage(place, s, { onRefresh }) {
   const mins = minutely(s);
   page.append(h("div.home-cols",
     h("div.col-a", hourlyStrip(s), storyCard(s), mins, timelineCard(s), dailyList(s)),
-    h("div.col-b", adviceCard(s), changesCard(place, s), commuteCard(s), tiles(s),
+    h("div.col-b", adviceCard(s), plantsCard(s), changesCard(place, s), commuteCard(s, place), tiles(s),
       h("div.quick",
         h("a.card.q", { href: "#/radar" }, h("span", { html: icon("map") }), h("strong", "Rain radar"), h("span.small.muted", "Animated, last 2 hours")),
         h("a.card.q", { href: "#/activities" }, h("span", { html: icon("walk") }), h("strong", "Best time to…"), h("span.small.muted", "Run, cycle, BBQ, stars")),
@@ -219,7 +222,11 @@ export function homePage(place, s, { onRefresh }) {
         h("a.card.q", { href: "#/models" }, h("span", { html: icon("listView") }), h("strong", "Models & confidence"), h("span.small.muted", "ECMWF, GFS, ICON… ensembles")),
         h("a.card.q", { href: "#/year" }, h("span", { html: icon("history") }), h("strong", "This year so far"), h("span.small.muted", "Rain to date, degree days")),
         h("a.card.q", { href: "#/uv" }, h("span", { html: icon("sun") }), h("strong", "Sun & skin"), h("span.small.muted", "Burn time, vitamin D")),
-        h("a.card.q", { href: "#/trips" }, h("span", { html: icon("route") }), h("strong", "Trips & packing"), h("span.small.muted", "Weather for your travel dates"))),
+        h("a.card.q", { href: "#/trips" }, h("span", { html: icon("route") }), h("strong", "Trips & packing"), h("span.small.muted", "Weather for your travel dates")),
+        h("a.card.q", { href: "#/light" }, h("span", { html: icon("photo") }), h("strong", "Photo light"), h("span.small.muted", "Golden & blue hour, rated")),
+        h("a.card.q", { href: "#/plants" }, h("span", { html: icon("sun") }), h("strong", "My plants"), h("span.small.muted", "Frost cover, watering")),
+        h("a.card.q", { href: "#/pollen" }, h("span", { html: icon("globe") }), h("strong", "Pollen calendar"), h("span.small.muted", "Your allergies, by month")),
+        h("a.card.q", { href: "#/print" }, h("span", { html: icon("file") }), h("strong", "Print the week"), h("span.small.muted", "One clean page"))),
       h("div.row.wrap.share-row",
         h("button.btn.ghost.sm", { type: "button", onclick: () => share(place, s) }, h("span", { html: icon("share"), style: "display:contents" }), "Share forecast"),
         h("button.btn.ghost.sm", { type: "button", onclick: () => import("./sharecard.js").then((m) => m.shareCardDialog(place, s)) }, h("span", { html: icon("photo"), style: "display:contents" }), "Share as image"),
@@ -268,7 +275,7 @@ export function dayPage(place, s, k) {
       h("div", h("h2", codeLabel(dl.weather_code[d])), h("p.big", `${T(dl.temperature_2m_max[d])} / ${T(dl.temperature_2m_min[d])}`),
         h("p.small.muted", `Feels like ${T(dl.apparent_temperature_max[d])} / ${T(dl.apparent_temperature_min[d])}`)),
       h("dl.facts",
-        h("dt", "Chance of rain"), h("dd", (dl.precipitation_probability_max[d] ?? 0) + "%"),
+        h("dt", "Chance of " + kindWord(dayKind(dl, d))), h("dd", (dl.precipitation_probability_max[d] ?? 0) + "%"),
         h("dt", "Precipitation"), h("dd", P(dl.precipitation_sum[d]) + (dl.precipitation_hours[d] ? ` over ${Math.round(dl.precipitation_hours[d])} h` : "")),
         dl.snowfall_sum[d] ? [h("dt", "Snow"), h("dd", W.S(dl.snowfall_sum[d]))] : null,
         h("dt", "Wind"), h("dd", `${W.W(dl.wind_speed_10m_max[d])} from ${dirName(dl.wind_direction_10m_dominant[d])}, gusts ${W.W(dl.wind_gusts_10m_max[d])}`),

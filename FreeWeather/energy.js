@@ -5,6 +5,8 @@
 // cost estimate. Pure functions with no browser or suite imports (tested in
 // tests/).
 
+import { localDayNum, localMidnight } from "./tz.js";
+
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
 // Compass direction the panels face (0 N, 90 E, 180 S, 270 W) → Open-Meteo
@@ -28,13 +30,16 @@ export function pvPower(gti, tAir, kWp, lossPct = 14, { noct = 45, coef = -0.004
   const derate = clamp(1 + coef * (tc - 25), 0.5, 1.1);
   return Math.max(0, kWp * (gti / 1000) * derate * (1 - clamp(lossPct, 0, 60) / 100));
 }
-// Per-day energy (kWh) in the place's local days. `offset` = utc_offset_seconds.
+// Per-day energy (kWh) in the place's local days. `offset` = a ts → offset
+// function (tz.js offsetFn: daylight-saving aware) or a fixed number of
+// seconds (old callers). A fixed offset put the hours after a clock change in
+// the wrong day and shifted every day boundary by an hour.
 export function pvDaily(times, gti, temps, kWp, lossPct, offset = 0) {
   const days = new Map();
   for (let i = 0; i < times.length; i++) {
-    const d = Math.floor((times[i] + offset) / 86400);
+    const d = localDayNum(times[i], offset);
     const kw = pvPower(gti[i], temps?.[i], kWp, lossPct);
-    const cur = days.get(d) || { day: d * 86400 - offset, kwh: 0, peak: 0, peakT: null };
+    const cur = days.get(d) || { day: localMidnight(times[i], offset), kwh: 0, peak: 0, peakT: null };
     cur.kwh += kw; // hourly values: kW × 1 h
     if (kw > cur.peak) { cur.peak = kw; cur.peakT = times[i]; }
     days.set(d, cur);
@@ -43,10 +48,11 @@ export function pvDaily(times, gti, temps, kWp, lossPct, offset = 0) {
 }
 // Hour windows (≥ `minLen` h) where output stays ≥ `frac` of the day's peak:
 // the time to run the dishwasher, washing machine or charge the car.
-export function sunnyWindows(times, power, frac = 0.6, minLen = 2) {
+// Grouped by the place's local day (`offset` as in pvDaily; 0 = UTC days).
+export function sunnyWindows(times, power, frac = 0.6, minLen = 2, offset = 0) {
   const out = [];
   const byDay = new Map();
-  times.forEach((t, i) => { const d = Math.floor(t / 86400); (byDay.get(d) || byDay.set(d, []).get(d)).push(i); });
+  times.forEach((t, i) => { const d = localDayNum(t, offset); (byDay.get(d) || byDay.set(d, []).get(d)).push(i); });
   for (const idx of byDay.values()) {
     const peak = Math.max(0, ...idx.map((i) => power[i] || 0));
     if (peak <= 0.05) continue;

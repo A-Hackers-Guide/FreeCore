@@ -3,10 +3,11 @@
 // sonified temperature graph: Web Audio plays the next hours as rising and
 // falling pitch, with soft clicks for rain, so blind users can hear the trend.
 import { h, icon, toast } from "../core/core.js";
-import { T, P, W, codeLabel, tHour, tDay, tTime, tDayLong, uvInfo, usAqi, dirName } from "./wx.js";
+import { T, P, S, W, codeLabel, tHour, tDay, tTime, tDayLong, uvInfo, usAqi, dirName } from "./wx.js";
 import { dayIndex, nextHours, summary } from "./model.js";
 import { wearAdvice, umbrellaAdvice } from "./insights.js";
 import { sunFor } from "./tz.js";
+import { dayKind, hourChanceKind, kindWord } from "./precip.js";
 
 function sunLine(dl, d, tz) {
   const su = sunFor(dl, d);
@@ -18,7 +19,7 @@ export function fullSummary(place, s) {
     `Weather for ${place.name}.`,
     `Now ${T(c.temperature_2m)} and ${codeLabel(c.weather_code).toLowerCase()}, feels like ${T(c.apparent_temperature)}. Wind ${W(c.wind_speed_10m)} from the ${dirName(c.wind_direction_10m) || "north"}, gusting ${W(c.wind_gusts_10m)}. Humidity ${Math.round(c.relative_humidity_2m)} percent.`,
     summary(fc),
-    `Today: high ${T(dl.temperature_2m_max[d])}, low ${T(dl.temperature_2m_min[d])}, ${dl.precipitation_probability_max[d] ?? 0} percent chance of rain${dl.precipitation_sum[d] ? ", about " + P(dl.precipitation_sum[d]) : ""}. UV up to ${Math.round(dl.uv_index_max[d] ?? 0)}, ${uvInfo(dl.uv_index_max[d]).label.toLowerCase()}. ${sunLine(dl, d, tz)}`,
+    `Today: high ${T(dl.temperature_2m_max[d])}, low ${T(dl.temperature_2m_min[d])}, ${dl.precipitation_probability_max[d] ?? 0} percent chance of ${kindWord(dayKind(dl, d))}${dl.precipitation_sum[d] ? ", about " + (dayKind(dl, d) === "snow" && dl.snowfall_sum?.[d] ? S(dl.snowfall_sum[d]) + " of snow" : P(dl.precipitation_sum[d])) : ""}. UV up to ${Math.round(dl.uv_index_max[d] ?? 0)}, ${uvInfo(dl.uv_index_max[d]).label.toLowerCase()}. ${sunLine(dl, d, tz)}`,
   ];
   const wear = wearAdvice(fc), umb = umbrellaAdvice(fc);
   if (wear) parts.push("What to wear: " + wear.text);
@@ -26,7 +27,7 @@ export function fullSummary(place, s) {
   if (s.aq?.current?.us_aqi != null) parts.push(`Air quality ${usAqi(s.aq.current.us_aqi).label.toLowerCase()}, index ${s.aq.current.us_aqi}.`);
   if (s.alerts?.length) parts.push(`${s.alerts.length} alert${s.alerts.length > 1 ? "s" : ""}: ` + s.alerts.slice(0, 3).map((a) => a.title).join(", ") + ".");
   const nh = nextHours(fc, 13).filter((_, i) => i && i % 3 === 0);
-  parts.push("Coming hours: " + nh.map((r) => `${tHour(r.t, tz)} ${T(r.temperature_2m)} ${codeLabel(r.weather_code).toLowerCase()}${(r.precipitation_probability ?? 0) >= 30 ? `, ${r.precipitation_probability} percent rain` : ""}`).join("; ") + ".");
+  parts.push("Coming hours: " + nh.map((r) => `${tHour(r.t, tz)} ${T(r.temperature_2m)} ${codeLabel(r.weather_code).toLowerCase()}${(r.precipitation_probability ?? 0) >= 30 ? `, ${r.precipitation_probability} percent chance of ${kindWord(hourChanceKind(r))}` : ""}`).join("; ") + ".");
   const days = [];
   for (let k = 1; k <= 6 && d + k < dl.time.length; k++) days.push(`${tDay(dl.time[d + k], tz)} ${codeLabel(dl.weather_code[d + k]).toLowerCase()}, ${T(dl.temperature_2m_max[d + k])} and ${T(dl.temperature_2m_min[d + k])}`);
   parts.push("Next days: " + days.join("; ") + ".");

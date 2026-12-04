@@ -2,7 +2,7 @@
 // history and severe-weather hints for anywhere. Free, no account, no ads, no
 // tracking. Entry point: shell, routes, data refresh, commands, shortcuts,
 // settings, device modes (TV / watch / car / compact) and OS integrations.
-import { h, icon, shell, makeRouter, boot, shortcut, extraSettings, registerCommand, toast, iconBtn, menu, device, gamepadMap, sendToMessenger, settings, confirmDialog, clear, onboarding } from "../core/core.js";
+import { h, icon, shell, makeRouter, boot, shortcut, extraSettings, registerCommand, toast, iconBtn, menu, device, gamepadMap, sendToMessenger, settings, confirmDialog, clear, onboarding, shareOrCopy } from "../core/core.js";
 import { store, UNIT_OPTS, units } from "./wx.js";
 import * as places from "./places.js";
 import * as data from "./data.js";
@@ -23,6 +23,8 @@ const M = {
   ambient: () => import("./ambient.js"), models: () => import("./models-ui.js"), history: () => import("./history-ui.js"), sun: () => import("./sun-ui.js"),
   trips: () => import("./trips-ui.js"), body: () => import("./body-ui.js"), mountain: () => import("./mountain-ui.js"), energy: () => import("./energy-ui.js"),
   wind: () => import("./wind-ui.js"), rules: () => import("./rules-ui.js"), settings: () => import("./settings-ui.js"),
+  light: () => import("./light-ui.js"), explain: () => import("./explain-ui.js"), print: () => import("./print-ui.js"), mini: () => import("./mini-ui.js"),
+  plants: () => import("./plants-ui.js"), pollen: () => import("./pollen-ui.js"), windows: () => import("./airing-ui.js"),
 };
 const tvPage = lazy(M.modes, "tvPage"), watchPage = lazy(M.modes, "watchPage"), carPage = lazy(M.modes, "carPage"), compactPage = lazy(M.modes, "compactPage");
 const astroPage = lazy(M.extra, "astroPage"), gardenPage = lazy(M.extra, "gardenPage"), recordsPage = lazy(M.extra, "recordsPage"), stormsPage = lazy(M.extra, "stormsPage");
@@ -30,6 +32,8 @@ const ambientPage = lazy(M.ambient, "ambientPage"), glancePage = lazy(M.ambient,
 const modelsPage = lazy(M.models, "modelsPage"), yearPage = lazy(M.history, "yearPage"), riverPage = lazy(M.history, "riverPage"), sunPage = lazy(M.sun, "sunPage");
 const tripsPage = lazy(M.trips, "tripsPage"), tripDialog = lazy(M.trips, "tripDialog"), bodyPage = lazy(M.body, "bodyPage"), mountainPage = lazy(M.mountain, "mountainPage");
 const energyPage = lazy(M.energy, "energyPage"), windPage = lazy(M.wind, "windPage"), ruleDialog = lazy(M.rules, "ruleDialog");
+const lightPage = lazy(M.light, "lightPage"), explainPage = lazy(M.explain, "explainPage"), printPage = lazy(M.print, "printPage"), miniPage = lazy(M.mini, "miniPage");
+const plantsPage = lazy(M.plants, "plantsPage"), plantDialog = lazy(M.plants, "plantDialog"), pollenPage = lazy(M.pollen, "pollenPage"), windowsPage = lazy(M.windows, "windowsPage");
 
 const MORE = [
   { href: "#/maps", label: "Weather maps", icon: "layers" },
@@ -38,8 +42,14 @@ const MORE = [
   { href: "#/records", label: "Records & climate", icon: "equalizer" },
   { href: "#/storms", label: "Tropical storms", icon: "warning" },
   { href: "#/activities", label: "Best time to…", icon: "walk" },
+  { href: "#/light", label: "Photo light", icon: "photo" },
   { href: "#/alerts", label: "Alerts", icon: "warning" },
+  { href: "#/explain", label: "Severe weather explained", icon: "info" },
   { href: "#/rules", label: "My alerts", icon: "flag" },
+  { href: "#/plants", label: "My plants", icon: "sun" },
+  { href: "#/pollen", label: "Pollen calendar", icon: "globe" },
+  { href: "#/windows", label: "Windows & fresh air", icon: "home" },
+  { href: "#/print", label: "Printable forecast", icon: "file" },
   { href: "#/models", label: "Models & confidence", icon: "listView" },
   { href: "#/trips", label: "Trips & packing", icon: "route" },
   { href: "#/uv", label: "Sun & skin", icon: "sun" },
@@ -56,6 +66,7 @@ const MORE = [
   { href: "#/car", label: "Car mode", icon: "car" },
   { href: "#/tv", label: "TV dashboard", icon: "tv" },
   { href: "#/compact", label: "Compact view", icon: "pip" },
+  { href: "#/mini", label: "Mini (home-screen widget)", icon: "pip" },
   { href: "#/glance", label: "Glance", icon: "grid" },
   { href: "#/ambient", label: "Ambient clock", icon: "sleep" },
 ];
@@ -72,8 +83,10 @@ const { main } = shell({
     { label: "Plan" },
     { href: "#/activities", label: "Best time to…", icon: "walk" },
     { href: "#/alerts", label: "Alerts", icon: "warning" },
+    { href: "#/explain", label: "Severe weather explained", icon: "info" },
     { href: "#/rules", label: "My alerts", icon: "flag" },
     { href: "#/trips", label: "Trips & packing", icon: "route" },
+    { href: "#/print", label: "Printable forecast", icon: "file" },
     { href: "#/models", label: "Models & confidence", icon: "listView" },
     { href: "#/compare", label: "Compare places", icon: "listView" },
     "-",
@@ -84,7 +97,11 @@ const { main } = shell({
     "-",
     { label: "Outdoors" },
     { href: "#/astro", label: "Night sky", icon: "moon" },
+    { href: "#/light", label: "Photo light", icon: "photo" },
     { href: "#/garden", label: "Garden", icon: "sun" },
+    { href: "#/plants", label: "My plants", icon: "sun" },
+    { href: "#/pollen", label: "Pollen calendar", icon: "globe" },
+    { href: "#/windows", label: "Windows & fresh air", icon: "home" },
     { href: "#/uv", label: "Sun & skin", icon: "sun" },
     { href: "#/health", label: "Health & body", icon: "heart" },
     { href: "#/wind", label: "Wind: ride & sail", icon: "navigation" },
@@ -96,6 +113,7 @@ const { main } = shell({
     { href: "#/energy", label: "Solar & energy", icon: "sun" },
     "-",
     { href: "#/glance", label: "Glance", icon: "grid" },
+    { href: "#/mini", label: "Mini widget", icon: "pip" },
     { href: "#/ambient", label: "Ambient clock", icon: "sleep" },
     { href: "#/car", label: "Car mode", icon: "car" },
     { href: "#/tv", label: "TV dashboard", icon: "tv" },
@@ -105,7 +123,8 @@ const { main } = shell({
 boot("weather");
 
 /* --------------------------------------------------------------- data */
-const DATA_ROUTES = new Set(["home", "full", "day", "charts", "air", "ski", "activities", "alerts", "tv", "car", "compact", "glance", "ambient", "astro", "uv", "rules", "health", "wind", "energy"]);
+const DATA_ROUTES = new Set(["home", "full", "day", "charts", "air", "ski", "activities", "alerts", "tv", "car", "compact", "glance", "ambient", "astro", "uv", "rules", "health", "wind", "energy",
+  "light", "explain", "print", "mini", "plants", "pollen", "windows"]);
 // One update per PLACE at a time (data.load dedupes). The old app-wide
 // single flight made a quick switch to another place wait for, and then
 // silently skip, the new place's update.
@@ -143,14 +162,17 @@ async function getState(p) {
   return s;
 }
 const route = () => (location.hash.slice(2).split(/[/?]/)[0] || "home");
+// #/mini?place=<id> pins one saved place, which may not be the current one.
+const miniPinned = () => (route() === "mini" ? new URLSearchParams(location.hash.split("?")[1] || "").get("place") : null);
 data.onData(async (p, s, kind) => {
   const cur = places.current();
+  if (miniPinned()) { if (miniPinned() === p.id && kind !== "status") router.render(); return; }
   if (!cur || cur.id !== p.id) return;
   if (kind !== "status") { try { checkRules(p, s); } catch {} }
   const r = route();
   if (!DATA_ROUTES.has(r)) return;
   if (kind === "status" && !["home", "full", "air", "tv"].includes(r)) return;
-  if (kind === "extra" && !["home", "full", "air", "activities", "alerts", "tv", "glance", "rules", "health"].includes(r)) return;
+  if (kind === "extra" && !["home", "full", "air", "activities", "alerts", "tv", "glance", "rules", "health", "pollen", "windows", "explain"].includes(r)) return;
   if (r === "ambient" && kind === "extra") return; // keep the clock steady
   const y = main.scrollTop;
   await router.render();
@@ -255,13 +277,28 @@ router
   .add("/summit", needPlace((p) => mountainPage(p)))
   .add("/energy", needPlace(energyPage))
   .add("/solar", needPlace(energyPage))
-  .add("/wind", needPlace(windPage));
+  .add("/wind", needPlace(windPage))
+  .add("/light", needPlace(lightPage))
+  .add("/explain", needPlace((p, s) => explainPage(p, s)))
+  .add("/explain/:id", needPlace((p, s, prm) => explainPage(p, s, prm.id)))
+  .add("/print", needPlace((p, s, prm, q) => printPage(p, s, q)))
+  .add("/plants", needPlace(plantsPage))
+  .add("/pollen", needPlace(pollenPage))
+  .add("/windows", needPlace(windowsPage))
+  .add("/mini", async (prm, q, isCurrent) => {
+    const pin = q.place ? places.byId(q.place) : null, p = pin || places.current();
+    if (!p) return welcome();
+    const s = pin ? (data.get(p) || await data.cachedOnly(p)) : await getState(p);
+    if (pin && (!s || Date.now() - s.t > 10 * 60e3 || s.pending)) refresh(false, p);
+    if (!isCurrent()) return;
+    return miniPage(p, s, { pinned: !!pin });
+  });
 router.onChange((path) => {
   const r = path.split("/")[1] || "home", root = document.documentElement;
   root.dataset.route = r;
   // Full-screen views without the app chrome.
   const homeMode = r === "home" && (device.form === "watch" || device.form === "tv" || wantsCompact());
-  root.classList.toggle("wx-chromeless", homeMode || ["car", "tv", "watch", "compact", "ambient"].includes(r));
+  root.classList.toggle("wx-chromeless", homeMode || ["car", "tv", "watch", "compact", "ambient", "mini"].includes(r));
 });
 
 // Radar tap: forecast for that point.
@@ -322,8 +359,16 @@ const SCREENS = [
   ["mountain", "Mountain forecast: summit temperature, wind, freezing level", "#/mountain", "straighten", ["summit", "peak", "hiking", "climbing", "elevation", "altitude", "freezing level", "mountain-forecast"]],
   ["energy", "Solar & energy: solar panel output, heating & cooling", "#/energy", "sun", ["solar panels", "pv", "kwh", "photovoltaic", "heating", "cooling", "degree days", "energy bill"]],
   ["wind", "Wind: cycling headwind, sailing & boating warnings", "#/wind", "navigation", ["cycling", "bike", "headwind", "tailwind", "sailing", "boat", "kayak", "paddle", "small craft", "gale"]],
-  ["surf", "Surf forecast", "#/marine", "straighten", ["surf", "surfline", "swell", "offshore", "waves"]],
+  ["surf", "Surf forecast", "#/marine", "straighten", ["surf", "swell", "offshore", "waves"]],
   ["glance", "Glance (widget board)", "#/glance", "grid", ["widget", "summary"]], ["ambient", "Ambient clock (lock screen)", "#/ambient", "sleep", ["clock", "screensaver", "always on", "tv"]],
+  ["light", "Photo light: golden hour & blue hour timeline", "#/light", "photo", ["golden hour", "blue hour", "photography", "sunrise", "sunset", "twilight", "magic hour"]],
+  ["explain", "Severe weather explained: what warnings mean", "#/explain", "info", ["warning", "hazard", "what to do", "tornado", "hail", "flood", "heatwave", "wind chill", "black ice", "safety"]],
+  ["print", "Printable weekly forecast", "#/print", "file", ["print", "pdf", "paper", "week", "fridge"]],
+  ["mini", "Mini forecast (home-screen widget page)", "#/mini", "pip", ["widget", "small", "shortcut", "home screen", "mini"]],
+  ["plants", "My plants: frost protection & watering", "#/plants", "sun", ["frost", "garden", "plant care", "tomatoes", "fleece", "watering", "bring in pots"]],
+  ["pollen", "Pollen calendar & allergy forecast", "#/pollen", "globe", ["hay fever", "allergy", "birch", "grass", "ragweed", "season"]],
+  ["windows", "Windows & fresh air: when to open or shut", "#/windows", "home", ["ventilation", "cool the house", "night cooling", "air out", "open windows", "stuffy"]],
+  ["roads", "Icy roads & windscreen frost", "#/", "car", ["black ice", "ice", "windscreen", "windshield", "defrost", "scrape"]],
 ];
 for (const [id, label, href, ic, kw] of SCREENS) registerCommand({ id: "wx:" + id, label, icon: ic, keywords: kw, run: () => go(href) });
 registerCommand({ id: "wx:refresh", label: "Refresh forecast", icon: "history", key: "R", run: () => refresh(true).then(() => toast("Forecast updated.")) });
@@ -354,6 +399,11 @@ registerCommand({ id: "wx:nudgebuzz", label: "Vibrate for rain-soon nudges on/of
 registerCommand({ id: "wx:story", label: "Read the day ahead aloud", icon: "volume", keywords: ["story", "summary", "narrative"], run: () => { const p = places.current(), s = p && data.get(p); if (s) Promise.all([import("./story.js"), import("./a11y.js"), import("./ui.js")]).then(([st, a, u]) => { const f = u.wxFmt(s.fc.timezone), w = st.weatherStory(s.fc, f); a.speak(w.periods.map((x) => x.name + ": " + x.text).join(" ") + " " + st.weekAhead(s.fc, f).text); }); } });
 registerCommand({ id: "wx:radarspeed", label: "Radar: change playback speed", icon: "speed", when: () => route() === "radar", run: () => radarDo((r) => r.cycleSpeed()) });
 registerCommand({ id: "wx:trip", input: true, icon: "route", label: (q) => `Plan a trip to "${q}"`, run: async (q) => { try { const { searchPlaces } = await import("./api.js"); const r = await searchPlaces(q); if (!r[0]) { toast(`No place called "${q}".`); return; } const p = r[0], d = (n) => new Date(Date.now() + n * 86400e3).toISOString().slice(0, 10); const all = (await import("./trips-ui.js")).allTrips(); store.set("trips", [...all, { id: "t" + Date.now().toString(36), name: "", place: { name: p.name, admin: p.admin, country: p.country, lat: p.lat, lon: p.lon }, start: d(7), end: d(11), packed: {} }]); go("#/trips"); toast(`Trip to ${p.name} added; tap the pencil to set the dates.`); } catch { toast("Search isn't available offline."); } } });
+registerCommand({ id: "wx:printnow", label: "Print the weekly forecast", icon: "file", keywords: ["print", "pdf", "paper"], run: () => { go("#/print"); setTimeout(() => { if (route() === "print") window.print(); }, 900); } });
+registerCommand({ id: "wx:addplant", label: "Add a plant to watch for frost", icon: "add", keywords: ["garden", "frost", "plant", "tomato"], run: () => plantDialog().then((ok) => { if (ok) go("#/plants"); }) });
+registerCommand({ id: "wx:tvcycle", label: "TV dashboard: cycle places on/off", icon: "tv", keywords: ["rotate", "slideshow", "dashboard"], run: () => { const on = !store.get("tvCycle", false); store.set("tvCycle", on); toast(on ? "The TV dashboard will move to the next place every minute." : "TV place cycling off."); if (route() === "tv" || (route() === "home" && device.form === "tv")) router.render(); } });
+registerCommand({ id: "wx:tvdim", label: "TV dashboard: dim at night on/off", icon: "sleep", keywords: ["night", "brightness", "burn-in"], run: () => { const on = !store.get("tvDim", true); store.set("tvDim", on); toast(on ? "The TV dashboard dims from 23:00 to 06:00." : "TV night dimming off."); router.render(); } });
+registerCommand({ id: "wx:minilink", label: "Copy a mini-page link for this place", icon: "link", keywords: ["widget", "home screen", "shortcut"], run: () => { const p = places.current(); if (!p || p.temp) { toast("Save the place first."); return; } shareOrCopy({ title: `FreeWeather mini: ${p.name}`, url: location.href.split("#")[0] + "#/mini?place=" + encodeURIComponent(p.id) }); } });
 let placeCmdOffs = [];
 function registerPlaceCommands() {
   placeCmdOffs.forEach((f) => f());
@@ -403,6 +453,8 @@ shortcut("shift+w", "Make a weather wallpaper", openWallpaper);
 shortcut("shift+e", "Export forecast as CSV", () => { const p = places.current(), s = p && data.get(p); if (s) import("./export.js").then((m) => m.exportCSV(p, s)); });
 shortcut(">", "Radar: faster", () => radarDo((r) => r.faster()), { when: () => route() === "radar" });
 shortcut("<", "Radar: slower", () => radarDo((r) => r.slower()), { when: () => route() === "radar" });
+shortcut("shift+p", "Printable forecast", () => go("#/print"));
+shortcut("shift+l", "Photo light (golden hour)", () => go("#/light"));
 shortcut("shift+s", "Share a weather card image", () => { const p = places.current(), s = p && data.get(p); if (s) import("./sharecard.js").then((m) => m.shareCardDialog(p, s)); });
 shortcut(" ", "Radar: play / pause", () => radarDo((r) => r.toggle()), { when: () => route() === "radar" || route() === "maps" });
 shortcut(",", "Radar: previous frame", () => radarDo((r) => { r.toggle(false); r.step(-1); }), { when: () => route() === "radar" || route() === "maps" });

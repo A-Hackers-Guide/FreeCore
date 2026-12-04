@@ -2,12 +2,13 @@
 // a watch face (current temperature only), big readable car mode and a
 // widget-like compact view for small installed windows.
 import { h, icon, keepAwake } from "../core/core.js";
-import { T, codeLabel, tHour, tDay, tClock, tWeekdayDate, W as Wd, units } from "./wx.js";
+import { T, codeLabel, tHour, tDay, tClock, tWeekdayDate, W as Wd, units, store } from "./wx.js";
 import { dayIndex, nextHours, nowcast, summary } from "./model.js";
-import { makeScene, skyClass } from "./scene.js";
-import { wxIcon, loading, go, rangeBar } from "./ui.js";
+import { makeScene, skyClass, applyInk } from "./scene.js";
+import { wxIcon, loading, go, rangeBar, updated } from "./ui.js";
 import { dayRange } from "./model.js";
 import * as places from "./places.js";
+import { dayKind, kindLabel } from "./precip.js";
 
 function clockTicker(el, tz, withDate) {
   const tick = () => {
@@ -30,21 +31,58 @@ export function tvPage(place, s) {
   if (!s) return loading();
   const fc = s.fc, c = fc.current, tz = fc.timezone, d0 = dayIndex(fc), dl = fc.daily;
   const el = h("div.tv." + skyClass(c.weather_code, c.is_day).split(" ").join("."));
+  applyInk(el, c.weather_code, !!c.is_day, { ink: "light" }); // white text, scrim for AA contrast
   const scene = makeScene(c.weather_code, !!c.is_day);
+  const al = (s.alerts || []).slice(0, 2);
   const { min, max } = dayRange(fc, 7);
   el.append(scene.el, h("div.tv-in",
     h("div.tv-top", h("div", h("div.clk"), h("div.clk-d")), h("div.tv-place", place.name, h("span", places.label(place)))),
     h("div.tv-main",
       h("div.tv-now", wxIcon(c.weather_code, !!c.is_day, "xl"), h("div", h("div.tv-temp", T(c.temperature_2m)), h("div.tv-cond", codeLabel(c.weather_code)),
         h("div.tv-sub", `Feels like ${T(c.apparent_temperature)} · H ${T(dl.temperature_2m_max[d0])} L ${T(dl.temperature_2m_min[d0])} · Wind ${Wd(c.wind_speed_10m)}`))),
-      h("p.tv-sum", summary(fc))),
+      h("p.tv-sum", summary(fc)),
+      al.length ? h("div.tv-alerts", { role: "status" }, al.map((a) => h("a.tv-alert." + a.level, { href: "#/alerts" }, h("span", { html: icon("warning"), style: "display:contents" }), h("strong", a.title), " ", h("span", a.text)))) : null),
     h("div.tv-hours", nextHours(fc, 12).filter((_, i) => i % 2 === 0).map((r, i) => h("div", h("span", i ? tHour(r.t, tz) : "Now"), wxIcon(r.weather_code, !!r.is_day), h("strong", T(r.temperature_2m)), h("span.p", (r.precipitation_probability ?? 0) >= 20 ? r.precipitation_probability + "%" : "")))),
     h("div.tv-days", Array.from({ length: 7 }, (_, k) => d0 + k).filter((d) => d < dl.time.length).map((d, k) => h("a.tv-day", { href: "#/day/" + k, tabindex: "0" },
       h("span", k ? tDay(dl.time[d], tz) : "Today"), wxIcon(dl.weather_code[d], true), h("span.lo", T(dl.temperature_2m_min[d])), rangeBar(dl.temperature_2m_min[d], dl.temperature_2m_max[d], min, max), h("span.hi", T(dl.temperature_2m_max[d]))))),
-    h("div.tv-actions", h("a.btn", { href: "#/full" }, "Full forecast"), h("a.btn", { href: "#/places" }, "Places"), h("a.btn", { href: "#/radar" }, "Radar"), h("a.btn", { href: "#/maps" }, "Wind map"), h("a.btn", { href: "#/ambient" }, "Ambient clock"), h("button.btn", { type: "button", onclick: () => places.step(1) }, "Next place"))));
+    h("div.tv-actions", h("a.btn", { href: "#/full" }, "Full forecast"), h("a.btn", { href: "#/places" }, "Places"), h("a.btn", { href: "#/radar" }, "Radar"), h("a.btn", { href: "#/maps" }, "Wind map"), h("a.btn", { href: "#/ambient" }, "Ambient clock"), h("button.btn", { type: "button", onclick: () => places.step(1) }, "Next place"),
+      places.all().length > 1 ? toggleBtn("tvCycle", false, "Cycle places", () => tvCycle(el)) : null,
+      toggleBtn("tvDim", true, "Dim at night", () => tvDim(el, tz))),
+    h("p.tv-upd", updated(s.t, s))));
   clockTicker(el, tz, true);
   awakeWhileShown(el, "weather-tv");
+  tvCare(el, tz);
   return el;
+}
+
+/* ----------------------------------------- TV care: cycle, dim, burn-in */
+// A remote-friendly on/off button for a TV preference (aria-pressed).
+function toggleBtn(key, def, label, after) {
+  const b = h("button.btn.tv-toggle", { type: "button", "aria-pressed": String(store.get(key, def)), onclick: () => { const v = !store.get(key, def); store.set(key, v); b.setAttribute("aria-pressed", String(v)); b.textContent = `${label}: ${v ? "on" : "off"}`; after(); } }, `${label}: ${store.get(key, def) ? "on" : "off"}`);
+  return b;
+}
+// Next saved place every minute (if on and there's more than one).
+let cycleT = 0;
+export function tvCycle(el) {
+  clearTimeout(cycleT);
+  if (!store.get("tvCycle", false) || places.all().length < 2) return;
+  cycleT = setTimeout(() => { if (el.isConnected && document.visibilityState === "visible") places.step(1); }, 60e3);
+}
+// Dim between 23:00 and 06:00 at the place (easier on the eyes and the panel).
+export const nightHour = (hr) => hr >= 23 || hr < 6;
+function tvDim(el, tz) {
+  const hr = +new Intl.DateTimeFormat("en-US", { timeZone: tz || undefined, hour: "numeric", hourCycle: "h23" }).format(new Date());
+  el.classList.toggle("tv-dim", store.get("tvDim", true) && nightHour(hr));
+}
+// Burn-in protection: nudge everything a few pixels every 2 minutes.
+function tvCare(el, tz) {
+  tvCycle(el); tvDim(el, tz);
+  const inner = el.querySelector(".tv-in");
+  const t = setInterval(() => {
+    if (!el.isConnected) { clearInterval(t); clearTimeout(cycleT); return; }
+    tvDim(el, tz);
+    if (inner) inner.style.transform = `translate(${Math.round(Math.random() * 12 - 6)}px, ${Math.round(Math.random() * 12 - 6)}px)`;
+  }, 120e3);
 }
 
 /* ---------------------------------------------------------------- watch */
@@ -64,7 +102,7 @@ export function carPage(place, s) {
     h("div.car-top", h("a.car-exit", { href: "#/" }, h("span", { html: icon("back"), style: "display:contents" }), "Exit"), h("div.clk.car-clock"), h("button.car-exit", { type: "button", onclick: () => places.step(1) }, "Next place")),
     h("div.car-main", wxIcon(c.weather_code, !!c.is_day, "xl"), h("div", h("div.car-temp", T(c.temperature_2m)), h("div.car-cond", codeLabel(c.weather_code)), h("div.car-place", place.name))),
     h("div.car-facts",
-      h("div", h("span", "Rain"), h("strong", (dl.precipitation_probability_max[d0] ?? 0) + "%")),
+      h("div", h("span", kindLabel(dayKind(dl, d0))), h("strong", (dl.precipitation_probability_max[d0] ?? 0) + "%")),
       h("div", h("span", "Wind"), h("strong", Wd(c.wind_speed_10m))),
       h("div", h("span", "High / low"), h("strong", `${T(dl.temperature_2m_max[d0])} / ${T(dl.temperature_2m_min[d0])}`)),
       h("div", h("span", "Visibility"), h("strong", c.visibility >= 10000 ? "Good" : c.visibility >= 1000 ? Math.round(c.visibility / 100) / 10 + (units().dist === "mi" ? "" : " km") : "Fog"))),
@@ -80,6 +118,7 @@ export function compactPage(place, s) {
   if (!s) return loading();
   const fc = s.fc, c = fc.current, tz = fc.timezone, d0 = dayIndex(fc), dl = fc.daily;
   const el = h("div.compact." + skyClass(c.weather_code, c.is_day).split(" ").join("."));
+  applyInk(el, c.weather_code, !!c.is_day, { scene: false });
   el.append(h("button.cp-head", { type: "button", onclick: () => places.step(1), title: "Next place" }, h("span.ellipsis", place.name), h("span", { html: icon("chevron") })),
     h("div.cp-now", wxIcon(c.weather_code, !!c.is_day, "lg"), h("div.cp-temp", T(c.temperature_2m)), h("div.cp-meta", h("strong", codeLabel(c.weather_code)), h("span", `H ${T(dl.temperature_2m_max[d0])} L ${T(dl.temperature_2m_min[d0])}`))),
     h("div.cp-hours", nextHours(fc, 6).map((r, i) => h("div", h("span", i ? tHour(r.t, tz) : "Now"), wxIcon(r.weather_code, !!r.is_day, "sm"), h("strong", T(r.temperature_2m))))),
