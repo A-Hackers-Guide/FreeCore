@@ -162,6 +162,12 @@
         ],
         "audio/x-scpls": [
           ".pls"
+        ],
+        "application/xspf+xml": [
+          ".xspf"
+        ],
+        "application/x-cue": [
+          ".cue"
         ]
       },
       "icons": [

@@ -1,6 +1,7 @@
 // "Start radio": an endless-feeling queue of similar things, built only from
 // free sources. Songs: same artist + same subjects on the Internet Archive,
-// plus matching songs from your library. Stations: stations sharing its tags.
+// similar artists (ListenBrainz open data) with free albums, plus matching
+// songs from your library. Stations: stations sharing its tags.
 import { toast, shuffleArray } from "../core/core.js";
 import * as P from "./player.js";
 import { norm, stationTrack } from "./store.js";
@@ -38,6 +39,15 @@ export async function startRadio(t) {
         const items = shuffleArray(r.items.filter((x) => x.id !== t.ident)).slice(0, 6);
         const albums = await Promise.all(items.map((it) => archiveItem(it.id).catch(() => null)));
         for (const a of albums) if (a && a.tracks.length) pool.push(...shuffleArray(a.tracks.filter((x) => !x.duration || x.duration < 1200)).slice(0, 4));
+      }
+      // Similar artists (ListenBrainz open data) that have free albums.
+      if (t.artist && t.artist !== "Unknown artist") {
+        try {
+          const { similarFree } = await import("./discover.js");
+          const items = shuffleArray(await similarFree(t.artist)).slice(0, 4);
+          const albums = await Promise.all(items.map((it) => archiveItem(it.id).catch(() => null)));
+          for (const a of albums) if (a && a.tracks.length) pool.push(...shuffleArray(a.tracks.filter((x) => !x.duration || x.duration < 1200)).slice(0, 3));
+        } catch {}
       }
     }
     if (!pool.length) { toast("Couldn't find anything similar yet."); return; }

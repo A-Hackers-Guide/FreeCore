@@ -1,28 +1,49 @@
 // Your own music: importing files/folders, the IndexedDB library, cover art,
-// folder handles with re-scan, and playlists (M3U / M3U8 / PLS / JSON import + export).
+// folder handles with re-scan, playlists (M3U / M3U8 / PLS / XSPF / JSON import
+// + export), CUE sheets (one file, many tracks), your own cover art, and
+// compilation albums (many artists, no album artist) kept together.
 import { uid, toast, pickFiles, downloadBlob, h, dialog } from "../core/core.js";
-import { db, emit, hashStr, snapshot, collator, norm, liked } from "./store.js";
+import { db, emit, hashStr, snapshot, collator, norm, liked, on } from "./store.js";
 import { parseTags, guessFromPath, isAudioFile } from "./tags.js";
+import { toXSPF, parseXSPF, parseCUE, cueTracks } from "./formats.js";
 
 /* ------------------------------------------------------------ the library */
 let lib = null; // Map id -> track
 let libP = null;
 export function loadLibrary() {
   if (lib) return Promise.resolve(lib);
-  return libP || (libP = db.all("tracks").then((all) => { lib = new Map(all.map((t) => [t.id, t])); return lib; })
+  return libP || (libP = db.all("tracks").then((all) => { lib = new Map(all.map((t) => [t.id, t])); findComps(); return lib; })
     .catch(() => { lib = new Map(); return lib; }));
 }
 export const libraryTracks = async () => [...(await loadLibrary()).values()];
 export const libraryTrack = async (id) => (await loadLibrary()).get(id);
 export const libraryLoaded = () => lib;
 
-export const albumKey = (t) => encodeURIComponent((t.albumArtist || t.artist || "Unknown artist") + "\u0001" + (t.album || "Unknown album"));
+// Compilations: an album in one folder with 3+ different artists and no album
+// artist tag is shown once, under "Various artists".
+let comps = new Set();
+const dirOf = (t) => String(t.path || "").replace(/[^/]*$/, "");
+const compKey = (t) => (t.dirId || "") + "\u0001" + dirOf(t) + "\u0001" + norm(t.album);
+function findComps() {
+  const m = new Map();
+  if (lib) for (const t of lib.values()) {
+    if (t.albumArtist || !t.album || t.fileId) continue;
+    const k = compKey(t);
+    if (!m.has(k)) m.set(k, new Set());
+    m.get(k).add(norm(t.artist));
+  }
+  comps = new Set([...m].filter(([, a]) => a.size >= 3).map(([k]) => k));
+}
+on("library", findComps);
+export const isCompilation = (t) => !!t && (/^various( artists)?$/i.test(t.albumArtist || "") || (!t.albumArtist && t.album && comps.has(compKey(t))));
+export const albumArtistOf = (t) => t.albumArtist || (isCompilation(t) ? "Various artists" : t.artist) || "Unknown artist";
+export const albumKey = (t) => encodeURIComponent(albumArtistOf(t) + "\u0001" + (t.album || "Unknown album"));
 export function albumsOf(tracks) {
   const m = new Map();
   for (const t of tracks) {
     const k = albumKey(t);
     let a = m.get(k);
-    if (!a) m.set(k, a = { key: k, title: t.album || "Unknown album", artist: t.albumArtist || t.artist || "Unknown artist", tracks: [], year: "", artId: null, added: 0 });
+    if (!a) m.set(k, a = { key: k, title: t.album || "Unknown album", artist: albumArtistOf(t), compilation: isCompilation(t), tracks: [], year: "", artId: null, added: 0 });
     a.tracks.push(t);
     if (!a.artId && t.artId) a.artId = t.artId;
     if (!a.year && t.year) a.year = t.year;
@@ -265,7 +286,7 @@ export async function clearLibrary() {
 // Get a playable File for a local track (asks for folder permission again
 // after a reload when needed; that needs a user gesture, so callers pass `ask`).
 export async function localFile(t, ask = true) {
-  const rec = await db.get("files", t.id);
+  const rec = await db.get("files", t.fileId || t.id); // CUE slices point at the song holding the audio
   if (!rec) throw Object.assign(new Error("This song is no longer in your library."), { code: "missing" });
   if (rec.blob) return rec.blob;
   if (rec.handle) {
@@ -400,6 +421,11 @@ export function parsePLS(text) {
 }
 export function exportPlaylist(name, tracks, format) {
   if (format === "pls") { downloadBlob(new Blob([toPLS(tracks)], { type: "audio/x-scpls" }), safeName(name) + ".pls"); return; }
+  if (format === "xspf") {
+    const items = tracks.map((t) => ({ location: trackLocation(t), title: t.title, creator: t.kind === "radio" ? "" : t.artist, album: t.album, duration: t.duration, image: /^https:/.test(t.art || "") ? t.art : "" }));
+    downloadBlob(new Blob([toXSPF(name, items)], { type: "application/xspf+xml" }), safeName(name) + ".xspf");
+    return;
+  }
   if (format === "json") {
     const data = { format: "freemusic-playlist", version: 1, name, exported: new Date().toISOString(), tracks: tracks.map(snapshot) };
     downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), safeName(name) + ".json");
@@ -453,8 +479,9 @@ export function parseM3U(text) {
 // Import a playlist file: picked by the user, or handed over by the OS
 // (file handlers / share target) as `file`.
 export async function importPlaylistFile(file) {
-  if (!file) [file] = await pickFiles({ accept: ".m3u,.m3u8,.pls,.json,audio/x-mpegurl,audio/x-scpls,application/json", multiple: false });
+  if (!file) [file] = await pickFiles({ accept: ".m3u,.m3u8,.pls,.xspf,.cue,.json,audio/x-mpegurl,audio/x-scpls,application/xspf+xml,application/json", multiple: false });
   if (!file) return null;
+  if (/\.cue$/i.test(file.name)) return importCue(file);
   const text = await file.text();
   const base = file.name.replace(/\.[^.]+$/, "");
   let name = base, tracks = [], skipped = 0;
@@ -470,11 +497,11 @@ export async function importPlaylistFile(file) {
       if (t.kind === "local") {
         const hit = L.get(t.id) || [...L.values()].find((x) => norm(x.title) === norm(t.title) && norm(x.artist) === norm(t.artist));
         if (hit) tracks.push(snapshot(hit)); else skipped++;
-      } else if (["archive", "radio", "url"].includes(t.kind) && (t.src || t.station)) tracks.push(snapshot(t));
+      } else if (["archive", "radio", "url", "book", "podcast"].includes(t.kind) && (/^https?:\/\//.test(String(t.src || "")) || t.station)) tracks.push(snapshot(t));
       else skipped++;
     }
   } else {
-    const m = /\.pls$/i.test(file.name) || /^\s*\[playlist\]/i.test(text) ? parsePLS(text) : parseM3U(text);
+    const m = /\.xspf$/i.test(file.name) || /<playlist[\s>][\s\S]*xspf/i.test(text) ? parseXSPF(text) : /\.pls$/i.test(file.name) || /^\s*\[playlist\]/i.test(text) ? parsePLS(text) : parseM3U(text);
     if (m.name) name = m.name;
     for (const e of m.entries) {
       const t = await resolveEntry(e.loc, e.info);
@@ -487,9 +514,91 @@ export async function importPlaylistFile(file) {
   return p;
 }
 
+/* -------------------------------------------------------------- CUE sheets */
+// A .cue describes several tracks inside one big audio file. The file must be
+// in your library (or you pick it now); the tracks become a playlist whose
+// entries play just their slice of the file.
+export async function importCue(file) {
+  if (!file) [file] = await pickFiles({ accept: ".cue", multiple: false });
+  if (!file) return null;
+  const cue = parseCUE(await file.text());
+  if (!cue.files.length || !cue.files.some((f) => f.tracks.length)) { toast("That CUE sheet has no tracks."); return null; }
+  const L = await loadLibrary();
+  const base = (n) => norm(String(n || "").replace(/\\/g, "/").split("/").pop().replace(/\.[^.]+$/, ""));
+  const out = [];
+  for (let fi = 0; fi < cue.files.length; fi++) {
+    const f = cue.files[fi];
+    if (!f.tracks.length) continue;
+    let parent = [...L.values()].find((t) => !t.fileId && base(t.name || t.path) === base(f.name));
+    if (!parent) {
+      const ok = await dialog({ title: "Where is the audio?", body: h("p", `The CUE sheet needs "${f.name}". Pick that file (FLAC, WAV, MP3…) to add it to your library.`), actions: [{ label: "Cancel", value: false }, { label: "Pick the file", primary: true, value: true }] });
+      if (!ok) return null;
+      const [audio] = await pickFiles({ accept: "audio/*,.flac,.wav,.ape,.mp3,.ogg,.m4a", multiple: false });
+      if (!audio) return null;
+      await importFiles([audio]);
+      parent = [...(await loadLibrary()).values()].find((t) => !t.fileId && t.name === audio.name && t.size === audio.size);
+      if (!parent) return null;
+    }
+    for (const c of cueTracks(cue, fi, parent.duration || 0)) {
+      out.push({ id: "c:" + hashStr(parent.id + "|" + fi + "|" + c.n), kind: "local", fileId: parent.id, dirId: parent.dirId, path: parent.path, name: parent.name,
+        title: c.title, artist: c.artist || parent.artist, album: c.album || parent.album, albumArtist: cue.performer || parent.albumArtist || "", genre: cue.genre || parent.genre || "",
+        year: cue.date || parent.year || "", track: c.n, start: c.start, ...(c.end != null ? { end: c.end } : {}), duration: c.duration || 0, artId: parent.artId || null });
+    }
+  }
+  if (!out.length) return null;
+  const p = await playlists.create(cue.title || file.name.replace(/\.cue$/i, ""), out);
+  toast(`"${p.name}": ${out.length} tracks from the CUE sheet.`);
+  return p;
+}
+
+/* ------------------------------------------------------------- cover art */
+// Your own cover for library songs (stored here; the files aren't changed).
+// Survives re-scans like tag edits do.
+export async function setCover(tracks, file) {
+  if (!file) [file] = await pickFiles({ accept: "image/*", multiple: false });
+  if (!file) return false;
+  const blob = await squareImage(file, 800).catch(() => null);
+  if (!blob) { toast("That image couldn't be read."); return false; }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const artId = await saveArt({ mime: "image/jpeg", data: bytes });
+  await patchTracks(tracks, { artId });
+  toast(tracks.length === 1 ? "Cover changed." : `Cover changed for ${tracks.length} songs.`);
+  return true;
+}
+export async function removeCover(tracks) { await patchTracks(tracks, { artId: null }); await pruneArt(); toast("Cover removed."); }
+async function patchTracks(tracks, patch) {
+  const L = await loadLibrary();
+  const recs = [];
+  for (const t of tracks) {
+    const old = L.get(t.id);
+    if (!old) continue;
+    const rec = { ...old, ...patch, tagEdits: { ...(old.tagEdits || {}), ...patch } };
+    L.set(t.id, rec); recs.push([t.id, rec]);
+  }
+  if (recs.length) await db.putMany("tracks", recs);
+  emit("library");
+}
+function squareImage(file, size) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(img.naturalWidth, img.naturalHeight);
+      const out = Math.min(size, s);
+      const c = document.createElement("canvas");
+      c.width = c.height = out;
+      c.getContext("2d").drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, out, out);
+      URL.revokeObjectURL(url);
+      c.toBlob((b) => (b ? res(b) : rej(new Error("encode"))), "image/jpeg", 0.88);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("image")); };
+    img.src = url;
+  });
+}
+
 // Keep Liked songs / playlists from pointing at deleted local songs.
 export async function exists(t) {
   if (t.kind !== "local") return true;
-  return (await loadLibrary()).has(t.id);
+  return (await loadLibrary()).has(t.fileId || t.id);
 }
 export { liked };

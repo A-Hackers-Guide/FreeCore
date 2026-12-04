@@ -11,13 +11,12 @@ import { libraryPage, localAlbumPage, artistPage } from "./libview.js";
 import { buildDock, nowPage, openEQ } from "./nowplaying.js";
 import { toggleLike, emptyState, go, btn } from "./ui.js";
 import { clearLibrary, storageInfo, loadLibrary, backfillDurations, importPlaylistFile, importFiles } from "./library.js";
-import { db } from "./store.js";
 import { podcastsPage, podcastPage, refreshSubs, updateBadge } from "./podcasts.js";
 import { booksPage, bookPage, bookmarkNow } from "./books.js";
 import { downloadsPage } from "./downloads.js";
 import { statsPage, historyPage } from "./stats.js";
 import { smartPage } from "./smart.js";
-import { carPage, watchForCar } from "./car.js";
+import { carPage, watchForCar, voiceAction } from "./car.js";
 import { alarmPage, arm as armAlarm } from "./alarm.js";
 import { openKaraoke, openAmbient, startAmbientIdle } from "./karaoke.js";
 import { canPiP, openPiP } from "./pip.js";
@@ -30,16 +29,28 @@ import { djPage } from "./dj.js";
 import { listenBrainzPage, lbSettings } from "./listenbrainz.js";
 import { duplicatesPage, startWatching } from "./libtools.js";
 import { openEffects, fxSummary } from "./effects.js";
+import { discoverPage, moodPage, genrePage, mixPage } from "./discover.js";
+import { radioMapPage } from "./radiomap.js";
+import { heardPage } from "./nowonair.js";
+import { sharedPage } from "./share.js";
+import { partyPage } from "./party.js";
+import { studioPage } from "./studio.js";
+import { storagePage, clearLyricsCache } from "./storage.js";
+import { analyzeLibrary, analysisCount } from "./analysis.js";
 import "./chapters.js";
 import "./commands.js";
 
 // Secondary destinations: side nav on big screens, the ☰ menu on phones.
 const MORE = [
+  { href: "#/discover", label: "Discover", icon: "star" },
+  { href: "#/radio/map", label: "Radio map", icon: "map" },
   { href: "#/concerts", label: "Live concerts", icon: "record" },
   { href: "#/classical", label: "Classical", icon: "album" },
   { href: "#/sounds", label: "Sleep & focus sounds", icon: "sleep" },
   { href: "#/dj", label: "Party mode", icon: "equalizer" },
   { href: "#/tools", label: "Musician tools", icon: "mic" },
+  { href: "#/studio", label: "Studio", icon: "record" },
+  { href: "#/party", label: "Party queue", icon: "devices" },
   { href: "#/books", label: "Audiobooks", icon: "bookmark" },
   { href: "#/playlists", label: "Playlists", icon: "playlist" },
   { href: "#/liked", label: "Liked songs", icon: "heart" },
@@ -48,6 +59,8 @@ const MORE = [
   { href: "#/stats", label: "Stats & year in review", icon: "equalizer" },
   { href: "#/car", label: "Car mode", icon: "car" },
   { href: "#/alarm", label: "Alarm clock", icon: "timer" },
+  { href: "#/heard", label: "Heard on the radio", icon: "radio" },
+  { href: "#/storage", label: "Storage", icon: "folder" },
   { href: "#/now", label: "Now playing", icon: "music" },
 ];
 const { main, dock } = shell({
@@ -62,11 +75,15 @@ const { main, dock } = shell({
     { href: "#/playlists", label: "Playlists", icon: "playlist" },
     "-",
     { label: "Discover" },
+    { href: "#/discover", label: "For you & moods", icon: "star" },
+    { href: "#/radio/map", label: "Radio map", icon: "map" },
     { href: "#/concerts", label: "Live concerts", icon: "record" },
     { href: "#/classical", label: "Classical", icon: "album" },
     { href: "#/sounds", label: "Sleep & focus", icon: "sleep" },
     { href: "#/dj", label: "Party mode", icon: "equalizer" },
     { href: "#/tools", label: "Musician tools", icon: "mic" },
+    { href: "#/studio", label: "Studio", icon: "record" },
+    { href: "#/party", label: "Party queue", icon: "devices" },
     "-",
     { label: "Your music" },
     { href: "#/liked", label: "Liked songs", icon: "heart" },
@@ -79,6 +96,7 @@ const { main, dock } = shell({
     { href: "#/now", label: "Now playing", icon: "music" },
     { href: "#/car", label: "Car mode", icon: "car" },
     { href: "#/alarm", label: "Alarm clock", icon: "timer" },
+    { href: "#/storage", label: "Storage", icon: "folder" },
   ],
   topActions: [iconBtn("menu", "More", (e) => menu(e, MORE.map((m) => ({ label: m.label, icon: m.icon, onclick: () => go(m.href) }))), "top-more")],
 });
@@ -90,6 +108,7 @@ const router = makeRouter(main, { notFound });
 router
   .add("/", () => homePage())
   .add("/radio", (p, q) => radioPage(q))
+  .add("/radio/map", () => radioMapPage())
   .add("/radio/tag/:tag", (p) => radioTagPage(p))
   .add("/radio/country/:code", (p) => radioCountryPage(p))
   .add("/radio/language/:lang", (p) => radioLanguagePage(p))
@@ -97,7 +116,7 @@ router
   .add("/search", (p, q) => searchPage(q))
   .add("/library", () => libraryPage({ tab: "songs" }))
   .add("/library/duplicates", () => duplicatesPage())
-  .add("/library/:tab", (p) => libraryPage(p))
+  .add("/library/:tab", (p, q) => libraryPage({ ...p, q }))
   .add("/album/:id", (p) => archiveAlbumPage(p))
   .add("/archive/:shelf", (p, q) => archiveCollectionPage(p, q))
   .add("/local-album/:key", (p) => localAlbumPage(p))
@@ -123,7 +142,16 @@ router
   .add("/sounds", (p, q) => soundsPage(q))
   .add("/tools", (p, q) => toolsPage(q))
   .add("/dj", () => djPage())
-  .add("/listenbrainz", (p, q) => listenBrainzPage(q));
+  .add("/listenbrainz", (p, q) => listenBrainzPage(q))
+  .add("/discover", (p, q) => discoverPage(q))
+  .add("/discover/mood/:id", (p) => moodPage(p))
+  .add("/discover/genre/:id", (p) => genrePage(p))
+  .add("/discover/mix/:id", (p) => mixPage(p))
+  .add("/heard", () => heardPage())
+  .add("/shared", (p, q) => sharedPage(q))
+  .add("/party", () => partyPage())
+  .add("/studio", (p, q) => studioPage(q))
+  .add("/storage", () => storagePage());
 router.onChange((path) => { document.documentElement.dataset.route = path.split("/")[1] || "home"; });
 
 // Window title follows what's playing.
@@ -174,7 +202,7 @@ setTimeout(() => refreshSubs(), 6000); // check subscriptions for new episodes
 // right away (and can be added to the library), playlists are imported.
 async function openFiles(files) {
   const audio = files.filter((f) => isAudioFile(f.name, f.type));
-  const lists = files.filter((f) => /\.(m3u8?|pls)$/i.test(f.name));
+  const lists = files.filter((f) => /\.(m3u8?|pls|xspf|cue)$/i.test(f.name));
   for (const f of lists) { const p = await importPlaylistFile(f); if (p) go("#/playlist/" + p.id); }
   if (audio.length) {
     const tracks = audio.map((f) => ({ id: "t:" + hashStr(f.name + f.size + f.lastModified), kind: "url", transient: true, title: f.name.replace(/\.[^.]+$/, ""), artist: "Opened file", src: URL.createObjectURL(f) }));
@@ -248,6 +276,8 @@ shortcut("p", "Mini player window", () => (canPiP() ? openPiP() : toast("This br
 shortcut("s", "Shuffle on / off", () => { P.setShuffle(!P.player.shuffle); toast(P.player.shuffle ? "Shuffle on" : "Shuffle off", { ms: 1200 }); });
 shortcut("r", "Repeat: off / all / one", () => { const r = P.cycleRepeat(); toast(r === "off" ? "Repeat off" : r === "all" ? "Repeat all" : "Repeat one", { ms: 1200 }); });
 shortcut("e", "Equalizer", () => openEQ());
+shortcut("v", "Voice command", () => voiceAction());
+shortcut("ctrl+z", "Undo the last queue change", () => { const l = P.undoQueue(); toast(l ? "Undone: " + l : "Nothing to undo", { ms: 1500 }); });
 
 /* --------------------------------------------------------------- settings */
 extraSettings.music = () => {
@@ -260,6 +290,8 @@ extraSettings.music = () => {
     return h("label.field", h("span", label), s);
   };
   const usage = h("span.muted.small", "");
+  const analysed = h("div.muted.small", "Waveforms and loudness for every song, ahead of time.");
+  analysisCount().then((n) => { if (n) analysed.textContent = `${n} songs analysed. Runs one song at a time.`; });
   storageInfo().then((s) => { if (s && s.quota) usage.textContent = `Storage used on this device: ${fmt.bytes(s.usage)} of ${fmt.bytes(s.quota)}.`; });
   const eq = P.getEQ();
   return h("div.stack.music-settings",
@@ -267,6 +299,11 @@ extraSettings.music = () => {
     h("div.setting", h("div.grow", h("div", "Equalizer"), h("div.muted.small", eq.enabled ? "On · " + (P.PRESETS[eq.preset] ? P.PRESETS[eq.preset].name : "Custom") : "Off")), btn("tune", "Open", () => openEQ(), "ghost sm")),
     h("div.setting", h("div.grow", h("div", "Audio effects"), h("div.muted.small", fxSummary() || "Off · vocal remover, 8D, bass boost, reverb, key shift, mono, balance")), btn("tune", "Open", () => openEffects(), "ghost sm")),
     toggle("normalize", false, "Volume normalisation", "Evens out loud and quiet songs (free music, your library, downloads).", (on) => P.setNormalize(on)),
+    toggle("replayGain", false, "Loudness matching (ReplayGain)", "Measures each song on this device (−14 LUFS) and plays them all at the same loudness. Works for your library and downloads.", (on) => P.setReplayGain(on)),
+    toggle("analyzeStreams", false, "Waveforms for streamed songs", "Also measure free Internet Archive songs (downloads each one a second time)."),
+    toggle("waveSeek", true, "Waveform seek bar", "Show the song's shape behind the seek bar in Now playing."),
+    toggle("smartSpeed", false, "Smart speed for spoken audio", "Shortens silences in audiobooks and downloaded podcast episodes.", (on) => P.setSmartSpeed(on)),
+    h("div.setting", h("div.grow", h("div", "Analyse my library"), analysed), btn("equalizer", "Analyse", () => analyzeLibrary(), "ghost sm")),
     toggle("smartShuffle", true, "Smart shuffle", "Shuffle plays liked songs a little sooner, avoids repeats and the same artist twice in a row."),
     select("fade", 0, "Crossfade between songs", [[0, "Off (gapless)"], [2, "2 seconds"], [4, "4 seconds"], [6, "6 seconds"], [8, "8 seconds"], [12, "12 seconds"]], Number),
     select("quality", "high", "Internet Archive audio quality", [["high", "High (VBR MP3, best available)"], ["standard", "Standard (128 kbps)"], ["saver", "Data saver (64 kbps when available)"]]),
@@ -276,12 +313,13 @@ extraSettings.music = () => {
     lbSettings(),
     usage,
     h("div.row.wrap",
+      btn("folder", "Storage", () => go("#/storage"), "ghost sm"),
       btn("download", "Downloads", () => go("#/downloads"), "ghost sm"),
       btn("upload", "Import stations", () => importStations(), "ghost sm"),
       btn("history", "Clear history", async () => {
         if (await confirmDialog("Clear listening history?", "Recently played songs, stations and searches will be forgotten. (Stats have their own reset on the Stats page.)", "Clear", true)) { history.clear(); toast("History cleared."); }
       }, "ghost sm"),
-      btn("lyrics", "Clear lyrics cache", async () => { await db.clear("lyrics"); toast("Lyrics cache cleared."); }, "ghost sm"),
+      btn("lyrics", "Clear lyrics cache", async () => { await clearLyricsCache(); toast("Lyrics cache cleared (lyrics you timed yourself are kept)."); }, "ghost sm"),
       btn("delete", "Clear library", async () => {
         if (await confirmDialog("Remove all your songs?", "Every song, folder link and cover in your FreeMusic library is removed from this browser. Your original files aren't touched. Playlists and liked songs stay, but local songs in them won't play.", "Remove everything", true)) {
           await clearLibrary(); toast("Library cleared.");

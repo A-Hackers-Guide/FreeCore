@@ -13,7 +13,14 @@
 // separate speeds for music and spoken word (pitch preserved), resume and
 // intro/outro skipping for podcasts and audiobooks, smart shuffle, and a
 // listening log ("listen" events) for the stats screen.
+//
+// Also: queue undo + earlier queues, a crossfade length per queue (playlists
+// can have their own), ReplayGain-style loudness levelling from on-device
+// analysis (analysis.js provides the gain), CUE-sheet slices of one file
+// (track.start / track.end, with seamless hand-over between slices) and
+// "smart speed" for spoken word (speeds through silences, like Overcast).
 import { toast, clamp, shuffleArray, uid, throttle } from "../core/core.js";
+import { dbToGain, rmsDb, smartSpeedStep } from "./audiomath.js";
 import { store, emit, history, isStream, isSpoken, pageIsHttps, prefs, snapshot, positions, podPrefs, liked } from "./store.js";
 import { isDownloaded, offlineURL } from "./offline.js";
 import { registerClick } from "./sources.js";
@@ -72,6 +79,8 @@ let errors = 0;
 let played = false;
 let stallTimer = null;
 let sleep = null, sleepTimer = null, sleepMul = 1;
+let queueFade = null; // crossfade seconds for this queue (null = the setting)
+const fadeSec = () => (queueFade != null ? queueFade : prefs.fade);
 const state = { playing: false, buffering: false };
 
 const withQid = (t) => ({ ...snapshot(t), qid: uid() });
@@ -214,8 +223,9 @@ function applyLevels() {
   const base = (muted ? 0 : volume) * sleepMul;
   for (const el of EL) {
     const m = el._mul == null ? 1 : el._mul;
-    if (ctx && el._gain) { el.volume = 1; el._gain.gain.value = m; }
-    else el.volume = clamp(base * m, 0, 1);
+    const rg = el._rg || 1;
+    if (ctx && el._gain) { el.volume = 1; el._gain.gain.value = m * rg; }
+    else el.volume = clamp(base * m * Math.min(1, rg), 0, 1);
   }
   if (ctx) master.gain.value = base;
 }
@@ -242,6 +252,8 @@ function stopEl(el) {
   el.removeAttribute("src");
   el._qid = null;
   el._mul = 1;
+  el._rg = 1;
+  el._fileId = null;
   try { el.load(); } catch {}
   if (pre && pre.el === el) pre = null;
 }
@@ -250,6 +262,7 @@ function stopEl(el) {
 const needsPlain = (t) => isStream(t) || (t.kind === "podcast" && !isDownloaded(t.id));
 export const processingFor = (t) => !!t && !needsPlain(t);
 export const rateFor = (t) => (!t || isStream(t) ? 1 : isSpoken(t) ? spokenRate : rate);
+const off0 = (t) => (t && t.start != null ? +t.start || 0 : 0);
 async function srcFor(t, ask) {
   if (t.kind !== "radio" && isDownloaded(t.id)) { const u = await offlineURL(t.id); if (u) return u; }
   if (t.kind === "local") return URL.createObjectURL(await localFile(t, ask));
@@ -276,12 +289,16 @@ async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true }
   if (!at && isSpoken(t)) at = positions.resumeAt(t.id);
   if (!at && t.kind === "podcast" && t.podId) at = podPrefs.get(t.podId).intro || 0;
   let el, ready = false;
+  // The next slice of the same CUE-sheet file just carries on playing.
+  const contiguous = !plain && !at && old && old !== R && t.fileId && old._fileId === t.fileId && old.getAttribute("src") && !old.paused && Math.abs(old.currentTime - off0(t)) < 1.5;
   if (plain) el = R;
+  else if (contiguous) { el = old; ready = true; }
   else if (pre && pre.qid === t.qid && pre.el._qid === t.qid && pre.el !== old) { el = pre.el; ready = true; }
   else el = old === A ? B : A;
   pre = null;
   if (fading && (fading.el === el || !xfade)) { stopEl(fading.el); fading = null; }
   if (old && old !== el) { if (xfade && !plain) startFade(old); else stopEl(old); }
+  if (contiguous) el._qid = t.qid;
   cur = el;
   played = false;
   el._mul = xfade ? 0 : 1;
@@ -291,7 +308,7 @@ async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true }
   emitState();
   updateMediaSession();
   save();
-  if (!ready || el === old) {
+  if (!ready || (el === old && !contiguous)) {
     let url;
     try { url = await srcFor(t, ask); }
     catch (e) {
@@ -303,16 +320,24 @@ async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true }
     el._upgraded = t.kind === "radio" && url !== (t.src || "");
     setSrc(el, url);
     el._qid = t.qid;
+    el._fileId = t.fileId || null;
   }
+  el._end = t.end != null ? +t.end : null;
+  el._cueEnd = false;
   el.defaultPlaybackRate = el.playbackRate = rateFor(t);
+  applyRG(el, t, tok);
   if (el !== R) el.preservesPitch = el.mozPreservesPitch = el.webkitPreservesPitch = isSpoken(t) ? true : keepPitch;
   el._outro = false;
   applyLevels();
-  if (at > 0 && !isStream(t)) seekWhenReady(el, at);
+  const absAt = (at || 0) + off0(t);
+  if (absAt > 0 && !isStream(t) && !contiguous) seekWhenReady(el, absAt);
   if (t.kind === "radio" && t.uuid) registerClick(t.uuid);
   if (isStream(t)) stallTimer = setTimeout(() => { if (cur === el && current() === t && !state.playing && state.buffering) failed(t, `"${t.title}" isn't responding.`); }, 20000);
-  if (autoplay) await doPlay();
-  else { state.buffering = false; emitState(); }
+  if (autoplay) {
+    await doPlay();
+    // A CUE slice that carried on in the same element gets no new "playing" event.
+    if (contiguous && cur === el && !el.paused && tok === loadTok) { state.playing = true; state.buffering = false; played = true; history.add(t); emitState(); positionState(); }
+  } else { state.buffering = false; emitState(); }
 }
 function seekWhenReady(el, at) {
   const go = () => { try { el.currentTime = at; } catch {} };
@@ -320,7 +345,8 @@ function seekWhenReady(el, at) {
 }
 async function doPlay() {
   if (!cur) return;
-  if (cur !== R && (eqActive() || prefs.normalize || fxWanted())) ensureGraph();
+  const t0 = current();
+  if (cur !== R && (eqActive() || prefs.normalize || fxWanted() || (t0 && isSpoken(t0) && ssOn()))) ensureGraph();
   if (ctx && cur !== R && ctx.state !== "running") ctx.resume().catch(() => {});
   try { await cur.play(); }
   catch (e) {
@@ -330,8 +356,8 @@ async function doPlay() {
 }
 
 function startFade(el) {
-  const d = el.duration - el.currentTime;
-  fading = { el, t0: performance.now(), dur: Math.max(0.5, isFinite(d) ? d : prefs.fade) * 1000 };
+  const d = (el._end != null ? el._end : el.duration) - el.currentTime;
+  fading = { el, t0: performance.now(), dur: Math.max(0.5, isFinite(d) ? d : fadeSec()) * 1000 };
   tickFade();
 }
 function tickFade() {
@@ -363,6 +389,7 @@ async function preloadNext() {
     if (tok !== loadTok || !pre || pre.qid !== t.qid) { if (url.startsWith("blob:")) URL.revokeObjectURL(url); return; }
     setSrc(el, url);
     el._qid = t.qid;
+    el._fileId = t.fileId || null;
     el._mul = 1;
     el.preload = "auto";
     el.load();
@@ -387,7 +414,7 @@ for (const el of EL) {
   el.addEventListener("durationchange", () => {
     if (el !== cur) return;
     const t = current();
-    if (t && isFinite(el.duration) && el.duration > 0 && Math.abs((t.duration || 0) - el.duration) > 1) { t.duration = el.duration; if (t.kind === "local") fixDuration(t.id, el.duration); emit("queue"); }
+    if (t && t.start == null && isFinite(el.duration) && el.duration > 0 && Math.abs((t.duration || 0) - el.duration) > 1) { t.duration = el.duration; if (t.kind === "local") fixDuration(t.id, el.duration); emit("queue"); }
     emit("time", times());
     positionState();
   });
@@ -405,6 +432,10 @@ export function times() {
   if (!el || !el.getAttribute("src")) { const t = current(); return { time: pendingPos || 0, duration: t && !isStream(t) ? t.duration || 0 : Infinity, live: !!t && t.kind === "radio" }; }
   const t = current();
   const live = !!t && t.kind === "radio" || !isFinite(el.duration);
+  if (t && t.start != null && !live) {
+    const o = off0(t), end = t.end != null ? +t.end : el.duration;
+    return { time: clamp(el.currentTime - o, 0, Math.max(0, end - o)), duration: Math.max(0, end - o), live: false };
+  }
   return { time: el.currentTime, duration: live ? Infinity : el.duration || (t && t.duration) || 0, live };
 }
 
@@ -414,8 +445,11 @@ function onTime() {
   emit("time", times());
   saveSoon();
   if (isStream(t)) return;
-  const el = cur, d = el.duration, rem = d - el.currentTime;
-  if (!isFinite(d)) return;
+  const el = cur;
+  if (!isFinite(el.duration)) return;
+  // CUE slices end before the file does.
+  if (el._end != null && el.currentTime >= el._end - 0.05 && !el._cueEnd) { el._cueEnd = true; onEnded(); return; }
+  const end = el._end != null ? el._end : el.duration, d = end - off0(t), rem = end - el.currentTime;
   // A-B repeat: jump back to A whenever B is reached.
   if (ab && ab.b != null && el.currentTime >= ab.b) { try { el.currentTime = ab.a; } catch {} return; }
   if (isSpoken(t)) {
@@ -424,9 +458,11 @@ function onTime() {
     const outro = t.kind === "podcast" && t.podId ? podPrefs.get(t.podId).outro : 0;
     if (outro > 0 && d > outro + 60 && rem <= outro && !el._outro) { el._outro = true; onEnded(); return; }
   }
-  if (el.currentTime > 3 && (rem < 45 || el.currentTime > d / 2)) preloadNext();
-  const f = prefs.fade;
-  if (f > 0 && !isSpoken(t) && cur !== R && !fading && d > f * 2 + 5 && rem <= f && rem > 0.25 && repeat !== "one" && !(sleep && sleep.mode === "track") && !el.paused) {
+  const ni0 = nextIndex();
+  const sameFile = t.fileId && ni0 >= 0 && queue[ni0] && queue[ni0].fileId === t.fileId;
+  if (el.currentTime - off0(t) > 3 && (rem < 45 || el.currentTime - off0(t) > d / 2) && !sameFile) preloadNext();
+  const f = fadeSec();
+  if (f > 0 && !isSpoken(t) && cur !== R && !fading && !sameFile && d > f * 2 + 5 && rem <= f && rem > 0.25 && repeat !== "one" && !(sleep && sleep.mode === "track") && !el.paused) {
     const ni = nextIndex();
     if (ni >= 0 && ni !== index && !needsPlain(queue[ni]) && !isSpoken(queue[ni])) startAt(ni, { xfade: true, ask: false });
   }
@@ -474,7 +510,7 @@ function onEnded() {
     return;
   }
   if (t && t.kind === "radio") { failed(t, `"${t.title}" stopped streaming.`); return; }
-  if (repeat === "one") { cur.currentTime = 0; doPlay(); return; }
+  if (repeat === "one") { cur.currentTime = off0(t); cur._cueEnd = false; doPlay(); return; }
   const ni = nextIndex();
   if (ni >= 0) startAt(ni, { ask: false });
   else { state.playing = false; emitState(); pendingPos = 0; save(); }
@@ -585,8 +621,8 @@ if ("mediaSession" in navigator) {
 /* ----------------------------------------------------------- persistence */
 function save() {
   const t = current();
-  pendingPos = cur && cur.getAttribute("src") && t && !isStream(t) ? cur.currentTime : pendingPos;
-  store.set("session", { queue: queue.map((q) => ({ ...snapshot(q), qid: q.qid })), index, pos: t && !isStream(t) ? pendingPos : 0, orig });
+  pendingPos = cur && cur.getAttribute("src") && t && !isStream(t) && cur._qid === t.qid ? times().time : pendingPos;
+  store.set("session", { queue: queue.map((q) => ({ ...snapshot(q), qid: q.qid })), index, pos: t && !isStream(t) ? pendingPos : 0, orig, fade: queueFade });
 }
 addEventListener("pagehide", () => { save(); savePos(true); flushListen(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") save(); });
@@ -601,6 +637,7 @@ export function restore() {
   index = clamp(curQ && !curQ.transient ? queue.findIndex((q) => q.qid === curQ.qid) : 0, 0, queue.length - 1);
   if (curQ && curQ.transient) s.pos = 0;
   orig = Array.isArray(s.orig) ? s.orig : null;
+  queueFade = typeof s.fade === "number" ? s.fade : null;
   pendingPos = +s.pos || 0;
   emit("queue");
   emit("track", current());
@@ -637,7 +674,7 @@ export function next() {
 export function prev() {
   if (!queue.length) return;
   const t = current();
-  if (cur && t && !isStream(t) && cur.currentTime > 3) { seek(0); return; }
+  if (cur && t && !isStream(t) && times().time > 3) { seek(0); return; }
   const pi = index > 0 ? index - 1 : repeat === "all" ? queue.length - 1 : 0;
   if (pi === index && t && !isStream(t)) { seek(0); return; }
   startAt(pi, { autoplay: true });
@@ -646,8 +683,9 @@ export function seek(sec) {
   const t = current();
   if (!t || isStream(t)) return;
   if (!cur || !cur.getAttribute("src") || cur._qid !== t.qid) { pendingPos = Math.max(0, sec); emit("time", times()); return; }
-  const d = isFinite(cur.duration) ? cur.duration : t.duration || 0;
-  try { cur.currentTime = clamp(sec, 0, Math.max(0, d - 0.25)); } catch {}
+  const o = off0(t);
+  const d = t.end != null ? +t.end : isFinite(cur.duration) ? cur.duration : o + (t.duration || 0);
+  try { cur.currentTime = clamp(sec + o, o, Math.max(o, d - 0.25)); cur._cueEnd = false; } catch {}
   emit("time", times());
   positionState();
 }
@@ -655,8 +693,11 @@ export const seekBy = (d) => seek(times().time + d);
 
 // opts.shuffle true/false also switches shuffle mode; keepOrder plays in list
 // order without touching the mode (used for radio station lists).
-export function setQueue(tracks, start = 0, { shuffle: sh, autoplay = true, keepOrder = false, at = 0 } = {}) {
+export function setQueue(tracks, start = 0, { shuffle: sh, autoplay = true, keepOrder = false, at = 0, fade } = {}) {
   if (!tracks.length) return;
+  remember("Play something else");
+  archiveQueue();
+  queueFade = typeof fade === "number" ? fade : null;
   const q = tracks.map(withQid);
   const useShuffle = keepOrder ? false : sh != null ? sh : shuffle;
   if (sh != null && sh !== shuffle) { shuffle = sh; store.set("shuffle", shuffle); emit("mode"); }
@@ -673,6 +714,7 @@ export function setQueue(tracks, start = 0, { shuffle: sh, autoplay = true, keep
 }
 export function playNext(tracks) {
   if (!queue.length) return setQueue(tracks);
+  remember("Play next");
   const q = tracks.map(withQid);
   queue.splice(index + 1, 0, ...q);
   if (orig) { const at = orig.indexOf(current().qid); orig.splice(at + 1, 0, ...q.map((x) => x.qid)); }
@@ -681,6 +723,7 @@ export function playNext(tracks) {
 }
 export function addToQueue(tracks) {
   if (!queue.length) return setQueue(tracks);
+  remember("Add to queue");
   const q = tracks.map(withQid);
   queue.push(...q);
   if (orig) orig.push(...q.map((x) => x.qid));
@@ -690,6 +733,7 @@ export function addToQueue(tracks) {
 export function jump(i) { if (queue[i]) startAt(i, { autoplay: true }); }
 export function removeAt(i) {
   if (!queue[i]) return;
+  remember("Remove from queue");
   const [gone] = queue.splice(i, 1);
   if (orig) orig = orig.filter((q) => q !== gone.qid);
   if (i < index) index--;
@@ -701,6 +745,7 @@ export function removeAt(i) {
 }
 export function move(from, to) {
   if (from === to || !queue[from]) return;
+  remember("Reorder");
   const curQ = current();
   const [t] = queue.splice(from, 1);
   queue.splice(clamp(to, 0, queue.length), 0, t);
@@ -708,6 +753,8 @@ export function move(from, to) {
   emit("queue"); save();
 }
 export function clearQueue() {
+  remember("Clear queue");
+  archiveQueue();
   const t = current();
   queue = t ? [t] : [];
   index = t ? 0 : -1;
@@ -718,6 +765,7 @@ export function clearQueue() {
 export function setShuffle(on) {
   on = !!on;
   if (on === shuffle) return;
+  remember(on ? "Shuffle" : "Shuffle off");
   shuffle = on;
   store.set("shuffle", on);
   const t = current();
@@ -775,6 +823,96 @@ export function cycleAB() {
 }
 export const abInfo = () => (ab ? { ...ab } : null);
 export function clearAB() { ab = null; emit("ab", null); }
+
+/* --------------------------------------------------- queue undo / history */
+// Every queue change can be undone (Ctrl+Z on the queue, or the toast).
+const undoStack = [];
+function remember(label) {
+  if (!queue.length) return;
+  undoStack.push({ label, queue: queue.slice(), index, orig: orig ? orig.slice() : null, fade: queueFade, pos: times().time });
+  if (undoStack.length > 25) undoStack.shift();
+  emit("undo", label);
+}
+export const undoLabel = () => (undoStack.length ? undoStack[undoStack.length - 1].label : null);
+export function undoQueue() {
+  const s = undoStack.pop();
+  if (!s) return null;
+  const curQ = current();
+  queue = s.queue; orig = s.orig; queueFade = s.fade; pre = null;
+  const i = curQ ? queue.findIndex((q) => q.qid === curQ.qid) : -1;
+  if (i >= 0) index = i;
+  else { index = clamp(s.index, 0, queue.length - 1); startAt(index, { autoplay: state.playing, at: s.pos || 0 }); }
+  emit("queue"); emit("undo", undoLabel()); save();
+  return s.label;
+}
+// Earlier queues (replaced or cleared), kept on this device so you can go back.
+const HIST_MAX = 8;
+function archiveQueue() {
+  if (queue.length < 2) return;
+  const t = current();
+  const entry = { at: Date.now(), index, pos: times().time, title: t ? t.title : "", n: queue.length, tracks: queue.slice(0, 300).map(snapshot) };
+  store.update("queueHist", [], (l) => [entry, ...l.filter((x) => !(x.n === entry.n && x.title === entry.title))].slice(0, HIST_MAX));
+}
+export const queueHistory = () => store.get("queueHist", []);
+export function restoreQueue(i) {
+  const e = queueHistory()[i];
+  if (!e || !e.tracks.length) return;
+  setQueue(e.tracks, clamp(e.index || 0, 0, e.tracks.length - 1), { keepOrder: true, at: e.pos || 0 });
+}
+export const queueFadeSec = () => fadeSec();
+
+/* --------------------------------------------------- loudness levelling */
+// analysis.js measures each song once (on this device) and hands back the gain.
+let gainFor = null;
+export function setGainProvider(fn) { gainFor = fn; }
+const rgOn = () => store.get("replayGain", false);
+async function applyRG(el, t, tok) {
+  el._rg = 1;
+  if (!rgOn() || !gainFor || needsPlain(t)) { applyLevels(); return; }
+  applyLevels();
+  try {
+    const db = await gainFor(t);
+    if (db == null || el._qid !== t.qid) return;
+    el._rg = dbToGain(db);
+    if (el._rg > 1) ensureGraph();
+    applyLevels();
+  } catch {}
+}
+export function setReplayGain(on) {
+  store.set("replayGain", !!on);
+  const t = current();
+  if (cur && t) applyRG(cur, t, loadTok);
+  emit("mode");
+}
+export const replayGainInfo = () => ({ on: rgOn(), gain: cur ? cur._rg || 1 : 1 });
+
+/* ------------------------------------------------------------ smart speed */
+// Spoken word that can be processed (LibriVox, downloaded episodes): speed
+// through silences. The voice itself plays at your normal speed.
+let ss = {}, ssBuf = null, ssSavedAcc = 0;
+const ssOn = () => store.get("smartSpeed", false);
+setInterval(() => {
+  const t = current();
+  if (!ssOn() || !state.playing || !t || !isSpoken(t) || !cur || cur === R || !ctx || ctx.state !== "running") { if (ss.fast && cur && t) { cur.playbackRate = rateFor(t); } ss = {}; return; }
+  if (!ssBuf || ssBuf.length !== analyser.fftSize) ssBuf = new Float32Array(analyser.fftSize);
+  analyser.getFloatTimeDomainData(ssBuf);
+  const was = ss.fast;
+  ss = smartSpeedStep(ss, rmsDb(ssBuf), 100, { hangover: 0 });
+  const base = rateFor(t);
+  if (ss.fast && !was) cur.playbackRate = Math.min(4, base * 2.5);
+  else if (!ss.fast && was) cur.playbackRate = base;
+  if (ss.fast) {
+    ssSavedAcc += 0.1 * (1 - 1 / 2.5);
+    if (ssSavedAcc >= 5) { store.set("smartSaved", (store.get("smartSaved", 0) || 0) + ssSavedAcc); ssSavedAcc = 0; emit("smartspeed"); }
+  }
+}, 100);
+export function setSmartSpeed(on) {
+  store.set("smartSpeed", !!on);
+  const t = current();
+  if (on && t && isSpoken(t) && processingFor(t)) ensureGraph();
+  emit("mode");
+}
+export const smartSpeedInfo = () => ({ on: ssOn(), saved: (store.get("smartSaved", 0) || 0) + ssSavedAcc });
 
 /* ------------------------------------------------------------ sleep timer */
 export function setSleep(v) {

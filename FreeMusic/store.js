@@ -7,6 +7,9 @@ export const store = makeStore("freemusic");
 // art: cover Blobs by hash          dirs: folder handles    playlists    lyrics cache
 // dl: offline downloads { blob, track, size, at }    plays: listening log for stats
 export const db = openDB("freemusic", ["tracks", "files", "art", "dirs", "playlists", "lyrics", "dl", "plays"], 2);
+// Big or rebuildable data that backups leave out: analysis (waveform peaks +
+// loudness per track, recomputable) and studio (recorded / imported clips and projects).
+export const filesDb = openDB("freemusic-files", ["analysis", "studio"], 1);
 
 /* ---------------------------------------------------------------- events */
 const bus = new EventTarget();
@@ -42,7 +45,9 @@ export const prefs = {
 //   { id, kind: "local" | "archive" | "radio" | "url" | "podcast" | "book", title, artist, album, duration, art?, artId?, ... }
 // podcast: { podId, guid, pubDate, feed }   book: an Internet Archive LibriVox chapter (ident/file like "archive")
 const KEEP = ["id", "kind", "title", "artist", "album", "albumArtist", "duration", "art", "artId", "src", "ident", "file",
-  "uuid", "station", "path", "name", "track", "disc", "year", "dirId", "genre", "podId", "guid", "pubDate", "transient", "chapters", "chaptersUrl"];
+  "uuid", "station", "path", "name", "track", "disc", "year", "dirId", "genre", "podId", "guid", "pubDate", "transient", "chapters", "chaptersUrl",
+  // CUE sheet tracks are slices of one file: fileId (the library song holding the audio), start / end seconds.
+  "fileId", "start", "end", "transcript"];
 export function snapshot(t) {
   const o = {};
   for (const k of KEEP) if (t[k] != null && t[k] !== "") o[k] = t[k];

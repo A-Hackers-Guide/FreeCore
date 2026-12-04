@@ -27,15 +27,15 @@ let running = false;
 export const downloadProgress = (id) => progress.get(id);
 export const isQueued = (id) => progress.has(id) || jobs.some((t) => t.id === id);
 
-export async function download(tracks) {
+export async function download(tracks, { quiet = false } = {}) {
   tracks = tracks.filter((t) => canDownload(t) && !ids.has(t.id) && !isQueued(t.id));
-  if (!tracks.length) { toast("Already downloaded."); return; }
+  if (!tracks.length) { if (!quiet) toast("Already downloaded."); return; }
   // First download: ask the browser to keep our storage (no eviction).
   if (!store.get("persistAsked")) { store.set("persistAsked", true); persistStorage(); }
   jobs.push(...tracks);
   tracks.forEach((t) => progress.set(t.id, 0));
   emit("downloads");
-  toast(tracks.length === 1 ? `Downloading "${tracks[0].title}"…` : `Downloading ${tracks.length} items…`);
+  if (!quiet) toast(tracks.length === 1 ? `Downloading "${tracks[0].title}"…` : `Downloading ${tracks.length} items…`);
   if (!running) run();
 }
 

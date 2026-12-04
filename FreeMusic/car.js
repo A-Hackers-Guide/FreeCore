@@ -42,13 +42,27 @@ export async function voiceCommand(text) {
   if (/^(previous|back|go back)( (song|track|station))?$/.test(s)) { P.prev(); return "Previous"; }
   if (/^(like|love)( (this|it|song))?$/.test(s)) { if (P.player.current) toggleLike(P.player.current); return "Liked"; }
   if (/^(play )?(my )?(liked|favou?rite) songs$/.test(s)) { const l = liked.all(); if (l.length) { P.setQueue(l, 0, { shuffle: true }); return "Playing your liked songs"; } return "No liked songs yet"; }
+  const ctl = await controlCommand(s);
+  if (ctl) return ctl;
   const q = s.replace(/^(play|put on|listen to|start|tune (in )?to)\s+/, "");
   // 1. Your saved stations, 2. your library, 3. any station, 4. free music.
   const fav = favStations.all().find((x) => norm(x.name).includes(q) || q.includes(norm(x.name)));
   if (fav) { P.setQueue([stationTrack(fav)], 0, { keepOrder: true }); return "Playing " + fav.name; }
   const lib = (await libraryTracks()).filter((t) => [t.title, t.artist, t.album].some((f) => norm(f).includes(q)));
   if (lib.length) { P.setQueue(lib, 0, { shuffle: lib.length > 1 }); return `Playing ${lib.length} from your library`; }
+  // Moods: "play something for focus", "play workout music", "a chill mix".
+  const moodQ = q.replace(/^(some|something|a|an)\s+/, "").replace(/^(for|to)\s+/, "").replace(/\s+(music|songs|mix|playlist)$/, "");
+  const { MOODS, playMix } = await import("./discover.js");
+  const mood = MOODS.find((m) => m.id === moodQ || norm(m.name) === moodQ || (moodQ.length > 3 && norm(m.name).split(" ").includes(moodQ)));
+  if (mood) { playMix(mood.q, { label: mood.name.toLowerCase() + " mix" }); return "Playing a " + mood.name.toLowerCase() + " mix"; }
   try {
+    // "jazz radio" / "play some classical stations": stations tagged with that genre.
+    const genre = /^(.+?)\s+(radio|stations?)$/.exec(q);
+    if (genre) {
+      const g = genre[1].replace(/^(some|a)\s+/, "");
+      const r = await searchStations({ tag: g, tagExact: "false" }, { limit: 30 });
+      if (r.items.length > 2) { P.setQueue(r.items.map(stationTrack), 0, { keepOrder: true }); return `Playing ${g} radio: ${r.items[0].name}`; }
+    }
     const { items } = await searchStations({ name: q.replace(/\s+(radio|station|fm)$/, "") }, { limit: 5 });
     if (items.length) { P.setQueue(items.map(stationTrack), 0, { keepOrder: true }); return "Playing " + items[0].name; }
     const r = await archiveSearch(archiveText(q), { rows: 3 });
@@ -58,6 +72,54 @@ export async function voiceCommand(text) {
     }
   } catch { return "You seem to be offline"; }
   return `Nothing found for "${text}"`;
+}
+
+const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, "forty five": 45, sixty: 60, ninety: 90, half: 0.5 };
+const num = (w) => (/^\d+(\.\d+)?$/.test(w) ? +w : NUM[w]);
+// Playback controls by voice: volume, shuffle, repeat, sleep timer, "what's playing".
+async function controlCommand(s) {
+  let m;
+  if (/^(what('?s| is) (this|playing|on)|what song is (this|playing)|who('?s| is) (this|singing|playing)|what am i listening to)( song| now| right now)?$/.test(s)) {
+    const t = P.player.current;
+    if (!t) return "Nothing is playing";
+    if (t.kind === "radio") {
+      const { onAir } = await import("./nowonair.js");
+      const a = onAir();
+      return a && a.title ? `On ${t.title}: ${a.title}` : `You're listening to ${t.title}`;
+    }
+    return t.artist ? `${t.title} by ${t.artist}` : t.title;
+  }
+  if (/^(volume up|louder|turn (it )?up|increase (the )?volume)$/.test(s)) { P.setVolume(P.player.volume + 0.15); return `Volume ${Math.round(P.player.volume * 100)}%`; }
+  if (/^(volume down|quieter|softer|turn (it )?down|lower (the )?volume|decrease (the )?volume)$/.test(s)) { P.setVolume(P.player.volume - 0.15); return `Volume ${Math.round(P.player.volume * 100)}%`; }
+  if ((m = /^(set (the )?)?volume (to )?(\d{1,3})( percent| %)?$/.exec(s))) { P.setVolume(Math.min(100, +m[4]) / 100); return `Volume ${Math.round(P.player.volume * 100)}%`; }
+  if (/^(mute|silence)$/.test(s)) { P.setVolume(0); return "Muted"; }
+  if (/^(unmute|sound on)$/.test(s)) { P.setVolume(Math.max(0.5, P.player.volume)); return "Sound on"; }
+  if (/^(shuffle|shuffle on|turn on shuffle|shuffle (it|this|the queue))$/.test(s)) { P.setShuffle(true); return "Shuffle on"; }
+  if (/^(shuffle off|stop shuffling|turn off shuffle|no shuffle)$/.test(s)) { P.setShuffle(false); return "Shuffle off"; }
+  if (/^(cancel|stop|turn off) (the )?sleep timer$/.test(s)) { P.setSleep(null); return "Sleep timer off"; }
+  if (/^(sleep|stop|pause|stop playing)( timer)? (at|after) (the )?end of (the |this )?(song|track|episode|chapter)$/.test(s)) { P.setSleep("track"); return "Stopping after this one"; }
+  if ((m = /^(set (a )?)?(sleep|stop|pause|stop playing|turn off)( timer)?( for| in| after)? (\d+|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty|forty five|sixty|ninety|half an?)( more)? (minutes?|hours?)$/.exec(s))) {
+    let n = num(m[6].replace(/^half an?$/, "half"));
+    if (!n) return "";
+    if (/^hour/.test(m[8])) n *= 60;
+    n = Math.min(600, Math.max(1, Math.round(n)));
+    P.setSleep(n);
+    return `Sleep timer: ${n} minute${n === 1 ? "" : "s"}`;
+  }
+  if (/^(repeat( this)?( one| song| track)?|repeat on)$/.test(s)) { while (P.player.repeat !== (/one|song|track|this/.test(s) ? "one" : "all")) P.cycleRepeat(); return /one|song|track|this/.test(s) ? "Repeating this one" : "Repeat on"; }
+  if (/^(repeat off|stop repeating)$/.test(s)) { while (P.player.repeat !== "off") P.cycleRepeat(); return "Repeat off"; }
+  return "";
+}
+
+// Voice command from anywhere (the "v" shortcut / command palette).
+export async function voiceAction() {
+  if (!SR) { toast("This browser can't do voice commands."); return; }
+  const tt = toast("Listening… say \"play jazz radio\", \"sleep in 20 minutes\", \"what's playing\"", { ms: 8000 });
+  const text = await listen({ onState: (st, t) => { if (st === "error") toast(t); } });
+  if (tt) tt.remove();
+  if (!text) return;
+  const r = await voiceCommand(text);
+  toast(r ? `“${text}”: ${r}` : `“${text}”`);
 }
 
 export function carPage() {

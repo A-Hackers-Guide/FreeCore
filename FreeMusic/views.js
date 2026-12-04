@@ -1,5 +1,5 @@
 // Home, search, Internet Archive album/collection pages, playlists and Liked songs.
-import { h, icon, iconBtn, clear, debounce, menu, promptDialog, confirmDialog, toast, shareOrCopy, sendToMessenger, fmt } from "../core/core.js";
+import { h, icon, iconBtn, clear, debounce, menu, promptDialog, confirmDialog, toast, shareOrCopy, sendToMessenger, fmt, dialog } from "../core/core.js";
 import * as P from "./player.js";
 import { store, history as hist, favStations, liked, onWhile, stationTrack, norm, plural, isStream, hrefFor as hrefOf, positions } from "./store.js";
 import { smartLists, smartArt, editSmart } from "./smart.js";
@@ -309,7 +309,7 @@ export function playlistsPage() {
   return page;
 }
 
-function tracksHeader({ title, eyebrow, art, tracks, extraActions = [] }) {
+function tracksHeader({ title, eyebrow, art, tracks, extraActions = [], queueOpts = {} }) {
   return h("div.hero",
     art,
     h("div.hero-meta",
@@ -317,8 +317,8 @@ function tracksHeader({ title, eyebrow, art, tracks, extraActions = [] }) {
       h("h1", title),
       h("p.muted", [plural(tracks.length, "song"), totalTime(tracks)].filter(Boolean).join(" · ")),
       h("div.row.wrap.actions",
-        btn("play", "Play", () => tracks.length && P.setQueue(tracks, 0, { shuffle: false }), "primary"),
-        btn("shuffle", "Shuffle", () => tracks.length && P.setQueue(tracks, 0, { shuffle: true })),
+        btn("play", "Play", () => tracks.length && P.setQueue(tracks, 0, { ...queueOpts, shuffle: false }), "primary"),
+        btn("shuffle", "Shuffle", () => tracks.length && P.setQueue(tracks, 0, { ...queueOpts, shuffle: true })),
         ...extraActions)));
 }
 
@@ -338,19 +338,23 @@ export function playlistPage({ id }) {
       { label: "Export as M3U", icon: "download", onclick: () => exportPlaylist(p.name, p.tracks, "m3u") },
       { label: "Export as PLS", icon: "download", onclick: () => exportPlaylist(p.name, p.tracks, "pls") },
       { label: "Export as JSON", icon: "download", onclick: () => exportPlaylist(p.name, p.tracks, "json") },
+      { label: "Export as XSPF", icon: "download", onclick: () => exportPlaylist(p.name, p.tracks, "xspf") },
+      { label: "Share as a link", icon: "share", onclick: () => import("./share.js").then((m) => m.sharePlaylist(p.name, p.tracks)) },
+      { label: "Playback settings…", icon: "tune", onclick: () => playlistSettings(p) },
       { label: "Send list in FreeMessenger", icon: "chat", onclick: () => sendToMessenger({ text: `${p.name}:\n` + p.tracks.slice(0, 40).map((t) => `${t.title} · ${t.artist || ""}`).join("\n") }) },
       p.tracks.some(canDownload) ? { label: "Download for offline", icon: "download", onclick: () => download(p.tracks) } : null,
       "-",
       { label: "Delete playlist", icon: "delete", danger: true, onclick: async () => { if (await confirmDialog(`Delete "${p.name}"?`, "The songs themselves aren't deleted.", "Delete", true)) { await playlists.remove(p.id); go("#/playlists"); } } },
     ]));
     const listBox = h("div");
+    const queueOpts = typeof p.fade === "number" ? { fade: p.fade } : {};
     const filtered = !!bar.q || bar.sort !== "default";
     if (p.tracks.length && filtered) {
       const shown = await bar.apply(p.tracks);
-      listBox.append(shown.length ? trackList(shown) : emptyState("search", "No songs match", "Try a different filter."));
+      listBox.append(shown.length ? trackList(shown, { queueOpts }) : emptyState("search", "No songs match", "Try a different filter."));
     } else if (p.tracks.length) {
       const list = trackList(p.tracks, {
-        drag: true,
+        drag: true, queueOpts,
         ctxFor: (t, i) => ({ extra: [{ label: "Remove from this playlist", icon: "remove", onclick: () => playlists.removeAt(p.id, i) },
           i > 0 ? { label: "Move up", icon: "sort", onclick: () => playlists.move(p.id, i, i - 1) } : null,
           i < p.tracks.length - 1 ? { label: "Move down", icon: "sort", onclick: () => playlists.move(p.id, i, i + 1) } : null].filter(Boolean), noRemove: true }),
@@ -362,7 +366,7 @@ export function playlistPage({ id }) {
     } else listBox.append(emptyState("playlist", "This playlist is empty", "Use “Add to playlist” from any song, album or station.", h("a.btn", { href: "#/search" }, "Find music")));
     clear(page).append(
       h("a.back-link", { href: "#/playlists" }, h("span", { html: icon("back"), style: "display:contents" }), "Playlists"),
-      tracksHeader({ title: p.name, eyebrow: "Playlist", art: playlistArt(p, "hero-art"), tracks: p.tracks, extraActions: [more] }),
+      tracksHeader({ title: p.name, eyebrow: "Playlist" + (typeof p.fade === "number" ? (p.fade ? ` · ${p.fade} s crossfade` : " · gapless") : ""), art: playlistArt(p, "hero-art"), tracks: p.tracks, extraActions: [more], queueOpts }),
       p.tracks.length > 5 ? bar.el : null,
       listBox);
     if (prevFocus != null && page._inner) { page._inner.dataset.refocus = prevFocus; refocus(page._inner); }
@@ -372,6 +376,21 @@ export function playlistPage({ id }) {
   render();
   onWhile(page, "playlists", (pid) => { if (!pid || pid === id) render(); });
   return page;
+}
+
+// Per-playlist playback: its own crossfade (or gapless) whatever the global setting.
+async function playlistSettings(p) {
+  const sel = h("select.input", { "aria-label": "Crossfade" },
+    [["", "Use the app setting"], ["0", "Gapless (no crossfade)"], ["2", "2 seconds"], ["4", "4 seconds"], ["6", "6 seconds"], ["8", "8 seconds"], ["12", "12 seconds"]]
+      .map(([v, l]) => h("option", { value: v, selected: (typeof p.fade === "number" ? String(p.fade) : "") === v }, l)));
+  const ok = await dialog({ title: p.name, body: h("div.stack", h("label.field", h("span", "Crossfade for this playlist"), sel),
+    h("p.muted.small", "Live albums and DJ mixes sound best gapless; party playlists with a few seconds of crossfade.")), actions: [{ label: "Cancel", value: false }, { label: "Save", primary: true, value: true }] });
+  if (!ok) return;
+  const fresh = await playlists.get(p.id);
+  if (!fresh) return;
+  if (sel.value === "") delete fresh.fade; else fresh.fade = +sel.value;
+  await playlists.save(fresh);
+  toast("Saved. Applies the next time you play this playlist.");
 }
 
 export function likedPage() {

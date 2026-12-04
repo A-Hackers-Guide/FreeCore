@@ -7,8 +7,12 @@ import { artURL, playlists, albumKey, removeTracks } from "./library.js";
 import { archiveDetails, countryName, flag, isInsecure } from "./sources.js";
 import { canDownload, isDownloaded, download, removeDownloads } from "./offline.js";
 import { startRadio } from "./radiofrom.js";
+import { rateItems, rating, starText } from "./ratings.js";
 
 export const go = (hash) => { location.hash = hash; };
+// The party module is only loaded once a party starts; it announces itself with "party" events.
+let partyMod = null;
+on("party", () => { if (!partyMod) import("./party.js").then((m) => { partyMod = m; }); });
 const initial = (s) => ((String(s).match(/[\p{L}\p{N}]/u) || ["♪"])[0]).toUpperCase();
 
 /* ---------------------------------------------------------------- artwork */
@@ -64,9 +68,11 @@ export function trackMenu(e, t, ctx = {}) {
     items.push({ label: "Play next", icon: "queue", onclick: () => P.playNext([t]) });
     items.push({ label: "Add to queue", icon: "playlistAdd", onclick: () => P.addToQueue([t]) });
   }
+  if (partyMod && partyMod.isGuest() && (t.kind === "archive" || t.kind === "book" || t.kind === "radio")) items.push({ label: "Add to the party queue", icon: "devices", onclick: () => partyMod.guestAdd([t]) });
   items.push({ label: "Add to playlist…", icon: "playlist", onclick: () => addToPlaylist([t]) });
   if (t.kind !== "podcast" && t.kind !== "book") items.push({ label: isLiked(t) ? (t.kind === "radio" ? "Remove from your stations" : "Remove from Liked songs") : (t.kind === "radio" ? "Add to your stations" : "Add to Liked songs"), icon: "heart", onclick: () => toggleLike(t) });
   if (t.kind !== "podcast" && t.kind !== "book") items.push({ label: t.kind === "radio" ? "Start station radio" : "Start radio from this song", icon: "radio", onclick: () => startRadio(t) });
+  if (t.kind !== "radio" && t.kind !== "url" && t.kind !== "podcast" && t.kind !== "book") items.push({ label: rating(t.id) ? `Rating ${starText(rating(t.id))}` : "Rate…", icon: "star", onclick: () => setTimeout(() => menu(e, [{ label: "Rate this song", icon: "star" }, "-", ...rateItems(t)]), 0) });
   if (canDownload(t)) {
     items.push(isDownloaded(t.id)
       ? { label: "Remove download", icon: "delete", onclick: () => removeDownloads([t.id]).then(() => toast("Download removed.")) }
@@ -84,10 +90,13 @@ export function trackMenu(e, t, ctx = {}) {
   const shareText = t.kind === "radio" ? `${t.title} (live radio)` : `${t.title}${t.artist ? " · " + t.artist : ""}`;
   if (href && t.kind !== "local") items.push({ label: "Share", icon: "share", onclick: () => shareOrCopy({ title: t.title, text: shareText, url: location.origin + location.pathname + href }) });
   items.push({ label: "Send in FreeMessenger", icon: "chat", onclick: () => sendToMessenger({ text: shareText + (href && t.kind !== "local" ? "" : " (FreeMusic)"), url: href && t.kind !== "local" ? location.origin + location.pathname + href : "" }) });
-  if (t.kind === "local") items.push({ label: "Edit tags…", icon: "edit", onclick: () => import("./libtools.js").then((m) => m.editTags([t])) });
+  if (t.kind === "local" && !t.fileId) items.push({ label: "Edit tags…", icon: "edit", onclick: () => import("./libtools.js").then((m) => m.editTags([t])) });
+  if (t.kind === "local" && !t.fileId) items.push({ label: "Change cover…", icon: "photo", onclick: () => import("./library.js").then((m) => m.setCover([t])) });
+  if (t.kind !== "radio" && t.kind !== "url" && t.kind !== "podcast" && t.kind !== "book") items.push({ label: "Edit / sync lyrics…", icon: "lyrics", onclick: () => import("./lrcsync.js").then(async (m) => m.openLyricsEditor(t, await import("./sources.js").then((x) => x.getLyrics(t).catch(() => null)))) });
+  if (t.kind === "local" || (t.kind === "archive" && t.src)) items.push({ label: "Make a ringtone…", icon: "timer", onclick: () => import("./ringtone.js").then((m) => m.ringtoneFor(t)) });
   if ((t.kind === "archive" || t.kind === "book") && t.ident) items.push({ label: "Open on archive.org", icon: "link", onclick: () => window.open(archiveDetails(t.ident), "_blank", "noopener") });
   if (ctx.extra && ctx.extra.length) items.push("-", ...ctx.extra);
-  if (t.kind === "local" && !ctx.noRemove) {
+  if (t.kind === "local" && !t.fileId && !ctx.noRemove) {
     items.push("-", { label: "Remove from library", icon: "delete", danger: true, onclick: async () => {
       if (await confirmDialog("Remove from library?", `"${t.title}" will be removed from FreeMusic. The original file on your device isn't touched.`, "Remove", true)) removeTracks([t.id]);
     } });
@@ -123,7 +132,7 @@ export function trackRow(t, opts = {}) {
 export function trackList(tracks, opts = {}) {
   const list = h("div.list.tracks");
   const render = (t, i) => trackRow(t, { ...opts, idx: opts.drag ? i : undefined, num: opts.numbers ? (opts.numberOf ? opts.numberOf(t, i) : i + 1) : undefined,
-    onPlay: () => (opts.onPlay ? opts.onPlay(t, i) : P.setQueue(tracks, i)), ctx: opts.ctxFor ? opts.ctxFor(t, i) : opts.ctx });
+    onPlay: () => (opts.onPlay ? opts.onPlay(t, i) : P.setQueue(tracks, i, opts.queueOpts || {})), ctx: opts.ctxFor ? opts.ctxFor(t, i) : opts.ctx });
   return chunked(list, tracks, render, opts.chunk || 150);
 }
 

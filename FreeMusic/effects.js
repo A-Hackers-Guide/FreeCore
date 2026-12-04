@@ -10,20 +10,23 @@
 //   Key shift       delay-line ("Jungle") pitch shifter: changes the key, not the tempo
 //   Vinyl speed     speed changes also change the pitch (preservesPitch off)
 //   Mono, balance   downmix and left/right balance
+//   Voice boost     podcasts & audiobooks only: rumble cut, presence lift and a
+//                   compressor so quiet speakers are as clear as loud ones
 //
 // Heavy effects (reverb, key shift, 8D) are off on low-end devices unless the
 // user turns them on anyway.
 import { h, icon, dialog, toast, rangeFill, device } from "../core/core.js";
 import * as P from "./player.js";
-import { store, emit, isStream } from "./store.js";
+import { store, emit, isStream, isSpoken, on } from "./store.js";
 import { btn } from "./ui.js";
 
-const DEF = { vocal: false, eightD: false, eightDRate: 0.12, bass: 0, reverb: 0, room: 2.4, pitch: 0, vinyl: false, mono: false, balance: 0, lowEndOk: false };
+const DEF = { voice: false, vocal: false, eightD: false, eightDRate: 0.12, bass: 0, reverb: 0, room: 2.4, pitch: 0, vinyl: false, mono: false, balance: 0, lowEndOk: false };
 let fx = { ...DEF, ...store.get("fx", {}) };
 const heavyAllowed = () => !device.lowEnd || fx.lowEndOk;
 export const getFx = () => ({ ...fx });
-export const fxActive = () => fx.vocal || fx.mono || fx.bass > 0 || fx.balance !== 0 || (heavyAllowed() && (fx.eightD || fx.reverb > 0 || fx.pitch !== 0));
-export const fxSummary = () => [fx.vocal && "Vocal remover", fx.eightD && heavyAllowed() && "8D", fx.bass > 0 && `Bass +${fx.bass} dB`, fx.reverb > 0 && heavyAllowed() && "Reverb",
+const voiceNow = () => fx.voice && isSpoken(P.player.current);
+export const fxActive = () => voiceNow() || fx.vocal || fx.mono || fx.bass > 0 || fx.balance !== 0 || (heavyAllowed() && (fx.eightD || fx.reverb > 0 || fx.pitch !== 0));
+export const fxSummary = () => [fx.voice && "Voice boost", fx.vocal && "Vocal remover", fx.eightD && heavyAllowed() && "8D", fx.bass > 0 && `Bass +${fx.bass} dB`, fx.reverb > 0 && heavyAllowed() && "Reverb",
   fx.pitch && heavyAllowed() && `Key ${fx.pitch > 0 ? "+" : ""}${fx.pitch}`, fx.vinyl && "Vinyl speed", fx.mono && "Mono", fx.balance && `Balance ${fx.balance > 0 ? "R" : "L"}${Math.round(Math.abs(fx.balance) * 100)}`].filter(Boolean).join(" · ");
 
 P.setFxWanted(fxActive);
@@ -52,6 +55,12 @@ function rebuild() {
   const link = (n) => { at.connect(n); at = n; return n; };
   const heavy = heavyAllowed();
 
+  if (voiceNow()) {
+    const hp = keep(ctx.createBiquadFilter()); hp.type = "highpass"; hp.frequency.value = 90; link(hp);
+    const pres = keep(ctx.createBiquadFilter()); pres.type = "peaking"; pres.frequency.value = 2800; pres.Q.value = 0.9; pres.gain.value = 5; link(pres);
+    const c = keep(ctx.createDynamicsCompressor()); c.threshold.value = -30; c.knee.value = 12; c.ratio.value = 5; c.attack.value = 0.004; c.release.value = 0.25; link(c);
+    const mk = keep(ctx.createGain()); mk.gain.value = 1.8; link(mk);
+  }
   if (fx.vocal) at = vocalRemover(ctx, at);
   if (fx.mono) { const m = keep(ctx.createGain()); m.channelCount = 1; m.channelCountMode = "explicit"; m.channelInterpretation = "speakers"; link(m); }
   if (fx.bass > 0) { const b = keep(ctx.createBiquadFilter()); b.type = "lowshelf"; b.frequency.value = 100; b.gain.value = fx.bass; link(b); }
@@ -150,6 +159,9 @@ function jungle(ctx, semitones) {
 }
 
 P.onGraph((p) => { parts = p; rebuild(); });
+// Voice boost follows what's playing (only spoken word gets it).
+let lastSpoken = null;
+on("track", (t) => { const sp = isSpoken(t); if (fx.voice && sp !== lastSpoken) { if (sp) P.ensureGraph(); rebuild(); } lastSpoken = sp; });
 
 export function setFx(patch) {
   fx = { ...fx, ...patch };
@@ -178,6 +190,7 @@ export function openEffects() {
   const heavyNote = device.lowEnd ? h("label.setting", h("div.grow", h("div", "Use heavy effects on this device"), h("div.muted.small", "This looks like a low-power device, so reverb, key shift and 8D are off to keep playback smooth.")),
     h("span.switch", h("input", { type: "checkbox", checked: fx.lowEndOk, onchange: (e) => setFx({ lowEndOk: e.target.checked }) }), h("i"))) : null;
   const body = h("div.stack.fx-sheet",
+    sw("voice", "Voice boost (podcasts & audiobooks)", "Cuts rumble, lifts voices and evens out loud and quiet speakers. Works for audiobooks and downloaded episodes."),
     sw("vocal", "Vocal remover (karaoke)", "Cancels what's in the centre of the stereo mix, usually the lead vocal. Works best on studio recordings."),
     sw("eightD", "8D audio", "The sound slowly circles around your head. Best with headphones."),
     slider("eightDRate", "8D speed", 0.04, 0.5, 0.01, (v) => `${(1 / v).toFixed(0)} s per turn`),

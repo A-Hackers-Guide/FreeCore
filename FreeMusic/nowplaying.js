@@ -12,6 +12,10 @@ import { canPiP, openPiP } from "./pip.js";
 import { startRadio } from "./radiofrom.js";
 import { openEffects } from "./effects.js";
 import { chaptersSheet } from "./chapters.js";
+import { stars } from "./ratings.js";
+import { waveformFor } from "./analysis.js";
+import { onAirLine } from "./nowonair.js";
+import { openLyricsEditor } from "./lrcsync.js";
 
 const RATES = [0.5, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const SLEEP = [5, 10, 15, 30, 45, 60, 90, 120];
@@ -33,6 +37,8 @@ export function playerMenu(e) {
     { label: "Equalizer…", icon: "tune", onclick: () => openEQ() },
     { label: "Audio effects…", icon: "tune", onclick: () => openEffects() },
     isSpoken(t) ? { label: P.getChapters().length ? `Chapters (${P.getChapters().length})` : "Chapters", icon: "listView", onclick: () => chaptersSheet() } : null,
+    isSpoken(t) && t.transcript ? { label: "Transcript", icon: "subtitles", onclick: () => import("./transcripts.js").then((m) => m.transcriptSheet(t)) } : null,
+    isSpoken(t) ? { label: P.smartSpeedInfo().on ? "Smart speed: on" : "Smart speed: off", icon: "speed", onclick: () => { const on = !P.smartSpeedInfo().on; P.setSmartSpeed(on); toast(on ? "Smart speed on: silences are skipped (works for audiobooks and downloaded episodes)." : "Smart speed off."); } } : null,
     { label: "Sleep & focus sounds", icon: "sleep", onclick: () => go("#/sounds") },
     "-",
     { label: "Song options…", icon: "more", onclick: () => setTimeout(() => trackMenu(e, t), 0) },
@@ -157,15 +163,18 @@ export function nowPage(query) {
   const titleEl = h("h1.np-title");
   const subEl = h("p.np-sub");
   const note = h("p.np-note");
+  const starSlot = h("div.np-stars");
   const timeEl = h("span.np-time"), durEl = h("span.np-time");
   const seek = seekBar("np-seek", (t, d, live) => { timeEl.textContent = live ? "" : fmt.time(t); durEl.textContent = live ? "LIVE" : fmt.time(d); });
+  const wave = waveSeek(seek.el);
   const playB = iconBtn("play", "Play", () => P.toggle(), "fill lg play-btn");
   const shuffleB = iconBtn("shuffle", "Shuffle (S)", () => P.setShuffle(!P.player.shuffle));
   const repeatB = iconBtn("repeat", "Repeat (R)", () => P.cycleRepeat());
   const likeSlot = h("span");
   const speedB = h("button.btn.ghost.sm.speed", { type: "button", "aria-label": "Playback speed", onclick: (e) => speedMenu(e) });
   const sleepB = iconBtn("sleep", "Sleep timer", (e) => sleepMenu(e));
-  const vizB = iconBtn("equalizer", "Visualizer", () => toggleViz());
+  const vizB = iconBtn("equalizer", "Visualizer (right-click for styles)", () => toggleViz());
+  vizB.addEventListener("contextmenu", (e) => { e.preventDefault(); vizStyleMenu(e, () => { if (vizOn) { viz.stop(); applyViz(); } }); });
   const eqB = iconBtn("tune", "Equalizer", () => openEQ());
   // A-B repeat: tap at A, tap at B, tap again to clear.
   const abB = h("button.btn.ghost.sm.ab-btn", { type: "button", title: "A-B repeat", "aria-label": "A-B repeat", onclick: () => {
@@ -186,8 +195,8 @@ export function nowPage(query) {
       h("div.np-top", iconBtn("back", "Close", () => (history.length > 1 ? history.back() : go("#/"))), h("span.np-from.muted.small"),
         h("div.row.np-top-actions", iconBtn("car", "Car mode (C)", () => go("#/car"), "hide-xs"), canPiP() ? iconBtn("pip", "Mini player window (P)", () => openPiP()) : null, iconBtn("more", "More options", (e) => playerMenu(e)))),
       stage,
-      h("div.np-meta", h("div.grow", titleEl, subEl), likeSlot),
-      h("div.np-seekrow", timeEl, seek.el, durEl),
+      h("div.np-meta", h("div.grow", titleEl, subEl, onAirLine(), starSlot), likeSlot),
+      h("div.np-seekrow", timeEl, wave.el, durEl),
       ctrls,
       h("div.np-extras", volumeControl(), h("span.grow"), speedB, abB, sleepB, eqB, vizB, iconBtn("playlistAdd", "Add to playlist", () => P.player.current && addToPlaylist([P.player.current]))),
       note),
@@ -229,6 +238,8 @@ export function nowPage(query) {
       t.album && ah && !(isSpoken(t) && t.artist === t.album) ? h("span.muted", " · ") : null, t.album && ah ? h("a", { href: ah }, t.album) : null);
     page.querySelector(".np-from").textContent = { radio: "Live radio", archive: "Internet Archive", local: "Your library", podcast: "Podcast", book: "Audiobook · LibriVox" }[t.kind] || "Web stream";
     clear(likeSlot).append(likeOrMark(t, "lg2"));
+    clear(starSlot).append(!isStream(t) && !isSpoken(t) ? stars(t, { size: "sm" }) : "");
+    wave.load(t);
     const stream = isStream(t);
     const spoken = isSpoken(t);
     const fx = P.processingFor(t);
@@ -261,7 +272,8 @@ export function nowPage(query) {
   onWhile(page, "queue", drawTabs);
   onWhile(page, "ab", syncAB);
   onWhile(page, "state", () => playIcon(playB));
-  onWhile(page, "time", (tm) => seek.update(tm));
+  onWhile(page, "time", (tm) => { seek.update(tm); wave.progress(tm); });
+  onWhile(page, "analysis", (d) => { const t = P.player.current; if (t && d && (d.id === t.id || d.id === t.fileId)) wave.load(t); });
   onWhile(page, "mode", () => { shuffleBtn(shuffleB); repeatBtn(repeatB); const t = P.player.current; speedB.textContent = (t && !isStream(t) ? P.player.rate : 1) + "×"; });
   onWhile(page, "sleep", (s) => { sleepB.classList.toggle("on", !!s); sleepB.title = s ? (s.mode === "track" ? "Sleep at end of song" : `Sleep in ${Math.ceil(s.left / 60000)} min`) : "Sleep timer"; });
   const sl = P.sleepInfo();
@@ -322,6 +334,8 @@ function queuePanel() {
     clear(box).append(
       h("div.row.wrap.queue-head",
         h("span.muted.small.grow", upcoming > 0 ? `${plural(upcoming, "song")} up next` : "Last song in the queue"),
+        P.undoLabel() ? btn("history", "Undo", () => { const l = P.undoQueue(); if (l) toast(`Undid "${l}".`, { ms: 1500 }); }, "ghost sm") : null,
+        P.queueHistory().length ? btn("queue", "Earlier", (e) => earlierQueues(e), "ghost sm") : null,
         btn("playlistAdd", "Save", () => saveQueue(), "ghost sm"),
         btn("delete", "Clear", () => { P.clearQueue(); toast("Cleared the queue. The current song keeps playing."); }, "ghost sm")),
       wrap);
@@ -335,8 +349,12 @@ function queuePanel() {
     else requestAnimationFrame(() => { const c = list.querySelector(".current"); if (c && box.isConnected) box.scrollTop = Math.max(0, c.offsetTop - 60); });
   };
   render();
-  const offs = [onWhile(box, "queue", render), onWhile(box, "track", render)];
+  const offs = [onWhile(box, "queue", render), onWhile(box, "track", render), onWhile(box, "undo", render)];
   return { el: box, off: () => offs.forEach((f) => f()) };
+}
+function earlierQueues(e) {
+  const list = P.queueHistory();
+  menu(e, [{ label: "Earlier queues", icon: "history" }, "-", ...list.map((q, i) => ({ label: `${q.title || "Queue"} + ${q.n - 1} more · ${fmt.ago ? fmt.ago(q.at) : new Date(q.at).toLocaleTimeString()}`, icon: "queue", onclick: () => { P.restoreQueue(i); toast("Queue restored."); } }))]);
 }
 async function saveQueue() {
   const q = P.player.queue;
@@ -360,10 +378,13 @@ function lyricsPanel() {
   const render = (v) => {
     lines = null; els = []; cur = -1;
     if (!v || (!v.synced && !v.plain && !v.instrumental)) {
-      clear(box).append(emptyState("lyrics", "No lyrics found", `We couldn't find lyrics for “${t.title}”.`, btn("search", "Search lyrics", () => manual(), "ghost sm")));
+      clear(box).append(emptyState("lyrics", "No lyrics found", `We couldn't find lyrics for “${t.title}”.`, btn("search", "Search lyrics", () => manual(), "ghost sm"),
+        btn("edit", "Write & sync", () => openLyricsEditor(t, v).then((nv) => { if (nv) render(nv); }), "ghost sm")));
       return;
     }
-    const foot = h("p.lyrics-foot.muted.small", `Lyrics: ${v.source || "LRCLIB"}${v.source === "Embedded in the file" ? "" : " via LRCLIB.net"} · `, h("button.linkish", { type: "button", onclick: () => manual() }, "Wrong lyrics?"));
+    const own = v.source === "Embedded in the file" || v.source === "Your timing";
+    const foot = h("p.lyrics-foot.muted.small", `Lyrics: ${v.source || "LRCLIB"}${own ? "" : " via LRCLIB.net"} · `, h("button.linkish", { type: "button", onclick: () => manual() }, "Wrong lyrics?"),
+      " · ", h("button.linkish", { type: "button", onclick: () => openLyricsEditor(t, v).then((nv) => { if (nv) render(nv); }) }, v.synced ? "Edit timing" : "Sync these lyrics"));
     if (v.synced && v.synced.length) {
       lines = v.synced;
       const wrap = h("div.lrc", { role: "list" });
@@ -397,7 +418,13 @@ function lyricsPanel() {
   const load = async (force) => {
     const my = ++tok;
     if (!t) return;
-    if (isSpoken(t)) { clear(box).append(emptyState(t.kind === "podcast" ? "podcast" : "bookmark", t.kind === "podcast" ? "Podcast episode" : "Audiobook chapter", "Speed, skip ±15/30 s, bookmarks (B) and the sleep timer's “end of episode” are in the controls.", t.kind === "podcast" ? h("a.btn.ghost.sm", { href: albumHref(t) }, "All episodes") : h("a.btn.ghost.sm", { href: albumHref(t) }, "All chapters"))); return; }
+    if (isSpoken(t)) {
+      const saved = P.smartSpeedInfo().saved;
+      clear(box).append(emptyState(t.kind === "podcast" ? "podcast" : "bookmark", t.kind === "podcast" ? "Podcast episode" : "Audiobook chapter", "Speed, skip ±15/30 s, bookmarks (B), smart speed and the sleep timer's “end of episode” are in the controls and the ⋯ menu." + (saved > 60 ? ` Smart speed has saved you ${fmt.duration(saved)}.` : ""),
+        t.kind === "podcast" ? h("a.btn.ghost.sm", { href: albumHref(t) }, "All episodes") : h("a.btn.ghost.sm", { href: albumHref(t) }, "All chapters"),
+        t.transcript ? h("button.btn.ghost.sm", { type: "button", onclick: () => import("./transcripts.js").then((m) => m.transcriptSheet(t)) }, "Transcript") : null));
+      return;
+    }
     if (isStream(t)) { clear(box).append(emptyState("radio", "Lyrics aren't available for live radio", "Play a song from your library or the Internet Archive to see its lyrics.")); return; }
     clear(box).append(h("div.loading", h("div.spinner"), h("p.muted.small", "Looking for lyrics…")));
     try {
@@ -429,11 +456,23 @@ function lyricsPanel() {
 }
 
 /* ------------------------------------------------------------ visualizer */
+// Several original styles, picked from the visualizer button's context menu
+// (or the palette). With "reduce motion" they draw at a calm 12 fps and the
+// particle style is replaced by bars.
+export const VIZ_STYLES = [["bars", "Bars"], ["wave", "Waveform"], ["ring", "Ring"], ["hills", "Hills"], ["dots", "Particles"], ["mirror", "Mirror"]];
+export function vizStyleMenu(e, after) {
+  const cur = store.get("vizStyle", "bars");
+  menu(e, [{ label: "Visualizer style", icon: "equalizer" }, "-", ...VIZ_STYLES.map(([k, l]) => ({ label: l + (k === cur ? "  ✓" : ""), onclick: () => { store.set("vizStyle", k); after && after(); } }))]);
+}
 function makeVisualizer(canvas) {
-  let raf = 0, analyser = null, data = null, color = "#e0405e";
-  const draw = () => {
+  let raf = 0, analyser = null, data = null, wave = null, color = "#e0405e", last = 0;
+  const parts = [];
+  const draw = (now) => {
     if (!canvas.isConnected) { raf = 0; return; }
     raf = requestAnimationFrame(draw);
+    const calm = document.documentElement.hasAttribute("data-reducemotion");
+    if (calm && now - last < 80) return;
+    last = now;
     const dpr = Math.min(2, devicePixelRatio || 1);
     const w = canvas.clientWidth * dpr, hgt = canvas.clientHeight * dpr;
     if (!w || !hgt) return;
@@ -441,26 +480,77 @@ function makeVisualizer(canvas) {
     const g = canvas.getContext("2d");
     g.clearRect(0, 0, w, hgt);
     analyser.getByteFrequencyData(data);
-    const bars = Math.max(24, Math.min(72, Math.floor(w / (10 * dpr))));
-    const n = data.length;
-    const nyq = (analyser.context.sampleRate || 44100) / 2;
+    let style = store.get("vizStyle", "bars");
+    if (calm && style === "dots") style = "bars";
+    const nyq = (analyser.context.sampleRate || 44100) / 2, n = data.length;
     const lo = Math.log(30), hi = Math.log(Math.min(16000, nyq));
-    const bw = w / bars;
+    // Log-spaced band levels 0..1.
+    const bandsOf = (count) => {
+      const out = new Float32Array(count);
+      for (let i = 0; i < count; i++) {
+        const f0 = Math.exp(lo + ((hi - lo) * i) / count), f1 = Math.exp(lo + ((hi - lo) * (i + 1)) / count);
+        const a = Math.floor((f0 / nyq) * n), b = Math.max(a + 1, Math.floor((f1 / nyq) * n));
+        let v = 0;
+        for (let k = a; k < b && k < n; k++) v = Math.max(v, data[k]);
+        out[i] = v / 255;
+      }
+      return out;
+    };
     const grad = g.createLinearGradient(0, hgt, 0, 0);
     grad.addColorStop(0, color);
     grad.addColorStop(1, "rgba(255,255,255,0.85)");
-    g.fillStyle = grad;
-    for (let i = 0; i < bars; i++) {
-      const f0 = Math.exp(lo + ((hi - lo) * i) / bars), f1 = Math.exp(lo + ((hi - lo) * (i + 1)) / bars);
-      const a = Math.floor((f0 / nyq) * n), b = Math.max(a + 1, Math.floor((f1 / nyq) * n));
-      let v = 0;
-      for (let k = a; k < b && k < n; k++) v = Math.max(v, data[k]);
-      const bh = Math.max(2 * dpr, (v / 255) ** 1.4 * hgt * 0.92);
-      const x = i * bw + bw * 0.18, bwid = bw * 0.64;
-      const r = Math.min(bwid / 2, 6 * dpr);
+    if (style === "wave") {
+      analyser.getByteTimeDomainData(wave);
+      g.lineWidth = 3 * dpr; g.strokeStyle = color; g.lineJoin = "round";
       g.beginPath();
-      if (g.roundRect) g.roundRect(x, hgt - bh, bwid, bh, [r, r, 0, 0]); else g.rect(x, hgt - bh, bwid, bh);
-      g.fill();
+      for (let i = 0; i < wave.length; i += 4) { const x = (i / wave.length) * w, y = (wave[i] / 255) * hgt; i ? g.lineTo(x, y) : g.moveTo(x, y); }
+      g.stroke();
+      g.globalAlpha = 0.35; g.lineWidth = 9 * dpr; g.stroke(); g.globalAlpha = 1;
+    } else if (style === "ring") {
+      const b = bandsOf(64), cx = w / 2, cy = hgt / 2, r0 = Math.min(w, hgt) * 0.24;
+      g.strokeStyle = grad; g.lineWidth = Math.max(2, (Math.PI * 2 * r0) / 64 * 0.55); g.lineCap = "round";
+      for (let i = 0; i < 64; i++) {
+        const a = (i / 64) * Math.PI * 2 - Math.PI / 2, len = r0 * 0.15 + b[i] ** 1.3 * r0 * 0.95;
+        g.beginPath(); g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); g.lineTo(cx + Math.cos(a) * (r0 + len), cy + Math.sin(a) * (r0 + len)); g.stroke();
+      }
+      const bass = (b[0] + b[1] + b[2]) / 3;
+      g.globalAlpha = 0.25 + bass * 0.5; g.fillStyle = color; g.beginPath(); g.arc(cx, cy, r0 * (0.55 + bass * 0.3), 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
+    } else if (style === "hills") {
+      const b = bandsOf(48);
+      for (let layer = 2; layer >= 0; layer--) {
+        g.globalAlpha = 0.35 + (2 - layer) * 0.3; g.fillStyle = layer ? color : grad;
+        g.beginPath(); g.moveTo(0, hgt);
+        for (let i = 0; i <= 48; i++) {
+          const v = b[Math.min(47, i)] ** 1.5 * (1 - layer * 0.25), x = (i / 48) * w, y = hgt - v * hgt * 0.9 - layer * 6 * dpr;
+          if (i === 0) g.lineTo(x, y); else { const px = ((i - 0.5) / 48) * w; g.quadraticCurveTo(px, y, x, y); }
+        }
+        g.lineTo(w, hgt); g.closePath(); g.fill();
+      }
+      g.globalAlpha = 1;
+    } else if (style === "dots") {
+      const b = bandsOf(32), bass = (b[0] + b[1] + b[2] + b[3]) / 4, treble = (b[24] + b[26] + b[28]) / 3;
+      const want = 60 + Math.round(bass * 140);
+      while (parts.length < want) parts.push({ x: Math.random() * w, y: Math.random() * hgt, vx: (Math.random() - 0.5) * dpr, vy: (Math.random() - 0.5) * dpr, r: (1 + Math.random() * 2.5) * dpr, hue: Math.random() });
+      parts.length = Math.min(parts.length, 220);
+      for (const p of parts) {
+        p.x += p.vx * (1 + bass * 6); p.y += p.vy * (1 + bass * 6) - treble * 0.6 * dpr;
+        if (p.x < 0) p.x += w; if (p.x > w) p.x -= w; if (p.y < 0) p.y += hgt; if (p.y > hgt) p.y -= hgt;
+        g.globalAlpha = 0.35 + p.hue * 0.6; g.fillStyle = p.hue > 0.6 ? "#fff" : color;
+        g.beginPath(); g.arc(p.x, p.y, p.r * (1 + bass * 1.8), 0, Math.PI * 2); g.fill();
+      }
+      g.globalAlpha = 1;
+    } else {
+      const bars = Math.max(24, Math.min(72, Math.floor(w / (10 * dpr))));
+      const b = bandsOf(bars), bw = w / bars, mirror = style === "mirror";
+      g.fillStyle = grad;
+      for (let i = 0; i < bars; i++) {
+        const bh = Math.max(2 * dpr, b[i] ** 1.4 * hgt * (mirror ? 0.46 : 0.92));
+        const x = i * bw + bw * 0.18, bwid = bw * 0.64, r = Math.min(bwid / 2, 6 * dpr);
+        g.beginPath();
+        if (mirror) { const y = hgt / 2 - bh; if (g.roundRect) g.roundRect(x, y, bwid, bh * 2, r); else g.rect(x, y, bwid, bh * 2); }
+        else if (g.roundRect) g.roundRect(x, hgt - bh, bwid, bh, [r, r, 0, 0]); else g.rect(x, hgt - bh, bwid, bh);
+        g.fill();
+      }
     }
   };
   return {
@@ -468,11 +558,64 @@ function makeVisualizer(canvas) {
       analyser = P.getAnalyser();
       if (!analyser) return false;
       data = new Uint8Array(analyser.frequencyBinCount);
+      wave = new Uint8Array(analyser.fftSize);
       color = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || color;
-      if (!raf) draw();
+      if (!raf) raf = requestAnimationFrame(draw);
       return true;
     },
-    stop() { cancelAnimationFrame(raf); raf = 0; },
+    stop() { cancelAnimationFrame(raf); raf = 0; parts.length = 0; },
+  };
+}
+
+/* ------------------------------------------------------- waveform seek bar */
+// The song's waveform (measured on this device, see analysis.js) drawn behind
+// the seek slider; the played part is in the accent colour. Falls back to the
+// plain slider when the song can't be measured.
+function waveSeek(range) {
+  const canvas = h("canvas.wave-canvas", { "aria-hidden": "true" });
+  const el = h("div.wave-seek", canvas, range);
+  let peaks = null, frac = 0, tok = 0;
+  const draw = () => {
+    if (!peaks || !canvas.isConnected) return;
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    const w = Math.round(canvas.clientWidth * dpr), hh = Math.round(canvas.clientHeight * dpr);
+    if (!w || !hh) return;
+    if (canvas.width !== w || canvas.height !== hh) { canvas.width = w; canvas.height = hh; }
+    const g = canvas.getContext("2d");
+    g.clearRect(0, 0, w, hh);
+    const cs = getComputedStyle(document.documentElement);
+    const acc = cs.getPropertyValue("--accent").trim() || "#e0405e";
+    const rest = cs.getPropertyValue("--muted").trim() || "#888";
+    const bar = Math.max(2, Math.round(3 * dpr)), gap = Math.max(1, Math.round(dpr)), n = Math.floor(w / (bar + gap));
+    for (let i = 0; i < n; i++) {
+      const a = Math.floor((i / n) * peaks.length), b = Math.max(a + 1, Math.floor(((i + 1) / n) * peaks.length));
+      let v = 0;
+      for (let k = a; k < b; k++) v = Math.max(v, peaks[k]);
+      const bh = Math.max(dpr * 2, (v / 255) * hh * 0.92);
+      g.fillStyle = (i + 0.5) / n <= frac ? acc : rest;
+      g.globalAlpha = (i + 0.5) / n <= frac ? 1 : 0.45;
+      g.fillRect(i * (bar + gap), (hh - bh) / 2, bar, bh);
+    }
+    g.globalAlpha = 1;
+  };
+  let raf = 0;
+  const later = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); };
+  if ("ResizeObserver" in window) new ResizeObserver(later).observe(canvas);
+  return {
+    el,
+    async load(t) {
+      const my = ++tok;
+      peaks = null; el.classList.remove("has-wave");
+      if (!t || isStream(t) || store.get("waveSeek", true) === false) return;
+      const p = await waveformFor(t, { compute: !device.lowEnd }).catch(() => null);
+      if (my !== tok || !p) return;
+      peaks = p; el.classList.add("has-wave"); later();
+    },
+    progress(tm) {
+      const f = isFinite(tm.duration) && tm.duration > 0 ? tm.time / tm.duration : 0;
+      if (Math.abs(f - frac) * (canvas.clientWidth || 300) < 1.5) return;
+      frac = f; if (peaks) later();
+    },
   };
 }
 

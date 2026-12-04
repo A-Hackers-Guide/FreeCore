@@ -3,13 +3,14 @@
 import { h, icon, clear, pickFiles, confirmDialog, fmt, debounce, menu } from "../core/core.js";
 import * as P from "./player.js";
 import { store, onWhile, norm, collator, plural } from "./store.js";
-import { libraryTracks, albumsOf, artistsOf, albumKey, byDiscTrack, importFiles, addFolder, canPickFolder, folders, rescanFolder, removeFolder, storageInfo, removeTracks } from "./library.js";
+import { libraryTracks, albumsOf, artistsOf, albumKey, byDiscTrack, importFiles, addFolder, canPickFolder, folders, rescanFolder, removeFolder, storageInfo, removeTracks, albumArtistOf, setCover, removeCover } from "./library.js";
 import { archiveSearch, CURATED } from "./sources.js";
 import { trackList, tile, emptyState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, addToPlaylist, totalTime, go } from "./ui.js";
 import { selection, selectionBar, editTags, rescanAll, sortTracks } from "./libtools.js";
 import { artistInfo, coverForAlbum, findMissingCovers } from "./info.js";
+import { rating } from "./ratings.js";
 
-const TABS = [["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["folders", "Folders"]];
+const TABS = [["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["files", "Files"], ["folders", "Folders"]];
 const ACCEPT = "audio/*,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.wav,.webm";
 
 export const importButtons = (compact) => h("div.row.wrap",
@@ -47,7 +48,7 @@ function emptyLibrary() {
     h("p.small.muted", "MP3, FLAC, Ogg/Opus, M4A, WAV. You can also drag and drop files here."));
 }
 
-const SONG_SORTS = [["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["year", "Year"], ["genre", "Genre"], ["added", "Recently added"], ["duration", "Duration"], ["plays", "Most played"], ["bpm", "Tempo (BPM)"]];
+const SONG_SORTS = [["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["year", "Year"], ["genre", "Genre"], ["added", "Recently added"], ["duration", "Duration"], ["plays", "Most played"], ["rating", "Rating"], ["bpm", "Tempo (BPM)"]];
 const ALBUM_SORTS = [["title", "Title"], ["artist", "Artist"], ["year", "Year"], ["added", "Recently added"]];
 
 function controls(kind, sorts, onChange) {
@@ -78,6 +79,7 @@ export function libraryPage(params) {
   const render = async () => {
     const tracks = await libraryTracks();
     if (tab === "folders") return clear(body).append(await foldersView());
+    if (tab === "files" && tracks.length) return clear(body).append((await import("./filebrowser.js")).filesView(tracks, (params.q || {}).path || ""));
     if (!tracks.length) return clear(body).append(emptyLibrary());
     clear(body).append(tab === "albums" ? albumsView(tracks) : tab === "artists" ? artistsView(tracks) : songsView(tracks));
   };
@@ -122,6 +124,7 @@ function songsView(all) {
       added: (a, b) => (b.added || 0) - (a.added || 0),
       duration: (a, b) => (b.duration || 0) - (a.duration || 0),
       bpm: (a, b) => (a.bpm || 999) - (b.bpm || 999),
+      rating: (a, b) => rating(b.id) - rating(a.id) || collator.compare(a.title, b.title),
     }[key];
     res = cmp ? res.sort(cmp) : await sortTracks(res, key);
     shown = res;
@@ -187,7 +190,16 @@ function artistsView(tracks) {
   const out = h("div");
   const listBox = h("div");
   const c = controls("artists", [["name", "Name"], ["songs", "Most songs"]], () => draw());
-  const artists = artistsOf(tracks);
+  // Artists as tagged on each song, or album artists (compilations under "Various artists").
+  let mode = store.get("artistMode", "artist");
+  let artists = [];
+  const modeChips = h("div.chips.artist-mode");
+  const build = () => {
+    artists = mode === "album" ? artistsOf(tracks.map((t) => ({ ...t, artist: albumArtistOf(t) }))) : artistsOf(tracks);
+    clear(modeChips).append(...[["artist", "Track artists"], ["album", "Album artists"]].map(([k, l]) => h("button.chip" + (mode === k ? ".on" : ""), { type: "button", "aria-pressed": String(mode === k), onclick: () => { mode = k; store.set("artistMode", k); build(); draw(); } }, l)));
+    countEl.textContent = plural(artists.length, "artist");
+  };
+  const countEl = h("p.muted.small");
   const draw = () => {
     const q = norm(c.filter.value);
     const list = artists.filter((a) => match(q, a.name));
@@ -196,7 +208,8 @@ function artistsView(tracks) {
       sub: `${plural(a.albums.size, "album")} · ${plural(a.tracks.length, "song")}`, onPlay: () => P.setQueue(a.tracks.slice().sort(byDiscTrack), 0, { shuffle: false }) })))
       : emptyState("search", "No artists match", "Try a different filter."));
   };
-  out.append(c.el, h("p.muted.small", plural(artists.length, "artist")), listBox);
+  out.append(c.el, h("div.row.wrap", modeChips, h("span.grow"), countEl), listBox);
+  build();
   draw();
   return out;
 }
@@ -236,7 +249,7 @@ export function localAlbumPage({ key }) {
       h("div.hero",
         artBox({ title: a.title, artId: a.artId }, "hero-art"),
         h("div.hero-meta",
-          h("p.eyebrow", "Album"),
+          h("p.eyebrow", a.compilation ? "Compilation" : "Album"),
           h("h1", a.title),
           h("p", h("a", { href: "#/artist/" + encodeURIComponent(a.artist) }, a.artist), h("span.muted", [a.year, plural(tracks.length, "song"), totalTime(tracks)].filter(Boolean).map((x) => " · " + x).join(""))),
           h("div.row.wrap.actions",
@@ -247,6 +260,8 @@ export function localAlbumPage({ key }) {
             btn("more", "More", (e) => menu(e, [
               { label: "Edit album tags…", icon: "edit", onclick: () => editTags(tracks) },
               { label: a.artId ? "Replace cover from Cover Art Archive" : "Find the cover online", icon: "album", onclick: () => coverForAlbum(tracks) },
+              { label: "Use my own cover image…", icon: "photo", onclick: () => setCover(tracks.filter((t) => !t.fileId)) },
+              a.artId ? { label: "Remove cover", icon: "delete", onclick: () => removeCover(tracks.filter((t) => !t.fileId)) } : null,
             ]), "ghost")))),
       trackList(tracks, { numbers: true, art: false, numberOf: (t, i) => (discs && t.disc ? t.disc + "." : "") + (t.track || i + 1), sub: undefined }));
   };

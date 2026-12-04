@@ -2,7 +2,8 @@
 // iTunes Search API; episodes from the show's RSS feed when its host allows
 // browsers to read it, otherwise from iTunes' episode lookup (up to 200 most
 // recent). Subscriptions, new-episode badges, resume, per-show intro/outro
-// skipping, OPML import/export and offline downloads.
+// skipping, OPML import/export, offline downloads (and auto-download of the
+// newest episodes per show), and Podcasting 2.0 transcripts (podcast:transcript).
 import { h, icon, iconBtn, clear, debounce, menu, dialog, toast, fmt, fetchJSON, cached, shareOrCopy, promptDialog, setBadge, downloadBlob, pickFiles, confirmDialog } from "../core/core.js";
 import * as P from "./player.js";
 import { store, emit, onWhile, hashStr, plural, positions, podPrefs, history as hist } from "./store.js";
@@ -90,7 +91,12 @@ async function feedEpisodes(pod) {
     // Chapter marks: Podlove Simple Chapters inline, or a Podcasting 2.0 chapters JSON link.
     const psc = [...it.getElementsByTagName("psc:chapter")].map((c) => ({ t: parseDur(String(c.getAttribute("start") || "").split(".")[0]) + (+(String(c.getAttribute("start") || "").split(".")[1] || 0) / 1000 || 0), title: (c.getAttribute("title") || "").slice(0, 120) })).filter((c) => c.title).slice(0, 100);
     const pc = it.getElementsByTagName("podcast:chapters")[0];
+    // Transcripts: prefer timed formats (JSON, WebVTT, SRT) over HTML / plain text.
+    const trs = [...it.getElementsByTagName("podcast:transcript")].map((x) => ({ url: x.getAttribute("url") || "", type: (x.getAttribute("type") || "").toLowerCase() })).filter((x) => /^https:\/\//.test(x.url));
+    const rank = (x) => (/json/.test(x.type) ? 0 : /vtt/.test(x.type) ? 1 : /srt|subrip/.test(x.type) ? 2 : /html/.test(x.type) ? 3 : 4);
+    const tr = trs.sort((a, b) => rank(a) - rank(b))[0];
     out.push({
+      transcript: tr || undefined,
       chapters: psc.length ? psc : undefined, chaptersUrl: pc ? pc.getAttribute("url") || undefined : undefined,
       guid: tx(it, "guid") || src, title: tx(it, "title") || "Episode", src, pubDate: Date.parse(tx(it, "pubDate")) || 0,
       duration: parseDur(tx(it, "itunes:duration")), desc: strip(tx(it, "itunes:summary") || tx(it, "description") || tx(it, "content:encoded")).slice(0, 2000),
@@ -115,7 +121,7 @@ async function itunesEpisodes(pod) {
 export const episodeTrack = (pod, e) => ({
   id: "e:" + hashStr(pod.id + "|" + e.guid), kind: "podcast", podId: pod.id, guid: e.guid, title: e.title, artist: pod.title, album: pod.title,
   art: e.art || pod.art, src: e.src, duration: e.duration || 0, pubDate: e.pubDate,
-  ...(e.chapters ? { chapters: e.chapters } : {}), ...(e.chaptersUrl ? { chaptersUrl: e.chaptersUrl } : {}),
+  ...(e.chapters ? { chapters: e.chapters } : {}), ...(e.chaptersUrl ? { chaptersUrl: e.chaptersUrl } : {}), ...(e.transcript ? { transcript: e.transcript } : {}),
 });
 
 /* ========================================================= subscriptions */
@@ -163,6 +169,11 @@ export async function refreshSubs({ force } = {}) {
       s.newCount = Math.min(99, eps.filter((e) => e.pubDate > (s.lastSeen || 0)).length);
       s.recent = eps.slice(0, 3).map((e) => episodeTrack(s, e));
       changed = true;
+      // Auto-download: keep the newest N unplayed episodes on this device.
+      if (s.autoDl > 0) {
+        const want = eps.slice(0, s.autoDl).map((e) => episodeTrack(s, e)).filter((t) => !isDownloaded(t.id) && !isQueued(t.id) && !(positions.get(t.id) || {}).done);
+        if (want.length) download(want, { quiet: true });
+      }
     } catch {}
   }
   if (changed) { const fresh = subs.all(); subs.save(fresh.map((x) => list.find((y) => y.id === x.id) || x)); }
@@ -298,6 +309,7 @@ function episodeRow(t, { pod, desc, onPlay } = {}) {
     dlBtn,
     iconBtn("more", "More options for " + t.title, (e) => { e.stopPropagation(); trackMenu(e, t, { extra: [
       { label: done ? "Mark as unplayed" : "Mark as played", icon: "check", onclick: () => { positions.markDone(t.id, !done); } },
+      t.transcript ? { label: "Transcript", icon: "subtitles", onclick: () => import("./transcripts.js").then((m) => m.transcriptSheet(t)) } : null,
       { label: "Share episode", icon: "share", onclick: () => shareOrCopy({ title: t.title, text: `${t.title} · ${t.album}`, url: shareURL(`#/podcast/${encodeURIComponent(t.podId)}?ep=${encodeURIComponent(t.guid || "")}`) }) },
     ] }); }));
   const c = P.player.current;
@@ -376,8 +388,12 @@ function podSettings(pod) {
   const opts = [0, 5, 10, 15, 20, 30, 45, 60, 90, 120];
   const sel = (key) => h("select.input", { onchange: (e) => podPrefs.set(pod.id, { [key]: +e.target.value }) },
     opts.map((s) => h("option", { value: s, selected: p[key] === s }, s ? `${s} seconds` : "Don't skip")));
+  const sub = subs.get(pod.id);
+  const auto = sub ? h("select.input", { onchange: (e) => { subs.patch(pod.id, { autoDl: +e.target.value }); if (+e.target.value) refreshSubs({ force: true }); } },
+    [[0, "Off"], [1, "Newest episode"], [3, "3 newest"], [5, "5 newest"], [10, "10 newest"]].map(([v, l]) => h("option", { value: v, selected: (sub.autoDl || 0) === v }, l))) : null;
   dialog({ title: pod.title, body: h("div.stack",
     h("label.field", h("span", "Skip intro"), sel("intro")),
     h("label.field", h("span", "Skip outro"), sel("outro")),
+    auto ? h("label.field", h("span", "Download automatically"), auto) : h("p.muted.small", "Subscribe to download new episodes automatically."),
     h("p.muted.small", "Episodes you've already started resume where you stopped. Playback speed (0.5× to 3×, voices keep their pitch) is in the player."))});
 }

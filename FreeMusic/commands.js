@@ -18,6 +18,12 @@ import { toggleAmbience, focusToggle, focusReset } from "./ambience.js";
 import { metronomeToggle, detectBPM } from "./tools.js";
 import { findMissingCovers } from "./info.js";
 import { rescanAll } from "./libtools.js";
+import { MOODS, GENRE_INFO, playMix } from "./discover.js";
+import { setRating } from "./ratings.js";
+import { VIZ_STYLES } from "./nowplaying.js";
+import { voiceAction } from "./car.js";
+import { analyzeLibrary } from "./analysis.js";
+import { importPlaylistFile } from "./library.js";
 
 // What's left of the typed text once the command's own words are removed.
 function rest(input, cmd) {
@@ -60,6 +66,19 @@ const SCREENS = [
   ["bpm", "Song BPM", "#/tools?tab=bpm", "equalizer", ["tempo", "beats per minute"]],
   ["dj", "Party mode (DJ decks)", "#/dj", "equalizer", ["dj", "party", "crossfade", "mix", "decks"]],
   ["listenbrainz", "ListenBrainz stats", "#/listenbrainz", "history", ["scrobble", "scrobbling", "last.fm"]],
+  ["discover", "Discover: made for you", "#/discover", "star", ["daily mix", "recommendations", "for you", "forgotten"]],
+  ["moods", "Discover: moods & activities", "#/discover?tab=moods", "star", ["mood", "activity", "workout", "focus", "chill"]],
+  ["genres", "Discover: genre explorer", "#/discover?tab=genres", "star", ["genre", "styles", "explore"]],
+  ["onthisday", "Discover: on this day in music", "#/discover?tab=today", "history", ["anniversary", "wikipedia", "today"]],
+  ["newuploads", "Discover: new free uploads", "#/discover?tab=new", "upload", ["netlabel", "new", "fresh", "latest"]],
+  ["radiomap", "Radio map", "#/radio/map", "map", ["world", "globe", "stations near", "openstreetmap"]],
+  ["heard", "Heard on the radio", "#/heard", "radio", ["now playing", "song log", "icy", "what was that song"]],
+  ["files", "Your library: files & folders", "#/library/files", "folder", ["browse", "file browser", "tree"]],
+  ["party", "Party queue (friends add songs)", "#/party", "devices", ["party", "guests", "webrtc", "collaborative", "jam"]],
+  ["studio", "Studio: multitrack recorder", "#/studio?tab=recorder", "record", ["record", "mixer", "multitrack", "garageband", "audacity", "wav"]],
+  ["drums", "Studio: drum machine", "#/studio?tab=drums", "record", ["beat", "sequencer", "808", "drum"]],
+  ["synth", "Studio: synth keyboard", "#/studio?tab=synth", "keyboard", ["piano", "synthesizer", "midi", "keys"]],
+  ["storage", "Storage manager", "#/storage", "folder", ["space", "disk", "clear", "cache", "persist"]],
 ];
 for (const [id, label, href, icon, keywords] of SCREENS) add({ id: "go:" + id, label, icon, hint: "Go to", keywords: ["open", ...keywords], run: () => go(href) });
 
@@ -142,6 +161,48 @@ add({ id: "bpm:now", label: "Measure the tempo (BPM) of this song", icon: "equal
   if (isStream(t) || isSpoken(t)) return toast("Tempo can only be measured for songs.");
   toast("Measuring tempo…", { ms: 1500 });
   try { const b = await detectBPM(t); toast(b ? `"${t.title}": about ${Math.round(b)} BPM.` : "Couldn't find a steady beat."); } catch (e) { toast(e.message || "Couldn't read this song."); }
+}) });
+
+/* ------------------------------------------------------ new in this round */
+for (const m of MOODS) add({ id: "mood:" + m.id, label: `Play a ${m.name.toLowerCase()} mix`, icon: "star", hint: "Mood", keywords: ["mood", "mix", "activity", m.id], run: () => playMix(m.q, { label: m.name.toLowerCase() + " mix" }) });
+for (const g of GENRE_INFO) add({ id: "genre:" + g.id, label: `Genre: ${g.name}`, icon: "album", hint: "Go to", keywords: ["genre", "explore", "style"], run: () => go("#/discover/genre/" + g.id) });
+for (let n = 0; n <= 5; n++) add({ id: "rate" + n, label: n ? `Rate this song ${n} star${n === 1 ? "" : "s"}` : "Remove this song's rating", icon: "star", keywords: ["rating", "stars", String(n)], run: need(() => {
+  const t = P.player.current;
+  if (t.kind === "radio" || t.kind === "podcast" || t.kind === "book" || t.kind === "url") return toast("Only songs can be rated.");
+  setRating(t, n); toast(n ? `Rated "${t.title}" ${"★".repeat(n)}` : "Rating removed.");
+}) });
+add({ id: "undoqueue", label: "Undo the last queue change", icon: "history", key: "Ctrl+Z", keywords: ["undo", "queue", "restore"], run: () => { const l = P.undoQueue(); toast(l ? "Undone: " + l : "Nothing to undo."); } });
+add({ id: "earlierqueues", label: "Bring back an earlier queue", icon: "queue", keywords: ["queue history", "previous queue", "restore"], run: () => go("#/now?tab=queue") });
+add({ id: "replaygain", label: "Loudness matching (ReplayGain) on / off", icon: "volume", keywords: ["replaygain", "loudness", "lufs", "normalize", "level"], run: () => { const on = !P.replayGainInfo().on; P.setReplayGain(on); toast(on ? "Loudness matching on." : "Loudness matching off."); } });
+add({ id: "analyze", label: "Measure my library (waveforms & loudness)", icon: "equalizer", keywords: ["analyse", "analyze", "replaygain", "waveform"], run: () => analyzeLibrary() });
+add({ id: "smartspeed", label: "Smart speed (shorten silences) on / off", icon: "speed", keywords: ["silence", "podcast", "audiobook", "skip"], run: () => { const on = !P.smartSpeedInfo().on; P.setSmartSpeed(on); toast(on ? "Smart speed on for spoken audio." : "Smart speed off."); } });
+add({ id: "voiceboost", label: "Voice boost on / off", icon: "mic", keywords: ["podcast", "speech", "clarity", "dialogue"], run: () => { const on = !getFx().voice; setFx({ voice: on }); toast(on ? "Voice boost on (podcasts & audiobooks)." : "Voice boost off."); } });
+for (const [id, name] of VIZ_STYLES) add({ id: "viz:" + id, label: `Visualizer style: ${name}`, icon: "equalizer", keywords: ["visualizer", "visualiser", "animation"], run: () => { localStorage.setItem("freemusic.vizStyle", JSON.stringify(id)); toast(`Visualizer: ${name}.`, { action: "Show", onAction: () => go("#/now") }); } });
+add({ id: "lyricsedit", label: "Edit / sync the lyrics of this song", icon: "lyrics", keywords: ["lrc", "karaoke", "timing", "tap sync"], run: need(async () => {
+  const t = P.player.current;
+  if (isStream(t) || isSpoken(t) || t.kind === "url") return toast("Lyrics can only be timed for songs.");
+  const [{ openLyricsEditor }, { getLyrics }] = await Promise.all([import("./lrcsync.js"), import("./sources.js")]);
+  openLyricsEditor(t, await getLyrics(t).catch(() => null));
+}) });
+add({ id: "transcript", label: "Show this episode's transcript", icon: "subtitles", keywords: ["podcast", "text", "captions"], run: need(() => {
+  const t = P.player.current;
+  if (!t.transcript) return toast("This episode has no transcript.");
+  import("./transcripts.js").then((m) => m.transcriptSheet(t));
+}) });
+add({ id: "importlist", label: "Import a playlist or CUE sheet", icon: "upload", keywords: ["m3u", "m3u8", "pls", "xspf", "cue", "playlist"], run: async () => {
+  const files = await pickFiles({ accept: ".m3u,.m3u8,.pls,.xspf,.cue,.json", multiple: true });
+  for (const f of files) { const p = await importPlaylistFile(f); if (p) go("#/playlist/" + p.id); }
+} });
+add({ id: "sharequeue", label: "Share the queue as a link", icon: "share", keywords: ["send", "link", "playlist", "friends"], run: () => {
+  const q = P.player.queue || [];
+  if (!q.length) return toast("The queue is empty.");
+  import("./share.js").then((m) => m.sharePlaylist("Queue", q));
+} });
+add({ id: "voice", label: "Voice command", icon: "mic", key: "V", keywords: ["speak", "say", "voice", "hands free", "assistant"], run: () => voiceAction() });
+add({ id: "ringtone", label: "Make a ringtone from this song", icon: "timer", keywords: ["ringtone", "clip", "cut", "trim"], run: need(() => {
+  const t = P.player.current;
+  if (!(t.kind === "local" || (t.kind === "archive" && t.src))) return toast("Ringtones can be made from your library and free music.");
+  import("./ringtone.js").then((m) => m.ringtoneFor(t));
 }) });
 
 export const musicCommands = () => cmds.slice();

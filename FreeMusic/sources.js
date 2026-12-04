@@ -230,19 +230,8 @@ export async function archiveItem(id) {
 
 /* ================================================================== LRCLIB */
 // -> { synced: [{ t, text }], plain, instrumental, source } | null
-export function parseLRC(text) {
-  const out = [];
-  let offset = 0;
-  for (const line of String(text || "").split(/\r?\n/)) {
-    const off = /^\[offset:\s*([+-]?\d+)\]/i.exec(line);
-    if (off) { offset = +off[1] / 1000; continue; }
-    const stamps = [...line.matchAll(/\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]/g)];
-    if (!stamps.length) continue;
-    const words = line.replace(/\[[^\]]*\]/g, "").trim();
-    for (const s of stamps) out.push({ t: Math.max(0, +s[1] * 60 + parseFloat(s[2].replace(":", ".")) - offset), text: words });
-  }
-  return out.sort((a, b) => a.t - b.t);
-}
+import { parseLRC } from "./formats.js";
+export { parseLRC };
 const cleanTitle = (s) => String(s || "").replace(/\s*[([][^)\]]*(remaster|live|restored|version|edit|mono|stereo|mix|feat)[^)\]]*[)\]]/gi, "")
   .replace(/\s+(feat\.|ft\.|featuring)\s.+$/i, "").replace(/^\d{1,3}\s*[-.]\s*/, "").trim();
 const lrcFrom = (r) => r && (r.syncedLyrics || r.plainLyrics || r.instrumental) ? {
@@ -294,6 +283,11 @@ export async function lyricsSearch(q) {
   if (!q.trim()) return [];
   const r = await fetchJSON("https://lrclib.net/api/search?" + new URLSearchParams({ q }), { timeout: 12000, retries: 0 });
   return Array.isArray(r) ? r.filter((x) => x.syncedLyrics || x.plainLyrics).slice(0, 20) : [];
+}
+// Lyrics you wrote or timed yourself (lyrics editor): kept until you change them.
+export async function saveOwnLyrics(t, v) {
+  await db.put("lyrics", norm(t.artist) + "|" + norm(t.title), { t: Date.now(), v, own: true });
+  return v;
 }
 export async function setLyricsChoice(t, r) {
   const v = lrcFrom(r);
