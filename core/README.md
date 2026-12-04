@@ -42,7 +42,8 @@ Run `node tools/make-icons.mjs` to generate its PNG icons.
 | `fetchJSON(url, { timeout, retries })`, `cached(key, ttl, fn)` | Network with timeout/retry, short session cache. |
 | `fmt.time/bytes/num/distance/speed/duration/ago/clock` | Formatting (distance/speed honour the units setting). |
 | `shortcut(combo, desc, fn, { when })` → `off()` | Keyboard shortcuts, listed in the `?` help. `when()` gates it (key left alone when false); `"shift+n"` binds separately from `"n"` (Shift+N falls back to `"n"` if there's no shift binding); returns an unregister function. Ignored while a dialog is open. |
-| `shareOrCopy`, `downloadBlob`, `pickFiles`, `keepAwake`, `lazyImg`, `hashColor`, `rangeFill`, `debounce`, `throttle`, `shuffleArray`, `uid`, `clamp` | Small helpers. |
+| `pickFiles({ accept, multiple, directory, capture })` | File picker → `File[]`. `capture: "environment"` (or `"user"`) opens the camera directly on phones. |
+| `shareOrCopy`, `downloadBlob`, `keepAwake`, `lazyImg`, `hashColor`, `rangeFill`, `debounce`, `throttle`, `shuffleArray`, `uid`, `clamp` | Small helpers. |
 | `APPS`, `openSwitcher(here)`, `appIcon(app)` | The suite registry and app switcher. |
 | `device` | Live description of what we're running on: `platform`, `browser`, `form` (phone/tablet/desktop/tv/vr/watch), `size`, `input` (touch/mouse/pen/keys/gamepad), `display` (browser/standalone/...), `orient`, `lowEnd`, `fold`, plus `standalone`, `touch`, `tenFoot`, `apple`, `mobile`, `label()`. Listen for `fc:device` on `window` for changes. |
 | `devicePrefs()`, `setDevicePref(key, v)` | User overrides: `form`, `textScale`, `motion`, `data`, `haptics` (shared by the whole suite, edited in Settings → This device). |

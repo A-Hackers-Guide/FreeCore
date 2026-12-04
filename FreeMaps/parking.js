@@ -1,22 +1,14 @@
 // "Where I parked", upgraded: a photo of the spot (level / pillar number), a
 // note, and a parking-meter timer that reminds you before it runs out.
 // The photo stays on this device (IndexedDB), never uploaded.
-import { h, clear, toast, fmt, haptic } from "../core/core.js";
+import { h, clear, toast, fmt, haptic, pickFiles } from "../core/core.js";
 import * as data from "./data.js";
 import { app, ico, ibtn } from "./ui.js";
 import { Voice } from "./nav.js";
 
 const PHOTO = "parkingPhoto";
 let timerT = 0, photoUrl = null;
-// Camera-first file picker (core's pickFiles has no "capture" option).
-function pickPhoto() {
-  return new Promise((res) => {
-    const i = h("input", { type: "file", accept: "image/*", capture: "environment", style: "display:none" });
-    i.addEventListener("change", () => { res((i.files || [])[0] || null); i.remove(); });
-    i.addEventListener("cancel", () => { res(null); i.remove(); });
-    document.body.append(i); i.click();
-  });
-}
+const pickPhoto = () => pickFiles({ accept: "image/*", multiple: false, capture: "environment" }).then((f) => f[0] || null);
 const car = () => app.store.get("parking", null);
 const patchCar = (o) => { const c = car(); if (c) app.store.set("parking", { ...c, ...o }); };
 

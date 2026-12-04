@@ -517,10 +517,11 @@ export async function keepAwake(on, owner = "default") {
   } catch {}
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && keepAwake.want && !wakeLock) keepAwake(true, [...wakeOwners][0]); });
-export function pickFiles({ accept = "", multiple = true, directory = false } = {}) {
+export function pickFiles({ accept = "", multiple = true, directory = false, capture = "" } = {}) {
   return new Promise((res) => {
     const i = h("input", { type: "file", accept, multiple, style: "display:none" });
     if (directory) i.webkitdirectory = true;
+    if (capture) i.setAttribute("capture", capture); // "environment" (back camera) or "user"
     i.addEventListener("change", () => { res(Array.from(i.files || [])); i.remove(); });
     i.addEventListener("cancel", () => { res([]); i.remove(); });
     document.body.append(i); i.click();
