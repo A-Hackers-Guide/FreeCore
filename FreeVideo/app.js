@@ -1,7 +1,8 @@
 // FreeVideo — free films, open movies, NASA, Wikimedia Commons, PeerTube,
 // your own videos and your own media server.
 import { h, shell, boot, makeRouter, shortcut, shortcutsHelp, extraSettings, iconBtn, menu, confirmDialog, toast, closeTopDialog, device, gamepadMap, registerCommand, clamp, fmt } from "../core/core.js";
-import { S, prefs, nav, jfInfo, jfDisconnect, profiles, isKids } from "./ctx.js";
+import { S, prefs, nav, jfInfo, jfDisconnect, profiles, isKids, sourceOK } from "./ctx.js";
+import { routeSource } from "./allow.js";
 import { emptyBox, tileHooks } from "./ui.js";
 import { queueMenuItems } from "./queueui.js";
 import { remoteAction, stickSeekRate } from "./remote.js";
@@ -27,8 +28,15 @@ const PAGES = {
   diary: () => import("./pages/diary.js"), editor: () => import("./pages/editor.js"), subeditor: () => import("./pages/subeditor.js"),
   festival: () => import("./pages/festival.js"),
   live: () => import("./pages/live.js"), shows: () => import("./pages/shows.js"),
+  // Round 9
+  tonight: () => import("./pages/tonight.js"), groups: () => import("./pages/groups.js"),
+  insights: () => import("./pages/insights.js"), bookmarks: () => import("./pages/bookmarks.js"),
 };
 const lazy = (mod, name) => async (params, query, isCurrent) => {
+  // Round 9: a profile limited to some sources can't open the others' screens.
+  const src = routeSource(location.hash);
+  if (src && !sourceOK(src)) return h("div.page", emptyBox("lock", "Not on this profile", "This profile can only use the sources chosen for it. Switch profile to open this.",
+    h("a.btn.primary", { href: "#/" }, "Home"), h("button.btn.ghost", { type: "button", onclick: () => profilesDialog() }, "Switch profile")));
   let m;
   try { m = await PAGES[mod](); }
   catch (e) {
@@ -71,6 +79,8 @@ const { main, dock } = shell({
     { href: "#/server", label: "My server", icon: "server" },
     { href: "#/stream", label: "Network stream", icon: "tv" },
     { href: "#/studio", label: "Studio", icon: "record" },
+    { href: "#/tonight", label: "Tonight", icon: "shuffle" },
+    { href: "#/groups", label: "Smart groups", icon: "grid" },
     { href: "#/festival", label: "Festival picks", icon: "star" },
     { href: "#/classics", label: "Classics explorer", icon: "movie" },
     "-",
@@ -83,6 +93,8 @@ const { main, dock } = shell({
     { href: "#/history", label: "History", icon: "history" },
     { href: "#/diary", label: "Diary", icon: "today" },
     { href: "#/stats", label: "Your stats", icon: "timer" },
+    { href: "#/insights", label: "Watch insights", icon: "today" },
+    { href: "#/bookmarks", label: "Bookmarks", icon: "bookmark" },
   ],
   topActions: [
     iconBtn("library", "Your lists", (e) => menu(e.currentTarget, [
@@ -94,6 +106,8 @@ const { main, dock } = shell({
       { label: "History", icon: "history", onclick: () => { location.hash = "/history"; } },
       { label: "Diary", icon: "today", onclick: () => { location.hash = "/diary"; } },
       { label: "Your stats", icon: "timer", onclick: () => { location.hash = "/stats"; } },
+      { label: "Bookmarks", icon: "bookmark", onclick: () => { location.hash = "/bookmarks"; } },
+      { label: "Tonight: pick something", icon: "shuffle", onclick: () => { location.hash = "/tonight"; } },
       "-",
       { label: "My server", icon: "server", onclick: () => { location.hash = "/server"; } },
       { label: "TV shows (your files)", icon: "video", onclick: () => { location.hash = "/shows"; } },
@@ -152,6 +166,10 @@ router
   .add("/show/:key", lazy("shows", "showPage"))
   .add("/learn", lazy("learn", "learnPage"))
   .add("/item/:source/:id", lazy("item", "itemPage"))
+  .add("/tonight", lazy("tonight", "tonightPage"))
+  .add("/groups", lazy("groups", "groupsPage"))
+  .add("/insights", lazy("insights", "insightsPage"))
+  .add("/bookmarks", lazy("bookmarks", "bookmarksPage"))
   .add("/watch/:source/:id", lazy("watch", "watchPage"));
 installOverlayGuards(router);
 // Right-click / long-press on any tile: Play next / Add to queue.
@@ -298,9 +316,12 @@ addEventListener("keydown", (e) => {
   if (document.querySelector(".fc-tour-layer")) return;
   const blocked = !playerOn() || document.querySelector(".backdrop, .menu") ||
     // let Space/Enter press a focused button inside the player's menus and cards
-    (k === " " && t && t.closest && t.closest(".vp-panel, .vp-overlay")) ||
-    ((k === "arrowup" || k === "arrowdown") && t && t.closest && t.closest(".vp-panel"));
-  if (blocked) e.stopImmediatePropagation();
+    (k === " " && t && t.closest && t.closest(".vp-panel, .vp-overlay"));
+  if (blocked) { e.stopImmediatePropagation(); return; }
+  // Round 9: Up / Down inside the player's menu move between its rows (the
+  // menu's own handler stops the key before the volume shortcut sees it).
+  // Stopping it here, as before, also kept it from the menu, so the arrows did
+  // nothing there with a keyboard or a TV remote.
 }, true);
 
 const when = playerOn;

@@ -1,6 +1,7 @@
 import { makeDiary } from "./diary.js";
 import { makeQueue } from "./queue.js";
 import { makeSpeeds } from "./study.js";
+import { addHourly } from "./insights.js";
 
 // Local state: resume positions, watch history, watch later, preferences.
 // Takes any store with get(key, def) / set(key, value) (core makeStore in the
@@ -108,7 +109,7 @@ export function makeState(store, now = () => Date.now()) {
     has: (source, id) => later.list().some((e) => e.source === source && e.id === id),
     add(item) {
       if (later.has(item.source, item.id)) return;
-      store.set("later", [{ source: item.source, id: item.id, title: item.title, poster: item.poster || "", year: item.year || "", sub: item.sub || "", ratio: item.ratio || "", type: item.type || "", at: now() }, ...later.list()]);
+      store.set("later", [{ source: item.source, id: item.id, title: item.title, poster: item.poster || "", year: item.year || "", sub: item.sub || "", ratio: item.ratio || "", type: item.type || "", runtime: Math.max(0, Math.round(+item.runtime || 0)) || 0, at: now() }, ...later.list()]);
     },
     remove(source, id) { store.set("later", later.list().filter((e) => !(e.source === source && e.id === id))); },
     toggle(item) { if (later.has(item.source, item.id)) { later.remove(item.source, item.id); return false; } later.add(item); return true; },
@@ -154,6 +155,7 @@ export function makeState(store, now = () => Date.now()) {
       const k = dayKey(now());
       s.days[k] = Math.round(((s.days[k] || 0) + sec) * 10) / 10;
       s.sources[source] = Math.round(((s.sources[source] || 0) + sec) * 10) / 10;
+      addHourly(s, sec, now()); // round 9: hour of day / day of week (watch insights)
       const ks = Object.keys(s.days).sort();
       if (ks.length > 400) for (const d of ks.slice(0, ks.length - 400)) delete s.days[d];
       store.set("stats", s);
@@ -186,6 +188,7 @@ export function makeState(store, now = () => Date.now()) {
       return all[series] || null;
     },
     markers: (key) => (store.get("markers", {})[key] || []),
+    allMarkers: () => store.get("markers", {}), // round 9: the Bookmarks page
     addMarker(key, start, title, thumb = "") {
       const all = store.get("markers", {});
       const l = (all[key] || []).filter((m) => Math.abs(m.start - start) > 1);

@@ -1002,3 +1002,76 @@ a.chip { text-decoration: none; display: inline-flex; align-items: center; }
 /* Empty states that teach: a short list of things to try */
 .empty .try { text-align: left; margin: 8px auto 0; max-width: 34em; padding-left: 1.2em; line-height: 1.5; }
 .empty .try li { margin: 2px 0; }
+
+/* ---------------------------------------------------------------- round 9 */
+/* Tonight */
+.tonight-tabs { flex-wrap: wrap; margin: 8px 0 14px; }
+.tonight-tabs .chip svg, .tq .chip svg { width: 16px; height: 16px; fill: currentColor; margin-right: 6px; vertical-align: -3px; }
+fieldset.tq { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; }
+fieldset.tq legend { font-weight: 600; margin-bottom: 8px; padding: 0; }
+.tonight-result { margin-top: 16px; }
+.tonight-pick { display: grid; grid-template-columns: minmax(0, 340px) 1fr; gap: 18px; align-items: start; padding: 16px; }
+.tonight-pick h2 { margin: 2px 0; font-size: 1.4em; overflow-wrap: anywhere; }
+.tonight-pick .tile { pointer-events: auto; }
+.tonight-desc { color: var(--muted); margin: 4px 0 6px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.tonight-sum { align-items: center; gap: 10px; margin: 6px 0 12px; }
+.tonight-bed { align-items: center; gap: 10px; margin-top: 10px; }
+.tonight-bed .input { max-width: 150px; }
+@media (max-width: 640px) { .tonight-pick { grid-template-columns: 1fr; } }
+
+/* Smart groups */
+.grp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 14px; }
+.grp { padding: 14px; min-width: 0; }
+.grp-head { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.grp-art { flex: 0 0 96px; aspect-ratio: 16/9; border-radius: 8px; overflow: hidden; background: var(--panel-2); display: grid; place-items: center; }
+.grp-art img { width: 100%; height: 100%; object-fit: cover; }
+.grp-art svg { width: 30px; height: 30px; fill: var(--muted); }
+.grp-meta { min-width: 0; flex: 1; }
+.grp-meta h2 { font-size: 1.05em; margin: 0 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grp-acts { margin-top: 10px; gap: 8px; }
+.grp-acts .btn.primary { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-flex; }
+.grp-list { margin-top: 8px; max-height: 360px; overflow: auto; }
+
+/* Bookmarks */
+.bm-tools { margin: 6px 0 12px; max-width: 420px; }
+.bm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+.bm-card { min-width: 0; }
+.bm-shot { position: relative; display: grid; place-items: center; aspect-ratio: 16/9; border-radius: 8px; overflow: hidden; background: var(--panel-2); }
+.bm-shot img { width: 100%; height: 100%; object-fit: cover; }
+.bm-shot svg { width: 32px; height: 32px; fill: var(--muted); }
+.bm-shot .dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.75); color: #fff; font-size: 12px; padding: 1px 6px; border-radius: 4px; }
+.bm-shot:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.bm-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin-top: 4px; min-width: 0; }
+.bm-title { flex: 1 1 100%; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-acts { gap: 0; margin-left: auto; }
+:root[data-form="tv"] .bm-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+
+/* Insights */
+.ins-lines { margin: 6px 0 14px; padding-left: 20px; line-height: 1.6; }
+.ins-bars.ins-hours { grid-template-columns: repeat(24, 1fr); gap: 3px; max-width: 760px; }
+.ins-bars.ins-hours span { font-size: 10px; white-space: nowrap; overflow: visible; min-height: 1.3em; }
+.ins-bars span { min-height: 1.3em; }
+
+/* Download queue */
+.dl-queue { margin: 12px 0; }
+.dlq-tools { gap: 8px; align-items: center; margin: 4px 0 8px; }
+.dlq-tools .input.sm { width: auto; min-height: 34px; }
+.dlq-warn { color: var(--danger, #d33); font-weight: 600; }
+.dlq-n { font-weight: 700; font-size: 1.1em; }
+.dlq-acts { gap: 0; flex-wrap: nowrap; }
+.dlq-list .meta { min-width: 0; }
+@media (max-width: 560px) {
+  .dlq-list .item { flex-wrap: wrap; }
+  .dlq-list .meta { flex: 1 1 0; }
+  .dlq-acts { flex: 1 1 100%; justify-content: flex-end; }
+}
+
+/* Profile sources */
+fieldset.src-allow { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0; min-width: 0; }
+fieldset.src-allow legend { font-weight: 600; padding: 0 4px; }
+.src-allow-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 4px 12px; margin: 6px 0; }
+.src-allow-row { gap: 8px; align-items: center; min-height: 36px; }
+.src-allow-row input { width: 20px; height: 20px; flex: 0 0 auto; }
+
+:root[data-form="tv"] .grp-acts .btn, :root[data-form="tv"] .tonight-pick .btn { min-height: 48px; }
+ol.dlq-list, ol.tonight-list, ol.grp-list { padding-left: 0; margin-left: 0; list-style: none; }

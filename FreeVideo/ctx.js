@@ -11,6 +11,7 @@ import * as commons from "./sources/commons.js";
 import * as peertube from "./sources/peertube.js";
 import * as loc from "./sources/loc.js";
 import { kidsAllowed, kidsArchiveQuery, KIDS_PEERTUBE_CATEGORIES } from "./recs.js";
+import { sourceAllowed } from "./allow.js";
 
 export const store = makeStore("freevideo");
 
@@ -49,6 +50,8 @@ function bindProfile() { Object.assign(S, makeState(scopedStore(store, profiles.
 bindProfile();
 export const prefs = S.prefs;
 export const isKids = () => !!profiles.current().kids;
+// Round 9: the sources this profile may use (profile.sources; all when unset).
+export const sourceOK = (source) => sourceAllowed(profiles.current(), source);
 
 export const deviceId = store.get("deviceId") || (() => { const id = "fv-" + uid() + uid(); store.set("deviceId", id); return id; })();
 
@@ -80,7 +83,7 @@ export async function jfDisconnect() {
   try { Object.keys(sessionStorage).filter((k) => k.startsWith("fc.cache.jf.")).forEach((k) => sessionStorage.removeItem(k)); } catch {}
 }
 // Kids profiles only see the server when the parent allowed it.
-export const jfVisible = () => !!jf() && (!isKids() || !!profiles.current().allowServer);
+export const jfVisible = () => !!jf() && (!isKids() || !!profiles.current().allowServer) && sourceOK("jellyfin");
 
 /* -------------------------------------------------------- cached calls */
 

@@ -2,7 +2,7 @@
 // action, plus the player's actions while a video is open (registered with
 // the player and removed when it closes).
 import { registerCommand, toast, shortcutsHelp, promptDialog } from "../core/core.js";
-import { S, prefs, nav, profiles, isKids, jfVisible } from "./ctx.js";
+import { S, prefs, nav, profiles, isKids, jfVisible, sourceOK } from "./ctx.js";
 import { MISSIONS } from "./sources/nasa.js";
 import { TOPICS as LOC_TOPICS } from "./sources/loc.js";
 import { TOPICS as WC_TOPICS } from "./sources/commons.js";
@@ -55,6 +55,17 @@ export function registerAppCommands({ keysDialog, importPicked, importFolder, pr
   C("smart.inprogress", "Smart collection: In progress", "history", go("/collection/smart:in-progress"), { keywords: ["continue"] });
   C("smart.unwatched", "Smart collection: Unwatched", "watchLater", go("/collection/smart:unwatched"));
   C("smart.short", "Smart collection: Short films (< 20 min)", "timer", go("/collection/smart:short"));
+  // Round 9
+  C("tonight", "Tonight: pick something to watch", "shuffle", go("/tonight"), { keywords: ["what to watch", "suggest", "recommend", "quiz", "random", "decide"] });
+  C("tonight.fit", "What fits my time? (fill the time before bed)", "timer", go("/tonight?mode=fit"), { keywords: ["bedtime", "minutes", "plan", "evening", "time left"] });
+  C("groups", "Smart groups of my videos (folders)", "grid", go("/groups?by=folder"), { keywords: ["folders", "next up", "my videos", "auto collections"], when: () => sourceOK("local") });
+  C("groups.year", "Smart groups of my videos by year", "today", go("/groups?by=year"), { keywords: ["year", "date", "home movies"], when: () => sourceOK("local") });
+  C("groups.length", "Smart groups of my videos by length", "timer", go("/groups?by=length"), { keywords: ["length", "duration", "short", "long"], when: () => sourceOK("local") });
+  C("insights", "Watch insights (on this device)", "today", go("/insights"), { keywords: ["stats", "habits", "time of day", "weekday", "wrapped"] });
+  C("bookmarks", "All bookmarks", "bookmark", go("/bookmarks"), { keywords: ["moments", "markers", "thumbnails", "saved moments"] });
+  C("dl.pause", "Pause the download queue", "pause", async () => { const dl = await import("./downloads.js"); dl.setPaused(true); toast("Download queue paused"); }, { keywords: ["downloads", "queue", "offline"] });
+  C("dl.resume", "Resume the download queue", "play", async () => { const dl = await import("./downloads.js"); dl.setPaused(false); toast("Downloads resumed"); }, { keywords: ["downloads", "queue", "offline"] });
+  C("profile.sources", "Choose which sources a profile can use…", "lock", () => profilesDialog(), { keywords: ["kids", "parental", "allow", "block", "safe"], when: () => !isKids() });
   // Sources
   C("src.archive", "Source: Internet Archive films & TV", "movie", go("/search?src=archive"), { keywords: ["archive.org", "public domain"] });
   for (const c of COLLECTIONS) C("src.archive." + c.id, "Internet Archive: " + c.title, "movie", go("/browse/" + c.id));
@@ -114,7 +125,7 @@ export function registerPlayerCommands(player) {
     intro: "next", screenshot: "photo", menu: "settings", pip: "pip", theater: "tv", next: "next", prev: "prev", slower: "speed", faster: "speed", audioOnly: "music", note: "edit", live: "tv", party: "devices", clip: "movie",
     chUp: "next", chDown: "prev", stats: "info", ambient: "contrast", subSync: "subtitles", companion: "pip",
     bookmark: "bookmark", burst: "camera", view360: "globe", tools: "build", chapterEdit: "listView", autoChapters: "movie", loudNorm: "equalizer", diaryLog: "today",
-    prevLine: "subtitles", nextLine: "subtitles", repeatLine: "replay10", skipSilence: "speed", mono: "volume", timeMode: "timer", loadChapters: "upload", saveChapters: "download", queueNext: "playlist", sayTime: "timer" };
+    prevLine: "subtitles", nextLine: "subtitles", repeatLine: "replay10", skipSilence: "speed", mono: "volume", timeMode: "timer", loadChapters: "upload", saveChapters: "download", queueNext: "playlist", sayTime: "timer", quickAccess: "accessibility", subBigger: "textsize", subSmaller: "textsize" };
   for (const a of PLAYER_ACTIONS) {
     if (a.id === "toggleK") continue;
     P(a.id, a.desc, icons[a.id] || "play", a.run, { key: keyLabel(a.id) || undefined });

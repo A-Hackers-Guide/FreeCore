@@ -3,7 +3,8 @@
 // files are fetched through its /cors/ path). Played back from a Blob URL.
 import { openDB, persistStorage, toast } from "../core/core.js";
 import { isQuotaError, storageErrorText } from "./robust.js";
-import { objectURL } from "./safe.js"; // a server-chosen Content-Type can't make the copy an HTML page
+import { objectURL, webURL } from "./safe.js"; // a server-chosen Content-Type can't make the copy an HTML page
+import { makeDlQueue, clampParallel } from "./dlqueue.js";
 
 const db = openDB("freevideo-offline", ["meta", "blobs"]);
 const urls = new Map();        // key -> object URL
@@ -26,8 +27,55 @@ export async function blobURL(key) {
   return u;
 }
 
+/* ------------------------------------------------- round 9: the queue */
+// At most `parallel` downloads run at once; the rest wait here in order. The
+// waiting list is kept on this device so it survives a reload, and comes back
+// paused (nothing downloads until you press Resume), so an old list, or one
+// in a restored backup, never starts fetching by itself.
+const QKEY = "freevideo.dlQueue", PKEY = "freevideo.dlParallel";
+const queue = makeDlQueue();
+const ls = () => { try { return typeof localStorage !== "undefined" ? localStorage : null; } catch { return null; } };
+export const parallel = () => clampParallel(+(ls() && ls().getItem(PKEY)) || 2);
+export function setParallel(n) { try { ls().setItem(PKEY, String(clampParallel(n))); } catch {} pump(); changed(""); }
+export const waiting = () => queue.list().map(({ key, title, size }) => ({ key, title, size }));
+export const isPaused = () => queue.paused();
+export function setPaused(v) { queue.setPaused(v); saveQueue(); pump(); changed(""); }
+export function moveWaiting(key, dir) { if (queue.move(key, dir)) { saveQueue(); changed(key); } }
+export function removeWaiting(key) { if (queue.remove(key)) { saveQueue(); changed(key); } }
+export function startNow(key) { const it = queue.list().find((x) => x.key === key); if (!it) return; queue.remove(key); saveQueue(); run(it.rec); }
+function saveQueue() {
+  try { const l = queue.list().map((x) => x.rec); if (l.length) ls().setItem(QKEY, JSON.stringify({ paused: queue.paused(), l })); else ls().removeItem(QKEY); } catch {}
+}
+(function loadQueue() {
+  let d = null;
+  try { d = JSON.parse((ls() && ls().getItem(QKEY)) || "null"); } catch {}
+  const l = d && Array.isArray(d.l) ? d.l : [];
+  for (const r of l.slice(0, 200)) {
+    if (!r || typeof r.key !== "string" || !r.quality || !webURL(r.quality.downloadUrl || r.quality.url)) continue;
+    queue.add({ ...r, subs: Array.isArray(r.subs) ? r.subs.filter((x) => x && webURL(x.url)) : [] });
+  }
+  if (queue.size()) queue.setPaused(true);
+})();
+function pump() {
+  for (const rec of queue.take(active.size, parallel())) run(rec);
+  saveQueue();
+}
+
 // rec: { key, source, id, ep, title, sub, poster, href, itemHref, quality: { url, label, height, size, mime }, subs: [{ label, lang, url }], terms }
+// Starts now when there's a free slot, otherwise waits in the queue.
 export async function start(rec) {
+  if (!rec || active.has(rec.key) || queue.has(rec.key)) return;
+  if (active.size >= parallel() || queue.paused() || queue.size()) {
+    queue.add(rec);
+    saveQueue();
+    changed(rec.key);
+    toast(queue.paused() ? `“${rec.title}” is waiting (downloads are paused).` : `Queued “${rec.title}” (${queue.size()} waiting).`, { id: "fv-dlq", action: "Downloads", onAction: () => { location.hash = "/downloads"; } });
+    pump();
+    return;
+  }
+  return run(rec);
+}
+async function run(rec) {
   if (active.has(rec.key)) return;
   const st = { got: 0, total: rec.quality.size || 0, ctl: new AbortController() };
   active.set(rec.key, st);
@@ -75,9 +123,10 @@ export async function start(rec) {
   } finally {
     active.delete(rec.key);
     changed(rec.key);
+    pump();
   }
 }
-export function cancel(key) { const st = active.get(key); if (st) st.ctl.abort(); }
+export function cancel(key) { const st = active.get(key); if (st) st.ctl.abort(); removeWaiting(key); }
 
 export async function remove(key) {
   cancel(key);

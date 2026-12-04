@@ -30,6 +30,7 @@ import { SPEED_PRESETS } from "./learn.js";
 import { pickDefaultSub, timeAnnouncement } from "./a11y.js";
 import { cueNav, abAfterPass, abNudge, endsAt, nextTimeMode, silenceStep, silenceSaved, AB_COUNTS, AB_GAPS } from "./study.js";
 import { parseChapterFile, chaptersToVtt } from "./chapfile.js";
+import { stepSubSize, atSizeEnd, nextSubPos, nextSubBg, sizeLabel, audioChoices, isDescribedTrack } from "./quick.js";
 
 // Live players. Subtitle-style prefs are watched once per prefs object (core
 // stores can't unsubscribe), so destroyed players don't pile up as listeners.
@@ -1042,6 +1043,17 @@ export class Player {
       this.flash("warning", "Couldn't load subtitles: " + (e.message || e), 4000);
     }
   }
+  // Round 9: caption size one step bigger / smaller (keys = and -, the quick menu).
+  subSizeStep(dir) {
+    const cur = this.prefs.get("subSize");
+    if (atSizeEnd(cur, dir)) { this.flash("textsize", dir > 0 ? "Captions are at the largest size" : "Captions are at the smallest size", 1400); return; }
+    const next = stepSubSize(cur, dir);
+    this.prefs.set("subSize", next);
+    this.applySubStyle();
+    this.flash("textsize", "Caption size: " + SUB_SIZES[next], 1200);
+    if (this.subIndex < 0 && this.media && this.media.subs && this.media.subs.length) this.toggleSubs();
+  }
+
   toggleSubs() {
     if (this.subIndex >= 0) this.selectSub(-1);
     else if (this.media && this.media.subs && this.media.subs.length) { const want = this.prefs.get("subLang"); const i = this.media.subs.findIndex((s) => s.lang === want); this.selectSub(i >= 0 ? i : 0); }
@@ -1184,6 +1196,7 @@ export class Player {
         row("Speed", this.baseRate === 1 ? "Normal" : this.baseRate + "×", () => this.openPanel("speed"), { icon: "speed", more: true }),
         m.qualities.length > 1 || (this.hlsCtl && this.hlsCtl.levels().length > 1) ? row("Quality", this.qualityLabel(), () => this.openPanel("quality"), { icon: "hd", more: true }) : null,
         row("Subtitles", this.subIndex >= 0 ? m.subs[this.subIndex].label : "Off", () => this.openPanel("subs"), { icon: "subtitles", more: true }),
+        row("Captions & audio (quick)", null, () => this.openPanel("quick"), { icon: "accessibility", more: true }),
         row("Subtitle style", (CAPTION_PRESETS.find((c) => c.id === captionPresetOf(this.prefs)) || { label: SUB_SIZES[this.prefs.get("subSize")] }).label, () => this.openPanel("substyle"), { icon: "textsize", more: true }),
         row("Audio track", m.audio && m.audio.length > 1 ? (m.audio.find((a) => a.on) || m.audio[0]).label : (this.nativeAudio().length > 1 ? "Choose" : "Default"), () => this.openPanel("audio"), { icon: "audiotrack", more: true }),
         row("Sound: boost & night mode", (this.night ? "Night · " : "") + pct(this.boost), () => this.openPanel("sound"), { icon: "equalizer", more: true }),
@@ -1347,6 +1360,31 @@ export class Player {
         row("Intro ends here", im.end ? fmt.time(im.end) : "Not set", () => { this.setIntro({ end: this.time }); this.openPanel("intro"); }, { icon: "flag" }),
         row("Skip automatically", this.prefs.get("autoSkipIntro") ? "On" : "Off", () => { this.prefs.set("autoSkipIntro", !this.prefs.get("autoSkipIntro")); this.openPanel("intro"); }, { icon: "next" }),
         im.end || im.start ? row("Clear intro marks", null, () => { this.setIntro(null); this.openPanel("intro"); }, { icon: "close" }) : null].filter(Boolean);
+    } else if (page === "quick") {
+      // Round 9: captions & audio in one short list (Shift+C).
+      const hasSubs = !!(m.subs && m.subs.length);
+      const au = audioChoices(m.audio, this.nativeAudio());
+      const pickAudio = (i) => {
+        if (au.kind === "media") { this.closePanel(); m.audio[i].select(); return; }
+        const n = this.nativeAudio(); n.forEach((x, j) => { x.enabled = j === i; }); this.openPanel("quick");
+      };
+      body = [head("Captions & audio"),
+        sec("Captions"),
+        row("Captions", hasSubs ? (this.subIndex >= 0 ? m.subs[this.subIndex].label || "On" : "Off") : "None for this video", () => { this.toggleSubs(); this.openPanel("quick"); }, { icon: "subtitles" }),
+        hasSubs && m.subs.length > 1 ? row("Caption language", null, () => this.openPanel("subs"), { icon: "subtitles", more: true }) : null,
+        !hasSubs ? row("Load a caption file…", null, () => { this.closePanel(); this.loadSubFile(); }, { icon: "upload" }) : null,
+        row("Bigger captions", sizeLabel(this.prefs.get("subSize")), () => { this.subSizeStep(1); this.openPanel("quick"); }, { icon: "add" }),
+        row("Smaller captions", null, () => { this.subSizeStep(-1); this.openPanel("quick"); }, { icon: "remove" }),
+        row("Position", SUB_POS[this.prefs.get("subPos") || "bottom"], () => { this.prefs.set("subPos", nextSubPos(this.prefs.get("subPos"))); this.applySubStyle(); this.openPanel("quick"); }, { icon: "textsize" }),
+        row("Background", SUB_BGS[this.prefs.get("subBg")] || SUB_BGS.semi, () => { this.prefs.set("subBg", nextSubBg(this.prefs.get("subBg"))); this.applySubStyle(); this.openPanel("quick"); }, { icon: "contrast" }),
+        row("More caption styles…", null, () => this.openPanel("substyle"), { icon: "textsize", more: true }),
+        sec("Audio"),
+        ...(au.list.length ? au.list.map((a, i) => row(a.label + (isDescribedTrack(a.label) ? " (audio description)" : ""), null, () => pickAudio(i), { radio: true, on: a.on })) : [h("p.vp-note", "One audio track. Described versions, where a source has them, show up here.")]),
+        this.o.onCompanion ? row("Sign language / audio description video…", this._companion ? "On" : null, () => { this.closePanel(); this.o.onCompanion(); }, { icon: "pip" }) : null,
+        row("Clearer dialogue (night mode)", this.night ? "On" : "Off", () => { this.setNight(!this.night); this.openPanel("quick"); }, { icon: "moon" }),
+        row("Mono audio", this.prefs.get("mono") ? "On" : "Off", () => { this.setMono(!this.prefs.get("mono")); this.openPanel("quick"); }, { icon: "audiotrack" }),
+        row("Normalise loudness", this.norm ? "On" : "Off", () => { this.setNorm(!this.norm); this.openPanel("quick"); }, { icon: "equalizer" }),
+      ].filter(Boolean);
     } else if (page === "sleep") {
       body = [head("Sleep timer"),
         row("Off", null, () => { this.setSleep(0); this.openPanel("sleep"); }, { radio: true, on: !this.sleep }),
@@ -1359,7 +1397,7 @@ export class Player {
     this.el.classList.add("panel-open");
     const list = [...P.querySelectorAll(FOCUSABLE)];
     if (refresh && focusedIdx >= 0 && list[focusedIdx]) list[focusedIdx].focus({ preventScroll: true });
-    else if (!refresh) { const f = P.querySelector(".vp-row.on, .vp-row, button"); f && f.focus({ preventScroll: true }); }
+    else if (!refresh) { const f = (page === "quick" && P.querySelector(".vp-row")) || P.querySelector(".vp-row.on, .vp-row, button"); f && f.focus({ preventScroll: true }); }
   }
   // −/+ buttons that move A or B by a tenth of a second or one frame.
   nudgeRow(label, which) {

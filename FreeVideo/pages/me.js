@@ -9,6 +9,8 @@ import { prefs } from "../ctx.js";
 import { emptyBox, vi, vbtn, pageHead, SOURCES } from "../ui.js";
 import { routeHref } from "../safe.js";
 import { avatarSVG, AVATARS, AVATAR_LABELS } from "../avatars.js";
+import { ALLOW_SOURCES, isLimited, sourceAllowed, sourcesFromTicks, sourcesSummary } from "../allow.js";
+import { PARALLEL_CHOICES, queueFits } from "../dlqueue.js";
 
 const PROFILE_COLORS = ["#7a4dff", "#e0405e", "#0ea5e9", "#16a34a", "#f29d38", "#eab308", "#64748b", "#db2777", "#0d9488"];
 const RATING_CHOICES = [["", "Any (no limit)"], ["G", "G / U / TV-G (all ages)"], ["PG", "PG / TV-PG"], ["PG-13", "PG-13 / 12 / TV-14"], ["R", "R / 15 / TV-MA"]];
@@ -20,8 +22,45 @@ export function downloadsPage() {
   const store = h("div.card.storage");
   const listBox = h("div");
   const tools = h("div.row.wrap.dl-tools");
+  const qBox = h("section.dl-queue", { "aria-label": "Download queue" });
   let sortBy = "date";
-  root.append(pageHead("Downloads"), store, tools, listBox);
+  root.append(pageHead("Downloads"), store, qBox, tools, listBox);
+  // Round 9: the download queue (waiting downloads, pause, order, parallel, space check).
+  const drawQueue = async () => {
+    const wait = dl.waiting();
+    const running = dl.activeKeys().length;
+    const est = await storageInfo().catch(() => null);
+    const left = dl.activeKeys().reduce((a, k) => { const p = dl.progress(k) || {}; return a + Math.max(0, (p.total || 0) - (p.got || 0)); }, 0);
+    const fit = queueFits(wait, est && est.quota ? { quota: est.quota, usage: est.used } : null, left);
+    const par = h("select.input.sm", { "aria-label": "Downloads at the same time", onchange: () => dl.setParallel(+par.value) },
+      PARALLEL_CHOICES.map((n) => h("option", { value: String(n), selected: n === dl.parallel() }, n === 1 ? "One at a time" : n + " at a time")));
+    const paused = dl.isPaused();
+    // Keep keyboard / remote focus on the same button across redraws (TV).
+    const fa = document.activeElement && qBox.contains(document.activeElement) ? document.activeElement : null;
+    const fKey = fa ? [fa.closest("[data-k]")?.dataset.k || "", fa.getAttribute("aria-label") || fa.textContent] : null;
+    qBox.replaceChildren(
+      h("div.section", h("h2", "Download queue"), h("span.muted.small", running ? `${running} downloading` + (wait.length ? ` · ${wait.length} waiting` : "") : wait.length ? `${wait.length} waiting` : "Nothing waiting")),
+      h("div.row.wrap.dlq-tools", par,
+        wait.length || paused ? h("button.btn.sm" + (paused ? ".primary" : ".ghost"), { type: "button", onclick: () => dl.setPaused(!paused) }, vi(paused ? "play" : "pause"), paused ? "Resume downloads" : "Pause queue") : null,
+        wait.length ? h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear the queue?", `${wait.length} waiting download${wait.length === 1 ? "" : "s"} will be removed from the queue. Finished downloads stay.`, "Clear", true)) wait.forEach((w) => dl.removeWaiting(w.key)); } }, vi("close"), "Clear queue") : null),
+      wait.length ? h("p.small" + (fit.fits === false ? ".dlq-warn" : ".muted"),
+        fit.fits === false ? `Not enough space: the queue needs about ${fmt.bytes(fit.need)} but only ${fmt.bytes(fit.free)} is free. Delete downloads or remove some from the queue.`
+          : `Needs about ${fmt.bytes(fit.need)}${fit.unknown ? ` (+ ${fit.unknown} of unknown size)` : ""}` + (fit.free != null ? ` · ${fmt.bytes(fit.free)} free` : "")) : null,
+      paused && wait.length ? h("p.muted.small", "Downloads are paused. Waiting downloads from an earlier visit (or a restored backup) start only when you press Resume.") : null,
+      wait.length ? h("ol.list.dlq-list", wait.map((w, i) => h("li.item", { dataset: { k: w.key } },
+        h("div.thumb", h("span.dlq-n", String(i + 1))),
+        h("div.meta", h("div.title", w.title || "Video"), h("div.sub", w.size ? fmt.bytes(w.size) : "Size unknown")),
+        h("div.row.dlq-acts",
+          vbtn("arrowUp", "Move up", () => dl.moveWaiting(w.key, -1)),
+          vbtn("arrowDown", "Move down", () => dl.moveWaiting(w.key, 1)),
+          vbtn("download", "Start now", () => dl.startNow(w.key)),
+          vbtn("close", "Remove from queue", () => dl.removeWaiting(w.key)))))) : null);
+    if (fKey) {
+      const scope = fKey[0] ? [...qBox.querySelectorAll("[data-k]")].find((x) => x.dataset.k === fKey[0]) : qBox;
+      const t = scope && [...scope.querySelectorAll("button, select")].find((b) => (b.getAttribute("aria-label") || b.textContent) === fKey[1]);
+      (t || qBox.querySelector("button, select"))?.focus({ preventScroll: true });
+    }
+  };
   const smart = h("input", { type: "checkbox", checked: !!prefs.get("smartDownloads"), onchange: () => prefs.set("smartDownloads", smart.checked) });
   const drawTools = (recs) => {
     const watched = recs.filter((r) => S.resume.watched(r.key));
@@ -60,6 +99,7 @@ export function downloadsPage() {
         h("a.meta", { href: routeHref(r.href) }, h("div.title", r.title), h("div.sub", [SOURCES[r.source]?.short, r.label, fmt.bytes(r.size), "saved " + fmt.ago(r.at), S.resume.watched(r.key) ? "watched" : ""].filter(Boolean).join(" · "))),
         vbtn("delete", "Delete download", async () => { if (await confirmDialog("Delete download?", `“${r.title}” will be removed from this device. You can stream it again any time.`, "Delete", true)) { await dl.remove(r.key); toast("Download deleted"); } }))),
     ];
+    drawQueue();
     listBox.replaceChildren(rows.length ? h("div.list", rows) : emptyBox("download", "No downloads yet", "Use “Download” on a film from the Internet Archive, NASA, Wikimedia Commons or PeerTube to watch it without a connection.", h("a.btn.primary", { href: "#/browse" }, "Browse")));
     drawStore();
   };
@@ -81,7 +121,7 @@ export function statsPage() {
   const ratings = Object.values(S.ratings.all());
   const card = (label, value, sub) => h("div.card.stat", h("div.muted.small", label), h("div.stat-v", value), sub ? h("div.muted.small", sub) : null);
   return h("div.page.stats",
-    pageHead("Your stats", h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Reset stats?", "Watch-time statistics, the Top 10 and replay heatmaps for this profile will be cleared. History and lists stay.", "Reset", true)) { S.stats.clear(); S.plays.clear(); S.heat.clear(); location.reload(); } } }, "Reset")),
+    pageHead("Your stats", h("a.btn.ghost.sm", { href: "#/insights" }, vi("today"), "Insights"), h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Reset stats?", "Watch-time statistics, the Top 10 and replay heatmaps for this profile will be cleared. History and lists stay.", "Reset", true)) { S.stats.clear(); S.plays.clear(); S.heat.clear(); location.reload(); } } }, "Reset")),
     h("p.muted", "Counted on this device only, for the “" + profiles.current().name + "” profile. Nothing is sent anywhere."),
     h("div.stat-grid",
       card("Watch time", hm(s.total), s.days + " day" + (s.days === 1 ? "" : "s") + " with viewing"),
@@ -112,7 +152,7 @@ export async function profilesDialog() {
     body.replaceChildren(
       h("div.profile-grid", profiles.list().map((p) => h("div.profile" + (p.id === cur.id ? ".on" : ""),
         h("button.avatar", { type: "button", style: { "--c": p.color }, "aria-label": "Switch to " + p.name, onclick: () => switchTo(p), html: avatarSVG(p) }),
-        h("strong", p.name), h("span.muted.small", p.kids ? "Kids" : p.id === cur.id ? "Watching" : ""), wbActive(wbConfig(p)) ? h("span.muted.small.wb-sum", vi("timer"), wbSummary(wbConfig(p))) : null,
+        h("strong", p.name), h("span.muted.small", p.kids ? "Kids" : p.id === cur.id ? "Watching" : ""), wbActive(wbConfig(p)) ? h("span.muted.small.wb-sum", vi("timer"), wbSummary(wbConfig(p))) : null, isLimited(p) ? h("span.muted.small.wb-sum", vi("lock"), sourcesSummary(p)) : null,
         isKids() ? null : h("button.btn.ghost.sm", { type: "button", onclick: () => editProfile(p).then(draw) }, "Edit")))),
       isKids() ? h("p.muted.small", "Kids profiles can't add or edit profiles.") :
         h("div.row.wrap", h("button.btn.ghost", { type: "button", onclick: async () => { const n = await promptDialog("New profile", { label: "Name", okLabel: "Add" }); if (n && n.trim()) { profiles.add({ name: n.trim() }); draw(); } } }, vi("add"), "Add profile"),
@@ -148,6 +188,13 @@ async function editProfile(p) {
   const pin = h("input.input", { type: "password", inputmode: "numeric", placeholder: p.pin ? "PIN set (leave empty to keep)" : "Optional 4-digit PIN", maxlength: "8", "aria-label": "PIN" });
   const allowLocal = h("input", { type: "checkbox", checked: !!p.allowLocal });
   const allowServer = h("input", { type: "checkbox", checked: !!p.allowServer });
+  // Round 9: which sources this profile may use.
+  const srcBoxes = ALLOW_SOURCES.map((x) => [x.id, h("input", { type: "checkbox", checked: sourceAllowed(p, x.id), "aria-label": x.label })]);
+  const srcBox = h("fieldset.src-allow", h("legend", "Sources this profile can use"),
+    h("p.muted.small", "Untick a source to hide it from this profile: its screens, search results and videos won't open. Everything ticked means no limit."),
+    h("div.src-allow-grid", srcBoxes.map(([id, box]) => h("label.row.src-allow-row", box, h("span", ALLOW_SOURCES.find((x) => x.id === id).label)))),
+    h("div.row.wrap", h("button.btn.ghost.sm", { type: "button", onclick: () => srcBoxes.forEach(([, b]) => { b.checked = true; }) }, "Tick all"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => srcBoxes.forEach(([id, b]) => { b.checked = ["archive", "nasa"].includes(id); }) }, "Only Archive & NASA")));
   const wb = wbConfig(p);
   const numIn = (v, max) => h("input.input", { type: "number", min: "0", max: String(max), step: "1", inputmode: "numeric", value: String(v || 0) });
   const wbLimit = numIn(wb.limitMin, 1440), wbWarn = numIn(wb.warnMin, 60), wbStill = numIn(wb.stillN, 20), wbBreak = numIn(wb.breakMin, 240);
@@ -163,6 +210,7 @@ async function editProfile(p) {
       h("label.field", h("span", "PIN (to leave Kids, or to add screen time)"), pin),
       sw(allowLocal, "Allow “My videos” in Kids", "Your own files can't be checked automatically."),
       jf() ? sw(allowServer, "Allow my media server in Kids", "Only items rated G / TV-Y / TV-G / PG / U are shown.") : null,
+      srcBox,
       h("h3", "Screen time & wellbeing"),
       h("p.muted.small", "Works for any profile. With a PIN set, adding time or staying up needs the PIN."),
       h("div.row.wrap.wb-fields",
@@ -181,6 +229,7 @@ async function editProfile(p) {
   }
   if (v !== "save") return;
   const patch = { name: name.value.trim() || p.name, kids: kids.checked, allowLocal: allowLocal.checked, allowServer: allowServer.checked, avatar: av, color: col, maxRating: maxRating.value };
+  patch.sources = sourcesFromTicks(srcBoxes.filter(([, b]) => b.checked).map(([id]) => id));
   const n = (el, max) => Math.max(0, Math.min(max, Math.round(+el.value || 0)));
   patch.wb = { limitMin: n(wbLimit, 1440), warnMin: n(wbWarn, 60) || 5, bedFrom: wbFrom.value && wbTo.value ? wbFrom.value : "", bedTo: wbFrom.value && wbTo.value ? wbTo.value : "", stillN: n(wbStill, 20), breakMin: n(wbBreak, 240) };
   if (pin.value.trim()) patch.pin = pinHash(pin.value.trim());

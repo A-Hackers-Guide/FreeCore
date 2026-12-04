@@ -70,6 +70,10 @@ export const PLAYER_ACTIONS = [
   { id: "queueNext", desc: "Play the next video in your queue", key: "", run: (p) => (p.o.onQueueNext ? p.o.onQueueNext() : toast("Your queue is empty.")) },
   // Round 8
   { id: "sayTime", desc: "Say the time and chapter (screen readers)", key: "w", run: (p) => p.announceTime() },
+  // Round 9
+  { id: "quickAccess", desc: "Captions & audio quick menu", key: "shift+c", run: (p) => p.openPanel("quick") },
+  { id: "subBigger", desc: "Bigger captions", key: "=", run: (p) => p.subSizeStep(1) },
+  { id: "subSmaller", desc: "Smaller captions", key: "-", run: (p) => p.subSizeStep(-1) },
 ];
 export const DEFAULT_KEYS = Object.fromEntries(PLAYER_ACTIONS.map((a) => [a.id, a.key]));
 export const currentKeymap = () => mergeKeymap(DEFAULT_KEYS, prefs.get("keymap") || {});

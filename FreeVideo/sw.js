@@ -5,7 +5,7 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freevideo",
-  version: 9,
+  version: 10,
   shell: [
     "./", "index.html", "style.css", "manifest.webmanifest", "icon.svg",
     "icons/continue.svg", "icons/search.svg", "icons/download.svg", "icons/library.svg",
@@ -18,11 +18,13 @@ freecoreSW({
     "robust.js", "overlays.js", "tour.js", "vgrid.js",
     "study.js", "queue.js", "queueui.js", "chapfile.js", "remote.js",
     "thumbs.js", "resilience.js", "textcodec.js", "safe.js",
+    "allow.js", "tonight.js", "groups.js", "insights.js", "bookmarks.js", "dlqueue.js", "quick.js",
     "sources/net.js", "sources/archive.js", "sources/nasa.js", "sources/jellyfin.js", "sources/commons.js", "sources/peertube.js", "sources/loc.js", "sources/classics.js", "sources/festival.js",
     "pages/home.js", "pages/browse.js", "pages/search.js", "pages/library.js", "pages/server.js",
     "pages/item.js", "pages/watch.js", "pages/lists.js", "pages/collections.js", "pages/me.js",
     "pages/stream.js", "pages/studio.js", "pages/live.js", "pages/shows.js", "pages/learnhub.js",
     "pages/editor.js", "pages/subeditor.js", "pages/diary.js", "pages/festival.js",
+    "pages/tonight.js", "pages/groups.js", "pages/insights.js", "pages/bookmarks.js",
   ],
   runtime: [
     /^https:\/\/archive\.org\/services\/img\//,

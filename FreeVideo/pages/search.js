@@ -1,5 +1,5 @@
 import { h, debounce } from "../../core/core.js";
-import { store, jf, jfVisible, isKids, profiles, archiveSearch, nasaSearch, commonsSearch, peertubeSearch, locSearch } from "../ctx.js";
+import { store, jf, jfVisible, isKids, profiles, sourceOK, archiveSearch, nasaSearch, commonsSearch, peertubeSearch, locSearch } from "../ctx.js";
 import * as local from "../local.js";
 import { tile, skeletonTiles, emptyBox, errorText, SOURCES } from "../ui.js";
 import { pagedGrid } from "./browse.js";
@@ -8,7 +8,7 @@ import { filterSort, queryWords } from "../robust.js";
 
 const SRCS = [["all", "All"], ["archive", "Films & TV"], ["nasa", "NASA"], ["commons", "Commons"], ["peertube", "PeerTube"], ["loc", "Library of Congress"], ["local", "My videos"], ["jellyfin", "My server"]];
 const localOK = () => !isKids() || !!profiles.current().allowLocal;
-const srcOK = (k) => (k !== "jellyfin" || jfVisible()) && (k !== "local" || localOK());
+const srcOK = (k) => (k !== "jellyfin" || jfVisible()) && (k !== "local" || localOK()) && (k === "all" || sourceOK(k));
 const SUGGEST = ["Charlie Chaplin", "Buster Keaton", "Popeye", "Superman", "Night of the Living Dead", "Hitchcock", "Apollo 11", "Mars rover", "Hubble", "Twilight", "Western", "Sherlock Holmes"];
 
 // Matching records (every word must appear; best-known first). Cards are made
@@ -66,7 +66,7 @@ export function searchPage(_, query) {
         ...(localOK() ? [["local", async () => { const recs = await localSearch(q); return { items: recs.slice(0, 18).map((r) => local.toCard(r)) }; }]] : []),
         ...(jfVisible() ? [["jellyfin", () => jf().items({ search: q, limit: 18, types: "Movie,Series,Episode,Video" })]] : []),
       ];
-      const nodes = sections.map(([k, load]) => {
+      const nodes = sections.filter(([k]) => sourceOK(k)).map(([k, load]) => {
         const grid = h("div.shelf", skeletonTiles(6));
         const sec = h("section.shelf-sec", h("div.section", h("h2", SOURCES[k].label), h("button.btn.sm.ghost", { type: "button", onclick: () => { src = k; drawChips(); run(q, false); } }, "See all")), grid);
         load().then((res) => {

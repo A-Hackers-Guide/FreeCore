@@ -62,7 +62,7 @@ export function libraryPage(_, query, isCurrent) {
   let selecting = false;
   const selectBtn = h("button.btn.ghost.sm", { type: "button", "aria-pressed": "false", onclick: () => { selecting = !selecting; sel.clear(); selectBtn.setAttribute("aria-pressed", String(selecting)); selectBtn.classList.toggle("on", selecting); vg.refresh(); draw(); } }, vi("doneAll"), "Select");
   const bulkBar = h("div.bulk-bar", { hidden: true, role: "toolbar", "aria-label": "Selected videos" });
-  const tools = h("div.lib-tools", filterIn, sortSel, selectBtn, status);
+  const tools = h("div.lib-tools", filterIn, sortSel, selectBtn, h("a.btn.ghost.sm", { href: "#/groups" }, vi("grid"), "Smart groups"), status);
   const content = h("div");
   // Continue watching (your files only), above the grid.
   const contBox = h("section.shelf-sec.lib-continue");
