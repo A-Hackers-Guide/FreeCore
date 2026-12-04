@@ -6,7 +6,7 @@ import { T, P, S, D, H, WAVE, codeLabel, tTime, tHour, tDay, tDate, tDayLong, us
 import { searchPlaces, brief, marine, climate, normalsFor, elevation } from "./api.js";
 import { hourIndex, dayIndex, nextHours } from "./model.js";
 import { chart, spark } from "./charts.js";
-import { ACTIVITIES, scores, bestWindows, scoreColor, scoreWord } from "./activities.js";
+import { ACTIVITIES, allActivities, scores, bestWindows, scoreColor, scoreWord } from "./activities.js";
 import { alertBanner, alertDetail, enableNotify, notifyOn } from "./alerts.js";
 import { wxIcon, tile, compass, empty, loading, pageHead, placeLine, seg, go, windArrow } from "./ui.js";
 import * as places from "./places.js";
@@ -363,14 +363,16 @@ export function activitiesPage(place, s) {
   if (!s) return loading();
   const fc = s.fc, tz = fc.timezone, from = hourIndex(fc);
   const page = h("div.page.wx-acts", pageHead("Best time to…"), placeLine(place), h("p.small.muted", "Every hour of the next 3 days scored for each activity. Green is great."));
-  const cards = ACTIVITIES.map((act) => {
+  const edit = (def) => import("./settings-ui.js").then((m) => m.activityDialog(def)).then((ok) => { if (ok) { const n = activitiesPage(place, s); page.replaceWith(n); } });
+  const cards = allActivities().map((act) => {
     const sc = scores(fc, act, { from, n: 72, aq: s.aq });
     const best = bestWindows(sc, act, { threshold: 60 });
     const nowS = sc[0]?.s ?? 0;
     const strip = h("div.ascore", sc.map((p, k) => h("i", { style: { background: scoreColor(p.s) }, title: `${tDay(p.t, tz)} ${tHour(p.t, tz)}: ${p.s} (${scoreWord(p.s)})`, class: W.localHour(p.t, fc.utc_offset_seconds) === 0 && k ? "mid" : "" })));
     const labels = h("div.ascore-x.small.muted", [0, 24, 48].map((k) => h("span", sc[k] ? tDay(sc[k].t, tz) : "")));
     return h("section.card.act",
-      h("div.act-h", h("span.act-ic", { html: icon(act.icon) }), h("div.grow", h("h3", act.name), h("p.small.muted", act.desc)), h("span.act-now", { style: { background: scoreColor(nowS) } }, "Now: " + scoreWord(nowS))),
+      h("div.act-h", h("span.act-ic", { html: icon(act.icon) }), h("div.grow", h("h3", act.name, act.custom ? h("span.badge", "Yours") : null), h("p.small.muted", act.desc)), h("span.act-now", { style: { background: scoreColor(nowS) } }, "Now: " + scoreWord(nowS)),
+        act.custom ? iconBtn("edit", "Edit " + act.name, () => edit(act.def)) : null),
       best.length ? h("ul.best", best.map((b) => h("li", h("strong", `${tDay(b.start, tz)} ${tTime(b.start, tz)} – ${tTime(b.end, tz)}`), h("span.small.muted", ` · ${scoreWord(b.score)} (${b.score})`)))) : h("p.small.muted", "No good window in the next 3 days."),
       strip, labels);
   });
@@ -385,6 +387,8 @@ export function activitiesPage(place, s) {
     h("p", h("strong", "Blue hour: "), blue.map(([a, b]) => `${tTime(a, tz)}–${tTime(b, tz)}`).join(", ") || "none"),
     h("p", h("strong", "Astronomical darkness: "), dark.length ? dark.map(([a, b]) => `${tTime(a, tz)}–${tTime(b, tz)}`).join(", ") : "none tonight (it never gets fully dark)", ` · Moon ${Math.round(mn.illum * 100)}% lit`)));
   page.append(h("div.acts", cards));
+  page.append(h("div.card.row.wrap.act-add", h("div.grow", h("strong", "Your own activities"), h("p.small.muted", "Tennis, kite flying, painting the fence… set the temperatures, wind, rain and hours that suit you and FreeWeather finds the best times.")),
+    h("button.btn.primary.sm", { type: "button", onclick: () => edit(null) }, h("span", { html: icon("add"), style: "display:contents" }), "New activity")));
   return page;
 }
 

@@ -106,10 +106,25 @@ export const dirName = (deg) => (deg == null ? "" : DIRS[Math.round(((deg % 360)
 
 /* ------------------------------------------------------- time & dates */
 const fmts = new Map();
+// 12 / 24-hour clock: "auto" follows the browser's locale (Settings → FreeWeather).
+export const clockPref = () => store.get("clock", "auto");
 function F(tz, opts) {
+  const cp = clockPref();
+  if (opts.hour && cp !== "auto") opts = { ...opts, hourCycle: cp === "24" ? "h23" : "h12" };
   const k = tz + JSON.stringify(opts);
   if (!fmts.has(k)) { try { fmts.set(k, new Intl.DateTimeFormat(undefined, { timeZone: tz || undefined, ...opts })); } catch { fmts.set(k, new Intl.DateTimeFormat(undefined, opts)); } }
   return fmts.get(k);
+}
+// First day of the week (0 Sunday … 6 Saturday): the user's choice, else the locale's.
+export function firstDay() {
+  const v = store.get("week", "auto");
+  if (v !== "auto") return +v;
+  try {
+    const loc = new Intl.Locale(navigator.language || "en-US");
+    const wi = loc.getWeekInfo ? loc.getWeekInfo() : loc.weekInfo;
+    if (wi && wi.firstDay) return wi.firstDay % 7;
+  } catch {}
+  return /^(en-(US|CA|PH)|ja|ko|zh-(TW|HK)|pt-BR|he|ar-SA|hi)/.test(navigator.language || "") ? 0 : 1;
 }
 export const tTime = (ts, tz) => F(tz, { hour: "numeric", minute: "2-digit" }).format(ts * 1000);
 export const tHour = (ts, tz) => F(tz, { hour: "numeric" }).format(ts * 1000);

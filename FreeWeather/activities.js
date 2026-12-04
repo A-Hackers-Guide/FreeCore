@@ -1,7 +1,7 @@
 // "Best time to…": every forecast hour gets a 0–100 score per activity from
 // temperature, rain, wind, clouds, UV, daylight, sun angle (golden / blue
 // hour), darkness and moonlight (stargazing) and air quality.
-import { sunAltitude, moon } from "./wx.js";
+import { sunAltitude, moon, store } from "./wx.js";
 
 const pen = (v, lo, hi, per) => (v < lo ? (lo - v) * per : v > hi ? (v - hi) * per : 0);
 const clamp = (v) => Math.max(0, Math.min(100, Math.round(v)));
@@ -69,3 +69,23 @@ export function bestWindows(sc, act, { threshold = 60, max = 3 } = {}) {
 
 export const scoreColor = (s) => (s >= 80 ? "#1fa463" : s >= 60 ? "#7cc443" : s >= 40 ? "#e6b800" : s >= 20 ? "#f08c2e" : "#c9cfd6");
 export const scoreWord = (s) => (s >= 80 ? "Great" : s >= 60 ? "Good" : s >= 40 ? "Fair" : s >= 20 ? "Poor" : "Bad");
+
+/* ------------------------------------------------------ custom activities */
+// User-defined activities (localStorage freeweather.customActs) built from
+// simple thresholds: feels-like range (°C), max wind (km/h), max rain chance,
+// dry only, day / night, max UV, local hours, max AQI and minimum length.
+export const customDefs = () => store.get("customActs", []);
+export const saveCustomDefs = (a) => store.set("customActs", a);
+export function customActivity(def) {
+  const p = { tMin: 10, tMax: 25, windMax: 25, rainMax: 30, dry: true, light: "day", uvMax: 11, from: 0, to: 24, aqiMax: 500, min: 1, ...def };
+  const inHours = (hr) => (p.from <= p.to ? hr >= p.from && hr < p.to : hr >= p.from || hr < p.to);
+  return {
+    id: "c:" + p.id, custom: true, def: p, name: p.name || "My activity", icon: p.icon || "star", min: Math.max(1, p.min | 0),
+    desc: `Feels like ${p.tMin}–${p.tMax} °C, wind under ${p.windMax} km/h, rain chance under ${p.rainMax}%${p.dry ? ", dry" : ""}${p.light === "day" ? ", daylight" : p.light === "night" ? ", after dark" : ""}${p.from !== 0 || p.to !== 24 ? `, ${p.from}:00–${p.to}:00` : ""}.`,
+    score: (r, x) => 100 - pen(r.apparent_temperature, p.tMin, p.tMax, 4) - Math.max(0, (r.wind_speed_10m ?? 0) - p.windMax) * 2
+      - Math.max(0, (r.precipitation_probability ?? 0) - p.rainMax) * 1.2 - (p.dry && (r.precipitation ?? 0) > 0.1 ? 50 : 0)
+      - (p.light === "day" && !r.is_day ? 60 : p.light === "night" && r.is_day ? 60 : 0) - Math.max(0, (r.uv_index ?? 0) - p.uvMax) * 6
+      - (inHours(x.hour) ? 0 : 60) - (x.aqi != null && x.aqi > p.aqiMax ? 30 : 0),
+  };
+}
+export const allActivities = () => [...ACTIVITIES, ...customDefs().map(customActivity)];

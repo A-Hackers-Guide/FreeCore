@@ -176,3 +176,97 @@ export async function radarIndex() {
   const frames = [...(j.radar?.past || []).map((f) => ({ ...f, kind: "past" })), ...(j.radar?.nowcast || []).map((f) => ({ ...f, kind: "nowcast" }))];
   return { host: j.host, frames };
 }
+
+/* ------------------------------------------------------------- gardening */
+// Soil temperature / moisture and evapotranspiration (separate light request
+// so the main forecast stays cheap on Open-Meteo's fair-use budget).
+export function garden(place, opts) {
+  return load("garden", place, 60 * 60e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
+    ...ll(place), hourly: ["soil_temperature_6cm", "soil_moisture_3_to_9cm"], daily: ["et0_fao_evapotranspiration", "precipitation_sum"],
+    forecast_days: 7, past_days: 7, timezone: "auto", timeformat: "unixtime",
+  }), { timeout: 15000 }), opts);
+}
+
+/* ------------------------------------------------- gridded map sampling */
+// Samples a regular lat/lon grid (≤ 64 points: Open-Meteo counts every point
+// as one call, 600/min fair use) for the animated weather map. Cached per
+// rounded box so panning back and forth doesn't refetch.
+const gridMem = new Map();
+export async function grid(box, kind = "wx") {
+  const k = `grid:${kind}:${box.lat0.toFixed(1)},${box.lon0.toFixed(1)},${box.lat1.toFixed(1)},${box.lon1.toFixed(1)},${box.nx}x${box.ny}`;
+  const hit = gridMem.get(k) || await db.get("cache", k).catch(() => null);
+  if (hit && Date.now() - hit.t < 45 * 60e3) { gridMem.set(k, hit); return hit.v; }
+  const lats = [], lons = [];
+  for (let j = 0; j < box.ny; j++) for (let i = 0; i < box.nx; i++) {
+    lats.push((box.lat0 + (box.lat1 - box.lat0) * (j / (box.ny - 1))).toFixed(2));
+    const lo = box.lon0 + (box.lon1 - box.lon0) * (i / (box.nx - 1));
+    lons.push((((lo + 540) % 360) - 180).toFixed(2)); // the view may run past ±180°
+  }
+  const base = { latitude: lats.join(","), longitude: lons.join(","), forecast_hours: 48, timeformat: "unixtime", timezone: "GMT" };
+  const url = kind === "aq"
+    ? "https://air-quality-api.open-meteo.com/v1/air-quality?" + qs({ ...base, hourly: ["us_aqi", "pm2_5"] })
+    : "https://api.open-meteo.com/v1/forecast?" + qs({ ...base, hourly: ["temperature_2m", "wind_speed_10m", "wind_direction_10m", "precipitation", "cloud_cover", "uv_index"] });
+  let j;
+  try { j = await fetchJSON(url, { timeout: 25000 }); }
+  catch (e) { if (hit) return hit.v; throw e; }
+  const arr = Array.isArray(j) ? j : [j];
+  const vars = Object.keys(arr[0].hourly).filter((x) => x !== "time");
+  // { time:[...], v: { var: Float32Array(nt * n) } } with point index = j*nx+i.
+  const time = arr[0].hourly.time, nt = time.length, n = arr.length, v = {};
+  for (const name of vars) {
+    const a = new Float32Array(nt * n).fill(NaN);
+    arr.forEach((pt, p) => { const src = pt.hourly[name] || []; for (let t = 0; t < nt; t++) if (src[t] != null) a[t * n + p] = src[t]; });
+    v[name] = a;
+  }
+  const out = { box, time, v };
+  const rec = { t: Date.now(), v: out };
+  gridMem.set(k, rec);
+  db.put("cache", k, rec).catch(() => {});
+  return out;
+}
+
+/* ---------------------------------------------------- space weather (NOAA) */
+// NOAA SWPC: planetary Kp (3-day forecast) and the OVATION aurora nowcast.
+// Both are public domain, keyless and CORS-enabled.
+export function kpForecast(opts) {
+  return load("kp", { lat: 0, lon: 0 }, 60 * 60e3, async () => {
+    const j = await fetchJSON("https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json", { timeout: 15000 });
+    // Newer feeds are arrays of objects; older ones a header row + arrays.
+    const rows = Array.isArray(j[0]) ? j.slice(1).map((r) => ({ time_tag: r[0], kp: +r[1], observed: r[2] })) : j;
+    return rows.map((r) => ({ t: Date.parse(r.time_tag + (/Z$/.test(r.time_tag) ? "" : "Z")) / 1000, kp: +r.kp, kind: r.observed })).filter((r) => isFinite(r.t) && isFinite(r.kp));
+  }, opts);
+}
+// Aurora probability overhead and within sight (poleward band) for a place.
+// The OVATION file is ~1 MB, so only the numbers for this place are kept.
+export function auroraAt(place, opts) {
+  return load("aurora", place, 30 * 60e3, async () => {
+    const j = await fetchJSON("https://services.swpc.noaa.gov/json/ovation_aurora_latest.json", { timeout: 25000 });
+    const lat = +place.lat, lon = ((+place.lon % 360) + 360) % 360;
+    let here = 0, view = 0;
+    const pole = lat >= 0 ? 1 : -1;
+    for (const [x, y, p] of j.coordinates || []) {
+      let dl = Math.abs(x - lon); if (dl > 180) dl = 360 - dl;
+      if (dl > 12) continue;
+      const dy = (y - lat) * pole;
+      if (Math.abs(y - lat) <= 1.5 && dl <= 2) here = Math.max(here, p);
+      if (dy >= -1 && dy <= 9 && dl <= 10) view = Math.max(view, p);
+    }
+    return { here, view, obs: j["Observation Time"], fc: j["Forecast Time"] };
+  }, opts);
+}
+
+/* ------------------------------------------------------ tropical cyclones */
+// GDACS (EU JRC / UN OCHA) tropical cyclone events; CORS-enabled. (The US NHC
+// CurrentStorms.json has no CORS header, so a browser app can't read it.)
+export function tropical(opts) {
+  return load("tc", { lat: 0, lon: 0 }, 60 * 60e3, async () => {
+    const j = await fetchJSON("https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=TC", { timeout: 20000, retries: 1 });
+    return (j.features || []).map((f) => {
+      const p = f.properties || {}, c = f.geometry?.coordinates || [];
+      return { id: p.eventid + ":" + p.episodeid, name: p.eventname || p.name || "Storm", lat: +c[1], lon: +c[0], level: (p.alertlevel || "").toLowerCase(),
+        text: p.description || p.htmldescription || "", sev: p.severitydata?.severitytext || "", from: Date.parse(p.fromdate) / 1000, to: Date.parse(p.todate) / 1000,
+        current: p.iscurrent === true || p.iscurrent === "true" || Date.parse(p.todate) > Date.now() - 36 * 3600e3, countries: (p.affectedcountries || []).map((x) => x.countryname).filter(Boolean),
+        link: p.url?.report || "" };
+    }).filter((x) => isFinite(x.lat) && isFinite(x.lon));
+  }, opts);
+}

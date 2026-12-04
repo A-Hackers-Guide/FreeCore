@@ -41,7 +41,7 @@ export function tvPage(place, s) {
     h("div.tv-hours", nextHours(fc, 12).filter((_, i) => i % 2 === 0).map((r, i) => h("div", h("span", i ? tHour(r.t, tz) : "Now"), wxIcon(r.weather_code, !!r.is_day), h("strong", T(r.temperature_2m)), h("span.p", (r.precipitation_probability ?? 0) >= 20 ? r.precipitation_probability + "%" : "")))),
     h("div.tv-days", Array.from({ length: 7 }, (_, k) => d0 + k).filter((d) => d < dl.time.length).map((d, k) => h("a.tv-day", { href: "#/day/" + k, tabindex: "0" },
       h("span", k ? tDay(dl.time[d], tz) : "Today"), wxIcon(dl.weather_code[d], true), h("span.lo", T(dl.temperature_2m_min[d])), rangeBar(dl.temperature_2m_min[d], dl.temperature_2m_max[d], min, max), h("span.hi", T(dl.temperature_2m_max[d]))))),
-    h("div.tv-actions", h("a.btn", { href: "#/full" }, "Full forecast"), h("a.btn", { href: "#/places" }, "Places"), h("a.btn", { href: "#/radar" }, "Radar"), h("button.btn", { type: "button", onclick: () => places.step(1) }, "Next place"))));
+    h("div.tv-actions", h("a.btn", { href: "#/full" }, "Full forecast"), h("a.btn", { href: "#/places" }, "Places"), h("a.btn", { href: "#/radar" }, "Radar"), h("a.btn", { href: "#/maps" }, "Wind map"), h("a.btn", { href: "#/ambient" }, "Ambient clock"), h("button.btn", { type: "button", onclick: () => places.step(1) }, "Next place"))));
   clockTicker(el, tz, true);
   awakeWhileShown(el, "weather-tv");
   return el;
