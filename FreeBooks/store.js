@@ -4,8 +4,18 @@
 //   IndexedDB     "freebooks-files"  downloaded books, imported files + extracted covers (big; on this device only; not in suite backup)
 import { makeStore, openDB, uid, toast } from "../core/core.js";
 import { isQuotaError, mergeBookPrefs, pickBookPrefs, BOOK_PREF_KEYS } from "./logic.js";
+import { normSetting, normBook, normHighlight, normBookmark, normShelf, normProgress, normProgressMap, normStats, normStatsDay } from "./safe.js";
 
-export const store = makeStore("freebooks");
+// Every value read back is checked (safe.js): a restored backup may hold
+// anything, and the app must never render or fetch what a hand-edited file says.
+const rawStore = makeStore("freebooks");
+const checked = (k, v, def) => normSetting(k, v, def, { readerDefaults: READER_DEFAULTS });
+export const store = {
+  ...rawStore,
+  get: (k, def) => checked(k, rawStore.get(k, def), def),
+  update(k, def, fn) { const v = fn(store.get(k, def)); rawStore.set(k, v); return v; },
+  on: (k, f) => rawStore.on(k, (v) => f(checked(k, v, undefined))),
+};
 export const db = openDB("freebooks", ["books", "progress", "highlights", "bookmarks", "shelves", "stats"]);
 export const files = openDB("freebooks-files", ["files"]);
 
@@ -21,8 +31,8 @@ export function emit(evt, data) { (subs.get(evt) || []).forEach((f) => { try { f
 //   shelves: [shelfId], subjects: [], readSec, finishedAt, note,
 //   rating (0.5-5), review, moods: [], pace: slow|medium|fast, series: { name, n }, profile: id|"*", pages, rtl,
 //   tags: [lower-case strings], year, publisher, translator, edition, citeUrl (round 4: metadata editor; all optional) }
-export async function allBooks() { return (await db.all("books")) || []; }
-export const getBook = (id) => db.get("books", id);
+export async function allBooks() { return ((await db.all("books")) || []).map(normBook).filter(Boolean); }
+export const getBook = async (id) => normBook(await db.get("books", id));
 export async function saveBook(book) {
   book.updated = Date.now();
   await guard(db.put("books", book.id, book));
@@ -42,8 +52,8 @@ export async function removeBook(id, { keepRecord = false } = {}) {
   if (keepRecord) { await patchBook(id, { downloaded: false, size: 0 }); return; }
   await db.del("books", id);
   await db.del("progress", id);
-  for (const [k, h] of await db.entries("highlights")) if (h.bookId === id) await db.del("highlights", k);
-  for (const [k, b] of await db.entries("bookmarks")) if (b.bookId === id) await db.del("bookmarks", k);
+  for (const [k, h] of await db.entries("highlights")) if (h && h.bookId === id) await db.del("highlights", k);
+  for (const [k, b] of await db.entries("bookmarks")) if (b && b.bookId === id) await db.del("bookmarks", k);
   emit("books", { id, removed: true });
 }
 
@@ -87,24 +97,25 @@ export async function coverUrl(book) {
 // Drop a cached cover object URL (after the cover was replaced or removed).
 export function forgetCover(id) { const u = coverUrls.get(id); if (u) { URL.revokeObjectURL(u); coverUrls.delete(id); } }
 
-export const getProgress = (id) => db.get("progress", id);
+export const getProgress = async (id) => normProgress(await db.get("progress", id));
 export async function saveProgress(id, p) { p.updated = Date.now(); await guard(db.put("progress", id, p)).catch((e) => { if (!e.quota) throw e; }); emit("progress", { id, ...p }); }
-export async function allProgress() { return Object.fromEntries(await db.entries("progress")); }
+export async function allProgress() { return normProgressMap(Object.fromEntries(await db.entries("progress"))); }
 
 /* ------------------------------------------------- highlights / notes */
 // { id, bookId, ch, start, end, text, color, note, created, chTitle }
-export async function highlightsFor(bookId) { return (await db.all("highlights")).filter((h) => h.bookId === bookId).sort((a, b) => a.ch - b.ch || a.start - b.start); }
-export async function allHighlights() { return (await db.all("highlights")).sort((a, b) => b.created - a.created); }
+const allOf = async (name, norm) => ((await db.all(name)) || []).map(norm).filter(Boolean);
+export async function highlightsFor(bookId) { return (await allOf("highlights", normHighlight)).filter((h) => h.bookId === bookId).sort((a, b) => a.ch - b.ch || a.start - b.start); }
+export async function allHighlights() { return (await allOf("highlights", normHighlight)).sort((a, b) => b.created - a.created); }
 export async function saveHighlight(h) { if (!h.id) h.id = uid(); if (!h.created) h.created = Date.now(); await guard(db.put("highlights", h.id, h)); emit("highlights", h); return h; }
 export async function deleteHighlight(id) { await db.del("highlights", id); emit("highlights", { id, removed: true }); }
 
 /* ---------------------------------------------------------- bookmarks */
-export async function bookmarksFor(bookId) { return (await db.all("bookmarks")).filter((b) => b.bookId === bookId).sort((a, b) => a.ch - b.ch || a.off - b.off); }
+export async function bookmarksFor(bookId) { return (await allOf("bookmarks", normBookmark)).filter((b) => b.bookId === bookId).sort((a, b) => a.ch - b.ch || a.off - b.off); }
 export async function saveBookmark(b) { if (!b.id) b.id = uid(); if (!b.created) b.created = Date.now(); await db.put("bookmarks", b.id, b); emit("bookmarks", b); return b; }
 export async function deleteBookmark(id) { await db.del("bookmarks", id); emit("bookmarks", { id, removed: true }); }
 
 /* ------------------------------------------------------------ shelves */
-export async function allShelves() { return (await db.all("shelves")).sort((a, b) => a.created - b.created); }
+export async function allShelves() { return (await allOf("shelves", normShelf)).sort((a, b) => a.created - b.created); }
 export async function saveShelf(s) { if (!s.id) s.id = uid(); if (!s.created) s.created = Date.now(); await db.put("shelves", s.id, s); emit("shelves", s); return s; }
 export async function deleteShelf(id) {
   await db.del("shelves", id);
@@ -129,7 +140,7 @@ export async function flushStats() {
   const batch = pendingStats;
   pendingStats = {};
   for (const [k, p] of Object.entries(batch)) {
-    const cur = (await db.get("stats", k)) || { sec: 0, pages: 0, words: 0, books: {} };
+    const cur = normStatsDay(await db.get("stats", k)) || { sec: 0, pages: 0, words: 0, books: {} };
     cur.sec += p.sec; cur.pages += p.pages; cur.words += p.words;
     for (const [b, s] of Object.entries(p.books)) cur.books[b] = (cur.books[b] || 0) + s;
     await db.put("stats", k, cur);
@@ -138,7 +149,7 @@ export async function flushStats() {
   if (Object.keys(batch).length) emit("stats");
 }
 addEventListener("pagehide", () => { flushStats(); });
-export async function allStats() { return Object.fromEntries(await db.entries("stats")); }
+export async function allStats() { return normStats(Object.fromEntries(await db.entries("stats"))); }
 
 // Streak: consecutive days (ending today or yesterday) with at least `min` seconds read.
 export function streakOf(stats, min = 60) {

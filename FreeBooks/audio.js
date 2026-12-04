@@ -10,6 +10,7 @@
 // level meter; the Internet Archive serves the MP3s with CORS headers).
 import { h, icon, iconBtn, toast, dialog, menu, fetchJSON, cached, fmt, clamp, promptDialog, keepAwake, uid, plural, downloadBlob } from "../core/core.js";
 import { store } from "./store.js";
+import { webUrl } from "./safe.js";
 import { fadeGain, rmsLevel, silenceStep, netMessage, audioMarksMarkdown } from "./logic.js";
 
 const IA = "https://archive.org";
@@ -266,7 +267,7 @@ function barMenu(e) {
     { label: store.get("abSkip", false) ? "Skip silence: on" : "Skip silence", icon: "forward10", onclick: () => setSkip(!store.get("abSkip", false)) },
     { label: "Car mode (big buttons)", icon: "car", onclick: openCar },
     readAlongHandler ? { label: "Read along (show this chapter)", icon: "book", onclick: () => readAlongHandler(state(), true) } : { label: "Open the book", icon: "book", onclick: () => { location.hash = "#/read/" + encodeURIComponent(A.bookId) + "?listen=1"; } },
-    { label: "About this recording", icon: "info", onclick: () => window.open(A.ab.page, "_blank", "noopener") },
+    { label: "About this recording", icon: "info", onclick: () => { const u = webUrl(A.ab.page); if (u) window.open(u, "_blank", "noopener,noreferrer"); } },
   ]);
 }
 function tracksDialog() {

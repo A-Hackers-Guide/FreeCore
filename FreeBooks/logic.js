@@ -55,8 +55,10 @@ export function looksLikeClippings(text = "") { return /^﻿?.+\r?\n- .+\|.+\r?\
 export function parseClippings(text = "") {
   const entries = [];
   for (const raw of text.replace(/^﻿/, "").replace(/\r\n?/g, "\n").split(/\n?={8,}\s*\n?/)) {
-    const lines = raw.replace(/^﻿/, "").split("\n");
-    while (lines.length && !lines[0].trim()) lines.shift();
+    const all = raw.replace(/^﻿/, "").split("\n");
+    let skip = 0;
+    while (skip < all.length && !all[skip].trim()) skip++; // (shift() in a loop was quadratic on long runs of blank lines)
+    const lines = skip ? all.slice(skip) : all;
     if (lines.length < 2) continue;
     const head = lines[0].replace(/^﻿/, "").trim();
     const info = lines[1].trim();
@@ -295,19 +297,24 @@ export function warmActive(mode = "off", hour = new Date().getHours(), from = 21
 
 /* ============================================================ custom CSS */
 // Scope the user's CSS to the book text: "p { … }" -> ".reader .rd-flow p { … }".
-// Bare declarations apply to the text block itself. No nesting, no imports.
+// Bare declarations apply to the text block itself. No nesting, no imports, and
+// nothing that loads: a declaration with url(), image-set() and friends, or a CSS
+// escape ("\75 rl(" is url( too) is dropped, so stored CSS can't fetch from the web.
+const CSS_LOADS = /\\|url\s*\(|image(?:-set)?\s*\(|cross-fade\s*\(|element\s*\(|src\s*\(|expression\s*\(|@import|javascript:|behavior\s*:|-moz-binding/i;
+const cleanDecls = (body) => body.split(";").map((d) => d.trim()).filter((d) => d && d.includes(":") && !CSS_LOADS.test(d)).join("; ");
 export function scopeCss(css = "", scope = ".reader .rd-flow") {
-  css = String(css).replace(/<\/?style[^>]*>/gi, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@import[^;]*;?/gi, "").trim();
+  css = String(css).slice(0, 40000).replace(/<\/?style[^>]*>/gi, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@import[^;]*;?/gi, "").trim();
   if (!css) return "";
-  if (!css.includes("{")) return `${scope} { ${css.replace(/[{}]/g, "")} }`;
+  if (!css.includes("{")) { const d = cleanDecls(css.replace(/[{}]/g, "")); return d ? `${scope} { ${d} }` : ""; }
   const out = [];
   const re = /([^{}]+)\{([^{}]*)\}/g;
   let m;
   while ((m = re.exec(css))) {
     const sel = m[1].trim();
-    if (!sel || sel.startsWith("@")) continue;
+    if (!sel || sel.startsWith("@") || CSS_LOADS.test(sel)) continue;
     const scoped = sel.split(",").map((s) => s.trim()).filter(Boolean).map((s) => (/^(html|body|:root)$/i.test(s) ? scope : `${scope} ${s}`)).join(", ");
-    out.push(`${scoped} { ${m[2].trim()} }`);
+    const body = cleanDecls(m[2]);
+    if (body) out.push(`${scoped} { ${body} }`);
   }
   return out.join("\n");
 }
@@ -418,7 +425,7 @@ export function planClub({ chapters = [], sessions = 4, start = ymd(), every = 7
 // Index of the session to read for now (the next meeting on/after today), or -1 when the club is over, plus days to it.
 export function clubNow(club = {}, now = new Date()) {
   const t = ymd(now);
-  const i = (club.sessions || []).findIndex((s) => s.date >= t);
+  const i = (Array.isArray(club && club.sessions) ? club.sessions : []).findIndex((s) => s && typeof s.date === "string" && s.date >= t);
   if (i < 0) return { index: -1, days: 0, today: false };
   const days = Math.round((new Date(club.sessions[i].date + "T12:00:00") - new Date(t + "T12:00:00")) / 864e5);
   return { index: i, days, today: days === 0 };

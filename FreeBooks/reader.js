@@ -11,7 +11,7 @@ import { ID_PREFIX } from "./formats.js";
 import { store, saveProgress, getProgress, patchBook, highlightsFor, saveHighlight, deleteHighlight, bookmarksFor, saveBookmark, deleteBookmark,
   addStats, flushStats, wpm, learnSpeed, readerPrefs, setReaderPref, on as onStore, setBookScope, bookPrefs, setBookPrefsOn } from "./store.js";
 import { define, wikiSummary } from "./sources.js";
-import { go, bookHref, emptyState, btn } from "./ui.js";
+import { go, bookHref, emptyState, btn, webUrl } from "./ui.js";
 import { customFonts, loadCustomFonts, importFonts, removeFont } from "./fonts.js";
 import { translateDialog } from "./translate.js";
 import { xrayDialog } from "./xray.js";
@@ -115,7 +115,7 @@ export function readerView(id, query = {}) {
     jumps: { back: [], fwd: [] }, chSec: store.get("chTime:" + id, {}),
   };
   init(S, query).catch((e) => {
-    console.error(e);
+    if (!e.needsDownload) console.error(e); // "not downloaded yet" is an ordinary state, shown below
     loading.replaceWith(h("div.rd-loading", emptyState("warning", "Couldn't open this book", e.message || String(e),
       e.needsDownload ? btn("primary", "download", "Download", async () => { try { await download(itemFromRecord(e.record)); dispatchEvent(new HashChangeEvent("hashchange")); } catch (er) { toast(er.message); } }) : null,
       btn("", "back", "Back", () => history.back()))));
@@ -1101,7 +1101,7 @@ function moreMenu(e) {
     { label: "Export highlights (Markdown)", icon: "download", onclick: () => exportHighlights("file") },
     { label: "Export highlights (printable page)", icon: "file", onclick: () => exportHighlights("html") },
     { label: "Export highlights (CSV)", icon: "download", onclick: () => exportHighlights("csv") },
-    { label: "Share this book", icon: "share", onclick: () => shareOrCopy({ title: st.record.title, text: `I'm reading "${st.record.title}"${st.record.author ? " by " + st.record.author : ""} in FreeBooks`, url: st.record.source && st.record.source.url ? st.record.source.url : location.href }) },
+    { label: "Share this book", icon: "share", onclick: () => shareOrCopy({ title: st.record.title, text: `I'm reading "${st.record.title}"${st.record.author ? " by " + st.record.author : ""} in FreeBooks`, url: webUrl(st.record.source && st.record.source.url) || location.href }) },
     { label: "About this book", icon: "info", onclick: () => go(bookHref(st.id)) },
     { label: st.record.status === "finished" ? "Marked as finished" : "Mark as finished", icon: "check", onclick: () => markFinished() },
     st.record.status !== "dnf" ? { label: "Did not finish", icon: "close", onclick: async () => { await patchBook(st.id, { status: "dnf" }); st.record.status = "dnf"; toast("Marked as did not finish. It stays in your library."); } } : null,
@@ -1584,7 +1584,7 @@ async function lookup(text, isWord, at = null) {
     const wp = await wikiSummary(q.replace(/[^\p{L}\p{N}\s'’-]/gu, " ").replace(/\s+/g, " ").trim(), (S && (S.flow.lang || "en").slice(0, 2)) || "en").catch(() => null)
       || (S && S.flow.lang && !S.flow.lang.startsWith("en") ? await wikiSummary(q).catch(() => null) : null);
     if (wp) parts.push(h("section.wp", h("h3", "Wikipedia"), h("div.row.top", wp.thumb ? h("img.wp-thumb", { src: wp.thumb, alt: "", referrerpolicy: "no-referrer" }) : null, h("p.grow", wp.extract)),
-      h("p.small.muted", h("a", { href: wp.url, target: "_blank", rel: "noopener" }, "Read on Wikipedia"), " (CC BY-SA).")));
+      h("p.small.muted", h("a", { href: webUrl(wp.url) || null, target: "_blank", rel: "noopener noreferrer" }, "Read on Wikipedia"), " (CC BY-SA).")));
   } catch {}
   if (!parts.length) parts.push(h("p.muted", navigator.onLine === false ? "Look-ups need an internet connection." : `Nothing found for "${text.slice(0, 80)}".`),
     h("a.btn.ghost.sm", { href: `https://en.wiktionary.org/w/index.php?search=${encodeURIComponent(text.slice(0, 100))}`, target: "_blank", rel: "noopener" }, "Search Wiktionary"));

@@ -4,7 +4,7 @@ import { h, icon, toast, dialog, menu, shareOrCopy, shuffleArray, clamp, fmt, de
 import { searchStandard, searchGutenberg, searchAll, itemByKey, openLibraryInfo, wikiSummary, CURATED, LANGS, SE_TAGS, gutendexDown, personName } from "./sources.js";
 import { store, allBooks, getBook, allProgress, patchBook, allShelves, removeBook, highlightsFor } from "./store.js";
 import { addToLibrary, download, itemFromRecord } from "./books.js";
-import { tile, shelfRow, skeletons, emptyState, backLink, btn, errorBox, go, bookHref, readHref, authorHref, cover, STATUS, plural } from "./ui.js";
+import { tile, shelfRow, skeletons, emptyState, backLink, btn, errorBox, go, bookHref, readHref, authorHref, cover, STATUS, plural, openWeb, webUrl } from "./ui.js";
 import { shelfMenu } from "./libview.js";
 import { myBooks, isKid, kidFriendly } from "./profiles.js";
 import { highlightOfTheDay, dueToday, quoteCardDialog } from "./review.js";
@@ -236,7 +236,7 @@ export async function authorPage({ name }) {
     h("div.section", h("h2", "Project Gutenberg")), pgGrid);
   wikiSummary(name).then((w) => {
     bio.replaceChildren(...(w ? [h("div.row.top", w.thumb ? h("img.author-photo", { src: w.thumb, alt: "", referrerpolicy: "no-referrer" }) : null,
-      h("div.grow", h("p", w.extract), h("p.small.muted", h("a", { href: w.url, target: "_blank", rel: "noopener" }, "More on Wikipedia"), " (CC BY-SA)")))] : [h("p.muted.small", "No biography found.")]));
+      h("div.grow", h("p", w.extract), h("p.small.muted", h("a", { href: webUrl(w.url) || null, target: "_blank", rel: "noopener noreferrer" }, "More on Wikipedia"), " (CC BY-SA)")))] : [h("p.muted.small", "No biography found.")]));
   }).catch(() => bio.replaceChildren());
   const last = name.split(/\s+/).pop().toLowerCase();
   const byAuthor = (it) => (it.authors || []).some((a) => a.name.toLowerCase().includes(last));
@@ -301,7 +301,8 @@ export async function bookPage({ key }) {
       await download(it, { images });
       go(readHref(key));
     } catch (e) {
-      dialog({ title: "Couldn't download", body: h("div.stack", h("p", e.message), it.url ? h("p.small.muted", "You can still read it on the publisher's site:") : null, it.url ? h("a.btn.ghost", { href: it.url, target: "_blank", rel: "noopener" }, "Open " + (it.source === "se" ? "Standard Ebooks" : "Project Gutenberg")) : null) });
+      const site = webUrl(it.url);
+      dialog({ title: "Couldn't download", body: h("div.stack", h("p", e.message), site ? h("p.small.muted", "You can still read it on the publisher's site:") : null, site ? h("a.btn.ghost", { href: site, target: "_blank", rel: "noopener" }, "Open " + (it.source === "se" ? "Standard Ebooks" : "Project Gutenberg")) : null) });
     }
   };
   const moreMenu = async (e) => {
@@ -314,7 +315,7 @@ export async function bookPage({ key }) {
       { label: "Cite, summaries & study guide…", icon: "note", onclick: async () => { if (!r) await addToLibrary(it, null); (await import("./study.js")).studyDialog(key); } },
       { label: "Start a book club…", icon: "chat", onclick: async () => { if (!r) await addToLibrary(it, null); (await import("./club.js")).newClubDialog(key); } },
       { label: "Share", icon: "share", onclick: () => shareOrCopy({ title, text: `${title}${authors[0] ? " by " + authors[0].name : ""} — free in FreeBooks`, url: location.href }) },
-      it.url ? { label: it.source === "se" ? "Open on Standard Ebooks" : it.source === "gutenberg" ? "Open on Project Gutenberg" : "Open source page", icon: "link", onclick: () => window.open(it.url, "_blank", "noopener") } : null,
+      webUrl(it.url) ? { label: it.source === "se" ? "Open on Standard Ebooks" : it.source === "gutenberg" ? "Open on Project Gutenberg" : "Open source page", icon: "link", onclick: () => openWeb(it.url) } : null,
       r && r.downloaded ? { label: "Remove download (keep notes)", icon: "delete", onclick: async () => { await removeBook(key, { keepRecord: true }); toast("Download removed."); renderActions(); } } : null,
       r ? { label: "Remove from library", icon: "delete", danger: true, onclick: async () => { await removeBook(key); toast("Removed from your library."); renderActions(); } } : null,
     ]);
@@ -360,7 +361,7 @@ export async function bookPage({ key }) {
       if (!ol) return;
       const extra = [ol.year ? `First published ${ol.year}` : "", ol.pages ? `about ${ol.pages} pages in print` : ""].filter(Boolean).join(" · ");
       olBox.replaceChildren(h("section",
-        extra ? h("p.small.muted", extra, " · ", h("a", { href: ol.url, target: "_blank", rel: "noopener" }, "Open Library")) : null,
+        extra ? h("p.small.muted", extra, " · ", h("a", { href: webUrl(ol.url) || null, target: "_blank", rel: "noopener noreferrer" }, "Open Library")) : null,
         !summary && ol.description ? h("div.book-summary", h("h2", "About this book"), h("p", ol.description.slice(0, 1200))) : null));
     }).catch(() => {});
     const sim = similarSection({ ...it, subjects });

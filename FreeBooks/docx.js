@@ -10,17 +10,36 @@ const cp = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "�");
 export const xmlText = (s = "") => s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) => e[0] === "#" ? cp(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENT[e] ?? m);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const attr = (tag, name) => { const m = new RegExp(`\\b${name}="([^"]*)"`).exec(tag); return m ? xmlText(m[1]) : null; };
+// Elements "<tag …>inner</tag>" in order, found in one pass. A lazy
+// /<x>[\s\S]*?<\/x>/g regex scans to the end of the text again for every opening
+// tag that has no closing tag, which takes minutes on a hostile document; this
+// stops at the first opening tag that is never closed. `open` is a global regex
+// for the opening tag (attributes as [^<>]*, so a tag can't run past the next "<").
+function* elements(xml, open, close) {
+  open.lastIndex = 0;
+  let m;
+  while ((m = open.exec(xml))) {
+    const from = m.index + m[0].length;
+    const end = xml.indexOf(close, from);
+    if (end < 0) return;
+    yield { open: m, index: m.index, whole: xml.slice(m.index, end + close.length), inner: xml.slice(from, end) };
+    open.lastIndex = end + close.length;
+  }
+}
+const firstEl = (xml, open, close) => { for (const e of elements(xml, open, close)) return e; return null; };
+const innerOf = (xml, open, close) => { const e = firstEl(xml, open, close); return e ? e.inner : ""; };
+const dropEls = (xml, open, close) => { let out = "", last = 0; for (const e of elements(xml, open, close)) { out += xml.slice(last, e.index); last = e.index + e.whole.length; } return out + xml.slice(last); };
+
 // <w:b/> is on, <w:b w:val="0"/> or "false" is off.
-const flag = (rpr, name) => { const m = new RegExp(`<w:${name}(\\s[^>]*)?/?>`).exec(rpr); if (!m) return false; const v = attr(m[0], "w:val"); return v == null || !/^(0|false|none)$/i.test(v); };
+const flag = (rpr, name) => { const m = new RegExp(`<w:${name}(\\s[^<>]*)?/?>`).exec(rpr); if (!m) return false; const v = attr(m[0], "w:val"); return v == null || !/^(0|false|none)$/i.test(v); };
 
 // styleId -> lower-case style name ("heading 1", "title", "list paragraph"...)
 export function parseStyles(xml = "") {
   const out = {};
-  const re = /<w:style\b([^>]*)>([\s\S]*?)<\/w:style>/g;
-  let m;
-  while ((m = re.exec(xml))) {
+  for (const e of elements(xml, /<w:style\b([^<>]*)>/g, "</w:style>")) {
+    const m = [e.whole, e.open[1], e.inner];
     const id = attr(m[1], "w:styleId");
-    const nm = /<w:name\b[^>]*w:val="([^"]*)"/.exec(m[2]);
+    const nm = /<w:name\b[^<>]*w:val="([^"]*)"/.exec(m[2]);
     if (id) out[id] = (nm ? xmlText(nm[1]) : id).toLowerCase();
   }
   return out;
@@ -28,7 +47,7 @@ export function parseStyles(xml = "") {
 // rId -> { target, external }
 export function parseRels(xml = "") {
   const out = {};
-  const re = /<Relationship\b([^>]*)\/?>/g;
+  const re = /<Relationship\b([^<>]*)\/?>/g;
   let m;
   while ((m = re.exec(xml))) {
     const id = attr(m[1], "Id"), target = attr(m[1], "Target");
@@ -38,7 +57,7 @@ export function parseRels(xml = "") {
 }
 // Dublin Core title / author from docProps/core.xml.
 export function parseCore(xml = "") {
-  const get = (tag) => { const m = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`).exec(xml); return m ? xmlText(m[1]).trim() : ""; };
+  const get = (tag) => { const e = firstEl(xml, new RegExp(`<${tag}\\b[^<>]*>`, "g"), `</${tag}>`); return e ? xmlText(e.inner).trim() : ""; };
   return { title: get("dc:title"), author: get("dc:creator"), description: get("dc:description"), subject: get("dc:subject"), lang: get("dc:language") };
 }
 
@@ -53,7 +72,7 @@ function headingLevel(styleName = "", outline = null) {
 function runsToHtml(pxml, rels) {
   let html = "";
   // Hyperlinks wrap runs; handle them first by marking a link start/end around their runs.
-  const parts = pxml.split(/(<w:hyperlink\b[^>]*>|<\/w:hyperlink>)/);
+  const parts = pxml.split(/(<w:hyperlink\b[^<>]*>|<\/w:hyperlink>)/);
   let link = null;
   for (const part of parts) {
     if (part.startsWith("<w:hyperlink")) {
@@ -64,27 +83,33 @@ function runsToHtml(pxml, rels) {
       continue;
     }
     if (part === "</w:hyperlink>") { if (link) html += "</a>"; link = null; continue; }
-    const re = /<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g;
-    let m;
-    while ((m = re.exec(part))) {
-      const r = m[1];
-      const rpr = (/<w:rPr>([\s\S]*?)<\/w:rPr>/.exec(r) || [, ""])[1];
+    for (const run of elements(part, /<w:r\b[^<>]*>/g, "</w:r>")) {
+      const r = run.inner;
+      const rpr = innerOf(r, /<w:rPr>/g, "</w:rPr>");
       let text = "";
-      const tre = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<w:t\b[^>]*\/>|<w:(tab|br|cr|noBreakHyphen)\b[^>]*\/>|<a:blip\b[^>]*r:embed="([^"]+)"[^>]*\/?>|<v:imagedata\b[^>]*r:id="([^"]+)"[^>]*\/?>|<w:footnoteReference\b[^>]*w:id="([^"]+)"[^>]*\/>/g;
+      // Self-closing <w:t/> first; "<w:t …>" then reads up to its own "</w:t>".
+      const tre = /<w:t\b[^<>]*\/>|<w:t\b[^<>]*>|<w:(tab|br|cr|noBreakHyphen)\b[^<>]*\/>|<a:blip\b[^<>]*>|<v:imagedata\b[^<>]*>|<w:footnoteReference\b[^<>]*\/>/g;
       let t;
       while ((t = tre.exec(r))) {
-        if (t[1] != null) text += esc(xmlText(t[1]));
-        else if (t[2] === "tab") text += " ";
-        else if (t[2] === "br" || t[2] === "cr") text += /w:type="page"/.test(t[0]) ? "" : "<br>";
-        else if (t[2] === "noBreakHyphen") text += "‑";
-        else if (t[3] || t[4]) { const rel = rels[t[3] || t[4]]; if (rel && !rel.external) text += `<img src="docx-media:${esc(rel.target)}" alt="">`; }
-        else if (t[5]) text += `<sup>[${esc(t[5])}]</sup>`;
+        const tag = t[0];
+        if (/^<w:t\b/.test(tag)) {
+          if (tag.endsWith("/>")) continue;
+          const end = r.indexOf("</w:t>", tre.lastIndex);
+          if (end < 0) break;
+          text += esc(xmlText(r.slice(tre.lastIndex, end)));
+          tre.lastIndex = end + 6;
+        }
+        else if (t[1] === "tab") text += " ";
+        else if (t[1] === "br" || t[1] === "cr") text += /w:type="page"/.test(tag) ? "" : "<br>";
+        else if (t[1] === "noBreakHyphen") text += "‑";
+        else if (/^<(a:blip|v:imagedata)\b/.test(tag)) { const id = attr(tag, tag.startsWith("<a:") ? "r:embed" : "r:id"); const rel = id && rels[id]; if (rel && !rel.external) text += `<img src="docx-media:${esc(rel.target)}" alt="">`; }
+        else { const id = attr(tag, "w:id"); if (id) text += `<sup>[${esc(id)}]</sup>`; }
       }
       if (!text) continue;
-      if (/<w:vertAlign\b[^>]*w:val="superscript"/.test(rpr)) text = `<sup>${text}</sup>`;
-      else if (/<w:vertAlign\b[^>]*w:val="subscript"/.test(rpr)) text = `<sub>${text}</sub>`;
+      if (/<w:vertAlign\b[^<>]*w:val="superscript"/.test(rpr)) text = `<sup>${text}</sup>`;
+      else if (/<w:vertAlign\b[^<>]*w:val="subscript"/.test(rpr)) text = `<sub>${text}</sub>`;
       if (flag(rpr, "strike")) text = `<s>${text}</s>`;
-      if (/<w:u\b/.test(rpr) && !/<w:u\b[^>]*w:val="none"/.test(rpr) && !link) text = `<u>${text}</u>`;
+      if (/<w:u\b/.test(rpr) && !/<w:u\b[^<>]*w:val="none"/.test(rpr) && !link) text = `<u>${text}</u>`;
       if (flag(rpr, "i")) text = `<em>${text}</em>`;
       if (flag(rpr, "b")) text = `<strong>${text}</strong>`;
       html += text;
@@ -94,30 +119,30 @@ function runsToHtml(pxml, rels) {
 }
 
 function paragraph(pxml, styles, rels) {
-  const ppr = (/<w:pPr>([\s\S]*?)<\/w:pPr>/.exec(pxml) || [, ""])[1];
-  const sid = (/<w:pStyle\b[^>]*w:val="([^"]*)"/.exec(ppr) || [, ""])[1];
+  const pe = firstEl(pxml, /<w:pPr>/g, "</w:pPr>");
+  const ppr = pe ? pe.inner : "";
+  const sid = (/<w:pStyle\b[^<>]*w:val="([^"]*)"/.exec(ppr) || [, ""])[1];
   const sname = styles[sid] || sid.toLowerCase();
-  const ol = /<w:outlineLvl\b[^>]*w:val="(\d)"/.exec(ppr);
+  const ol = /<w:outlineLvl\b[^<>]*w:val="(\d)"/.exec(ppr);
   const level = headingLevel(sname, ol && +ol[1] < 6 ? +ol[1] : null);
-  const num = /<w:numPr>([\s\S]*?)<\/w:numPr>/.exec(ppr);
-  const list = num ? { lvl: +((/<w:ilvl\b[^>]*w:val="(\d+)"/.exec(num[1]) || [, 0])[1]), id: (/<w:numId\b[^>]*w:val="(\d+)"/.exec(num[1]) || [, "0"])[1] } : /list bullet/.test(sname) ? { lvl: 0, id: "b" } : null;
-  const align = (/<w:jc\b[^>]*w:val="(center|right|end)"/.exec(ppr) || [])[1];
+  const ne = firstEl(ppr, /<w:numPr>/g, "</w:numPr>");
+  const num = ne ? [ne.whole, ne.inner] : null;
+  const list = num ? { lvl: +((/<w:ilvl\b[^<>]*w:val="(\d+)"/.exec(num[1]) || [, 0])[1]), id: (/<w:numId\b[^<>]*w:val="(\d+)"/.exec(num[1]) || [, "0"])[1] } : /list bullet/.test(sname) ? { lvl: 0, id: "b" } : null;
+  const align = (/<w:jc\b[^<>]*w:val="(center|right|end)"/.exec(ppr) || [])[1];
   const quote = /quote/.test(sname);
-  const html = runsToHtml(pxml.replace(/<w:pPr>[\s\S]*?<\/w:pPr>/, ""), rels).trim();
+  const html = runsToHtml(pe ? pxml.slice(0, pe.index) + pxml.slice(pe.index + pe.whole.length) : pxml, rels).trim();
   return { level, list, align, quote, html, text: html.replace(/<[^>]+>/g, "") };
 }
 
 function tableHtml(txml, styles, rels) {
   const rows = [];
-  const rre = /<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g;
-  let r;
-  while ((r = rre.exec(txml))) {
+  for (const tr of elements(txml, /<w:tr\b[^<>]*>/g, "</w:tr>")) {
+    const r = [tr.whole, tr.inner];
     const cells = [];
-    const cre = /<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/g;
-    let c;
-    while ((c = cre.exec(r[1]))) {
-      const ps = [...c[1].matchAll(/<w:p\b[^>]*>([\s\S]*?)<\/w:p>/g)].map((p) => paragraph(p[0], styles, rels).html).filter(Boolean);
-      const span = /<w:gridSpan\b[^>]*w:val="(\d+)"/.exec(c[1]);
+    for (const tc of elements(r[1], /<w:tc\b[^<>]*>/g, "</w:tc>")) {
+      const c = [tc.whole, tc.inner];
+      const ps = [...elements(c[1], /<w:p\b[^<>]*>/g, "</w:p>")].map((p) => paragraph(p.whole, styles, rels).html).filter(Boolean);
+      const span = /<w:gridSpan\b[^<>]*w:val="(\d+)"/.exec(c[1]);
       cells.push(`<td${span && +span[1] > 1 ? ` colspan="${span[1]}"` : ""}>${ps.join("<br>")}</td>`);
     }
     rows.push(`<tr>${cells.join("")}</tr>`);
@@ -128,14 +153,26 @@ function tableHtml(txml, styles, rels) {
 // documentXml (+ styles.xml, document.xml.rels, docProps/core.xml) -> { meta, chapters: [{ title, html }], media: [paths] }
 export function docxToChapters(documentXml = "", { styles = "", rels = "", core = "", numbering = "", fileTitle = "Untitled" } = {}) {
   const S = parseStyles(styles), R = parseRels(rels), meta0 = parseCore(core), ORD = orderedLists(numbering);
-  let body = (/<w:body\b[^>]*>([\s\S]*)<\/w:body>/.exec(documentXml) || [, documentXml])[1];
+  const bo = /<w:body\b[^<>]*>/.exec(documentXml), bc = documentXml.lastIndexOf("</w:body>");
+  let body = bo && bc > bo.index ? documentXml.slice(bo.index + bo[0].length, bc) : documentXml;
   // Drop alternate renderings, text boxes (they nest paragraphs), deleted text and section properties.
-  body = body.replace(/<mc:Fallback>[\s\S]*?<\/mc:Fallback>/g, "").replace(/<w:txbxContent>[\s\S]*?<\/w:txbxContent>/g, "")
-    .replace(/<w:del\b[^>]*>[\s\S]*?<\/w:del>/g, "").replace(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g, "").replace(/<w:p\b[^>]*\/>/g, "");
+  body = dropEls(dropEls(dropEls(dropEls(body, /<mc:Fallback>/g, "</mc:Fallback>"), /<w:txbxContent>/g, "</w:txbxContent>"), /<w:del\b[^<>]*>/g, "</w:del>"), /<w:sectPr\b/g, "</w:sectPr>")
+    .replace(/<w:p\b[^<>]*\/>/g, "");
   const blocks = [];
-  const re = /<w:tbl>[\s\S]*?<\/w:tbl>|<w:p\b[^>]*>[\s\S]*?<\/w:p>/g;
+  // Tables and paragraphs in document order (one pass; see elements()).
+  const OPEN = /<w:tbl>|<w:p\b[^<>]*>/g;
+  const done = { tbl: false, p: false };
   let m;
-  while ((m = re.exec(body))) blocks.push(m[0].startsWith("<w:tbl") ? { table: tableHtml(m[0], S, R) } : paragraph(m[0], S, R));
+  while ((m = OPEN.exec(body))) {
+    const kind = m[0] === "<w:tbl>" ? "tbl" : "p";
+    if (done[kind]) continue;
+    const close = kind === "tbl" ? "</w:tbl>" : "</w:p>";
+    const end = body.indexOf(close, OPEN.lastIndex);
+    if (end < 0) { done[kind] = true; continue; }
+    const whole = body.slice(m.index, end + close.length);
+    blocks.push(kind === "tbl" ? { table: tableHtml(whole, S, R) } : paragraph(whole, S, R));
+    OPEN.lastIndex = end + close.length;
+  }
 
   let title = meta0.title;
   const tIdx = blocks.findIndex((b) => b.level === "title" && b.text.trim());
@@ -177,13 +214,15 @@ export function docxToChapters(documentXml = "", { styles = "", rels = "", core 
 // Mark which list ids are numbered (decimal, roman, letters) from numbering.xml.
 export function orderedLists(numberingXml = "") {
   const abs = {};
-  for (const m of numberingXml.matchAll(/<w:abstractNum\b[^>]*w:abstractNumId="(\d+)"[^>]*>([\s\S]*?)<\/w:abstractNum>/g)) {
-    const first = /<w:numFmt\b[^>]*w:val="([^"]+)"/.exec(m[2]);
+  for (const e of elements(numberingXml, /<w:abstractNum\b[^<>]*w:abstractNumId="(\d+)"[^<>]*>/g, "</w:abstractNum>")) {
+    const m = [e.whole, e.open[1], e.inner];
+    const first = /<w:numFmt\b[^<>]*w:val="([^"]+)"/.exec(m[2]);
     abs[m[1]] = first ? first[1] !== "bullet" && first[1] !== "none" : false;
   }
   const out = {};
-  for (const m of numberingXml.matchAll(/<w:num\b[^>]*w:numId="(\d+)"[^>]*>([\s\S]*?)<\/w:num>/g)) {
-    const a = /<w:abstractNumId\b[^>]*w:val="(\d+)"/.exec(m[2]);
+  for (const e of elements(numberingXml, /<w:num\b[^<>]*w:numId="(\d+)"[^<>]*>/g, "</w:num>")) {
+    const m = [e.whole, e.open[1], e.inner];
+    const a = /<w:abstractNumId\b[^<>]*w:val="(\d+)"/.exec(m[2]);
     out[m[1]] = a ? !!abs[a[1]] : false;
   }
   return out;

@@ -8,12 +8,15 @@ import { importFiles } from "./books.js";
 import { downloadItem } from "./sources.js";
 import { formatOf } from "./formats.js";
 import { emptyState, btn, go, readHref, errorBox, backLink, cover } from "./ui.js";
+import { text as str, webUrl } from "./safe.js";
 
 export const BUILTIN = [
   { id: "ol", title: "Open Library — free to read", url: "https://openlibrary.org/opds/search?query=classics&mode=open_access", builtin: true, desc: "Open-access books listed by the Internet Archive's Open Library (many are Standard Ebooks editions)." },
 ];
 export const catalogs = () => [...BUILTIN, ...store.get("opds", [])];
 const feedHref = (u) => "#/opds/feed?u=" + encodeURIComponent(u);
+// Your own catalogs always show where they point (a description alone could pretend to be anything).
+const hostOf = (u) => { try { return new URL(u).host; } catch { return ""; } };
 
 const ACQ_TYPES = /epub|pdf|cbz|comicbook|fictionbook|fb2|x-mobipocket|text\/plain|text\/html/i;
 const typeLabel = (t, href = "") => /epub/i.test(t) ? "EPUB" : /pdf/i.test(t) ? "PDF" : /cbz|comicbook/i.test(t) ? "CBZ" : /fb2|fictionbook/i.test(t) ? "FB2" : /mobi/i.test(t) ? "MOBI" : /text\/plain/i.test(t) ? "Text" : /html/i.test(t) ? "HTML" : (href.split(".").pop() || "File").toUpperCase();
@@ -26,22 +29,28 @@ const canOpen = (t) => !/mobi/i.test(t);
 // Feeds come from any server the user adds: only web addresses are fetched, and
 // a feed is read with a size cap (a huge or endless answer can't eat the memory).
 export const FEED_MAX = 20 * 1024 * 1024;
-const MAX_ENTRIES = 2000;
+// A book file from a catalog is read with a cap too (the biggest comics are a few hundred MB).
+export const BOOK_MAX = 400 * 1024 * 1024;
+const MAX_ENTRIES = 2000, MAX_LINKS = 60, MAX_FACETS = 200;
+const arr = (v, n) => (Array.isArray(v) ? v.slice(0, n) : []);
 export const okUrl = (u) => { try { return /^https?:$/.test(new URL(u).protocol); } catch { return false; } };
-export async function readLimited(r, max = FEED_MAX) {
+async function readCapped(r, max, msg) {
   const len = +r.headers.get("content-length") || 0;
-  if (len > max) throw new Error("This catalog page is too big to read.");
-  if (!r.body) return "";
+  if (len > max) throw new Error(msg);
+  if (!r.body) return new Blob([]);
   const reader = r.body.getReader(), parts = [];
   let got = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     got += value.length;
-    if (got > max) { reader.cancel().catch(() => {}); throw new Error("This catalog page is too big to read."); }
+    if (got > max) { reader.cancel().catch(() => {}); throw new Error(msg); }
     parts.push(value);
   }
-  return new TextDecoder().decode(await new Blob(parts).arrayBuffer());
+  return new Blob(parts, { type: r.headers.get("content-type") || "" });
+}
+export async function readLimited(r, max = FEED_MAX) {
+  return new TextDecoder().decode(await (await readCapped(r, max, "This catalog page is too big to read.")).arrayBuffer());
 }
 
 async function fetchFeed(url) {
@@ -54,61 +63,72 @@ async function fetchFeed(url) {
   const type = r.headers.get("content-type") || "";
   const text = await readLimited(r);
   const base = r.url || url;
-  if (/json/.test(type) || /^\s*\{/.test(text)) return parseJson(JSON.parse(text), base);
+  if (/json/.test(type) || /^\s*\{/.test(text)) {
+    let j;
+    try { j = JSON.parse(text); } catch { throw new Error("This address isn't an OPDS catalog (couldn't read the feed)."); }
+    return parseJson(j, base);
+  }
   return parseAtom(text, base);
 }
 
-const abs = (href, base) => { try { return new URL(href, base).href; } catch { return href; } };
+const abs = (href, base) => { try { return new URL(String(href ?? ""), base).href; } catch { return ""; } };
+// A picture address from a feed: web addresses only.
+const pic = (href, base) => webUrl(abs(href, base));
 
-function parseAtom(text, base) {
+// Feeds are read as untrusted text: every field is a capped string, lists are
+// capped, and a damaged feed gives a readable error instead of a crash.
+export function parseAtom(text, base) {
   const d = new DOMParser().parseFromString(text, "application/xml");
   if (d.getElementsByTagName("parsererror").length) throw new Error("This address isn't an OPDS catalog (couldn't read the feed).");
   const feed = d.documentElement;
   const kids = (el, name) => Array.from(el.children).filter((c) => c.localName === name);
   const kid = (el, name) => kids(el, name)[0] || null;
   const text1 = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
-  const links = (el) => kids(el, "link").map((l) => ({ rel: l.getAttribute("rel") || "", type: l.getAttribute("type") || "", href: abs(l.getAttribute("href") || "", base), title: l.getAttribute("title") || "", facetGroup: l.getAttributeNS("http://opds-spec.org/2010/catalog", "facetGroup") || l.getAttribute("opds:facetGroup") || "" }));
+  const links = (el) => kids(el, "link").slice(0, MAX_LINKS).map((l) => ({ rel: l.getAttribute("rel") || "", type: l.getAttribute("type") || "", href: abs(l.getAttribute("href") || "", base), title: l.getAttribute("title") || "", facetGroup: l.getAttributeNS("http://opds-spec.org/2010/catalog", "facetGroup") || l.getAttribute("opds:facetGroup") || "" }));
   const fl = links(feed);
-  const out = { title: text1(kid(feed, "title")) || "Catalog", entries: [], facets: [] };
+  const out = { title: str(text1(kid(feed, "title")), 300) || "Catalog", entries: [], facets: [] };
   out.next = (fl.find((l) => l.rel === "next") || {}).href || "";
   out.prev = (fl.find((l) => l.rel === "previous" || l.rel === "prev") || {}).href || "";
   const s = fl.find((l) => l.rel === "search");
   if (s) out.searchDesc = s;
-  out.facets = fl.filter((l) => /facet/.test(l.rel)).map((l) => ({ title: (l.facetGroup ? l.facetGroup + ": " : "") + l.title, href: l.href }));
+  out.facets = fl.filter((l) => /facet/.test(l.rel)).slice(0, MAX_FACETS).map((l) => ({ title: str((l.facetGroup ? l.facetGroup + ": " : "") + l.title, 200), href: l.href }));
   for (const e of kids(feed, "entry").slice(0, MAX_ENTRIES)) {
     const ls = links(e);
     const acq = ls.filter((l) => /acquisition/.test(l.rel) && !/sample|preview|borrow|buy|subscribe/.test(l.rel));
     const img = ls.find((l) => /image\/thumbnail|thumbnail/.test(l.rel)) || ls.find((l) => /opds-spec.org\/image|cover/.test(l.rel));
     const nav = ls.find((l) => /atom\+xml|opds\+json|opds-catalog/.test(l.type) && !/alternate|related/.test(l.rel) || /subsection|collection|start/.test(l.rel));
-    const authors = kids(e, "author").map((a) => text1(kid(a, "name"))).filter(Boolean);
-    const summary = text1(kid(e, "summary")) || text1(kid(e, "content"));
-    const title = text1(kid(e, "title"));
-    if (acq.length || ls.some((l) => /acquisition/.test(l.rel))) out.entries.push({ kind: "pub", title, author: authors.join(", "), summary, cover: img ? img.href : "", acq, alt: [], samples: ls.filter((l) => /sample|preview/.test(l.rel)) });
+    const authors = kids(e, "author").slice(0, 20).map((a) => text1(kid(a, "name"))).filter(Boolean);
+    const summary = str(text1(kid(e, "summary")) || text1(kid(e, "content")), 4000);
+    const title = str(text1(kid(e, "title")), 500);
+    if (acq.length || ls.some((l) => /acquisition/.test(l.rel))) out.entries.push({ kind: "pub", title, author: str(authors.join(", "), 500), summary, cover: img ? webUrl(img.href) : "", acq, alt: [], samples: ls.filter((l) => /sample|preview/.test(l.rel)) });
     else if (nav) out.entries.push({ kind: "nav", title, summary, href: nav.href });
   }
   return out;
 }
 
-function parseJson(j, base) {
-  const L = (arr) => (arr || []).map((l) => ({ rel: [].concat(l.rel || []).join(" "), type: l.type || "", href: abs(l.href || "", base), title: l.title || "", templated: !!l.templated }));
+export function parseJson(j, base) {
+  if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error("This address isn't an OPDS catalog (couldn't read the feed).");
+  const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+  const L = (list) => arr(list, MAX_LINKS).map(obj).map((l) => ({ rel: arr([].concat(l.rel || []), 10).map((r) => str(r, 200)).join(" "), type: str(l.type, 200), href: abs(l.href, base), title: str(l.title, 200), templated: l.templated === true }));
   const fl = L(j.links);
-  const out = { title: (j.metadata || {}).title || "Catalog", entries: [], facets: [] };
+  const out = { title: str(obj(j.metadata).title, 300) || "Catalog", entries: [], facets: [] };
   out.next = (fl.find((l) => /\bnext\b/.test(l.rel)) || {}).href || "";
   out.prev = (fl.find((l) => /\bprev(ious)?\b/.test(l.rel)) || {}).href || "";
   const s = fl.find((l) => /\bsearch\b/.test(l.rel) && l.templated);
   if (s) out.search = s.href.replace(/\{\?([^}]+)\}/, (_, vars) => "?" + vars.split(",").filter((v) => v === "query").map((v) => v + "={searchTerms}").join("&")).replace(/\{query\}/, "{searchTerms}");
-  for (const f of j.facets || []) for (const l of L(f.links)) out.facets.push({ title: ((f.metadata || {}).title ? f.metadata.title + ": " : "") + l.title, href: l.href });
-  for (const n of j.navigation || []) out.entries.push({ kind: "nav", title: n.title || "", href: abs(n.href, base), summary: "" });
-  const pubs = [...(j.publications || []), ...(j.groups || []).flatMap((g) => g.publications || [])];
-  for (const g of j.groups || []) for (const n of g.navigation || []) out.entries.push({ kind: "nav", title: n.title || "", href: abs(n.href, base) });
-  for (const p of pubs.slice(0, MAX_ENTRIES)) {
-    const m = p.metadata || {};
+  for (const f of arr(j.facets, MAX_FACETS).map(obj)) for (const l of L(f.links)) if (out.facets.length < MAX_FACETS) out.facets.push({ title: str((str(obj(f.metadata).title, 100) ? str(obj(f.metadata).title, 100) + ": " : "") + l.title, 200), href: l.href });
+  const groups = arr(j.groups, 100).map(obj);
+  const navs = [...arr(j.navigation, MAX_ENTRIES), ...groups.flatMap((g) => arr(g.navigation, MAX_ENTRIES))].slice(0, MAX_ENTRIES).map(obj);
+  for (const n of navs) out.entries.push({ kind: "nav", title: str(n.title, 300), href: abs(n.href, base), summary: "" });
+  const pubs = [...arr(j.publications, MAX_ENTRIES), ...groups.flatMap((g) => arr(g.publications, MAX_ENTRIES))].slice(0, MAX_ENTRIES).map(obj);
+  for (const p of pubs) {
+    const m = obj(p.metadata);
     const ls = L(p.links);
     const acq = ls.filter((l) => /acquisition/.test(l.rel) && !/sample|preview|borrow|buy|subscribe/.test(l.rel));
     const alt = ls.filter((l) => /opds-publication\+json/.test(l.type) && /alternate/.test(l.rel) && !/loans\/loan/.test(l.href)).map((l) => l.href);
-    const img = (p.images || [])[0];
-    const authors = [].concat(m.author || []).map((a) => (typeof a === "string" ? a : a.name)).filter(Boolean);
-    out.entries.push({ kind: "pub", title: m.title || "", author: authors.join(", "), summary: m.description || "", cover: img ? abs(img.href, base) : "", acq, alt });
+    const img = obj(arr(p.images, 1)[0]);
+    const authors = arr([].concat(m.author || []), 20).map((a) => str(typeof a === "string" ? a : obj(a).name, 200)).filter(Boolean);
+    out.entries.push({ kind: "pub", title: str(m.title, 500), author: str(authors.join(", "), 500), summary: str(m.description, 4000), cover: img.href ? pic(img.href, base) : "", acq, alt });
   }
   return out;
 }
@@ -134,7 +154,7 @@ export function opdsPage() {
   const list = h("div.list");
   const render = () => list.replaceChildren(...catalogs().map((c) => h("div.item",
     h("span.thumb", { html: icon("library") }),
-    h("a.meta", { href: feedHref(c.url) }, h("span.title", c.title), h("span.sub", c.desc || c.url)),
+    h("a.meta", { href: feedHref(c.url) }, h("span.title", c.title), h("span.sub", c.builtin ? c.desc : [c.desc, hostOf(c.url)].filter(Boolean).join(" · "))),
     c.builtin ? null : h("button.icon-btn", { type: "button", "aria-label": "Remove " + c.title, html: icon("delete"), onclick: async () => {
       if (!(await confirmDialog("Remove catalog?", `"${c.title}" is removed from FreeBooks. Books you downloaded stay.`, "Remove", true))) return;
       store.set("opds", store.get("opds", []).filter((x) => x.id !== c.id)); render();
@@ -221,11 +241,13 @@ async function getPub(p, a) {
       if (!okUrl(a.href)) throw new Error("That download link isn't a web address.");
       const r = await fetch(a.href);
       if (!r.ok) throw new Error("HTTP " + r.status);
-      const blob = await r.blob();
+      const blob = await readCapped(r, BOOK_MAX, "This book file is too big to download.");
       const ext = typeLabel(a.type, a.href).toLowerCase().replace("text", "txt");
       const cd = r.headers.get("content-disposition") || "";
-      const fname = (/filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(cd) || [])[1];
-      const name = fname ? decodeURIComponent(fname) : `${p.title.replace(/[\\/:*?"<>|]+/g, " ").slice(0, 80)}.${ext}`;
+      const fname = (/filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(cd.slice(0, 2000)) || [])[1];
+      let dec = "";
+      try { dec = fname ? decodeURIComponent(fname) : ""; } catch { dec = fname || ""; }
+      const name = dec ? dec.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").slice(0, 120) : `${p.title.replace(/[\\/:*?"<>|]+/g, " ").slice(0, 80)}.${ext}`;
       file = new File([blob], formatOf(name, blob.type) ? name : `${name}.${ext}`, { type: a.type.split(";")[0] || blob.type });
     }
     const added = await importFiles([file], { source: { kind: "opds", url: a.href } });

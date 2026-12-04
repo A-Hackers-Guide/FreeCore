@@ -16,6 +16,8 @@
 //   CHROME      path to the browser if it isn't found automatically
 //   TIMEOUT_MS  per-wait limit (default 20000); the whole run is capped at 6 minutes
 //   VERBOSE=1   also print browser console errors as they happen
+//   MOCK_NET=1  answer every request to another host with a canned 503 (no public
+//               catalogue is contacted; the service worker is bypassed)
 //   SHOTS=dir   save screenshots of the reader and the round-7 screens there (<size>-<name>.png)
 // Exit code 0 = every check passed, 1 = a check failed, 2 = the harness itself failed.
 //
@@ -111,6 +113,11 @@ async function openPage(size) {
   const onEvent = (m) => {
     if (m.sessionId !== sessionId) return;
     if (m.method === "Network.requestWillBeSent") requests.push({ url: m.params.request.url, type: m.params.type || "" });
+    if (m.method === "Fetch.requestPaused") {
+      const local = (() => { try { const x = new URL(m.params.request.url); return !/^(https?|wss?):$/.test(x.protocol) || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(x.hostname); } catch { return true; } })();
+      if (local) send("Fetch.continueRequest", { requestId: m.params.requestId }, sessionId).catch(() => {});
+      else send("Fetch.fulfillRequest", { requestId: m.params.requestId, responseCode: 503, responseHeaders: [{ name: "Access-Control-Allow-Origin", value: "*" }], body: "" }, sessionId).catch(() => {});
+    }
     if (m.method === "Runtime.exceptionThrown") { const d = m.params.exceptionDetails; const msg = (d.exception && d.exception.description) || d.text; errors.push(msg); if (VERBOSE) console.log(`  [${size}] exception:`, msg); }
     if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") { const msg = m.params.args.map((a) => a.value ?? a.description ?? "").join(" "); errors.push(msg); if (VERBOSE) console.log(`  [${size}] console.error:`, msg); }
   };
@@ -118,6 +125,10 @@ async function openPage(size) {
   await send("Runtime.enable", {}, sessionId);
   await send("Page.enable", {}, sessionId);
   await send("Network.enable", {}, sessionId);
+  if (process.env.MOCK_NET) {
+    await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] }, sessionId);
+    await send("Network.setBypassServiceWorker", { bypass: true }, sessionId).catch(() => {});
+  }
   await send("Emulation.setDeviceMetricsOverride", { width: s.w, height: s.h, deviceScaleFactor: 1, mobile: s.mobile, screenWidth: s.w, screenHeight: s.h }, sessionId);
   await send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId).catch(() => {});
   if (s.mobile) await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, sessionId);

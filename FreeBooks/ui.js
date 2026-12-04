@@ -2,11 +2,21 @@
 import { h, icon, hashColor, escapeHtml } from "../core/core.js";
 import { coverUrl } from "./store.js";
 import { netMessage } from "./logic.js";
+import { webUrl } from "./safe.js";
 
 export const go = (hash) => { location.hash = hash; };
 export const bookHref = (key) => "#/book/" + encodeURIComponent(key);
 export const readHref = (id) => "#/read/" + encodeURIComponent(id);
 export const authorHref = (name) => "#/author/" + encodeURIComponent(name);
+
+// Opens a web page in a new tab: http(s) only (a stored or downloaded address
+// could say javascript: or data:), without telling the page where it came from.
+export function openWeb(url) {
+  const u = webUrl(url);
+  if (u) window.open(u, "_blank", "noopener,noreferrer");
+  return !!u;
+}
+export { webUrl };
 
 export const STATUS = { want: "Want to read", reading: "Reading", finished: "Finished", dnf: "Did not finish" };
 
@@ -20,7 +30,8 @@ export function cover(book, { size = "", src } = {}) {
     h("div.ph", h("span.ph-title", title.length > 70 ? title.slice(0, 68) + "…" : title), author ? h("span.ph-author", author) : null));
   const set = (url) => {
     // Standard Ebooks blocks cross-site image hotlinking: show the typeset cover instead.
-    if (!url || /^https:\/\/standardebooks\.org\//.test(url)) return;
+    // Only pictures from the web, this device (blob:) or inline images: never a script or document URL.
+    if (typeof url !== "string" || !/^(https?:\/\/|blob:|data:image\/)/i.test(url) || /^https:\/\/standardebooks\.org\//.test(url)) return;
     const img = h("img", { alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer", draggable: false });
     img.addEventListener("load", () => { if (img.naturalWidth > 20) el.classList.add("has-img"); else img.remove(); }, { once: true });
     img.addEventListener("error", () => {

@@ -25,12 +25,18 @@ self.addEventListener("fetch", (e) => {
 
 freecoreSW({
   name: "freebooks",
-  version: 8,
+  version: 9,
   shell: ["./", "index.html", "style.css", "app.js", "reader.js", "views.js", "libview.js", "books.js", "store.js", "sources.js", "formats.js", "formats-more.js", "zip.js", "ui.js",
     "pages.js", "profiles.js", "journal.js", "review.js", "discover.js", "opds.js", "audio.js", "translate.js", "fonts.js", "xray.js",
     "logic.js", "rsvp.js", "vocab.js", "clippings.js", "insights.js", "wikisource.js",
-    "docx.js", "cite.js", "tools.js", "study.js", "club.js", "virtual.js", "streak.js",
+    "docx.js", "cite.js", "tools.js", "study.js", "club.js", "virtual.js", "streak.js", "safe.js",
     "manifest.webmanifest", "icon.svg", "icons/book.svg", "icons/search.svg", "icons/library.svg", "icons/note.svg", "icons/upload.svg"],
   runtime: [/^https:\/\/www\.gutenberg\.org\/cache\/epub\/\d+\/pg\d+\.cover/, /^https:\/\/archive\.org\/services\/img\//, /^https:\/\/covers\.openlibrary\.org\//, /^https:\/\/upload\.wikimedia\.org\//],
   runtimeMax: 400,
+  // Covers are plain <img> loads, so the image hosts answer "opaque" (no-CORS)
+  // responses, which the browser charges as several MB of storage each. Keep
+  // the 30 most recent: the library's not-yet-downloaded books still show their
+  // covers offline, while downloaded books use the cover stored with the file.
+  // Only the hosts above are cached (a restored record can't add one).
+  opaque: 30,
 });

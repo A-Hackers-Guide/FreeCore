@@ -446,10 +446,12 @@ export function textToBook(text, fileTitle = "Untitled") {
   if (l) meta.lang = l[1].trim();
   const s = /\*{3}\s*START OF (THE|THIS) PROJECT GUTENBERG[^\n]*\n/i.exec(text);
   if (s) text = text.slice(s.index + s[0].length);
-  const e = /\*{3}\s*END OF (THE|THIS) PROJECT GUTENBERG/i.exec(text) || /\n\s*End of (the )?Project Gutenberg/i.exec(text);
+  const e = /\*{3}\s*END OF (THE|THIS) PROJECT GUTENBERG/i.exec(text) || /\n[ \t]*End of (the )?Project Gutenberg/i.exec(text);
   if (e) text = text.slice(0, e.index);
 
-  const paras = text.split(/\n[ \t]*\n+/).map((p) => p.replace(/^\n+|\s+$/g, "")).filter((p) => p.trim());
+  // (trimEnd / split-and-trim instead of /\s+$/ and /\s*\n\s*/: those backtrack for
+  // minutes on a long run of spaces in a hostile file.)
+  const paras = text.split(/\n[ \t]*\n+/).map((p) => p.replace(/^\n+/, "").trimEnd()).filter((p) => p.trim());
   const chapters = [];
   let cur = { title: "", parts: [] };
   const flush = () => { if (cur.parts.length) chapters.push({ title: cur.title, html: cur.parts.join("\n") }); };
@@ -468,7 +470,7 @@ export function textToBook(text, fileTitle = "Untitled") {
     const verse = lines.length > 1 && avg < 48;
     const indented = lines.every((x) => /^\s{2,}/.test(x));
     if (verse || indented) cur.parts.push(`<p class="verse">${lines.map((x) => esc(x.trim())).join("<br>")}</p>`);
-    else cur.parts.push(`<p>${esc(p.replace(/\s*\n\s*/g, " ").trim()).replace(/_([^_]+)_/g, "<i>$1</i>")}</p>`);
+    else cur.parts.push(`<p>${esc(lines.map((x) => x.trim()).filter(Boolean).join(" ")).replace(/_([^_]+)_/g, "<i>$1</i>")}</p>`);
   }
   flush();
   // No headings found: split into evenly sized parts so pages stay quick.
@@ -492,20 +494,22 @@ export function textToBook(text, fileTitle = "Untitled") {
 function mdInlineBase(s) {
   s = esc(s);
   s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
-  s = s.replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1");
-  s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)[^)]*\)/g, '<a href="$2">$1</a>');
-  s = s.replace(/\[([^\]]+)\]\((#[^)\s]+)\)/g, '<a href="$2">$1</a>');
+  // Link text can't hold "[" and a link title must start with a space: without that,
+  // "[[[[…" or "[a](http:aaaa…" made these patterns backtrack for minutes.
+  s = s.replace(/!\[([^[\]]*)\]\([^()]*\)/g, "$1");
+  s = s.replace(/\[([^[\]]+)\]\((https?:[^)\s]+)(?:\s[^)]*)?\)/g, '<a href="$2">$1</a>');
+  s = s.replace(/\[([^[\]]+)\]\((#[^)\s]+)\)/g, '<a href="$2">$1</a>');
   s = s.replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, (_, a, b) => `<strong>${a || b}</strong>`);
   s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)|(^|[^_\w])_([^_\n]+)_(?!\w)/g, (_, p1, a, p2, b) => `${p1 || p2 || ""}<em>${a || b}</em>`);
   s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
   return s;
 }
-export function markdownToHtml(md, notes = null) {
+export function markdownToHtml(md, notes = null, depth = 0) {
   const top = !notes;
   notes = notes || { defs: new Map(), order: [] };
   // Footnote definitions "[^id]: text" are collected and listed at the end.
-  md = md.replace(/\r\n?/g, "\n").replace(/^\[\^([^\]]+)\]:\s*(.+)$/gm, (_, id, text) => { notes.defs.set(id, text); return ""; });
-  const mdInline = (s) => mdInlineBase(s).replace(/\[\^([^\]]+)\]/g, (_, id) => {
+  md = md.replace(/\r\n?/g, "\n").replace(/^\[\^([^[\]\n]+)\]:[ \t]*(.+)$/gm, (_, id, text) => { notes.defs.set(id, text); return ""; });
+  const mdInline = (s) => mdInlineBase(s).replace(/\[\^([^[\]]+)\]/g, (_, id) => {
     if (!notes.order.includes(id)) notes.order.push(id);
     const n = notes.order.indexOf(id) + 1;
     return `<sup><a href="#fn-${esc(id)}" id="fnref-${esc(id)}" epub:type="noteref" class="noteref">${n}</a></sup>`;
@@ -527,10 +531,11 @@ export function markdownToHtml(md, notes = null) {
     const hm = /^(#{1,6})\s+(.*?)\s*#*$/.exec(line);
     if (hm) { out.push(`<h${hm[1].length} id="${slug(hm[2])}">${mdInline(hm[2])}</h${hm[1].length}>`); i++; continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
-    if (/^>\s?/.test(line)) {
+    // Quotes nest at most 8 deep ("> > > …" a thousand times deep was quadratic and could overflow the stack).
+    if (/^>\s?/.test(line) && depth < 8) {
       const buf = [];
       while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ""));
-      out.push(`<blockquote>${markdownToHtml(buf.join("\n"), notes)}</blockquote>`);
+      out.push(`<blockquote>${markdownToHtml(buf.join("\n"), notes, depth + 1)}</blockquote>`);
       continue;
     }
     if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
@@ -555,9 +560,12 @@ export function markdownToHtml(md, notes = null) {
       continue;
     }
     if (!line.trim()) { i++; continue; }
-    const buf = [];
+    // The first line always belongs to the paragraph (so the loop always moves on).
+    const buf = [lines[i++]];
     while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|>|\s*([-*+]|\d+[.)])\s+)/.test(lines[i])) buf.push(lines[i++]);
-    out.push(`<p>${mdInline(buf.join("\n")).replace(/ {2,}\n/g, "<br>").replace(/\n/g, " ")}</p>`);
+    // Two spaces at the end of a line = line break (counted per line: / {2,}\n/ backtracks on long runs of spaces).
+    const marked = buf.map((l, k) => { let j = l.length; while (j && l[j - 1] === " ") j--; return k < buf.length - 1 && l.length - j >= 2 ? l.slice(0, j) + "\u0001" : l; });
+    out.push(`<p>${mdInline(marked.join("\n")).replace(/\u0001\n/g, "<br>").replace(/\u0001/g, "").replace(/\n/g, " ")}</p>`);
   }
   if (top && notes.order.length) {
     out.push(`<aside class="footnotes" epub:type="footnotes"><hr><ol>${notes.order.map((id) => `<li id="fn-${esc(id)}" epub:type="footnote">${mdInline(notes.defs.get(id) || "")} <a href="#fnref-${esc(id)}" class="backref">↩</a></li>`).join("")}</ol></aside>`);
@@ -652,13 +660,20 @@ export async function decodeText(blob) {
 // Fixed-layout formats are shown by pages.js, not the reflowing reader.
 export const FIXED = new Set(["pdf", "cbz"]);
 
+// Text formats are read into memory whole: refuse files bigger than any real
+// book (the longest plain-text novels are ~10 MB) before reading a byte.
+export const TEXT_MAX = 100 * 1024 * 1024;
+const tooBig = () => new Error("This book file is too big to open (more than 100 MB of text).");
+
 export async function openBookFile(blob, format, title = "Untitled") {
+  if (/^(txt|md|html|fb2)$/.test(format) && blob.size > TEXT_MAX) throw tooBig();
   if (format === "epub") return openEpub(blob);
   if (format === "fb2") return fb2ToBook(await decodeXml(blob), title);
   if (format === "fb2z") {
     const zip = await openZip(blob);
     const name = zip.names().find((n) => /\.fb2$/i.test(n));
     if (!name) throw new Error("This archive has no FB2 book inside.");
+    if (zip.size(name) > TEXT_MAX) throw tooBig();
     return fb2ToBook(await decodeXml(await zip.blob(name)), title);
   }
   if (format === "cbz") return openComic(blob, title);

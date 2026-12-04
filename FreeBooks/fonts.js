@@ -5,6 +5,8 @@ import { toast, pickFiles, confirmDialog } from "../core/core.js";
 import { store, files } from "./store.js";
 
 export const customFonts = () => store.get("fonts", []);
+// Fonts are read into memory whole; real font files are well under 30 MB (big CJK fonts ~20 MB).
+export const FONT_MAX = 30 * 1024 * 1024;
 const loaded = new Set();
 
 export async function loadCustomFonts() {
@@ -27,6 +29,7 @@ export async function importFonts() {
   let added = null;
   for (const file of list) {
     if (!/\.(ttf|otf|woff2?)$/i.test(file.name)) { toast(`"${file.name}" isn't a font file.`); continue; }
+    if (file.size > FONT_MAX) { toast(`"${file.name}" is too big for a font (30 MB at most).`); continue; }
     const name = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
     const family = "FB " + name.replace(/[^\w ]+/g, "");
     try {

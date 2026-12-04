@@ -109,3 +109,49 @@ export async function runSecurityChecks() {
   } finally { box.remove(); }
   return out;
 }
+
+// Security round 2: the DOM-based import parsers (Atom catalog feeds, FB2, HTML)
+// on random and hostile input. Each call has a time budget and may only fail
+// with a readable Error; catalog entries must be plain, capped strings with
+// web-only cover addresses. Returns [{ name, ok, detail }].
+export async function runFuzzChecks({ rounds = 60 } = {}) {
+  const out = [];
+  const check = (name, ok, detail = "") => out.push({ name, ok: !!ok, detail: String(detail).slice(0, 300) });
+  const opds = await import("../opds.js");
+  let s = 20261204;
+  const r = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; };
+  const BITS = ["<", ">", "</", "/>", "<entry>", "</entry>", "<link ", "rel=\"http://opds-spec.org/acquisition\" ", "href=\"", "javascript:alert(1)", "\" ", "type=\"application/epub+zip\"", "<title>", "</title>",
+    "<author><name>", "</name></author>", "<feed xmlns=\"http://www.w3.org/2005/Atom\">", "</feed>", "<FictionBook>", "<body>", "<section>", "<p>", "</p>", "<binary id=\"x\" content-type=\"text/html\">", "PHNjcmlwdD4=",
+    "<script>", "onerror=", "<img src=x ", "&amp;", "&#x", "&lol;", "<!DOCTYPE x [<!ENTITY a \"b\">]>", "<![CDATA[", "]]>", "\n", " ", "a", "é", "\u0000"];
+  const junk = (n) => { let t = ""; while (t.length < n) t += BITS[Math.floor(r() * BITS.length)]; return t; };
+  const BAD_MSG = /is not a function|Cannot read prop|undefined|null/i;
+  const run = async (name, fn, input, ms = 2000) => {
+    const t0 = performance.now();
+    let err = null;
+    try { await fn(input); } catch (e) { err = e; }
+    const dt = performance.now() - t0;
+    return dt > ms ? `${name}: ${Math.round(dt)} ms` : err && (!(err instanceof Error) || BAD_MSG.test(err.message)) ? `${name}: ${err && err.message}` : "";
+  };
+  window.__fbPwned = window.__fbPwned || [];
+  const atom = (t) => opds.parseAtom(t, "https://example.invalid/opds/");
+  const fb2 = async (t) => { const b = fb2ToBook(t, "f.fb2"); for (let i = 0; i < Math.min(3, b.spine.length); i++) await b.chapter(i); b.close(); };
+  const html = async (t) => { const b = htmlToBook(t, "f.html"); for (let i = 0; i < Math.min(3, b.spine.length); i++) await b.chapter(i); b.close(); };
+  const problems = [];
+  for (let i = 0; i < rounds; i++) {
+    const t = junk(50 + Math.floor(r() * 4000));
+    for (const [n, f] of [["atom", atom], ["fb2", fb2], ["html", html]]) { const p = await run(n, f, t); if (p) problems.push(p); }
+  }
+  check("random input: catalog/FB2/HTML parsers finish and fail cleanly", !problems.length, problems.slice(0, 4).join(" | "));
+  const N = 100000;
+  const hostile = ["<feed>" + "<entry>".repeat(N / 7), "<feed><entry>" + "<link href=\"x\" rel=\"http://opds-spec.org/acquisition\"/>".repeat(N / 50) + "</entry></feed>",
+    "<FictionBook><body>" + "<section>".repeat(N / 9) + "</body></FictionBook>", "<FictionBook><body><section>" + "<p>".repeat(N / 3), "<html><body>" + "<div>".repeat(N / 5), "<h2>a</h2><p>b</p>".repeat(N / 16), "<".repeat(N)];
+  const slow = [];
+  for (const t of hostile) for (const [n, f] of [["atom", atom], ["fb2", fb2], ["html", html]]) { const p = await run(n, f, t, 4000); if (p) slow.push(p + " on " + JSON.stringify(t.slice(0, 30))); }
+  check("hostile nesting and long runs: parsers stay within their time budget", !slow.length, slow.slice(0, 4).join(" | "));
+  const feed = `<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title>${"<entry><title>x</title><link rel=\"http://opds-spec.org/acquisition\" href=\"a.epub\" type=\"application/epub+zip\"/><link rel=\"http://opds-spec.org/image/thumbnail\" href=\"javascript:alert(1)\"/></entry>".repeat(3000)}</feed>`;
+  const f = opds.parseAtom(feed, "https://example.invalid/opds/");
+  check("Atom feed: entries capped, covers web-only, fields are strings", f.entries.length <= 2000 && f.entries.every((e) => typeof e.title === "string" && typeof e.summary === "string" && (!e.cover || /^https?:/.test(e.cover))), `${f.entries.length} entries`);
+  await sleep(300);
+  check("fuzzing ran no payload", !(window.__fbPwned || []).length, (window.__fbPwned || []).join(", "));
+  return out;
+}
