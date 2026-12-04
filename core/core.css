@@ -345,3 +345,24 @@ details.device-settings > .stack { padding-bottom: 12px; }
 
 @media print { .shell > .nav, .topbar, .tabbar, .dock, .toasts, .install-banner, .titlebar { display: none !important; } .shell { display: block; } }
 @media (max-width: 760px) { h1 { font-size: calc(22px * var(--text-scale)); } }
+
+/* ---------- accessibility themes & fonts (Settings) ---------- */
+:root[data-theme="contrast"] {
+  color-scheme: dark;
+  --bg: #000; --panel: #000; --panel-2: #1a1a1a; --text: #fff; --muted: #e6e6e6; --line: #fff;
+  --accent: #ffd400 !important; --accent-text: #000; --accent-soft: rgba(255, 212, 0, .22); --shadow: none;
+}
+:root[data-theme="contrast"] a { text-decoration: underline; }
+:root[data-theme="contrast"] .btn, :root[data-theme="contrast"] .chip, :root[data-theme="contrast"] .input,
+:root[data-theme="contrast"] .card, :root[data-theme="contrast"] .list, :root[data-theme="contrast"] .dialog { border: 2px solid #fff; }
+:root[data-theme="contrast"] :focus-visible, :root[data-theme="contrast"] :focus { outline: 3px solid #ffd400 !important; outline-offset: 3px; }
+:root[data-theme="contrast"] img { filter: none; }
+:root[data-font="readable"] body { font-family: Verdana, "Atkinson Hyperlegible", Tahoma, "Segoe UI", sans-serif; letter-spacing: .02em; word-spacing: .06em; line-height: 1.6; }
+:root[data-font="mono"] body { font-family: ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, monospace; }
+
+/* ---------- command palette ---------- */
+.palette .input { font-size: 1.05em; min-height: 48px; }
+.palette-list { max-height: min(60vh, 520px); overflow-y: auto; }
+.palette-list .item { min-height: 50px; }
+.palette-list .item.on { background: var(--accent-soft); }
+.palette-list .thumb { width: 34px; height: 34px; border-radius: 9px; }

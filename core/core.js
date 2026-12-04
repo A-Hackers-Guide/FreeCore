@@ -213,7 +213,7 @@ export function makeStore(ns) {
 }
 export const shared = makeStore("freecore");
 
-const DEFAULTS = { theme: "auto", units: guessUnits(), reduceData: false, autoplay: true };
+const DEFAULTS = { theme: "auto", units: guessUnits(), reduceData: false, autoplay: true, font: "system", accent: "" };
 function guessUnits() {
   const r = (navigator.language || "en-US").split("-")[1];
   return ["US", "LR", "MM", "GB"].includes(r) ? "imperial" : "metric";
@@ -274,13 +274,18 @@ export function openDB(name, stores, version = 1) {
 /* ------------------------------------------------------------------ theme */
 
 export function applyTheme() {
-  const t = settings.get("theme");
-  if (t === "auto") document.documentElement.removeAttribute("data-theme");
-  else document.documentElement.setAttribute("data-theme", t);
+  const t = settings.get("theme"), root = document.documentElement;
+  if (t === "auto") root.removeAttribute("data-theme");
+  else root.setAttribute("data-theme", t);
+  root.dataset.font = settings.get("font") || "system";
+  const acc = settings.get("accent");
+  if (acc) root.style.setProperty("--accent", acc); else root.style.removeProperty("--accent");
   const meta = $('meta[name="theme-color"]');
   if (meta) meta.content = getComputedStyle(document.documentElement).getPropertyValue("--panel").trim() || "#fff";
 }
 settings.on("theme", applyTheme);
+settings.on("font", applyTheme);
+settings.on("accent", applyTheme);
 
 /* --------------------------------------------------------------- overlays */
 
@@ -428,6 +433,8 @@ import { installGuide, installBanner, installSteps, canPrompt, iosSplash, appleM
 import { gamepadMap, enableSpatialNav, move as spatialMove } from "./spatial.js";
 export { device, devicePrefs, setDevicePref, haptic, setBadge, persistStorage, storageInfo, installSteps, gamepadMap, enableSpatialNav, spatialMove };
 export const canInstall = () => canPrompt();
+import { initSuite, registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink } from "./suite.js";
+export { registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink };
 const ui = () => ({ dialog, h, toast, icon });
 const metaOf = (app) => APPS.find((a) => a.id === app) || APPS.find((a) => a.id === document.documentElement.dataset.app) || APPS[0];
 export async function install(app) { return installGuide(metaOf(app), ui()); }
@@ -481,7 +488,7 @@ export async function shareOrCopy({ title, text, url }) {
   if (navigator.share) {
     try { await navigator.share({ title, text, url }); return; } catch (e) { if (e.name === "AbortError") return; }
   }
-  try { await navigator.clipboard.writeText(url || text); toast("Link copied"); }
+  try { await navigator.clipboard.writeText(url || text); toast("Link copied", { action: "Send in FreeMessenger", onAction: () => sendToMessenger({ text: title || text, url }) }); }
   catch { promptDialog("Copy this link", { value: url || text, okLabel: "Done" }); }
 }
 export function downloadBlob(blob, name) {
@@ -577,13 +584,18 @@ export function openSettings(app) {
   };
   const meta = APPS.find((a) => a.id === app) || APPS[0];
   const body = h("div.stack",
-    h("label.field", h("span", "Theme (all Free apps)"), sel("theme", [["auto", "Match device"], ["light", "Light"], ["dark", "Dark"], ["black", "Black (OLED)"]])),
+    h("label.field", h("span", "Theme (all Free apps)"), sel("theme", [["auto", "Match device"], ["light", "Light"], ["dark", "Dark"], ["black", "Black (OLED)"], ["contrast", "High contrast"]])),
+    h("div.row.wrap",
+      h("label.field.grow", h("span", "Colour"), sel("accent", [["", "Each app's own"], ["#2f6fed", "Blue"], ["#7a4dff", "Purple"], ["#e0405e", "Pink"], ["#1f9d6b", "Green"], ["#e67e22", "Orange"], ["#d63031", "Red"], ["#00a3a3", "Teal"], ["#6c7a89", "Slate"]])),
+      h("label.field.grow", h("span", "Font"), sel("font", [["system", "Standard"], ["readable", "Extra readable"], ["mono", "Monospace"]]))),
     h("label.field", h("span", "Units"), sel("units", [["metric", "Metric (km, °C)"], ["imperial", "Imperial (mi, °F)"]])),
     extraSettings[app] ? extraSettings[app]() : null,
     deviceSettings(),
     h("div.row.wrap",
       device.standalone ? h("span.badge", "Installed on this device") :
         h("button.btn.ghost.sm", { type: "button", onclick: () => install(app) }, h("span", { html: icon("install"), style: "display:contents" }), "Install " + meta.name),
+      h("button.btn.ghost.sm", { type: "button", onclick: backupDialog }, h("span", { html: icon("backup"), style: "display:contents" }), "Backup & move"),
+      h("button.btn.ghost.sm", { type: "button", onclick: openPalette }, h("span", { html: icon("command"), style: "display:contents" }), "Search actions"),
       keys.length ? h("button.btn.ghost.sm", { type: "button", onclick: shortcutsHelp }, h("span", { html: icon("keyboard"), style: "display:contents" }), "Shortcuts") : null),
     h("p.muted.small", `${meta.name} is part of FreeCore — free, open source (MIT), no ads, no accounts, no tracking. Everything you save stays on this device.`));
   dialog({ title: "Settings", body });
@@ -620,6 +632,18 @@ export function boot(app) {
   applyTheme();
   registerSW();
   const meta = metaOf(app);
+  initSuite({ h, icon, dialog, toast, downloadBlob, pickFiles, fmt });
+  shortcut("ctrl+k", "Search actions (command palette)", openPalette);
+  for (const a of APPS) if (a.id !== app) registerCommand({ id: "app:" + a.id, label: "Open " + a.name, hint: a.desc, icon: a.icon, keywords: ["app", "switch"], run: () => { location.href = a.path; } });
+  const themes = [["auto", "Match device"], ["light", "Light"], ["dark", "Dark"], ["black", "Black (OLED)"], ["contrast", "High contrast"]];
+  for (const [v, l] of themes) registerCommand({ id: "theme:" + v, label: "Theme: " + l, icon: "contrast", keywords: ["dark mode", "appearance"], run: () => { settings.set("theme", v); applyTheme(); } });
+  registerCommand({ id: "core:settings", label: "Settings", icon: "settings", run: () => openSettings(app) });
+  registerCommand({ id: "core:backup", label: "Backup & move to a new device", icon: "backup", keywords: ["export", "import", "restore", "transfer"], run: backupDialog });
+  registerCommand({ id: "core:install", label: "Install " + meta.name + " as an app", icon: "install", keywords: ["home screen", "dock", "pwa"], run: () => install(app) });
+  registerCommand({ id: "core:keys", label: "Keyboard shortcuts", icon: "keyboard", run: shortcutsHelp });
+  registerCommand({ id: "core:share", label: "Share this page", icon: "share", run: () => shareOrCopy({ title: document.title, url: location.href }) });
+  registerCommand({ id: "core:messenger", label: "Send this page in FreeMessenger", icon: "chat", keywords: ["message", "text"], run: () => sendToMessenger({ text: document.title, url: location.href }) });
+  registerCommand({ id: "core:fullscreen", label: "Toggle full screen", icon: "fullscreen", run: () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}) });
   appleMeta(meta);
   iosSplash(meta);
   installBanner(meta, ui());

@@ -52,6 +52,12 @@ Run `node tools/make-icons.mjs` to generate its PNG icons.
 | `persistStorage()`, `storageInfo()` | Ask the browser not to evict offline data; `{ used, quota, persisted }`. |
 | `gamepadMap[i] = fn`, `enableSpatialNav()`, `spatialMove(dir)` | Remote / controller navigation (on automatically for TV, VR and gamepads): arrows/D-pad move focus spatially, Enter/A activates, Back/Escape/B goes back. Map extra gamepad buttons (2 X, 3 Y, 4 LB, 5 RB, 6 LT, 7 RT, 9 Menu) to app actions. Add `data-nav="off"` to an element that wants raw arrow keys (a map canvas), or `data-nav="capture"` on a view while it should own the arrows (a video player). |
 
+| `registerCommand({ id, label, icon?, hint?, keywords?, key?, run })` → `off()` | Adds an action to the **command palette** (Ctrl/Cmd+K, also in Settings). Core registers app switching, themes, settings, backup, install, share, fullscreen; apps should register their main actions (screens, play/pause, "directions home", "new collection"...). `openPalette()` opens it. |
+| `backupDialog()`, `makeBackup()`, `restoreBackup(data, { replace })` | One-file backup of every Free app's data on this device (localStorage `freecore.*`/`freemusic.*`/`freemaps.*`/`freevideo.*` + IndexedDB `freemusic`/`freemaps`/`freevideo`; Blobs/file handles skipped) and restore (merge or replace). In Settings as "Backup & move". |
+| `sendToMessenger({ text, url })`, `messengerLink(...)` | Opens FreeMessenger (`/FreeMessenger/?share=…`) with the message ready to send to a chat. `shareOrCopy` offers it after copying a link. |
+
+Settings also has theme **High contrast** (`data-theme="contrast"`), a suite-wide **colour** override (`--accent`) and **font** (`data-font="readable"|"mono"`).
+
 ### Device attributes on `<html>`
 
 `data-platform`, `data-form`, `data-size`, `data-input`, `data-display`, `data-browser`, `data-orient`, and flags `data-lowend`, `data-fold`, `data-reducemotion`. Style with them, e.g. `:root[data-form="tv"] .my-row { … }`. `--text-scale` holds the current text scale (TV 1.35×, VR 1.2×, × the user's setting). Class `.install-only` hides an element inside installed apps and on TVs.
