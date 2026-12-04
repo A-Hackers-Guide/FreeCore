@@ -10,6 +10,8 @@
 //                 A card's route is at most 512 characters, so only as many
 //                 songs as fit go in; the result says how many.
 //   readMusicRoute  what FreeMusic's router makes of a card's route (tests).
+//   listenCard    listen along, live: kind "listen", route "#/album/<id>?sync=<sid>&track=<n>"
+//                 or "#/radio/station/<uuid>?sync=<sid>", data { sync, live }
 import { makeCard, cleanText, CARD_LIMITS } from "../core/messenger.js";
 import { routes } from "../core/intents.js";
 import { text } from "./safety.js";
@@ -104,6 +106,48 @@ export function readMusicRoute(route) {
   if ((m = /^\/podcast\/([^/]+)\/?$/.exec(path))) return { page: "podcast", id: dec(m[1]) };
   if (/^\/shared\/?$/.test(path)) return { page: "shared", d: q.d || "" };
   return null;
+}
+
+/* --------------------------------------- listen along, live (listenalong.js) */
+
+// What a live "listen along" session can be about: an online album (track +
+// position stay in step) or a radio station (live: just "now playing this
+// station", playing or paused). Your own files, web streams, podcasts and
+// audiobooks can't (null).
+export function listenTarget(t) {
+  if (!t || typeof t !== "object") return null;
+  if (t.kind === "archive" && typeof t.ident === "string" && IDENT.test(t.ident)) return { kind: "album", id: t.ident };
+  if (t.kind === "radio" && typeof t.uuid === "string" && UUID.test(t.uuid)) return { kind: "station", id: t.uuid.toLowerCase() };
+  return null;
+}
+// The session's item id (core sync schema: ≤ 200 route characters).
+export const listenItem = (target) => (target ? (target.kind === "album" ? "album/" + enc(target.id) : "station/" + target.id) : "");
+const SYNC_ID = /^[A-Za-z0-9_-]{16,32}$/;
+// listenCard(track, sid, trackIndex) -> a "listen" card whose route opens the
+// album / station with ?sync=<sid>; data.sync tells FreeMessenger which session it is.
+export function listenCard(t, sid, trackIndex = 0) {
+  const target = listenTarget(t);
+  if (!target || typeof sid !== "string" || !SYNC_ID.test(sid)) return null;
+  if (target.kind === "station") {
+    const name = cleanText(text(t.station && t.station.name || t.title, 400), 90) || "a radio station";
+    return card({ app: "music", kind: "listen", title: `Listen along: ${name}`, subtitle: "Live radio · tap Join to listen together", route: `#/radio/station/${target.id}?sync=${sid}`, data: { sync: sid, live: true } });
+  }
+  const n = Number.isInteger(trackIndex) && trackIndex >= 0 && trackIndex <= 9999 ? trackIndex : 0;
+  const title = cleanText(text(t.title, 400), 90) || "an album";
+  return card({ app: "music", kind: "listen", title: `Listen along: “${title}”`, subtitle: join(t.artist, t.album) || "Live · tap Join to listen together",
+    route: `#/album/${enc(target.id)}?sync=${sid}&track=${n}`, data: { sync: sid, live: true, track: n } });
+}
+// A card route (or location.hash) -> { kind: "album" | "station", id, sid, track } or null.
+export function readListenRoute(route) {
+  const r = readMusicRoute(typeof route === "string" ? route : "");
+  if (!r || (r.page !== "album" && r.page !== "station")) return null;
+  const q = Object.fromEntries(new URLSearchParams(route.split("?")[1] || ""));
+  const sid = typeof q.sync === "string" && SYNC_ID.test(q.sync) ? q.sync : "";
+  if (!sid) return null;
+  if (r.page === "station") return UUID.test(r.id) ? { kind: "station", id: r.id.toLowerCase(), sid } : null;
+  if (!IDENT.test(r.id)) return null;
+  const tr = /^\d{1,4}$/.test(q.track || "") ? +q.track : 0;
+  return { kind: "album", id: r.id, sid, track: tr };
 }
 
 /* ------------------------------------------- cross-app (core/intents.js) */

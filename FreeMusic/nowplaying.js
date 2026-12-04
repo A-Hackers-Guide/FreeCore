@@ -6,7 +6,7 @@ import { on, onWhile, store, isStream, isSpoken, snapshot, plural, hrefFor } fro
 import { getLyrics, lyricsSearch, setLyricsChoice, asksBeforeLookup, lyricsOnDevice } from "./sources.js";
 import { albumKey, playlists } from "./library.js";
 import { artBox, likeButton, toggleLike, trackRow, trackMenu, addToPlaylist, emptyState, errorState, sortable, refocus, chunked, btn, go, sendTrack, sendLabel } from "./ui.js";
-import { trackCard, toNotesRoute, lyricsPlain } from "./msgcard.js";
+import { trackCard, toNotesRoute, lyricsPlain, listenTarget } from "./msgcard.js";
 import { openIn } from "../core/core.js";
 import { canPiP, openPiP } from "./pip.js";
 import { startRadio } from "./radiofrom.js";
@@ -221,6 +221,8 @@ export function nowPage(query) {
   const vizB = iconBtn("equalizer", "Visualizer (right-click for styles)", () => toggleViz());
   // FreeMessenger card for what's playing; hidden for your own files and web streams (no card).
   const sendB = iconBtn("chat", sendLabel(), () => sendTrack(P.player.current), "msg-send");
+  // Listen along, live, in a chat (listenalong.js): online albums and stations.
+  const listenB = iconBtn("devices", "Listen along in a chat", () => import("./listenalong.js").then((m) => m.startListenAlong()), "listen-along");
   vizB.addEventListener("contextmenu", (e) => { e.preventDefault(); vizStyleMenu(e, () => { if (vizOn) { viz.stop(); applyViz(); } }); });
   const eqB = iconBtn("tune", "Equalizer", () => openEQ());
   // A-B repeat: tap at A, tap at B, tap again to clear.
@@ -240,7 +242,7 @@ export function nowPage(query) {
     bg,
     h("div.np-main",
       h("div.np-top", iconBtn("back", "Close", () => (history.length > 1 ? history.back() : go("#/"))), h("span.np-from.muted.small"),
-        h("div.row.np-top-actions", iconBtn("car", "Car mode (C)", () => go("#/car"), "hide-xs"), canPiP() ? iconBtn("pip", "Mini player window (P)", () => openPiP()) : null, sendB, iconBtn("more", "More options", (e) => playerMenu(e)))),
+        h("div.row.np-top-actions", iconBtn("car", "Car mode (C)", () => go("#/car"), "hide-xs"), canPiP() ? iconBtn("pip", "Mini player window (P)", () => openPiP()) : null, sendB, listenB, iconBtn("more", "More options", (e) => playerMenu(e)))),
       stage,
       h("div.np-meta", h("div.grow", titleEl, subEl, onAirLine(), starSlot, noteSlot), likeSlot),
       h("div.np-seekrow", timeEl, wave.el, durEl),
@@ -286,6 +288,7 @@ export function nowPage(query) {
     page.querySelector(".np-from").textContent = { radio: "Live radio", archive: "Internet Archive", local: "Your library", podcast: "Podcast", book: "Audiobook · LibriVox" }[t.kind] || "Web stream";
     clear(likeSlot).append(likeOrMark(t, "lg2"));
     sendB.hidden = !trackCard(t);
+    listenB.hidden = !listenTarget(t);
     clear(starSlot).append(!isStream(t) && !isSpoken(t) ? stars(t, { size: "sm" }) : "");
     drawNote();
     wave.load(t);

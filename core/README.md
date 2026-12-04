@@ -214,23 +214,18 @@ No new servers: an invite is a card whose route starts the shared thing.
 |---|---|---|
 | FreeGames challenge | `kind: "challenge"`, route `#/play/<id>?seed=<n>&diff=<d>&beat=<score>&from=<name>` (already checked by FreeGames' `linkOpts`); daily: `&daily=1` | No: pure link. Optional (phase 3): show the score in the card. |
 | FreeGames pass-and-play | `kind: "game"`, route `#/party` or `#/play/<id>?mode=<versus mode>` | No |
-| FreeVideo watch together | (a) synced start link: `kind: "watch"`, route `#/watch/<source>/<id>?t=<pos>&at=<epoch ms>` (party.js `partyLink`), pure link. (b) live sync over the chat: see below | (a) no, (b) yes |
+| FreeVideo watch together | (a) synced start link: `kind: "watch"`, route `#/watch/<source>/<id>?t=<pos>&at=<epoch ms>` (party.js `partyLink`), pure link. (b) live over the chat: `kind: "watch"`, route `#/watch/<source>/<id>?t=<pos>&sync=<sid>`, `data: { sync, live: true }` (section 5) | (a) no, (b) yes: the `fc-sync` relay |
 | FreeNotes event | `kind: "event"`, `data: { start, end, allDay, where, tz }` (ISO local date-times, an .ics-like subset), route `#/calendar?add=<base64url of the same fields>`; FreeNotes shows the event and only saves it after "Add to my calendar" | Card button "Add to my calendar" (phase 3); FreeNotes needs the `?add=` confirm screen (phase 2) |
 | FreeMaps place / meet here | `kind: "place"`, route `#/@lat,lon,zoom?q=<name>` (FreeMaps `atView`) | No |
 | FreeMaps live location | messenger-native: its existing location sharing, or ephemeral `kind: "fc-loc"` updates to the active chat while the sharer keeps FreeMaps open | Yes (phase 3), opt-in per chat, ends on close / after a set time |
-| FreeMusic listen along | station or song card (`kind: "listen"`, route `#/radio/station/<id>`), or playlist via FreeMusic's `#/shared?d=` | No for "listen to this"; synced playback would ride the same channel as watch-together (phase 3) |
+| FreeMusic listen along | "listen to this": station / song / playlist cards. Live: `kind: "listen"`, route `#/album/<id>?sync=<sid>&track=<n>` or `#/radio/station/<uuid>?sync=<sid>`, `data: { sync, live: true, track? }` (section 5) | No for "listen to this"; live: the `fc-sync` relay |
 | FreeArithmetic practice challenge | `kind: "practice"`, route `#/skill/<id>` or `#/run/<mode>?skill=<id>&n=<count>&beat=<score>` | No (needs the `beat` param in FreeArithmetic, phase 2) |
 
-**Watch together over the chat.** FreeVideo's live session sends small JSON over a
-WebRTC data channel (`hello/open/state/ping/pong`, checked by `peerMessage()` in
-FreeVideo/safe.js). The VR Loft already sends its poses as ephemeral
-`{ kind: "loft" }` messages to the active chat, so the same transport fits:
-`{ kind: "fc-sync", app: "video", m: <a peerMessage-shaped object> }`, ephemeral
-(never stored), only to the chat the user started it in, rate-limited, and each
-message re-validated on arrival. The messenger can't run FreeVideo's player, so it
-relays between the chat and the FreeVideo tab over a same-origin `BroadcastChannel`
-(`fc-sync`), and only while both the chat and the FreeVideo tab say a session is on.
-This is phase 3; until then use the synced-start link or the existing code/QR setup.
+**Watch together / listen along over the chat** is section 5: the app tab and an
+open FreeMessenger tab talk on `BroadcastChannel("fc-sync")`, and the messenger
+relays to the chat as ephemeral `{ kind: "fc-sync", app, sid, m }` messages, the
+same transport as the VR Loft's `{ kind: "loft" }`. FreeVideo's code/QR WebRTC
+session and the synced-start link still work without the messenger.
 
 ### 3. Presence bridge (read-only, minimal)
 
@@ -286,6 +281,86 @@ A chat's **Apps** drawer opens an app to choose something to send:
 opener (used by the tests; the messenger can copy it). Palette commands from
 `initMessenger()`: "Message someone in FreeMessenger", and while picking "Send this
 screen to FreeMessenger" / "Stop choosing for FreeMessenger".
+
+### 5. Live sync: watch together (FreeVideo) and listen along (FreeMusic)
+
+No server and no new network calls: the app tab talks to an open FreeMessenger
+tab on this origin over `BroadcastChannel("fc-sync")`; the messenger relays to the
+chat the session belongs to (ephemeral, never stored) and back. Each side streams
+its own copy of a public item.
+
+```js
+const s = startSync({ app: "video", item: "archive/<id>", route: "#/watch/archive/<id>" }); // host
+const s = joinSync(sid, { app: "video", item: "archive/<id>" });                           // guest
+s.send({ t, playing, rate, track? });  s.on((msg) => …);  s.onStatus((status) => …);  s.end();
+syncMedia(s, { get, play, pause, seek, setRate, setTrack?, onEvent?, duration?, live? });  // keeps a player in step
+document.body.append(syncBar(s, { what: "watch together" }));                            // status + "Open FreeMessenger" + End
+```
+
+**Messages** (`validateSync(x, { now })`: strict, never throws, returns a fresh object):
+
+| Field | Rule |
+|---|---|
+| `v` | `1` |
+| `type` | `"hello"` (every 5 s, and in answer to a join; optional `item`, `route`), `"join"` (a guest arrived), `"state"` (`t`, `playing`, `rate`, optional `track`), `"leave"` |
+| `sid` | session id, `/^[A-Za-z0-9_-]{16,32}$/` (random, made by `startSync`) |
+| `app` | `"video"` or `"music"` |
+| `from` | sender's random per-tab id, `/^[A-Za-z0-9_-]{8,32}$/` |
+| `seq` | safe integer ≥ 0, strictly increasing per sender (`seqGuard`; replays and older ones dropped; ≤ 16 senders per session) |
+| `at` | sender's wall clock (epoch ms) when `t` was true; dropped if more than 10 min from ours |
+| `host` | boolean, `true` only from the session's host |
+| `t` | media time, finite, 0 – 10,000,000 s |
+| `playing` | boolean |
+| `rate` | finite, 0.25 – 4 (refused outside, not clamped) |
+| `track` | integer 0 – 9999 (album track index, FreeMusic) |
+| `item` | `/^[A-Za-z0-9\-._~!$&'()*+,;=:@%/]{1,200}$/` (what is playing) |
+| `route` | a card route (`cleanRoute`) |
+| size | ≤ 1 KB of JSON, refused before parsing; any other key (`__proto__`, `constructor`, …) refuses the message |
+
+The messenger answers on the same channel, **local only** (never relayed):
+`{ v: 1, type: "relay", sid, app, status: "ready" | "waiting" | "ended" }` (`validateRelay`).
+No answer within 1.5 s (or for 12 s) → status `no-messenger`: `syncBar` shows
+"Open FreeMessenger to watch together / listen along" with an **Open FreeMessenger**
+button. `waiting`: the messenger is open but not relaying this session (card not sent
+or joined yet, or another chat is open). `ended`: the session ends.
+
+**Session statuses**: `connecting`, `no-messenger`, `waiting`, `live`, `lost` (guest:
+no word from the host for 30 s), `ended`. Limits: ≤ 30 messages/s in (more dropped),
+≤ 10/s out (a burst of states collapses to the newest), hello every 5 s. A guest
+follows the first host it hears and ignores any other `host: true` sender; a `leave`
+from the host ends the session. `pagehide` sends `leave`.
+
+**Keeping in step** (`syncMedia`, decisions from the pure `syncDrift`):
+- The host is authoritative: it sends its state on every play / pause / seek / speed /
+  track change (and when its position leaves the last-sent line by 0.35 s), plus every 2 s.
+- A guest computes where the host is now (`t + (now - at) × rate` while playing) four
+  times a second: more than 1 s off → seek; 0.05 – 1 s off → play up to 10 % faster or
+  slower (0.25 × drift) until in step; paused → same pause point (± 0.2 s); a live
+  station → only play / pause. Speed nudges go to the media element, not the saved
+  speed.
+- A guest's own pause / play / seek / track pick is sent as a request (`host: false`
+  state) and not undone; the host carries it out (pause / seek where the guest is) and
+  its next state, once it agrees, ends the request (3 s timeout otherwise). At that
+  moment the guest seeks if more than 0.25 s off, since the round trip and the host's
+  own start-up can leave nearly a second that a speed nudge would take seconds to close.
+- Clocks are assumed to be in step (NTP), as for the synced-start links.
+
+**Apps.** FreeVideo (`livesync.js`): Watch together dialog → **Watch together in a
+chat** (`liveWatchCard`: public catalogue sources only, `cardBlocked` + `allow.js`
+profile limits; never files on this device, the media server, pasted links or live
+channels). The friend's watch page sees `?sync=`, doesn't autoplay, and shows **Join**;
+nothing is joined before that. FreeMusic (`listenalong.js`): **Listen along in a chat**
+on Now playing and in the palette, for online albums (`#/album/<id>?sync=&track=`:
+track + position) and stations (`#/radio/station/<uuid>?sync=`: live, play / pause
+only); never your own files, web streams, podcasts or audiobooks. A `?sync=` route
+asks "Listen along, live" with **Join**. In pick mode (a window choosing for a chat)
+live sessions can't start.
+
+Tests: `node --test tools/test-sync.test.mjs` (schema fuzz, drift, a two-device
+simulation through a relay with 0–500 ms jitter: host and guest within 0.5 s through
+seeks, pauses, speed changes and guest requests), `FreeVideo/tests/livesync.test.mjs`,
+`FreeMusic/tests/listen-along.test.mjs`. The messenger's half of the contract is in
+`FreeMessenger-pages/client/INTEGRATION.md` ("Ephemeral sync").
 
 Note: the hub's `sw.js` precaches `core/messenger.js`; `core/sw-lib.js`'s `CORE`
 list should include `../core/messenger.js` too so apps saved offline from the hub

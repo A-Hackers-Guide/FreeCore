@@ -6,6 +6,8 @@
 //   watchCard(info, t, at)     { kind: "watch", route: "#/watch/<source>/<id>?t=<pos>&at=<ms>", data: { at } }
 //                              a "start together" link (party.js applySyncedStart)
 //   syncedAt(v, now)           the receiving side: ?at= -> a start time in a sane window, or 0
+//   liveWatchCard(info, sid, t){ kind: "watch", route: "#/watch/<source>/<id>?t=<pos>&sync=<sid>", data: { sync, live } }
+//                              live watch together over a chat (livesync.js)
 //
 // Only public catalogue items can be cards: files on this device, the media
 // server and pasted stream links can't be opened by a friend (null). A profile
@@ -55,6 +57,27 @@ export function watchCard(info, t, at, profile) {
   const hhmm = String(start.getHours()).padStart(2, "0") + ":" + String(start.getMinutes()).padStart(2, "0");
   return tryCard({ app: "video", kind: "watch", title: `Watch “${str(info.title) || "a video"}” together`, subtitle: `Starts at ${hhmm}` + (pos ? ` · from ${fmtPos(pos)}` : ""),
     route: `#/watch/${info.source}/${enc(info.id)}?${ep}t=${pos}&at=${when}`, data: { at: when, t: pos } });
+}
+// Live "watch together in a chat" (livesync.js): a "watch" card whose route
+// carries the session id (?sync=), so FreeVideo on the other side offers Join.
+// data.sync tells FreeMessenger which session the card starts (INTEGRATION.md).
+export function liveWatchCard(info, sid, t, profile) {
+  if (cardBlocked(info, profile) || typeof sid !== "string" || !SYNC_ID.test(sid)) return null;
+  const pos = Math.max(0, Math.min(1e7, Math.floor(Number(t) || 0)));
+  const ep = okId(info.ep, EP_MAX) ? "ep=" + enc(info.ep) + "&" : "";
+  return tryCard({ app: "video", kind: "watch", title: `Watch “${str(info.title) || "a video"}” together`, subtitle: "Live: tap Join to watch in sync",
+    route: `#/watch/${info.source}/${enc(info.id)}?${ep}t=${pos}&sync=${sid}`, data: { sync: sid, live: true } });
+}
+const SYNC_ID = /^[A-Za-z0-9_-]{16,32}$/;
+// The item id a live session is about ("archive/<id>[~<ep>]"), the same on both
+// sides; long ids are folded into a hash (the sync schema allows 200 characters).
+export function liveItem(info) {
+  if (!info || !CARD_SOURCES.includes(info.source) || !okId(info.id, ID_MAX)) return "";
+  const s = info.source + "/" + enc(info.id) + (okId(info.ep, EP_MAX) ? "~" + enc(info.ep) : "");
+  if (s.length <= 200) return s;
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return info.source + "/h" + h.toString(36) + "-" + s.length;
 }
 const fmtPos = (s) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
 

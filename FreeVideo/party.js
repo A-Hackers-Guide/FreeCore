@@ -1,7 +1,9 @@
 // Watch together.
 //  1. A link with a shared start time, sent through FreeMessenger (or copied):
 //     everyone who opens it starts at the same moment (clocks are NTP-synced).
-//  2. A live sync session over WebRTC, set up by copy/paste (or QR) of an
+//  2. Live in a chat (livesync.js): play / pause / seek / speed relayed by
+//     FreeMessenger between the tabs, for public catalogue videos.
+//  3. A live sync session over WebRTC, set up by copy/paste (or QR) of an
 //     offer and an answer code: no server, no account. A data channel keeps
 //     play / pause / seek / speed in sync both ways. A public STUN server
 //     (stun.l.google.com) helps find a route between networks; choose
@@ -14,6 +16,7 @@ import { syncDecision, clockSkew, syncedStartPos, packSignal, unpackSignal, slim
 import { qrSVG } from "./qr.js";
 import { peerMessage, rateLimiter } from "./safe.js";
 import { vi } from "./ui.js";
+import { liveSection } from "./livesync.js";
 
 const STUN = [{ urls: "stun:stun.l.google.com:19302" }];
 
@@ -221,6 +224,9 @@ export function partyDialog(info, player) {
     const startLink = () => { const at = Date.now() + delay * 1000; return { at, url: partyLink(info, t, at) }; };
     const goSelf = (at) => { if (player && delay > 0) applySyncedStart(player, t, at); };
     body.replaceChildren(
+      // Live over a FreeMessenger chat (livesync.js); public catalogue videos only.
+      info ? liveSection(info, player, () => close && close()) : null,
+      info ? h("hr") : null,
       info && !info.noShare ? h("div.stack",
         h("h3", "Send a “start together” link"),
         h("p.muted.small", `Everyone who opens it starts at ${fmt.time(t)}, at the same moment.`), chips,

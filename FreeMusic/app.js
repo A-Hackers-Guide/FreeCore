@@ -172,6 +172,11 @@ on("state", setTitle);
 
 P.restore();
 router.render();
+// Listen along, live (listenalong.js): a card's route with ?sync=<id> asks to
+// join (once per session id); nothing joins or plays until the user taps Join.
+const offerListenAlong = () => { if (/[?&]sync=/.test(location.hash)) import("./listenalong.js").then((m) => m.offerFromRoute(location.hash)).catch(() => {}); };
+addEventListener("hashchange", offerListenAlong);
+offerListenAlong();
 loadLibrary().then(() => setTimeout(backfillDurations, 4000));
 // After the first screen: the extras, folder watching, car-mode hint, screensaver.
 const idle = (fn, ms = 1200) => ("requestIdleCallback" in window ? requestIdleCallback(fn, { timeout: ms + 1500 }) : setTimeout(fn, ms));

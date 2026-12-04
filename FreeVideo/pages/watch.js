@@ -1,5 +1,5 @@
 // The watch page: player + info + episode list, for every source.
-import { h, fmt, toast, uid, dialog, device, haptic, storageInfo, downloadBlob, pickFiles } from "../../core/core.js";
+import { h, fmt, toast, uid, dialog, device, haptic, storageInfo, downloadBlob, pickFiles, syncIdFrom } from "../../core/core.js";
 import { S, prefs, jf, jfInfo, archiveItem, nasaItem, commonsItem, peertubeItem, locItem, shareItem, watchHref, watchPath, resumeKey, nav, appURL, isKids, profiles } from "../ctx.js";
 import * as streams from "../streams.js";
 import { hasMSE, canNativeHls } from "../hlsplay.js";
@@ -33,6 +33,7 @@ import { readEmbeddedChapters } from "../chapfile.js";
 import { errorBox, emptyBox, vi, vbtn, paragraphs } from "../ui.js";
 import { addToCollection, shareDialog, downloadDialog, ratingButtons } from "./collections.js";
 import { syncedAt, videoCard, offerCard } from "../cards.js";
+import { offerJoin } from "../livesync.js";
 
 const prefOpts = () => ({ quality: prefs.get("quality"), dataSaver: prefs.get("dataSaver") || device.lowEnd });
 const notFound = (msg) => { const e = new Error(msg); e.code = "notfound"; return e; };
@@ -676,7 +677,10 @@ export function watchPage({ source, id }, query, isCurrent) {
     if (!at && !r.channel && query.at != null && query.at !== "") toast("That “start together” time is out of date, so the video starts on its own.");
     // Channels: the start point is taken from the clock when the file is ready
     // (liveTune), not now, so slow loading doesn't leave the viewer behind.
-    player.load(media, { startAt, askResume, autoplay: !at, liveTune: !!r.channel });
+    // Live watch together in a chat (?sync=<id>, livesync.js): nothing plays or
+    // joins until the viewer taps Join.
+    const syncId = r.channel ? "" : syncIdFrom(location.hash);
+    player.load(media, { startAt, askResume, autoplay: !at && !syncId, liveTune: !!r.channel });
     if (media.readChapters) media.readChapters().then((ch) => { if (ch.length && !player.destroyed && player.media === media) { media.chapters = ch; player.drawTicks(); player.flash("bookmark", `${ch.length} chapters`, 1400); } }).catch(() => {});
     if (startAt === 0 && query.t != null) S.resume.remove(media.key);
     // "Start together" links: wait for (or catch up with) the shared start time.
@@ -685,6 +689,7 @@ export function watchPage({ source, id }, query, isCurrent) {
     const guard = guardPlayer(player);
     addEventListener("fv:player-destroy", function off(e) { if (e.detail === player) { removeEventListener("fv:player-destroy", off); guard.stop(); } });
     party.bind(player, r);
+    if (syncId) offerJoin(player, info, syncId);
     registerPlayerCommands(player);
 
     drawInfo(r);

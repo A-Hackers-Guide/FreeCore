@@ -10,6 +10,7 @@ import { openKaraoke, openAmbient } from "./karaoke.js";
 import { canPiP, openPiP } from "./pip.js";
 import { startRadio } from "./radiofrom.js";
 import { bookmarkNow } from "./books.js";
+import { listenTarget } from "./msgcard.js";
 import { importFiles, addFolder } from "./library.js";
 import { importStations } from "./radio.js";
 import { openEffects, setFx, getFx, resetFx } from "./effects.js";
@@ -111,6 +112,8 @@ add({ id: "chapters", label: "Chapters of this episode", icon: "listView", keywo
 add({ id: "share", label: "Share what's playing", icon: "share", run: need(() => { const t = P.player.current, href = hrefFor(t); shareOrCopy({ title: t.title, text: `${t.title}${t.artist ? " · " + t.artist : ""}`, url: href ? location.origin + location.pathname + href : "" }); }) });
 // A FreeMessenger card (msgcard.js); your own files have none (the toast explains). In pick mode it goes back to the chat.
 add({ id: "messenger", label: "Send what's playing in FreeMessenger", icon: "chat", keywords: ["message", "text", "friend", "chat", "card", "station", "song"], run: need(() => sendTrack(P.player.current)) });
+// Listen along, live, in a chat (listenalong.js): online albums and stations only.
+add({ id: "listenalong", label: "Listen along in a chat", icon: "devices", keywords: ["listen", "together", "sync", "live", "friend", "chat", "party"], when: () => listenTarget(P.player.current) != null, run: () => import("./listenalong.js").then((m) => m.startListenAlong()) });
 
 add({ id: "note", label: "Add / edit a note for this song", icon: "edit", keywords: ["notes", "memo", "comment", "chords"], run: need(() => import("./notes.js").then((m) => m.editNote(P.player.current))) });
 add({ id: "resetcount", label: "Reset this song's play count", icon: "history", keywords: ["plays", "most played", "zero"], run: need(() => import("./notes.js").then((m) => { m.resetPlayCount([P.player.current.id]); toast("Play count reset."); })) });
