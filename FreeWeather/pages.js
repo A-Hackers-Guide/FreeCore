@@ -11,6 +11,7 @@ import { alertBanner, alertDetail, enableNotify, notifyOn } from "./alerts.js";
 import { wxIcon, tile, compass, empty, loading, pageHead, placeLine, seg, go, windArrow } from "./ui.js";
 import * as places from "./places.js";
 import { store } from "./wx.js";
+import { ruleAlerts, allRules } from "./rules-ui.js";
 
 /* ---------------------------------------------------------------- places */
 export function placesPage({ focusSearch = false } = {}) {
@@ -396,11 +397,12 @@ export function activitiesPage(place, s) {
 export function alertsPage(place, s) {
   if (!s) return loading();
   const page = h("div.page.wx-alerts", pageHead("Alerts"), placeLine(place));
-  const al = s.alerts || [];
+  const al = [...(s.alerts || []), ...ruleAlerts(place, s)];
   page.append(al.length ? h("div.alerts", al.map((a) => alertBanner(a, { onOpen: () => dialog({ title: a.title, body: alertDetail(a, s.fc.timezone) }) }))) :
     empty("check", "No alerts", "Nothing notable in the next few days."));
   const sw = h("input", { type: "checkbox", checked: notifyOn(), onchange: async () => { if (sw.checked) sw.checked = await enableNotify(); else store.set("notify", false); } });
   page.append(h("div.card.stack",
+    h("a.row.rules-link", { href: "#/rules" }, h("span", { html: icon("flag"), style: "display:contents" }), h("span.grow", h("strong", "My alerts"), h("br"), h("span.small.muted", allRules().length ? `${allRules().length} rule${allRules().length === 1 ? "" : "s"}: frost, rain, wind, UV… your own thresholds` : "Set your own: frost tonight, rain in the next hour, strong gusts…")), h("span", { html: icon("chevron"), style: "display:contents" })),
     h("label.row", h("span.grow", h("strong", "Notify me"), h("br"), h("span.small.muted", "Show a notification for new warnings while FreeWeather is open (or installed and running).")), h("span.switch", sw, h("i"))),
     h("p.small.muted", "FreeWeather computes alerts from forecast thresholds: extreme heat and cold, frost, damaging winds, heavy rain and snow, thunderstorms, freezing rain, dense fog, high UV and poor air. In the United States it also shows official National Weather Service alerts. Always follow your national weather service's warnings.")));
   return page;

@@ -15,6 +15,10 @@ import { dialog } from "../core/core.js";
 import { adviceCard, commuteCard, timelineCard, riskTiles, voiceEl, recordNotes } from "./cards.js";
 import { a11yCard } from "./a11y.js";
 import { moonTimes } from "./astro.js";
+import { storyCard, changesCard } from "./story-ui.js";
+import { feelsWhy } from "./story.js";
+import { burnMinutes, burnText, skinById } from "./health.js";
+import { wxFmt } from "./ui.js";
 
 /* ----------------------------------------------------------------- hero */
 function hero(place, s, { onRefresh }) {
@@ -107,7 +111,8 @@ function tiles(s) {
   const uv = uvInfo(c.uv_index), uvMax = dl.uv_index_max[d];
   out.push(tile("UV index", "sun", h("p.big", Math.round(c.uv_index ?? 0), h("span.small", " " + uv.label)),
     h("div.scale.uv", h("b", { style: { left: Math.min(100, ((c.uv_index ?? 0) / 11) * 100) + "%" } })),
-    h("p.small.muted", `Today's max ${Math.round(uvMax ?? 0)} (${uvInfo(uvMax).label.toLowerCase()}). ${uv.advice || ""}`)));
+    h("p.small.muted", `Today's max ${Math.round(uvMax ?? 0)} (${uvInfo(uvMax).label.toLowerCase()}). ${uv.advice || ""}`),
+    (() => { const sk = W.store.get("skin", null); if (!sk?.type || (c.uv_index ?? 0) < 1) return h("a.small", { href: "#/uv" }, "Sunburn time for your skin →"); return h("a.small", { href: "#/uv" }, `Burn time now (${skinById(sk.type).name}): ${burnText(burnMinutes(c.uv_index, sk.type))}`); })()));
   const dlt = daylight(fc);
   out.push(tile("Sun", "sun", sunArc(dlt.sunrise, dlt.sunset),
     h("div.row.spread", h("span", h("span.small.muted", "Sunrise "), h("strong", tTime(dlt.sunrise, tz))), h("span", h("span.small.muted", "Sunset "), h("strong", tTime(dlt.sunset, tz)))),
@@ -127,8 +132,9 @@ function tiles(s) {
     h("p.small", h("span", { html: icon(pt.trend === "rising" ? "add" : pt.trend === "falling" ? "remove" : "straighten"), class: "trend-ic" }), ` ${pt.trend[0].toUpperCase() + pt.trend.slice(1)}`, pt.trend !== "steady" ? ` (${pt.delta > 0 ? "+" : ""}${pt.delta.toFixed(1)} hPa in 3 h)` : ""),
     h("p.small.muted", pt.trend === "falling" && pt.delta < -3 ? "Falling fast: unsettled weather is likely." : pt.trend === "rising" ? "Rising: weather tends to improve." : "")));
   out.push(tile("Visibility", "globe", h("p.big", D(c.visibility)), h("p.small.muted", visLabel(c.visibility))));
+  const fw = feelsWhy(c, wxFmt(tz));
   out.push(tile("Feels like", "person", h("p.big", T(c.apparent_temperature)),
-    h("p.small.muted", Math.abs(c.apparent_temperature - c.temperature_2m) < 1.5 ? "Similar to the actual temperature." : c.apparent_temperature < c.temperature_2m ? "Wind makes it feel colder." : "Humidity makes it feel warmer.")));
+    h("p.small", fw.headline), fw.reasons.length ? h("p.small.muted", fw.reasons[0]) : null));
   const past24 = fc.hourly.precipitation.slice(Math.max(0, i - 23), i + 1).reduce((a, b) => a + (b || 0), 0);
   const next24 = fc.hourly.precipitation.slice(i + 1, i + 25).reduce((a, b) => a + (b || 0), 0);
   out.push(tile("Precipitation", "cloud", h("p.big", P(past24)), h("p.small.muted", "in the last 24 h"), h("p.small", `${P(next24)} expected in the next 24 h`)));
@@ -156,8 +162,8 @@ export function homePage(place, s, { onRefresh }) {
     s.alerts.length > 3 ? h("a.small", { href: "#/alerts" }, `All ${s.alerts.length} alerts`) : null));
   const mins = minutely(s);
   page.append(h("div.home-cols",
-    h("div.col-a", hourlyStrip(s), mins, timelineCard(s), dailyList(s)),
-    h("div.col-b", adviceCard(s), commuteCard(s), tiles(s),
+    h("div.col-a", hourlyStrip(s), storyCard(s), mins, timelineCard(s), dailyList(s)),
+    h("div.col-b", adviceCard(s), changesCard(place, s), commuteCard(s), tiles(s),
       h("div.quick",
         h("a.card.q", { href: "#/radar" }, h("span", { html: icon("map") }), h("strong", "Rain radar"), h("span.small.muted", "Animated, last 2 hours")),
         h("a.card.q", { href: "#/activities" }, h("span", { html: icon("walk") }), h("strong", "Best time to…"), h("span.small.muted", "Run, cycle, BBQ, stars")),
@@ -166,11 +172,16 @@ export function homePage(place, s, { onRefresh }) {
         h("a.card.q", { href: "#/maps" }, h("span", { html: icon("layers") }), h("strong", "Weather maps"), h("span.small.muted", "Wind, temperature, satellite")),
         h("a.card.q", { href: "#/astro" }, h("span", { html: icon("moon") }), h("strong", "Night sky"), h("span.small.muted", "Moon, meteors, aurora")),
         h("a.card.q", { href: "#/garden" }, h("span", { html: icon("sun") }), h("strong", "Garden"), h("span.small.muted", "Frost dates, degree days, soil")),
-        h("a.card.q", { href: "#/records" }, h("span", { html: icon("equalizer") }), h("strong", "Records"), h("span.small.muted", "Month by month, this month vs normal"))),
+        h("a.card.q", { href: "#/records" }, h("span", { html: icon("equalizer") }), h("strong", "Records"), h("span.small.muted", "Month by month, this month vs normal")),
+        h("a.card.q", { href: "#/models" }, h("span", { html: icon("listView") }), h("strong", "Models & confidence"), h("span.small.muted", "ECMWF, GFS, ICON… ensembles")),
+        h("a.card.q", { href: "#/year" }, h("span", { html: icon("history") }), h("strong", "This year so far"), h("span.small.muted", "Rain to date, degree days")),
+        h("a.card.q", { href: "#/uv" }, h("span", { html: icon("sun") }), h("strong", "Sun & skin"), h("span.small.muted", "Burn time, vitamin D")),
+        h("a.card.q", { href: "#/trips" }, h("span", { html: icon("route") }), h("strong", "Trips & packing"), h("span.small.muted", "Weather for your travel dates"))),
       h("div.row.wrap.share-row",
         h("button.btn.ghost.sm", { type: "button", onclick: () => share(place, s) }, h("span", { html: icon("share"), style: "display:contents" }), "Share forecast"),
         h("button.btn.ghost.sm", { type: "button", onclick: () => import("./sharecard.js").then((m) => m.shareCardDialog(place, s)) }, h("span", { html: icon("photo"), style: "display:contents" }), "Share as image"),
-        h("button.btn.ghost.sm", { type: "button", onclick: () => sendToMessenger({ text: shareText(place, fc), url: placeUrl(place) }) }, h("span", { html: icon("chat"), style: "display:contents" }), "Send in FreeMessenger")),
+        h("button.btn.ghost.sm", { type: "button", onclick: () => sendToMessenger({ text: shareText(place, fc), url: placeUrl(place) }) }, h("span", { html: icon("chat"), style: "display:contents" }), "Send in FreeMessenger"),
+        h("button.btn.ghost.sm", { type: "button", onclick: () => import("./export.js").then((m) => m.exportCSV(place, s)) }, h("span", { html: icon("download"), style: "display:contents" }), "Export CSV")),
       a11yCard(place, s))));
   page.append(h("p.small.muted.credit", { html: 'Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0)' + (s.official?.length ? ' · Alerts: <a href="https://www.weather.gov" target="_blank" rel="noopener">NWS</a>' : "") }));
   return page;

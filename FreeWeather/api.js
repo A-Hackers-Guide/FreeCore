@@ -270,3 +270,55 @@ export function tropical(opts) {
     }).filter((x) => isFinite(x.lat) && isFinite(x.lon));
   }, opts);
 }
+
+/* ---------------------------------------------------- forecast confidence */
+// The same forecast from several national models (models.js splits it).
+const MODEL_IDS = ["ecmwf_ifs025", "gfs_seamless", "icon_seamless", "gem_seamless", "ukmo_seamless", "meteofrance_seamless", "jma_seamless"];
+export function multiModel(place, opts) {
+  return load("models", place, 60 * 60e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
+    ...ll(place), models: MODEL_IDS, daily: ["temperature_2m_max", "temperature_2m_min", "precipitation_sum", "wind_gusts_10m_max", "weather_code"],
+    hourly: ["temperature_2m", "precipitation"], forecast_days: 16, timezone: "auto", timeformat: "unixtime",
+  }), { timeout: 25000, retries: 1 }), opts);
+}
+// One ensemble (30–50 runs of one model). Only temperature and rain are kept.
+export function ensemble(place, model = "ecmwf_ifs025", opts) {
+  return load("ens:" + model, place, 2 * 3600e3, async () => {
+    const j = await fetchJSON("https://ensemble-api.open-meteo.com/v1/ensemble?" + qs({
+      ...ll(place), models: model, hourly: ["temperature_2m", "precipitation"], forecast_days: 16, timezone: "auto", timeformat: "unixtime",
+    }), { timeout: 30000, retries: 1 });
+    const hourly = { time: j.hourly.time };
+    for (const k in j.hourly) if (k !== "time") hourly[k] = j.hourly[k].map((x) => (x == null ? null : Math.round(x * 10) / 10));
+    return { utc_offset_seconds: j.utc_offset_seconds, timezone: j.timezone, hourly };
+  }, opts);
+}
+// The latest run next to the runs from 1–2 days earlier (forecast changes).
+export function previousRuns(place, opts) {
+  return load("prev", place, 60 * 60e3, () => fetchJSON("https://previous-runs-api.open-meteo.com/v1/forecast?" + qs({
+    ...ll(place), hourly: ["temperature_2m", "temperature_2m_previous_day1", "temperature_2m_previous_day2", "precipitation_probability", "precipitation_probability_previous_day1",
+      "precipitation", "precipitation_previous_day1"], forecast_days: 5, timezone: "auto", timeformat: "unixtime",
+  }), { timeout: 20000 }), opts);
+}
+
+/* ---------------------------------------------------------- river flooding */
+// GloFAS river discharge (Copernicus) for the nearest river cell: ten years
+// of history (to know what's normal for the season) plus the ~3-month
+// ensemble forecast with its 25th–75th percentile spread. ~100 KB.
+export function flood(place, opts) {
+  return load("flood", place, 6 * 3600e3, async () => {
+    const now = Date.now();
+    const j = await fetchJSON("https://flood-api.open-meteo.com/v1/flood?" + qs({
+      ...ll(place), daily: ["river_discharge", "river_discharge_p25", "river_discharge_p75"],
+      start_date: iso(new Date(now - 3653 * 86400e3)), end_date: iso(new Date(now + 90 * 86400e3)), timeformat: "unixtime",
+    }), { timeout: 30000 });
+    return { lat: j.latitude, lon: j.longitude, daily: j.daily };
+  }, opts);
+}
+
+/* ------------------------------------------------------------- trip planner */
+// A 16-day daily forecast for a trip destination (lighter than the main one).
+export function tripForecast(place, opts) {
+  return load("trip", place, 3 * 3600e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
+    ...ll(place), daily: ["weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_max", "uv_index_max", "wind_gusts_10m_max", "snowfall_sum"],
+    forecast_days: 16, timezone: "auto", timeformat: "unixtime",
+  }), { timeout: 20000 }), opts);
+}

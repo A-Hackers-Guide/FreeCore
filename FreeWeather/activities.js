@@ -37,6 +37,19 @@ export const ACTIVITIES = [
     } },
   { id: "beach", name: "Beach & swimming", icon: "sun", min: 2, desc: "Hot, sunny, calm, with UV that's manageable.",
     score: (r) => 100 - pen(r.apparent_temperature, 25, 33, 5) - (r.cloud_cover ?? 50) * 0.35 - (r.precipitation_probability || 0) * 0.6 - Math.max(0, r.wind_speed_10m - 20) * 1.5 - (r.is_day ? 0 : 60) - Math.max(0, (r.uv_index || 0) - 9) * 4 },
+  { id: "fishing", name: "Fishing", icon: "flag", min: 2, desc: "Dawn and dusk, overcast, light wind, steady or slowly falling pressure.",
+    score: (r, x) => {
+      const a = x.sun; let s = a >= -6 && a <= 10 ? 90 : r.is_day ? 55 : 35;
+      s += (r.cloud_cover ?? 50) > 60 ? 8 : 0;
+      s -= Math.max(0, r.wind_speed_10m - 18) * 1.8 + (r.precipitation > 1 ? 30 : 0) + (r.precipitation_probability || 0) * 0.15 + pen(r.apparent_temperature, 4, 28, 2.5);
+      s += x.dp != null && x.dp <= -0.5 && x.dp >= -3 ? 8 : x.dp != null && x.dp < -4 ? -15 : 0;
+      return s - (x.storm ? 60 : 0);
+    } },
+  { id: "hike", name: "Hiking", icon: "route", min: 4, desc: "Long dry daylight stretches, comfortable temperatures, no storms, good visibility.",
+    score: (r, x) => 100 - pen(r.apparent_temperature, 8, 22, 3) - (r.precipitation_probability || 0) * 0.6 - (r.precipitation > 0.2 ? 35 : 0) - Math.max(0, r.wind_gusts_10m - 45) * 1.2
+      - (r.is_day ? 0 : 70) - (x.storm ? 60 : 0) - (r.visibility != null && r.visibility < 5000 ? 15 : 0) - Math.max(0, (r.uv_index || 0) - 8) * 3 },
+  { id: "kite", name: "Kite flying", icon: "navigation", min: 1, desc: "A steady 15–35 km/h breeze, not too gusty, dry, daylight.",
+    score: (r) => 100 - pen(r.wind_speed_10m, 15, 35, 4) - Math.max(0, (r.wind_gusts_10m - r.wind_speed_10m) - 20) * 2 - (r.precipitation > 0.1 ? 50 : 0) - (r.precipitation_probability || 0) * 0.4 - (r.is_day ? 0 : 80) - pen(r.apparent_temperature, 2, 32, 2) },
   { id: "garden", name: "Gardening & dog walks", icon: "walk", min: 1, desc: "Pleasant, dry daylight hours.",
     score: (r) => 100 - pen(r.apparent_temperature, 10, 24, 3) - (r.precipitation_probability || 0) * 0.5 - (r.precipitation > 0.2 ? 30 : 0) - Math.max(0, r.wind_speed_10m - 25) * 1.2 - (r.is_day ? 0 : 35) },
 ];
@@ -50,7 +63,8 @@ export function scores(fc, act, { from, n = 72, aq } = {}) {
     const r = {}; for (const k in h) r[k] = h[k][i];
     const t = h.time[i];
     const rainSoon = Math.max(...[0, 1, 2, 3].map((k) => h.precipitation_probability[i + k] ?? 0));
-    const x = { hour: new Date((t + off) * 1000).getUTCHours(), sun: sunAltitude((t + 1800) * 1000, lat, lon), moon: moon(t).illum, aqi: aqAt(t), rainSoon };
+    const dp = h.pressure_msl && i >= 3 && h.pressure_msl[i] != null && h.pressure_msl[i - 3] != null ? h.pressure_msl[i] - h.pressure_msl[i - 3] : null;
+    const x = { hour: new Date((t + off) * 1000).getUTCHours(), sun: sunAltitude((t + 1800) * 1000, lat, lon), moon: moon(t).illum, aqi: aqAt(t), rainSoon, dp, storm: (r.weather_code ?? 0) >= 95 };
     out.push({ t, s: clamp(act.score(r, x)) });
   }
   return out;

@@ -1,6 +1,6 @@
 // Small shared UI pieces for FreeWeather screens.
 import { h, icon, iconBtn, fmt } from "../core/core.js";
-import { iconSVG, dirName, W, tempColor, T } from "./wx.js";
+import { iconSVG, dirName, W, tempColor, T, P, S, tTime, tDay, units } from "./wx.js";
 import * as places from "./places.js";
 
 export const wxIcon = (code, isDay = true, cls = "") => h("span.wxi" + (cls ? "." + cls : ""), { html: iconSVG(code, isDay), title: "" });
@@ -58,6 +58,13 @@ export function seg(options, value, onChange) {
   const draw = (v) => el.replaceChildren(...options.map(([k, l]) => h("button.chip" + (k === v ? ".on" : ""), { type: "button", role: "tab", "aria-selected": String(k === v), onclick: () => { draw(k); onChange(k); } }, l)));
   draw(value);
   return el;
+}
+
+// Formatters for the pure text modules (story.js, rules.js, trips.js…) in the
+// user's units and the place's time zone.
+export function wxFmt(tz) {
+  return { T, P, W, S, dT: (c) => Math.round(Math.abs(units().temp === "f" ? c * 1.8 : c)) + "°", time: (t) => tTime(t, tz),
+    day: (t) => new Intl.DateTimeFormat(undefined, { weekday: "long", timeZone: tz || undefined }).format(t * 1000) };
 }
 
 export { iconBtn };

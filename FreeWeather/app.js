@@ -19,6 +19,11 @@ import { astroPage, gardenPage, recordsPage, stormsPage } from "./extra.js";
 import { ambientPage, glancePage } from "./ambient.js";
 import { weatherPrefRows } from "./settings-ui.js";
 import { startNudges } from "./nudges.js";
+import { modelsPage } from "./models-ui.js";
+import { yearPage, riverPage } from "./history-ui.js";
+import { sunPage } from "./sun-ui.js";
+import { rulesPage, checkRules, ruleDialog } from "./rules-ui.js";
+import { tripsPage, tripDialog } from "./trips-ui.js";
 
 const MORE = [
   { href: "#/maps", label: "Weather maps", icon: "layers" },
@@ -28,6 +33,12 @@ const MORE = [
   { href: "#/storms", label: "Tropical storms", icon: "warning" },
   { href: "#/activities", label: "Best time to…", icon: "walk" },
   { href: "#/alerts", label: "Alerts", icon: "warning" },
+  { href: "#/rules", label: "My alerts", icon: "flag" },
+  { href: "#/models", label: "Models & confidence", icon: "listView" },
+  { href: "#/trips", label: "Trips & packing", icon: "route" },
+  { href: "#/uv", label: "Sun & skin", icon: "sun" },
+  { href: "#/year", label: "This year so far", icon: "history" },
+  { href: "#/river", label: "River levels", icon: "straighten" },
   { href: "#/marine", label: "Marine & surf", icon: "straighten" },
   { href: "#/ski", label: "Ski & snow", icon: "cloud" },
   { href: "#/climate", label: "This day in history", icon: "history" },
@@ -51,14 +62,22 @@ const { main } = shell({
     { label: "Plan" },
     { href: "#/activities", label: "Best time to…", icon: "walk" },
     { href: "#/alerts", label: "Alerts", icon: "warning" },
+    { href: "#/rules", label: "My alerts", icon: "flag" },
+    { href: "#/trips", label: "Trips & packing", icon: "route" },
+    { href: "#/models", label: "Models & confidence", icon: "listView" },
     { href: "#/compare", label: "Compare places", icon: "listView" },
+    "-",
+    { label: "History" },
     { href: "#/climate", label: "This day in history", icon: "history" },
+    { href: "#/year", label: "This year so far", icon: "history" },
     { href: "#/records", label: "Records & climate", icon: "equalizer" },
     "-",
     { label: "Outdoors" },
     { href: "#/astro", label: "Night sky", icon: "moon" },
     { href: "#/garden", label: "Garden", icon: "sun" },
+    { href: "#/uv", label: "Sun & skin", icon: "sun" },
     { href: "#/marine", label: "Marine & surf", icon: "straighten" },
+    { href: "#/river", label: "River levels", icon: "straighten" },
     { href: "#/ski", label: "Ski & snow", icon: "cloud" },
     { href: "#/storms", label: "Tropical storms", icon: "warning" },
     "-",
@@ -72,7 +91,7 @@ const { main } = shell({
 boot("weather");
 
 /* --------------------------------------------------------------- data */
-const DATA_ROUTES = new Set(["home", "full", "day", "charts", "air", "ski", "activities", "alerts", "tv", "car", "compact", "glance", "ambient", "astro"]);
+const DATA_ROUTES = new Set(["home", "full", "day", "charts", "air", "ski", "activities", "alerts", "tv", "car", "compact", "glance", "ambient", "astro", "uv", "rules"]);
 let refreshing = null;
 function refresh(force = false) {
   const p = places.current();
@@ -98,9 +117,10 @@ const route = () => (location.hash.slice(2).split(/[/?]/)[0] || "home");
 data.onData(async (p, s, kind) => {
   const cur = places.current();
   if (!cur || cur.id !== p.id) return;
+  try { checkRules(p, s); } catch {}
   const r = route();
   if (!DATA_ROUTES.has(r)) return;
-  if (kind === "extra" && !["home", "full", "air", "activities", "alerts", "tv", "glance"].includes(r)) return;
+  if (kind === "extra" && !["home", "full", "air", "activities", "alerts", "tv", "glance", "rules"].includes(r)) return;
   if (r === "ambient" && kind === "extra") return; // keep the clock steady
   const y = main.scrollTop;
   await router.render();
@@ -162,7 +182,13 @@ router
   .add("/records", needPlace(recordsPage))
   .add("/storms", needPlace((p) => stormsPage(p)))
   .add("/glance", needPlace(glancePage))
-  .add("/ambient", needPlace(ambientPage));
+  .add("/ambient", needPlace(ambientPage))
+  .add("/models", needPlace((p) => modelsPage(p)))
+  .add("/year", needPlace(yearPage))
+  .add("/river", needPlace(riverPage))
+  .add("/uv", needPlace(sunPage))
+  .add("/rules", needPlace(rulesPage))
+  .add("/trips", () => tripsPage());
 router.onChange((path) => {
   const r = path.split("/")[1] || "home", root = document.documentElement;
   root.dataset.route = r;
@@ -219,6 +245,12 @@ const SCREENS = [
   ["garden", "Garden: frost dates, degree days, soil", "#/garden", "sun", ["frost", "gdd", "growing", "soil", "watering"]],
   ["records", "Records & climate", "#/records", "equalizer", ["record high", "warmest", "coldest", "monthly", "calendar"]],
   ["storms", "Tropical storms & hurricanes", "#/storms", "warning", ["hurricane", "typhoon", "cyclone", "gdacs"]],
+  ["models", "Models & confidence: ECMWF, GFS, ICON, ensembles", "#/models", "listView", ["model comparison", "ensemble", "plume", "confidence", "ecmwf", "gfs", "icon", "spread", "forecast changes"]],
+  ["year", "This year so far: rain to date, degree days", "#/year", "history", ["ytd", "year to date", "rainfall", "heating degree days", "cooling", "hdd", "cdd", "anomaly", "dry spell"]],
+  ["river", "River levels & flood outlook", "#/river", "straighten", ["flood", "discharge", "glofas", "river"]],
+  ["uv", "Sun & skin: burn time, UV, vitamin D", "#/uv", "sun", ["sunburn", "skin type", "spf", "sunscreen", "vitamin d", "uv index"]],
+  ["rules", "My alerts (custom rules)", "#/rules", "flag", ["rule", "notify", "frost tonight", "rain next hour", "threshold", "custom alert"]],
+  ["trips", "Trips & packing list", "#/trips", "route", ["travel", "holiday", "vacation", "packing", "planner", "itinerary"]],
   ["glance", "Glance (widget board)", "#/glance", "grid", ["widget", "summary"]], ["ambient", "Ambient clock (lock screen)", "#/ambient", "sleep", ["clock", "screensaver", "always on", "tv"]],
 ];
 for (const [id, label, href, ic, kw] of SCREENS) registerCommand({ id: "wx:" + id, label, icon: ic, keywords: kw, run: () => go(href) });
@@ -241,6 +273,12 @@ registerCommand({ id: "wx:voice", label: "Summary personality: plain / friendly 
 registerCommand({ id: "wx:clock", label: "Switch 12 / 24-hour clock", icon: "timer", keywords: ["time format", "am pm"], run: () => { const c = store.get("clock", "auto"), n = c === "24" ? "12" : "24"; store.set("clock", n); toast(n + "-hour clock"); router.render(); } });
 registerCommand({ id: "wx:nudge", label: "Rain-soon nudges on/off", icon: "timer", keywords: ["notification", "rain starting"], run: async () => { const on = !store.get("nudgeRain", false); if (on) { const { askNotify } = await import("./nudges.js"); await askNotify(); } store.set("nudgeRain", on); toast(on ? "Rain nudges on (while FreeWeather is open)." : "Rain nudges off."); } });
 registerCommand({ id: "wx:goto", input: true, icon: "search", label: (q) => `Weather in "${q}"`, run: async (q) => { try { const { searchPlaces } = await import("./api.js"); const r = await searchPlaces(q); if (r[0]) { places.setTemp(r[0]); go("#/"); } else toast(`No place called "${q}".`); } catch { toast("Search isn't available offline."); } } });
+registerCommand({ id: "wx:newrule", label: "New weather alert rule", icon: "flag", keywords: ["notify me", "frost", "custom alert"], run: () => ruleDialog().then((ok) => { if (ok) go("#/rules"); }) });
+registerCommand({ id: "wx:newtrip", label: "Plan a trip", icon: "route", keywords: ["travel", "packing", "holiday"], run: () => tripDialog().then((ok) => { if (ok) go("#/trips"); }) });
+registerCommand({ id: "wx:csv", label: "Export forecast as CSV", icon: "download", keywords: ["spreadsheet", "excel", "data", "download"], run: () => { const p = places.current(), s = p && data.get(p); if (s) import("./export.js").then((m) => m.exportCSV(p, s)); } });
+registerCommand({ id: "wx:story", label: "Read the day ahead aloud", icon: "volume", keywords: ["story", "summary", "narrative"], run: () => { const p = places.current(), s = p && data.get(p); if (s) Promise.all([import("./story.js"), import("./a11y.js"), import("./ui.js")]).then(([st, a, u]) => { const f = u.wxFmt(s.fc.timezone), w = st.weatherStory(s.fc, f); a.speak(w.periods.map((x) => x.name + ": " + x.text).join(" ") + " " + st.weekAhead(s.fc, f).text); }); } });
+registerCommand({ id: "wx:radarspeed", label: "Radar: change playback speed", icon: "speed", when: () => route() === "radar", run: () => radarDo((r) => r.cycleSpeed()) });
+registerCommand({ id: "wx:trip", input: true, icon: "route", label: (q) => `Plan a trip to "${q}"`, run: async (q) => { try { const { searchPlaces } = await import("./api.js"); const r = await searchPlaces(q); if (!r[0]) { toast(`No place called "${q}".`); return; } const p = r[0], d = (n) => new Date(Date.now() + n * 86400e3).toISOString().slice(0, 10); const all = (await import("./trips-ui.js")).allTrips(); store.set("trips", [...all, { id: "t" + Date.now().toString(36), name: "", place: { name: p.name, admin: p.admin, country: p.country, lat: p.lat, lon: p.lon }, start: d(7), end: d(11), packed: {} }]); go("#/trips"); toast(`Trip to ${p.name} added; tap the pencil to set the dates.`); } catch { toast("Search isn't available offline."); } } });
 let placeCmdOffs = [];
 function registerPlaceCommands() {
   placeCmdOffs.forEach((f) => f());
@@ -276,6 +314,14 @@ shortcut("s", "Share forecast", shareCurrent);
 shortcut("w", "Weather maps", () => go("#/maps"));
 shortcut("n", "Night sky", () => go("#/astro"));
 shortcut("c", "Ambient clock", () => go("#/ambient"));
+shortcut("o", "Models & confidence", () => go("#/models"));
+shortcut("y", "This year so far", () => go("#/year"));
+shortcut("v", "Sun & skin (UV)", () => go("#/uv"));
+shortcut("p", "Trips & packing", () => go("#/trips"));
+shortcut("l", "My alerts", () => go("#/rules"));
+shortcut("shift+e", "Export forecast as CSV", () => { const p = places.current(), s = p && data.get(p); if (s) import("./export.js").then((m) => m.exportCSV(p, s)); });
+shortcut(">", "Radar: faster", () => radarDo((r) => r.faster()), { when: () => route() === "radar" });
+shortcut("<", "Radar: slower", () => radarDo((r) => r.slower()), { when: () => route() === "radar" });
 shortcut("shift+s", "Share a weather card image", () => { const p = places.current(), s = p && data.get(p); if (s) import("./sharecard.js").then((m) => m.shareCardDialog(p, s)); });
 shortcut(" ", "Radar: play / pause", () => radarDo((r) => r.toggle()), { when: () => route() === "radar" || route() === "maps" });
 shortcut(",", "Radar: previous frame", () => radarDo((r) => { r.toggle(false); r.step(-1); }), { when: () => route() === "radar" || route() === "maps" });
@@ -289,6 +335,9 @@ gamepadMap[5] = () => places.step(1);          // RB: next place
 gamepadMap[9] = () => go("#/");                // Menu: home
 gamepadMap[6] = () => radarDo((r) => { r.toggle(false); r.step(-1); }); // LT: radar / map time back
 gamepadMap[7] = () => radarDo((r) => { r.toggle(false); r.step(1); });  // RT: radar / map time forward
+gamepadMap[8] = () => go("#/alerts");          // View: alerts
+gamepadMap[10] = () => go("#/models");         // L3: models & confidence
+gamepadMap[11] = () => go("#/uv");             // R3: sun & UV
 // Swipe left/right on the hero to switch places (phones).
 let sx = null;
 main.addEventListener("touchstart", (e) => { sx = e.target.closest(".wx-hero, .compact, .tv, .watch") ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
@@ -315,12 +364,16 @@ extraSettings.weather = () => {
       sw("Alert notifications", "New warnings while FreeWeather is open.", () => notifyOn(), async (v, i) => { if (v) i.checked = await enableNotify(); else store.set("notify", false); }),
       sw("Show my location in places", "", () => store.get("useGps", true), (v) => { store.set("useGps", v); router.render(); }),
       ...weatherPrefRows(() => router.render()),
+      h("label.field.grow", h("span", "Skin type (for sunburn times)"), h("select.input", { onchange: (e) => { const v = +e.target.value; store.set("skin", v ? { spf: 1, ...(store.get("skin", null) || {}), type: v } : null); router.render(); } },
+        [["0", "Not set"], ["1", "I · very fair, always burns"], ["2", "II · fair, usually burns"], ["3", "III · medium, sometimes burns"], ["4", "IV · olive, rarely burns"], ["5", "V · brown, very rarely burns"], ["6", "VI · dark, almost never burns"]]
+          .map(([v, l]) => h("option", { value: v, selected: String(store.get("skin", null)?.type || 0) === v }, l)))),
       h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear saved forecasts?", "Offline copies of forecasts and history are deleted. Your places stay.", "Clear", true)) { await db.clear("cache"); toast("Saved forecasts cleared."); } } }, "Clear saved forecasts"),
       h("div.about.small",
         h("strong", "Data & credits"),
         h("p", { html: 'Weather, air quality, pollen, marine, history and geocoding by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>, licensed <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (models from national weather services; air quality from <a href="https://atmosphere.copernicus.eu/" target="_blank" rel="noopener">CAMS / Copernicus</a>).' }),
         h("p", { html: 'Rain radar by <a href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a>. Map tiles © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors; place names for "my location" by <a href="https://nominatim.org/" target="_blank" rel="noopener">Nominatim</a> (ODbL).' }),
         h("p", { html: 'US official alerts from the <a href="https://www.weather.gov/" target="_blank" rel="noopener">National Weather Service</a>. FreeWeather\'s own alerts are computed hints, not official warnings.' }),
+        h("p", { html: 'Model comparison, ensembles, previous runs and river flow (<a href="https://www.globalfloods.eu/" target="_blank" rel="noopener">GloFAS</a>, Copernicus) also via Open-Meteo.' }),
         h("p", { html: 'Satellite imagery from <a href="https://earthdata.nasa.gov/gibs" target="_blank" rel="noopener">NASA GIBS</a>. Kp index and aurora nowcast from <a href="https://www.swpc.noaa.gov/" target="_blank" rel="noopener">NOAA SWPC</a>. Tropical cyclones from <a href="https://www.gdacs.org/" target="_blank" rel="noopener">GDACS</a>.' }),
         h("p.muted", "No API keys, no accounts, no trackers. Requests go straight from your device to these free services."))));
 };
@@ -354,3 +407,5 @@ let lastForm = device.form;
 addEventListener("fc:device", () => { if (device.form !== lastForm) { lastForm = device.form; if (route() === "home") router.render(); } });
 settings.on("units", () => router.render());
 startNudges(() => { const p = places.current(); return { place: p, s: p && data.get(p) }; });
+// Your own alert rules: also checked every 5 minutes (the hour windows move on).
+setInterval(() => { const p = places.current(), s = p && data.get(p); if (s) { try { checkRules(p, s); } catch {} } }, 5 * 60e3);

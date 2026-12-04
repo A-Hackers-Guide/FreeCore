@@ -5,7 +5,7 @@
 // to zoom 7; deeper zooms scale those tiles up.
 import { h, icon, iconBtn, device } from "../core/core.js";
 import { radarIndex } from "./api.js";
-import { tTime, tDay } from "./wx.js";
+import { tTime, tDay, store } from "./wx.js";
 
 const D2R = Math.PI / 180;
 const project = (lat, lon) => {
@@ -156,7 +156,13 @@ export function radarView(place, { onPick, compact = false } = {}) {
   const time = h("strong.radar-time", "Loading radar…");
   const slider = h("input.range", { type: "range", min: "0", max: "0", value: "0", "aria-label": "Radar time", oninput: () => show(+slider.value) });
   const playBtn = iconBtn("play", "Play", () => toggle(), "fill");
-  const ui = h("div.tmap-ui.radar-bar", playBtn, h("div.radar-tl", time, slider), compact ? null : h("label.radar-op.small", "Opacity",
+  // Playback speed (saved) and a link to the forecast rain map for the hours ahead.
+  const SPEEDS = [0.5, 1, 2, 4];
+  let speed = SPEEDS.includes(+store.get("radarSpeed", 1)) ? +store.get("radarSpeed", 1) : 1;
+  const speedBtn = h("button.btn.ghost.sm.radar-speed", { type: "button", title: "Playback speed", "aria-label": "Playback speed", onclick: () => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]) }, speed + "×");
+  function setSpeed(v) { speed = v; store.set("radarSpeed", v); speedBtn.textContent = v + "×"; }
+  const ahead = compact ? null : h("a.btn.ghost.sm.radar-ahead", { href: "#/maps?layer=rain", title: "Forecast rain map for the next 48 hours" }, "Next 48 h →");
+  const ui = h("div.tmap-ui.radar-bar", playBtn, h("div.radar-tl", time, slider), compact ? null : speedBtn, ahead, compact ? null : h("label.radar-op.small", "Opacity",
     h("input.range", { type: "range", min: "0.2", max: "1", step: "0.05", value: String(opacity), "aria-label": "Radar opacity", oninput: (e) => { opacity = +e.target.value; if (layers[idx]) layers[idx].el.style.opacity = opacity; } })));
   const zoom = h("div.tmap-ui.radar-zoom", iconBtn("add", "Zoom in", () => map.zoomBy(1)), iconBtn("remove", "Zoom out", () => map.zoomBy(-1)), iconBtn("myLocation", "Back to " + place.name, () => map.setView(place.lat, place.lon, 7)));
   const legend = h("div.tmap-ui.radar-legend", h("span", "Light"), h("i"), h("span", "Heavy"));
@@ -191,7 +197,7 @@ export function radarView(place, { onPick, compact = false } = {}) {
     if (!ready(next) && waited < 4000) { waited += 200; timer = setTimeout(tick, 200); return; }
     waited = 0;
     show(idx + 1);
-    timer = setTimeout(tick, idx === frames.length - 1 ? 1600 : 600);
+    timer = setTimeout(tick, (idx === frames.length - 1 ? 1800 : 600) / speed);
   }
   radarIndex().then((r) => {
     host = r.host;
@@ -207,5 +213,8 @@ export function radarView(place, { onPick, compact = false } = {}) {
 
   map.on("click", (ll) => onPick && onPick(ll.lat, ll.lon));
   box.map = map; box.toggle = toggle; box.step = (d) => show(idx + d);
+  box.faster = () => setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(speed) + 1)]);
+  box.cycleSpeed = () => speedBtn.click();
+  box.slower = () => setSpeed(SPEEDS[Math.max(0, SPEEDS.indexOf(speed) - 1)]);
   return box;
 }
