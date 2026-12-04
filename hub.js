@@ -1,4 +1,4 @@
-import { h, icon, iconBtn, APPS, appIcon, boot, openSettings, install, canInstall, applyTheme, device, installSteps, storageInfo, fmt, toast, openPalette, backupDialog, registerCommand } from "./core/core.js";
+import { h, icon, iconBtn, APPS, ALL_APPS, appIcon, boot, openSettings, install, canInstall, applyTheme, device, installSteps, storageInfo, fmt, toast, openPalette, backupDialog, registerCommand } from "./core/core.js";
 
 boot("hub");
 applyTheme();
@@ -78,7 +78,10 @@ document.body.append(h("div.hub",
     h("span", { html: icon("search"), style: "display:contents" }), h("span.grow", "Open an app or search any action…"), h("kbd.badge", device.apple ? "⌘K" : "Ctrl K")),
   h("div.section", h("h2", "The apps")),
   h("div.apps", apps.map((a) => h("a.app-card", { href: a.path, style: { "--c": a.color } },
-    appIcon(a, 56), h("h3", a.name), h("p", a.desc), h("span.go", "Open ", h("span", { html: icon("back"), style: "display:contents" }))))),
+    appIcon(a, 56), h("h3", a.name), h("p", a.desc), h("span.go", "Open ", h("span", { html: icon("back"), style: "display:contents" })))),
+    // Apps still being built: shown, but not a link until they ship.
+    ALL_APPS.filter((a) => a.soon).map((a) => h("div.app-card.soon", { style: { "--c": a.color }, "aria-disabled": "true" },
+      appIcon(a, 56), h("h3", a.name, h("span.badge", "Coming soon")), h("p", a.desc), h("span.go.muted", "Being built now")))),
   h("div.section", h("h2", "Get them as apps"), h("span.small.muted", device.label())),
   h("div.card.stack",
     h("p", device.form === "tv"
