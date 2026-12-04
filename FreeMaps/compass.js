@@ -11,6 +11,7 @@ import { allFormats, parseAnyCoord } from "./coords.js";
 import { sunPosition, moonPosition } from "./sky.js";
 import { elevationAt } from "./terrain.js";
 import { app, ico, ibtn, header, copyText, distText, eleText, pinMarker } from "./ui.js";
+import { latLon, text } from "./safe.js";
 import { pickPlaceDialog } from "./saved.js";
 
 /* ------------------------------------------------ compass */
@@ -36,7 +37,8 @@ const DIAL = (() => {
 
 export function compassView(params, query, isCurrent) {
   app.view("compass", "full");
-  const target = query.lat && query.lon ? { lat: +query.lat, lon: +query.lon, name: query.name || formatLatLon(+query.lat, +query.lon) } : null;
+  const tll = latLon(query.lat, query.lon); // a link's coordinates: finite and on Earth
+  const target = tll ? { ...tll, name: text(query.name, 200) || formatLatLon(tll.lat, tll.lon) } : null;
   if (target) app.addViewMarker({ lon: target.lon, lat: target.lat, el: pinMarker("flag", { title: target.name, color: "#e0405e" }), z: 5 });
   const svgNode = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svgNode.setAttribute("viewBox", "0 0 200 200"); svgNode.setAttribute("class", "fm-dial"); svgNode.setAttribute("role", "img"); svgNode.setAttribute("aria-label", "Compass dial");
@@ -151,7 +153,7 @@ export function coordsView(params, query, isCurrent) {
   app.onMapClick = (e) => { const [lon, lat] = e.lngLat; input.value = formatLatLon(lat, lon, 6); show({ lat, lon }, "map point"); return true; };
   app.onMapEnter = (lon, lat) => { input.value = formatLatLon(lat, lon, 6); show({ lat, lon }, "map point"); return true; };
   app.onLeave(() => { app.onMapEnter = null; });
-  const start = query.lat && query.lon ? { lat: +query.lat, lon: +query.lon } : (() => { const [lon, lat] = app.map.getCenter(); return { lat, lon }; })();
+  const start = latLon(query.lat, query.lon) || (() => { const [lon, lat] = app.map.getCenter(); return { lat, lon }; })();
   const node = h("div.fm-coordsview",
     header("Coordinates", { onClose: app.back, sub: "Convert between formats · tap the map to pick a point" }),
     input, status, out,

@@ -147,9 +147,15 @@ function parseRule(text) {
 }
 
 // Parses a value; throws on syntax we don't understand.
+// OSM limits a tag value to 255 characters. Anything much longer (a restored
+// backup, a broken API answer) is refused up front: the rule splitter looks
+// ahead at every comma, which on a megabyte of commas took minutes.
+export const OH_MAX_CHARS = 1000;
 export function parseOH(value) {
-  const src = String(value ?? "").trim();
+  if (typeof value !== "string" && typeof value !== "number") throw new Error("empty");
+  const src = String(value).trim();
   if (!src) throw new Error("empty");
+  if (src.length > OH_MAX_CHARS) throw new Error("too long");
   if (/\beaster\b|\bschool\b/i.test(src)) throw new Error("unsupported");
   return splitRules(src).map((r) => ({ ...parseRule(r.text), sep: r.sep }));
 }

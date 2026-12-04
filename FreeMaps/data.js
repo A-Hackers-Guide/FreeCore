@@ -2,8 +2,18 @@
 // preferences and recent searches in localStorage (core makeStore).
 import { openDB, makeStore, uid } from "../core/core.js";
 import { normLabels, planImport } from "./placesio.js";
+import { cleanPlace, cleanList, cleanTrack, cleanStored, cleanPoints, latLon, osmRef, text } from "./safe.js";
 
-export const store = makeStore("freemaps");
+// Everything read back from storage may come from a restored backup (or a
+// file edited by hand), so records are cleaned on the way out: text fields are
+// strings, colours are #hex, positions are on Earth (safe.js). Settings keep
+// the type of their default.
+const rawStore = makeStore("freemaps");
+export const store = {
+  ...rawStore,
+  get: (k, def) => cleanStored(k, rawStore.get(k, def), def),
+  update(k, def, fn) { const v = fn(store.get(k, def)); rawStore.set(k, v); return v; },
+};
 export const db = openDB("freemaps", ["places", "lists", "tracks", "state"]);
 
 export const DEFAULT_LISTS = [
@@ -20,13 +30,13 @@ const changed = (what) => subs.forEach((f) => f(what));
 
 /* ------------------------------------------------ lists */
 export async function getLists() {
-  const stored = await db.all("lists");
+  const stored = (await db.all("lists")).map(cleanList).filter(Boolean);
   const map = new Map(DEFAULT_LISTS.map((l) => [l.id, { ...l }]));
-  for (const l of stored) map.set(l.id, { ...(map.get(l.id) || {}), ...l });
+  for (const l of stored) map.set(l.id, { ...(map.get(l.id) || {}), ...l, builtin: (map.get(l.id) || {}).builtin });
   return [...map.values()].sort((a, b) => (b.builtin ? 1 : 0) - (a.builtin ? 1 : 0) || (a.created || 0) - (b.created || 0));
 }
 export async function saveList(list) {
-  const l = { id: list.id || uid(), name: list.name || "List", icon: list.icon || "bookmark", color: list.color || LIST_COLORS[2], created: list.created || Date.now(), builtin: list.builtin };
+  const l = cleanList({ id: list.id || uid(), name: list.name || "List", icon: list.icon || "bookmark", color: list.color || LIST_COLORS[2], created: list.created || Date.now(), builtin: list.builtin });
   await db.put("lists", l.id, l);
   changed("lists");
   return l;
@@ -42,15 +52,17 @@ export async function deleteList(id) {
 // place: { id, name, lat, lon, address, type, icon, osm, list, kind: "home"|"work"|undefined, note, labels: [], created }
 // labels (round 6) are free-text tags across lists; records saved before
 // round 6 simply have none (read as []), so no migration step is needed.
-export async function getPlaces() { return (await db.all("places")).sort((a, b) => (b.created || 0) - (a.created || 0)); }
+const allPlaces = async () => (await db.all("places")).map(cleanPlace).filter((p) => p && p.id);
+export async function getPlaces() { return (await allPlaces()).sort((a, b) => (b.created || 0) - (a.created || 0)); }
 export async function savePlace(p) {
-  const rec = { id: p.id || uid(), name: p.name || "Saved place", lat: +p.lat, lon: +p.lon, address: p.address || "", type: p.type || "",
+  const rec = cleanPlace({ id: p.id || uid(), name: p.name || "Saved place", lat: +p.lat, lon: +p.lon, address: p.address || "", type: p.type || "",
     icon: p.icon || "place", osm: p.osm || null, list: p.list || (p.kind ? null : "favourites"), kind: p.kind || null, note: p.note || "", created: p.created || Date.now(),
-    tags: p.tags && Object.keys(p.tags).length ? p.tags : null, // OSM details kept for offline viewing
-    labels: normLabels(p.labels) };
+    tags: p.tags && typeof p.tags === "object" && Object.keys(p.tags).length ? p.tags : null, // OSM details kept for offline viewing
+    labels: normLabels(p.labels) });
+  if (!rec || !rec.id) throw new Error("This place has no valid position.");
   if (rec.kind) {
     // only one home and one work
-    for (const o of await db.all("places")) if (o.kind === rec.kind && o.id !== rec.id) await db.del("places", o.id);
+    for (const o of await db.all("places")) if (o && o.kind === rec.kind && o.id !== rec.id) await db.del("places", o.id);
   }
   await db.put("places", rec.id, rec);
   changed("places");
@@ -58,10 +70,10 @@ export async function savePlace(p) {
 }
 export async function deletePlace(id) { await db.del("places", id); changed("places"); }
 export async function findSaved(place) {
-  const all = await db.all("places");
+  const all = await allPlaces();
   return all.filter((s) => !s.kind && ((place.osm && s.osm === place.osm) || (Math.abs(s.lat - place.lat) < 1e-5 && Math.abs(s.lon - place.lon) < 1e-5)));
 }
-export async function getKind(kind) { return (await db.all("places")).find((p) => p.kind === kind) || null; }
+export async function getKind(kind) { return (await allPlaces()).find((p) => p.kind === kind) || null; }
 
 export function placesToGeoJSON(places, lists) {
   const ln = Object.fromEntries(lists.map((l) => [l.id, l.name]));
@@ -80,13 +92,14 @@ export async function importPlacesGeoJSON(gj) {
   const feats = gj.type === "FeatureCollection" ? gj.features : gj.type === "Feature" ? [gj] : [];
   const lists = await getLists();
   const byName = new Map(lists.map((l) => [l.name.toLowerCase(), l]));
-  const existing = await db.all("places");
+  const existing = await allPlaces();
   let n = 0;
   for (const f of feats) {
     if (!f || !f.geometry || f.geometry.type !== "Point") continue;
-    const [lon, lat] = f.geometry.coordinates;
-    if (!isFinite(lat) || !isFinite(lon)) continue;
-    const pr = f.properties || {};
+    const ll = Array.isArray(f.geometry.coordinates) ? latLon(f.geometry.coordinates[1], f.geometry.coordinates[0]) : null;
+    if (!ll) continue;
+    const { lat, lon } = ll;
+    const pr = f.properties && typeof f.properties === "object" ? f.properties : {};
     let listId = "favourites";
     if (pr.list) {
       let l = byName.get(String(pr.list).toLowerCase());
@@ -95,8 +108,8 @@ export async function importPlacesGeoJSON(gj) {
     }
     const dup = existing.find((e) => Math.abs(e.lat - lat) < 1e-6 && Math.abs(e.lon - lon) < 1e-6 && e.name === (pr.name || pr.title));
     if (dup) continue;
-    await savePlace({ name: pr.name || pr.title || "Imported place", lat, lon, address: pr.address || pr.description || "", type: pr.type || "", osm: pr.osm || null,
-      list: pr.kind ? null : listId, kind: pr.kind === "home" || pr.kind === "work" ? pr.kind : null, note: pr.note || "", labels: pr.labels, created: Date.parse(pr.created) || Date.now() });
+    await savePlace({ name: text(pr.name, 300) || text(pr.title, 300) || "Imported place", lat, lon, address: text(pr.address, 500) || text(pr.description, 500), type: text(pr.type, 120), osm: osmRef(pr.osm),
+      list: pr.kind ? null : listId, kind: pr.kind === "home" || pr.kind === "work" ? pr.kind : null, note: text(pr.note, 5000), labels: Array.isArray(pr.labels) ? pr.labels : [], created: Date.parse(pr.created) || Date.now() });
     n++;
   }
   return n;
@@ -107,7 +120,7 @@ export async function importPlacesGeoJSON(gj) {
 // a list name go to listId; extraLabels are added to every record.
 // Returns { added, dupes, lookup } (lookup = records that still need coordinates).
 export async function importPlaces(records, { listId = "favourites", extraLabels = [], icon = "place" } = {}) {
-  const existing = await db.all("places");
+  const existing = await allPlaces();
   const plan = planImport(records, existing);
   const lists = await getLists();
   const byName = new Map(lists.map((l) => [l.name.toLowerCase(), l]));
@@ -119,18 +132,18 @@ export async function importPlaces(records, { listId = "favourites", extraLabels
   };
   const recs = [];
   for (const r of plan.fresh) {
-    const rec = { id: uid(), name: String(r.name || "Imported place").slice(0, 200), lat: +r.lat, lon: +r.lon, address: r.address || "", type: r.type || "", icon,
-      osm: r.osm || null, list: await listFor(r.list), kind: null, note: r.note || "", created: r.created || Date.now(), tags: null,
-      labels: normLabels([...(r.labels || []), ...extraLabels]) };
-    recs.push([rec.id, rec]);
+    const rec = cleanPlace({ id: uid(), name: text(r.name, 200) || "Imported place", lat: +r.lat, lon: +r.lon, address: r.address, type: r.type, icon,
+      osm: r.osm, list: await listFor(text(r.list, 60)), kind: null, note: r.note, created: r.created || Date.now(), tags: null,
+      labels: normLabels([...(Array.isArray(r.labels) ? r.labels : []), ...extraLabels].map((x) => text(x, 40)).filter(Boolean)) });
+    if (rec) recs.push([rec.id, rec]);
   }
   if (recs.length) { await db.putMany("places", recs); changed("places"); }
   return { added: recs.length, dupes: plan.dupes.length, lookup: plan.lookup };
 }
 // Replaces a place's labels.
 export async function setLabels(id, labels) {
-  const p = await db.get("places", id);
-  if (!p) return null;
+  const p = cleanPlace(await db.get("places", id));
+  if (!p || !p.id) return null;
   const rec = { ...p, labels: normLabels(labels) };
   await db.put("places", id, rec);
   changed("places");
@@ -150,9 +163,14 @@ export function clearRecent() { store.set("recent", []); changed("recent"); }
 
 /* ------------------------------------------------ tracks */
 // track: { id, name, created, points: [[lon, lat, ele, time]], stats, source: "recorded"|"imported", waypoints, color }
-export async function getTracks() { return (await db.all("tracks")).sort((a, b) => (b.created || 0) - (a.created || 0)); }
-export async function getTrack(id) { return db.get("tracks", id); }
-export async function saveTrack(t) { const rec = { ...t, id: t.id || uid(), created: t.created || Date.now() }; await db.put("tracks", rec.id, rec); changed("tracks"); return rec; }
+export async function getTracks() { return (await db.all("tracks")).map(cleanTrack).filter(Boolean).sort((a, b) => (b.created || 0) - (a.created || 0)); }
+export async function getTrack(id) { return cleanTrack(await db.get("tracks", id)); }
+export async function saveTrack(t) {
+  const rec = cleanTrack({ ...t, id: t.id || uid(), created: t.created || Date.now() });
+  if (!rec) throw new Error("This track can't be saved.");
+  await db.put("tracks", rec.id, rec); changed("tracks"); return rec;
+}
+export { cleanPoints };
 export async function deleteTrack(id) { await db.del("tracks", id); changed("tracks"); }
 
 /* ------------------------------------------------ misc state (recording in progress) */

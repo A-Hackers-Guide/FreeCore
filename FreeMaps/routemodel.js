@@ -3,6 +3,7 @@
 // polyline (coords + cumulative metres) and steps that index into it.
 import { cumulative, bboxOf, maneuverIcon, instruction } from "./geo.js";
 import { stepClassShares } from "./routeflags.js";
+import { plainText } from "./safe.js";
 
 export function normalizeRoute(r, mode = "car") {
   const coords = [], steps = [];
@@ -18,7 +19,8 @@ export function normalizeRoute(r, mode = "car") {
       const lanes = ints[0] && Array.isArray(ints[0].lanes) && ints[0].lanes.length > 1 ? ints[0].lanes.map((l) => ({ ind: l.indications || [], valid: !!l.valid, active: !!l.active })) : null;
       const step = {
         type: m.type, modifier: m.modifier, exit: m.exit, location: m.location, bearing_after: m.bearing_after, bearing_before: m.bearing_before,
-        name: s.name || "", ref: s.ref || "", destinations: s.destinations || "", rotary_name: s.rotary_name || "",
+        // Street names come from map data and are shown and spoken: plain text only.
+        name: plainText(s.name, 200), ref: plainText(s.ref, 60), destinations: plainText(s.destinations, 200), rotary_name: plainText(s.rotary_name, 200),
         distance: s.distance, duration: s.duration, idx, leg: li, lanes, ferry: s.mode === "ferry",
         cls: stepClassShares(ints), // share of toll / motorway / tunnel / ferry intersections (route comparison)
       };

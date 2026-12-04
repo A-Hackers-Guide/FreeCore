@@ -4,10 +4,20 @@
 // (the OSM tile policy forbids it). Rain-radar tiles are not cached: they
 // go stale within minutes. Screens that load on demand are still listed
 // here so every screen works offline after the first visit.
+//
+// Opaque (no-CORS) tiles: the transit base map's server sends no CORS header,
+// so its tiles are opaque responses. Core no longer keeps those by default
+// (the browser counts each one as several megabytes of storage quota, and its
+// status can't be checked). We opt in for a small, bounded number: 30 is
+// about one phone screen of the transit map plus its edges, so the last area
+// you looked at still shows offline, while at most ~30 opaque entries can
+// count against the quota (the other tile servers send CORS and are cached
+// normally, up to runtimeMax). Opaque entries are dropped oldest-first; a
+// server error cached as a tile goes away the same way.
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freemaps",
-  version: 8,
+  version: 9,
   shell: ["./", "index.html", "app.js", "style.css", "map.js", "geo.js", "api.js", "services.js", "data.js", "location.js", "nav.js", "navui.js",
     "ui.js", "icons.js", "directions.js", "saved.js", "tracks.js", "measure.js", "weather.js", "reach.js", "placeinfo.js",
     "radar.js", "events.js", "bikes.js", "hike.js", "sky.js", "iss.js", "draw.js", "qr.js", "share.js", "travel.js", "access.js", "quiz.js", "commute.js", "countries.js",
@@ -17,7 +27,7 @@ freecoreSW({
     "routeflags.js", "placename.js", "compare.js", "gbfs.js", "placesio.js", "levels.js", "indoor.js",
     "gpsfilter.js", "stoporder.js", "tripcost.js", "printdir.js", "cluster.js", "reminders.js", "freedrive.js", "mapviews.js", "stoplines.js",
     "tripcalc.js", "transitlines.js", "remindlogic.js", "odometer.js", "viewlogic.js",
-    "routemodel.js", "netpolicy.js", "tour.js", "maplist.js",
+    "routemodel.js", "netpolicy.js", "tour.js", "maplist.js", "safe.js", "xmlscan.js",
     "manifest.webmanifest", "icon.svg", "icon-192.png"],
   runtime: [
     /^https:\/\/tile\.openstreetmap\.org\//,
@@ -32,4 +42,5 @@ freecoreSW({
     /^https:\/\/s3\.amazonaws\.com\/elevation-tiles-prod\//,
   ],
   runtimeMax: 1500,
+  opaque: 30,
 });

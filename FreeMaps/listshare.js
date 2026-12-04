@@ -45,9 +45,26 @@ export function b64urlDecode(str) {
   return out;
 }
 
-async function pipe(bytes, stream) {
-  const res = new Response(new Blob([bytes]).stream().pipeThrough(stream));
-  return new Uint8Array(await res.arrayBuffer());
+// A link is untrusted: its code may be at most CODE_MAX characters, and a
+// compressed one may unpack to at most UNPACKED_MAX bytes (a few kB of
+// deflated zeros would otherwise unpack to gigabytes and freeze the tab).
+// A full 2,000-place list is well under 1 MB of JSON.
+export const CODE_MAX = 2 * 1024 * 1024, UNPACKED_MAX = 4 * 1024 * 1024;
+async function pipe(bytes, stream, max = Infinity) {
+  const reader = new Blob([bytes]).stream().pipeThrough(stream).getReader();
+  const parts = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) { try { await reader.cancel(); } catch {} throw new Error("too large"); }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
 }
 const canZip = () => typeof CompressionStream === "function" && typeof DecompressionStream === "function";
 
@@ -61,13 +78,16 @@ export async function encodeList(list, places) {
   return best;
 }
 export async function decodeList(code) {
-  code = String(code || "").trim();
+  code = typeof code === "string" ? code.trim() : "";
+  if (code.length > CODE_MAX) throw new Error("This list link is too long to open. Ask for the list as a file instead.");
   const kind = code[0], body = code.slice(1);
   let bytes;
   try { bytes = b64urlDecode(body); } catch { throw new Error("This list link is damaged (it may have been cut short)."); }
   if (kind === "z") {
     if (!canZip()) throw new Error("This browser can't open compressed list links. Ask for the list as a file instead.");
-    try { bytes = await pipe(bytes, new DecompressionStream("deflate-raw")); } catch { throw new Error("This list link is damaged (it may have been cut short)."); }
+    try { bytes = await pipe(bytes, new DecompressionStream("deflate-raw"), UNPACKED_MAX); }
+    catch (e) { throw new Error(e && e.message === "too large" ? "This list is too large to open from a link." : "This list link is damaged (it may have been cut short)."); }
+  } else if (kind === "j" && bytes.length > UNPACKED_MAX) { throw new Error("This list is too large to open from a link.");
   } else if (kind !== "j") throw new Error("This doesn't look like a shared FreeMaps list.");
   let o;
   try { o = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new Error("This list link is damaged (it may have been cut short)."); }

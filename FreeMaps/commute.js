@@ -8,7 +8,10 @@ import * as data from "./data.js";
 import { haversine } from "./geo.js";
 import { app, ico, ibtn, header, errorBox, loadingBox, durText } from "./ui.js";
 
-const DEF = { mode: "car", work: "09:00", home: "", days: [1, 2, 3, 4, 5], buffer: 5, remind: false, before: 10, weather: true };
+// auto: work out travel times on the home screen by itself. Off unless you
+// turn it on: each lookup sends your position and your Home or Work to the
+// routing service, and opening the map shouldn't do that unasked.
+const DEF = { mode: "car", work: "09:00", home: "", days: [1, 2, 3, 4, 5], buffer: 5, remind: false, before: 10, weather: true, auto: false };
 const cfg = () => ({ ...DEF, ...app.store.get("commute", {}) });
 const setCfg = (p) => app.store.set("commute", { ...cfg(), ...p });
 const etaCache = new Map();
@@ -84,7 +87,8 @@ export function commuteStrip() {
     if (!home && !work) { el.remove(); return; }
     const c = cfg();
     const row = (kind) => {
-      const r = h("button.fm-commrow", { type: "button", onclick: () => app.go("/commute") }, h("span.fm-qic", ico(kind)), h("span.meta", h("span.title", kind === "home" ? "Home" : "Work"), h("span.sub", "Checking traffic-free travel time…")));
+      const r = h("button.fm-commrow", { type: "button", onclick: () => app.go("/commute") }, h("span.fm-qic", ico(kind)), h("span.meta", h("span.title", kind === "home" ? "Home" : "Work"), h("span.sub", c.auto ? "Checking traffic-free travel time…" : "Tap for travel time")));
+      if (!c.auto) return r;
       commuteInfo(kind).then((i) => {
         const sub = r.querySelector(".sub");
         if (i.here) sub.textContent = "You're here";
@@ -121,7 +125,8 @@ export function commuteView(params, query, isCurrent) {
       h("div.field", h("span", "On"), days),
       h("label.field", h("span", "Spare time"), buf),
       sw("weather", "Allow extra time for rain and snow", "Uses the Open-Meteo forecast where you are"),
-      sw("remind", "Remind me when it's time to leave", "Only while FreeMaps is open — there are no background notifications", async (on) => {
+      sw("auto", "Show travel times on the home screen", "Each time the map opens, your position and Home/Work are sent to the routing service"),
+      sw("remind", "Remind me when it's time to leave", "Only while FreeMaps is open — there are no background notifications. Checks your route to Work with the routing service", async (on) => {
         if (on && "Notification" in window && Notification.permission === "default") { try { await Notification.requestPermission(); } catch {} }
       }),
       h("p.muted.small", "Travel times are typical times without live traffic. Set Home and Work from any place's Save button."));

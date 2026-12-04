@@ -4,6 +4,7 @@
 // with filters, a list (#/events) and detail sheets (#/event/:id).
 import { h, clear, fetchJSON, fmt, toast } from "../core/core.js";
 import { haversine, formatLatLon } from "./geo.js";
+import { text as str, httpUrl } from "./safe.js";
 import { app, ico, ibtn, header, errorBox, loadingBox, distText } from "./ui.js";
 import { iconPath } from "./icons.js";
 
@@ -30,7 +31,7 @@ async function loadQuakes(period, mag) {
   const j = await fetchJSON(`https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/${feed}.geojson`, { timeout: 20000 });
   return (j.features || []).filter((f) => f.geometry && (f.properties.mag ?? 0) >= mag).map((f) => {
     const p = f.properties, [lon, lat, depth] = f.geometry.coordinates;
-    return { id: "q:" + f.id, kind: "quake", title: p.title || `M${p.mag} earthquake`, place: p.place || "", mag: p.mag, depth, lon, lat, time: new Date(p.time),
+    return { id: "q:" + f.id, kind: "quake", title: str(p.title, 300) || `M${p.mag} earthquake`, place: str(p.place, 300), mag: +p.mag || 0, depth, lon, lat, time: new Date(p.time),
       updated: new Date(p.updated), tsunami: !!p.tsunami, felt: p.felt, alert: p.alert, url: p.url, sig: p.sig, magType: p.magType, source: "USGS" };
   });
 }
@@ -41,14 +42,14 @@ async function loadEonet(period) {
   for (const e of j.events || []) {
     const cat = (e.categories && e.categories[0] && e.categories[0].id) || "other";
     if (cat === "earthquakes") continue; // USGS covers these better
-    const kind = KINDS[cat] ? cat : "other";
+    const kind = Object.prototype.hasOwnProperty.call(KINDS, cat) ? cat : "other";
     const geos = (e.geometry || []).filter((g) => g.type === "Point" && Array.isArray(g.coordinates));
     const polys = (e.geometry || []).filter((g) => g.type === "Polygon");
     let last = geos[geos.length - 1], lon, lat;
     if (last) [lon, lat] = last.coordinates;
     else if (polys.length) { const ring = polys[polys.length - 1].coordinates[0]; lon = ring.reduce((a, c) => a + c[0], 0) / ring.length; lat = ring.reduce((a, c) => a + c[1], 0) / ring.length; last = polys[polys.length - 1]; }
     else continue;
-    out.push({ id: "e:" + e.id, kind, title: e.title, place: e.description || "", lon, lat, time: new Date(last.date), track: geos.length > 1 ? geos.map((g) => g.coordinates) : null,
+    out.push({ id: "e:" + e.id, kind, title: str(e.title, 300), place: str(e.description, 2000), lon, lat, time: new Date(last.date), track: geos.length > 1 ? geos.map((g) => g.coordinates) : null,
       trackTimes: geos.length > 1 ? geos.map((g) => new Date(g.date)) : null, magnitude: last.magnitudeValue != null ? `${last.magnitudeValue} ${last.magnitudeUnit || ""}`.trim() : "",
       sources: (e.sources || []).map((s) => ({ id: s.id, url: s.url })), url: e.link, catTitle: e.categories && e.categories[0] && e.categories[0].title, source: "NASA EONET" });
   }
@@ -228,7 +229,7 @@ export function eventView(params, query, isCurrent) {
       h("dl.fm-facts", facts.map(([k, v]) => [h("dt", k), h("dd", v)])),
       e.place && e.kind !== "quake" ? h("p.fm-note", e.place) : null,
       h("div.fm-sec", "Sources"),
-      h("div.list", links.filter((l) => l[1]).map(([label, url]) => h("a.item", { href: url, target: "_blank", rel: "noopener" }, h("span.thumb", ico("openInNew")), h("span.meta", h("span.title", label), h("span.sub", url.replace(/^https?:\/\//, "").slice(0, 60)))))),
+      h("div.list", links.map(([label, url]) => [str(label, 80), httpUrl(url)]).filter((l) => l[1]).map(([label, url]) => h("a.item", { href: url, target: "_blank", rel: "noopener" }, h("span.thumb", ico("openInNew")), h("span.meta", h("span.title", label), h("span.sub", url.replace(/^https?:\/\//, "").slice(0, 60)))))),
       h("p.muted.small.fm-credit", e.kind === "quake" ? "Earthquake data: U.S. Geological Survey (public domain)." : "Event data: NASA Earth Observatory Natural Event Tracker (EONET). Not for emergency use."));
   };
   if (!EV.on) setEvents(true);

@@ -5,6 +5,7 @@
 // Nothing is ever sent without you pressing Send. Settings stay on this device.
 import { h, clear, toast, fmt, notify, askNotify, haptic, sendToMessenger } from "../core/core.js";
 import { Loc } from "./location.js";
+import { plainText } from "./safe.js";
 import { navState } from "./navui.js";
 import { app, ico, header, distText } from "./ui.js";
 
@@ -35,7 +36,7 @@ function schedule() {
 function remind() {
   const s = get();
   if (!s.on) return;
-  const who = s.contact ? ` with ${s.contact}` : "";
+  const who = plainText(s.contact, 80) ? ` with ${plainText(s.contact, 80)}` : "";
   haptic("warn");
   notify("Time to check in", { body: `Tap to send your location${who}.`, tag: "freemaps-checkin", requireInteraction: true, onclick: () => { window.focus(); compose("ok"); } });
   toast(`Time to check in${who}`, { action: "Check in", onAction: () => compose("ok"), ms: 30000, id: "checkin" });

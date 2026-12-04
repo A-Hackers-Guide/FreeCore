@@ -4,6 +4,7 @@ import { h, clear, settings } from "../core/core.js";
 import * as api from "./api.js";
 import { formatLatLon, polygonArea } from "./geo.js";
 import { app, ico, header, errorBox, loadingBox } from "./ui.js";
+import { latLon, ownKey } from "./safe.js";
 
 const SETS = { 15: [5, 10, 15], 30: [10, 20, 30], 60: [15, 30, 60] };
 const COLORS = ["#e0405e", "#f0a020", "#1f9d6b"]; // far → near (drawn biggest first)
@@ -12,10 +13,11 @@ const MODES = ["car", "bike", "foot"];
 export function reachView(params, query, isCurrent) {
   app.view("reach", "half");
   app.setSearchText("");
-  let lat = +query.lat, lon = +query.lon;
-  if (!isFinite(lat) || !isFinite(lon)) { [lon, lat] = app.map.getCenter(); }
+  const ll = latLon(query.lat, query.lon); // a link's coordinates: finite and on Earth
+  let lat = ll ? ll.lat : NaN, lon = ll ? ll.lon : NaN;
+  if (!ll) { [lon, lat] = app.map.getCenter(); }
   let mode = MODES.includes(query.mode) ? query.mode : query.mode === "hike" ? "foot" : "car";
-  let set = SETS[query.t] ? +query.t : 30;
+  let set = ownKey(SETS, query.t) ? +query.t : 30;
   let rings = [], ctl = null, picking = false;
   const body = h("div");
   const modeRow = h("div.fm-modes", { role: "tablist", "aria-label": "Travel mode" });

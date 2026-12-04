@@ -11,6 +11,7 @@ import { NavEngine, Simulator, Voice, remainingWaypoints } from "./nav.js";
 import { bboxOf, haversine, isNight } from "./geo.js";
 import { app, ico, ibtn, maneuverIcon, distText, durText } from "./ui.js";
 import { mi } from "./icons.js";
+import { plainText } from "./safe.js";
 import { lanesEl } from "./directions.js";
 import * as extra from "./navextra.js";
 
@@ -181,6 +182,7 @@ function zoomFor(st, mode) {
 
 // Each prompt goes to the screen-reader log once (kept short: last 5).
 function announce(text) {
+  text = plainText(text, 600);
   if (!S || !text) return;
   const log = S.dom.log;
   log.append(h("p", text));

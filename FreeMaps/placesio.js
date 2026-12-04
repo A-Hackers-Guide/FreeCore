@@ -4,6 +4,8 @@
 // GPX and KML (with KML folders as lists), and exports to CSV and to KML with
 // one folder per list. Nothing is uploaded anywhere.
 
+import { elements, firstText, attrNum, xmlText, XML_MAX_CHARS } from "./xmlscan.js";
+
 /* ------------------------------------------------ labels */
 export const MAX_LABELS = 20;
 // Trimmed, single-spaced, case-insensitively unique, at most 20 of 40 chars.
@@ -147,58 +149,71 @@ export function parsePlacesCSV(text) {
 }
 
 /* ------------------------------------------------ GPX / KML waypoints */
-const xmlUnesc = (s) => String(s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'")
-  .replace(/&#(x?[0-9a-f]+);/gi, (_, n) => String.fromCodePoint(n[0].toLowerCase() === "x" ? parseInt(n.slice(1), 16) : +n)).replace(/&amp;/g, "&");
-const tagOf = (s, t) => { const m = new RegExp(`<(?:\\w+:)?${t}\\b[^>]*>([\\s\\S]*?)</(?:\\w+:)?${t}>`, "i").exec(s); return m ? xmlUnesc(m[1]).trim() : ""; };
-const stripHtml = (s) => String(s || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/[ \t]+/g, " ").replace(/\n\s+/g, "\n").trim();
+const tagOf = (s, t) => firstText(s, t, t === "description" || t === "desc" || t === "cmt" ? 5000 : 300);
+const stripHtml = (s) => String(s || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^<>]{0,500}>/g, " ").replace(/[ \t]+/g, " ").replace(/\n\s+/g, "\n").trim();
+const okXY = (lat, lon) => okLL(lat, lon);
 
 // GPX <wpt> (name, desc / cmt as the note, type as a label) and KML
 // Placemark points; a KML <Folder> name becomes the place's list.
+// Linear-time (xmlscan.js) and capped at MAX_IMPORT_WAYPOINTS: an imported
+// file can't hang the app with unclosed tags or millions of points.
+export const MAX_IMPORT_WAYPOINTS = 10000;
 export function parseWaypointsXML(text) {
   const s = String(text || "");
+  if (s.length > XML_MAX_CHARS) throw new Error("This file is too large to import (over 64 MB).");
   const out = [];
   if (/<kml\b/i.test(s.slice(0, 2000))) {
-    const re = /<Folder\b[^>]*>|<\/Folder>|<Placemark\b[^>]*>([\s\S]*?)<\/Placemark>/gi;
+    const tok = /<(\/?)(?:[\w.-]+:)?(Folder|Placemark|Document)(?![\w.:-])[^<>]{0,4000}?>/gi;
+    const pmClose = /<\/(?:[\w.-]+:)?Placemark\s*>/gi;
     const stack = [];
     let m;
-    while ((m = re.exec(s))) {
-      const tok = m[0];
-      if (/^<Folder/i.test(tok)) {
-        const rest = s.slice(re.lastIndex);
-        const stop = rest.search(/<(Folder|Placemark|Document)\b/i);
-        const nm = /<name\b[^>]*>([\s\S]*?)<\/name>/i.exec(stop >= 0 ? rest.slice(0, stop) : rest);
-        stack.push(nm ? xmlUnesc(nm[1]).trim() : "");
+    while ((m = tok.exec(s)) && out.length < MAX_IMPORT_WAYPOINTS) {
+      const closing = m[1] === "/", kind = m[2].toLowerCase();
+      if (kind === "document") continue;
+      if (kind === "folder") {
+        if (closing) { stack.pop(); continue; }
+        // The folder's own <name> comes before its first child folder/placemark.
+        const from = tok.lastIndex;
+        const next = /<(?:[\w.-]+:)?(?:Folder|Placemark|Document)(?![\w.:-])/gi;
+        next.lastIndex = from;
+        const n = next.exec(s);
+        let nm = "";
+        for (const el of elements(s, "name", from, n ? n.index : s.length)) { nm = xmlText(el.body, 80); break; }
+        if (stack.length < 50) stack.push(nm);
         continue;
       }
-      if (/^<\/Folder/i.test(tok)) { stack.pop(); continue; }
-      const b = m[1] || "";
-      const pt = /<Point\b[\s\S]*?<coordinates>([\s\S]*?)<\/coordinates>/i.exec(b);
-      if (!pt) continue;
-      const [lon, lat] = pt[1].trim().split(/[\s,]+/).map(Number);
-      if (!okLL(lat, lon)) continue;
+      if (closing) continue;
+      pmClose.lastIndex = tok.lastIndex;
+      const c = pmClose.exec(s);
+      if (!c) break; // unclosed placemark: nothing after it can be read
+      const b = s.slice(tok.lastIndex, c.index);
+      tok.lastIndex = pmClose.lastIndex;
+      let coords = "";
+      for (const pt of elements(b, "Point")) { for (const cc of elements(pt.body, "coordinates")) { coords = cc.body; break; } break; }
+      if (!coords) continue;
+      const [lon, lat] = coords.trim().split(/[\s,]+/).slice(0, 2).map(Number);
+      if (!okXY(lat, lon)) continue;
       const folder = stack.filter(Boolean).at(-1) || null;
       out.push({ name: tagOf(b, "name") || "Placemark", lat, lon, address: tagOf(b, "address"), note: stripHtml(tagOf(b, "description")), list: folder, labels: [] });
     }
     return out;
   }
-  const noTrk = s.replace(/<(?:\w+:)?(trk|rte)\b[\s\S]*?<\/(?:\w+:)?\1>/gi, "");
-  const re = /<(?:\w+:)?wpt\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?wpt>)/gi;
-  let m;
-  while ((m = re.exec(noTrk))) {
-    const attr = (a) => { const x = new RegExp(`\\b${a}\\s*=\\s*["']([^"']+)["']`, "i").exec(m[1]); return x ? +x[1] : NaN; };
-    const lat = attr("lat"), lon = attr("lon");
-    if (!okLL(lat, lon)) continue;
-    const inner = m[2] || "";
-    const type = tagOf(inner, "type");
-    out.push({ name: tagOf(inner, "name") || "Waypoint", lat, lon, address: "", note: [tagOf(inner, "desc"), tagOf(inner, "cmt")].filter((x, i, a) => x && a.indexOf(x) === i).map(stripHtml).join("\n"),
-      created: Date.parse(tagOf(inner, "time")) || null, labels: normLabels(type ? [type] : []) });
+  // Waypoints outside tracks and routes.
+  const skip = [];
+  for (const t of ["trk", "rte"]) for (const el of elements(s, t)) skip.push([el.start, el.end]);
+  for (const el of elements(s, "wpt")) {
+    if (out.length >= MAX_IMPORT_WAYPOINTS) break;
+    if (skip.some(([a, b]) => el.start >= a && el.start < b)) continue;
+    const lat = attrNum(el.attrs, "lat"), lon = attrNum(el.attrs, "lon");
+    if (!okXY(lat, lon)) continue;
+    const inner = el.body || "";
+    const type = inner ? tagOf(inner, "type") : "";
+    out.push({ name: (inner && tagOf(inner, "name")) || "Waypoint", lat, lon, address: "", note: inner ? [tagOf(inner, "desc"), tagOf(inner, "cmt")].filter((x, i, a) => x && a.indexOf(x) === i).map(stripHtml).join("\n") : "",
+      created: (inner && Date.parse(tagOf(inner, "time"))) || null, labels: normLabels(type ? [type] : []) });
   }
   return out;
 }
 
-/* ------------------------------------------------ duplicates */
-// A place is a duplicate if one with the same name sits within ~11 m, or any
-// place sits within ~1 m (same pin imported twice).
 export function isDuplicate(a, b) {
   if (!isFinite(a.lat) || !isFinite(b.lat)) return false;
   const dLat = Math.abs(a.lat - b.lat), dLon = Math.abs(a.lon - b.lon);

@@ -13,6 +13,7 @@ import { shareSheet } from "./share.js";
 import { encodeList, decodeList, LINK_MAX } from "./listshare.js";
 import { clusterPoints, clusterBounds, pageSlice } from "./cluster.js";
 import { addReminder } from "./reminders.js";
+import { text as str, latLon, osmRef, hexColor } from "./safe.js";
 import { normLabels, labelCounts, filterSaved, isTakeoutJSON, parseTakeoutJSON, parsePlacesCSV, parseWaypointsXML, placesToCSV, placesToKML } from "./placesio.js";
 
 const placeId = (p) => p.osm ? "osm:" + p.osm : "saved:" + p.id;
@@ -492,6 +493,7 @@ export function placesView(params, query, isCurrent) {
 const baseName = (f) => (f.name || "Imported").replace(/\.(gpx|kml|geojson|json|csv)$/i, "").trim() || "Imported";
 // One file → { records, kind } (kind: takeout | csv | waypoints | geojson), or throws.
 export async function parsePlaceFile(f) {
+  if (f.size > 64 * 1024 * 1024) throw new Error("This file is larger than 64 MB.");
   const text = await f.text();
   const head = text.trimStart().slice(0, 600);
   if (/\.csv$/i.test(f.name) || (!/^[{[<]/.test(head) && /,/.test(head.split(/\r?\n/)[0] || ""))) {
@@ -501,16 +503,19 @@ export async function parsePlaceFile(f) {
   }
   if (head.startsWith("<")) return { records: parseWaypointsXML(text), kind: "waypoints" };
   const j = JSON.parse(text);
-  if (isTakeoutJSON(j)) return { records: parseTakeoutJSON(j), kind: "takeout" };
-  const feats = j.type === "FeatureCollection" ? j.features : j.type === "Feature" ? [j] : [];
+  if (isTakeoutJSON(j)) return { records: parseTakeoutJSON(j).slice(0, 50000), kind: "takeout" };
+  const feats = !j || typeof j !== "object" ? [] : j.type === "FeatureCollection" && Array.isArray(j.features) ? j.features.slice(0, 50000) : j.type === "Feature" ? [j] : [];
   const records = [];
+  // Every field is checked: text fields must be strings (a { style: … } object
+  // as a name would become attributes), positions finite and on Earth.
   for (const ft of feats) {
-    const g = ft && ft.geometry, pr = (ft && ft.properties) || {};
-    if (!g || g.type !== "Point") continue;
-    const [lon, lat] = g.coordinates;
-    if (!isFinite(lat) || !isFinite(lon)) continue;
-    records.push({ name: pr.name || pr.title || "Imported place", lat, lon, address: pr.address || "", note: pr.note || pr.description || "", list: pr.list || null,
-      labels: normLabels(pr.labels || pr.tags || []), created: Date.parse(pr.created) || null, osm: pr.osm || null, type: pr.type || "" });
+    const g = ft && ft.geometry, pr = (ft && ft.properties && typeof ft.properties === "object" && ft.properties) || {};
+    if (!g || g.type !== "Point" || !Array.isArray(g.coordinates)) continue;
+    const ll = latLon(g.coordinates[1], g.coordinates[0]);
+    if (!ll) continue;
+    const labels = Array.isArray(pr.labels) ? pr.labels : Array.isArray(pr.tags) ? pr.tags : [];
+    records.push({ name: str(pr.name, 300) || str(pr.title, 300) || "Imported place", lat: ll.lat, lon: ll.lon, address: str(pr.address, 500), note: str(pr.note, 5000) || str(pr.description, 5000), list: str(pr.list, 60) || null,
+      labels: normLabels(labels.map((x) => str(x, 40)).filter(Boolean)), created: Date.parse(pr.created) || null, osm: osmRef(pr.osm), type: str(pr.type, 120) });
   }
   return { records, kind: "geojson" };
 }

@@ -7,6 +7,7 @@ import { formatLatLon } from "./geo.js";
 import { RADII, MAX_REMINDERS, dueReminders } from "./remindlogic.js";
 export { RADII, COOLDOWN_MS, MAX_REMINDERS, dueReminders } from "./remindlogic.js";
 import { Loc } from "./location.js";
+import { plainText } from "./safe.js";
 import { app, ico, ibtn, distText } from "./ui.js";
 
 const list = () => app.store.get("reminders", []);
@@ -26,7 +27,9 @@ export function initReminders() {
     save(l.map((r) => due.some((d) => d.id === r.id) ? { ...r, fired: now } : r).filter((r) => !(r.once && due.some((d) => d.id === r.id))));
     for (const r of due) {
       haptic("warn");
-      notify(`You're near ${r.name}`, { body: r.note || `Within ${distText(r.radius)} of ${r.name}.`, tag: "fm-rem-" + r.id, url: app.placeUrl ? app.placeUrl({ lat: r.lat, lon: r.lon, name: r.name }) : undefined, fallback: true });
+      // Names and notes are shown as plain text (they may come from a restored backup).
+      const name = plainText(r.name, 120) || "a saved place", note = plainText(r.note, 200);
+      notify(`You're near ${name}`, { body: note || `Within ${distText(r.radius)} of ${name}.`, tag: "fm-rem-" + r.id, url: app.placeUrl ? app.placeUrl({ lat: r.lat, lon: r.lon, name: r.name }) : undefined, fallback: true });
     }
     busy = false;
   });

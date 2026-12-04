@@ -6,6 +6,7 @@ import { h, clear, dialog, fmt, settings } from "../core/core.js";
 import * as svc from "./services.js";
 import { sunTimes, pointAlong, formatLatLon } from "./geo.js";
 import { app, ico, header, errorBox, loadingBox, distText } from "./ui.js";
+import { latLon, text } from "./safe.js";
 
 const deg = () => (settings.get("units") === "imperial" ? "°F" : "°C");
 const T = (v) => (v == null ? "–" : Math.round(v) + "°");
@@ -32,14 +33,16 @@ export function weatherCard(lat, lon, name) {
 export function weatherView(params, query, isCurrent) {
   app.view("weather", "half");
   app.setSearchText("");
-  const lat = +query.lat, lon = +query.lon;
-  if (!isFinite(lat) || !isFinite(lon)) {
+  const ll = latLon(query.lat, query.lon); // a link's coordinates: finite and on Earth
+  const lat = ll ? ll.lat : NaN, lon = ll ? ll.lon : NaN;
+  if (!ll) {
     const [clon, clat] = app.map.getCenter();
     app.replace(`/weather?lat=${clat.toFixed(4)}&lon=${clon.toFixed(4)}`);
     return h("div");
   }
-  const title = query.name || "Weather";
-  const node = h("div.fm-weather", header(title, { sub: query.name ? formatLatLon(lat, lon, 4) : "At the map centre · " + formatLatLon(lat, lon, 3), onClose: app.back }), loadingBox("Loading the forecast…"));
+  const name = text(query.name, 200);
+  const title = name || "Weather";
+  const node = h("div.fm-weather", header(title, { sub: name ? formatLatLon(lat, lon, 4) : "At the map centre · " + formatLatLon(lat, lon, 3), onClose: app.back }), loadingBox("Loading the forecast…"));
   app.addViewMarker({ lon, lat, el: h("div.fm-dot.start", { title }) });
   if (!app.inView(lon, lat)) app.focus(lon, lat, Math.max(app.map.zoom, 11));
   const run = async () => {

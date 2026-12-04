@@ -4,7 +4,7 @@ import * as data from "./data.js";
 import { Loc } from "./location.js";
 import { trackFitBox, exportTCX, activityOf } from "./fitness.js";
 import { ACTIVITIES, guessActivity, movingTime } from "./fitstats.js";
-import { haversine, trackStats, toGPX, parseGPX, parseGeoJSON, parseKML, toKML, trackToGeoJSON, bboxOf, simplify } from "./geo.js";
+import { haversine, trackStats, toGPX, parseGPX, parseGeoJSON, parseKML, toKML, trackToGeoJSON, bboxOf, simplify, MAX_IMPORT_CHARS } from "./geo.js";
 import { app, ico, ibtn, header, errorBox, loadingBox, distText, durText, dotMarker, lineChart } from "./ui.js";
 import { openSavedRoute } from "./directions.js";
 
@@ -166,6 +166,8 @@ export async function importFiles(files) {
   for (const f of files) {
     if (/.csv$/i.test(f.name) && app.importPlacesFlow) { placeFiles.push(f); continue; }
     try {
+      // Refused before reading: a huge file would freeze the page while it loads.
+      if (f.size > MAX_IMPORT_CHARS) throw new Error("It's larger than 64 MB.");
       const text = await f.text();
       if (app.importPlacesFlow && /^s*{/.test(text.slice(0, 50)) && /google_maps_url|"Google Maps URL"|"Location"s*:/.test(text.slice(0, 20000))) { placeFiles.push(f); continue; }
       const isXml = /\.(gpx|kml)$/i.test(f.name) || text.trimStart().startsWith("<");
@@ -180,17 +182,18 @@ export async function importFiles(files) {
         continue;
       }
       if (!parsed.tracks.length) throw new Error("No tracks or points found");
+      if (parsed.thinned) toast("This file has more GPS points than FreeMaps keeps; the tracks were evenly thinned.");
       for (const [i, t] of parsed.tracks.entries()) {
         const pts = t.points.filter((p) => isFinite(p[0]) && isFinite(p[1]));
         if (pts.length < 2) continue;
-        const name = t.name || parsed.name || (parsed.tracks.length > 1 ? `${base} (${i + 1})` : base);
+        const name = t.name || parsed.name || (parsed.tracks.length > 1 ? `${base} (${i + 1})` : base).slice(0, 200);
         const rec = await data.saveTrack({ name, points: pts, stats: trackStats(pts), source: "imported", waypoints: i === 0 ? parsed.waypoints : [] });
         showTrack(rec, true);
         firstId = firstId || rec.id;
         nTracks++;
       }
     } catch (e) {
-      dialog({ title: "Couldn't import " + f.name, body: "This file isn't a GPX, KML or GeoJSON file FreeMaps can read. " + (e.message || "") });
+      dialog({ title: "Couldn't import " + String(f.name).slice(0, 120), body: "This file isn't a GPX, KML or GeoJSON file FreeMaps can read. " + String((e && e.message) || "").slice(0, 300) });
     }
   }
   if (placeFiles.length) app.importPlacesFlow(placeFiles);
@@ -337,7 +340,9 @@ function elevationProfile(points) {
   if (pts.length < 2) return null;
   const W = 320, H = 80;
   const maxD = pts[pts.length - 1][0] || 1;
-  let lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
+  // A loop, not Math.min(...list): spreading a long imported track throws RangeError.
+  let lo = Infinity, hi = -Infinity;
+  for (const p of pts) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }
   if (hi - lo < 10) { hi += 5; lo -= 5; }
   const step = Math.max(1, Math.floor(pts.length / 400));
   const path = pts.filter((_, i) => i % step === 0 || i === pts.length - 1)

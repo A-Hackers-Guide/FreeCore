@@ -62,7 +62,7 @@ export function placeExtras(p) {
         if (!s || !s.extract) return;
         wikiBox.append(h("div.fm-sec", "About"), h("div.fm-wiki", s.thumb ? h("img", { src: s.thumb, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : null,
           h("p", s.extract.length > 420 ? s.extract.slice(0, 400).replace(/\s\S*$/, "") + "…" : s.extract),
-          h("a.small", { href: s.url, target: "_blank", rel: "noopener" }, "Read more on Wikipedia")));
+          s.url ? h("a.small", { href: s.url, target: "_blank", rel: "noopener" }, "Read more on Wikipedia") : null));
       }).catch(() => clear(wikiBox));
     }
     if (!depLoaded && isStop(p)) { depLoaded = true; departuresBox(depBox, p.lat, p.lon, p.name); linesBox.append(stopLinesBox(p)); }
@@ -96,7 +96,7 @@ async function photos(box, p) {
     const list = await svc.commonsNearby(p.lat, p.lon, { radius: p.osm ? 150 : 250 });
     clear(box);
     if (!list.length) { box.append(h("p.muted.small", "No freely licensed photos taken here yet.")); return; }
-    box.append(h("div.fm-photos", list.map((ph) => h("a.fm-photo", { href: ph.url, target: "_blank", rel: "noopener", title: `${ph.title}${ph.artist ? " · " + ph.artist : ""}${ph.license ? " · " + ph.license : ""}` },
+    box.append(h("div.fm-photos", list.filter((ph) => ph.url && ph.thumb).map((ph) => h("a.fm-photo", { href: ph.url, target: "_blank", rel: "noopener", title: `${ph.title}${ph.artist ? " · " + ph.artist : ""}${ph.license ? " · " + ph.license : ""}` },
       h("img", { src: ph.thumb, alt: ph.title, loading: "lazy", referrerpolicy: "no-referrer" })))),
     h("p.muted.small", "Photos from Wikimedia Commons. Tap one for the author and licence."));
   } catch (e) { clear(box).append(errorBox(e.message, () => { clear(box); photos(box, p); })); }

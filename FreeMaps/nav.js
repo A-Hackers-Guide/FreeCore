@@ -3,6 +3,7 @@
 // announce and when to re-route. Voice and simulation helpers at the bottom.
 import { snapToLine, pointAlong, haversine, spokenDistance, wayName, nearestOnSegment, bearing, angleDiff } from "./geo.js";
 import { wrongWay } from "./gpsfilter.js";
+import { plainText } from "./safe.js";
 
 export const OFF_ROUTE_M = 40;       // further than this from the line counts as off route
 export const OFF_ROUTE_MS = 4000;    // ...for at least this long
@@ -368,6 +369,8 @@ export const Voice = {
   rate: 1,
   pending: 0,
   speak(text, prio = 1, force = false) {
+    // Never speak markup: street and place names come from map data and restored backups.
+    text = plainText(text, 600);
     if ((!this.enabled && !force) || !this.supported || !text) return;
     // Urgent prompts cut in; a routine one is dropped when two are already
     // waiting (it would be heard too late to be right).

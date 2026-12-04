@@ -15,6 +15,7 @@ import { Voice } from "./nav.js";
 import { Loc } from "./location.js";
 import { haversine, formatLatLon, compassName, bearing, cumulative, routeChunks, snapToLine, pointBoxes } from "./geo.js";
 import { app, ico, ibtn, header, distText, durText, maneuverIcon, poiMarker, pinMarker, dotMarker } from "./ui.js";
+import { latLonPair, text, ownKey } from "./safe.js";
 import { shareSheet } from "./share.js";
 
 const DRIVE = /^(car|truck|scooter)$/;
@@ -238,8 +239,12 @@ export function shareEta(S) {
 
 export function etaView(params, query) {
   app.view("eta", "half");
+  // Everything here comes from a link anyone could craft: positions must be
+  // on Earth, the name is plain text, and nothing is fetched until you tap.
   const eta = new Date(+query.eta * 60000), sent = new Date(+query.t * 60000);
-  const to = query.to ? query.to.split(",").map(Number) : null, at = query.at ? query.at.split(",").map(Number) : null;
+  const toLL = latLonPair(query.to), atLL = latLonPair(query.at);
+  const to = toLL ? [toLL.lat, toLL.lon] : null, at = atLL ? [atLL.lat, atLL.lon] : null;
+  query = { ...query, n: text(query.n, 120), m: ownKey(api.MODES, query.m) || "", left: isFinite(+query.left) && +query.left >= 0 ? query.left : "" };
   if (to) app.addViewMarker({ lon: to[1], lat: to[0], el: pinMarker("flag", { title: query.n || "Destination", color: "#e0405e" }), z: 4 });
   if (at) app.addViewMarker({ lon: at[1], lat: at[0], el: dotMarker("start", "Position when shared"), z: 3 });
   if (to && at) app.fitBounds([Math.min(to[1], at[1]), Math.min(to[0], at[0]), Math.max(to[1], at[1]), Math.max(to[0], at[0])], 15);

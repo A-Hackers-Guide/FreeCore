@@ -4,7 +4,8 @@
 // current view can be saved as a PNG with a title, scale bar and credits.
 import { h, clear, toast, dialog, confirmDialog, promptDialog, downloadBlob, pickFiles, fmt, settings, uid, menu } from "../core/core.js";
 import * as data from "./data.js";
-import { haversine, polygonArea, niceScale, formatLatLon } from "./geo.js";
+import { haversine, polygonArea, niceScale, formatLatLon, bboxOf } from "./geo.js";
+import { cleanDrawDoc, cleanDrawFeature, text } from "./safe.js";
 import { app, ico, ibtn, header, isMobile, lineChart, climb, eleText, distText } from "./ui.js";
 import * as api from "./api.js";
 import { profileLocal } from "./terrain.js";
@@ -19,8 +20,9 @@ const defaultDoc = () => ({ layers: [{ id: "l1", name: "My drawings", visible: t
 
 async function load() {
   if (DR.loaded) return DR.doc;
-  try { DR.doc = (await data.getState("drawings")) || defaultDoc(); } catch { DR.doc = defaultDoc(); }
-  if (!DR.doc.layers || !DR.doc.layers.length) DR.doc = defaultDoc();
+  // Stored drawings may come from a restored backup: colours must be #hex
+  // (they go into style attributes), positions on Earth, text plain strings.
+  try { DR.doc = cleanDrawDoc(await data.getState("drawings")); } catch { DR.doc = defaultDoc(); }
   DR.loaded = true;
   app.map.redraw();
   return DR.doc;
@@ -145,24 +147,30 @@ export function toGeoJSON(doc = DR.doc) {
 }
 export async function importDrawings(gj) {
   await load();
-  const feats = gj.type === "FeatureCollection" ? gj.features : gj.type === "Feature" ? [gj] : [];
+  if (!gj || typeof gj !== "object") return 0;
+  const feats = gj.type === "FeatureCollection" && Array.isArray(gj.features) ? gj.features.slice(0, 20000) : gj.type === "Feature" ? [gj] : [];
   const byName = new Map(DR.doc.layers.map((l) => [l.name.toLowerCase(), l]));
   let n = 0;
+  // Everything from the file is checked by cleanDrawFeature (colours #hex only, finite coordinates, plain text).
   const add = (type, coords, p) => {
     let layer = DR.doc.active;
-    if (p.layer) { let l = byName.get(String(p.layer).toLowerCase()); if (!l) { l = { id: uid(), name: String(p.layer).slice(0, 60), visible: true }; DR.doc.layers.push(l); byName.set(l.name.toLowerCase(), l); } layer = l.id; }
-    DR.doc.features.push({ id: uid(), layer, type, coords, props: { name: p.name || p.title || "", note: p.description || p.note || "", color: p["marker-color"] || p.stroke || p.fill || COLORS[5],
-      icon: p.icon && ICONS.includes(p.icon) ? p.icon : "place", text: p.text || "", size: +p.size || 16 } });
-    n++;
+    const ln = text(p.layer, 60);
+    if (ln) { let l = byName.get(ln.toLowerCase()); if (!l && DR.doc.layers.length < 100) { l = { id: uid(), name: ln, visible: true }; DR.doc.layers.push(l); byName.set(l.name.toLowerCase(), l); } if (l) layer = l.id; }
+    const f = cleanDrawFeature({ id: uid(), layer, type, coords, props: { name: p.name || p.title || "", note: p.description || p.note || "", color: p["marker-color"] || p.stroke || p.fill || COLORS[5],
+      icon: typeof p.icon === "string" && ICONS.includes(p.icon) ? p.icon : "place", text: p.text || "", size: +p.size || 16 } }, new Set(DR.doc.layers.map((l) => l.id)), DR.doc.active);
+    if (f) { DR.doc.features.push(f); n++; }
   };
+  const ring = (r) => { if (!Array.isArray(r)) return []; r = r.filter(Array.isArray).map((c) => c.slice(0, 2)); if (r.length > 1 && r[0][0] === r.at(-1)[0] && r[0][1] === r.at(-1)[1]) r.pop(); return r; };
+  const line = (l) => (Array.isArray(l) ? l.filter(Array.isArray).map((c) => c.slice(0, 2)) : []);
   for (const f of feats) {
-    const g = f && f.geometry, p = (f && f.properties) || {};
-    if (!g) continue;
+    if (n >= 20000) break;
+    const g = f && f.geometry, p = (f && f.properties && typeof f.properties === "object" && f.properties) || {};
+    if (!g || typeof g !== "object" || !Array.isArray(g.coordinates)) continue;
     if (g.type === "Point") add(p.freemaps === "text" || p.text ? "text" : "marker", g.coordinates.slice(0, 2), p);
-    else if (g.type === "LineString") add("line", g.coordinates.map((c) => c.slice(0, 2)), p);
-    else if (g.type === "Polygon") { const r = g.coordinates[0].map((c) => c.slice(0, 2)); if (r.length > 1 && r[0][0] === r.at(-1)[0] && r[0][1] === r.at(-1)[1]) r.pop(); add("polygon", r, p); }
-    else if (g.type === "MultiPolygon") g.coordinates.forEach((poly) => { const r = poly[0].map((c) => c.slice(0, 2)); r.pop(); add("polygon", r, p); });
-    else if (g.type === "MultiLineString") g.coordinates.forEach((l) => add("line", l.map((c) => c.slice(0, 2)), p));
+    else if (g.type === "LineString") add("line", line(g.coordinates), p);
+    else if (g.type === "Polygon") add("polygon", ring(g.coordinates[0]), p);
+    else if (g.type === "MultiPolygon") g.coordinates.slice(0, 1000).forEach((poly) => add("polygon", ring(Array.isArray(poly) ? poly[0] : null), p));
+    else if (g.type === "MultiLineString") g.coordinates.slice(0, 1000).forEach((l) => add("line", line(l), p));
   }
   save();
   return n;
@@ -337,7 +345,7 @@ export function drawView(params, query, isCurrent) {
   const fitFeatures = (fs) => {
     const pts = fs.flatMap((f) => (f.type === "marker" || f.type === "text" ? [f.coords] : f.coords));
     if (!pts.length) return;
-    app.fitBounds([Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))], 17);
+    app.fitBounds(bboxOf(pts), 17);
   };
   const moreMenu = (e) => menu(e, [
     { label: "Save view as PNG image…", icon: "image", onclick: () => exportPNG() },
@@ -345,7 +353,10 @@ export function drawView(params, query, isCurrent) {
     { label: "Import GeoJSON…", icon: "upload", onclick: async () => {
       const files = await pickFiles({ accept: ".geojson,.json,application/geo+json,application/json" });
       let n = 0;
-      for (const f of files || []) { try { n += await importDrawings(JSON.parse(await f.text())); } catch { toast(`Couldn't read ${f.name}`); } }
+      for (const f of files || []) {
+        if (f.size > 64 * 1024 * 1024) { toast(`${f.name} is too large to import`); continue; }
+        try { n += await importDrawings(JSON.parse(await f.text())); } catch { toast(`Couldn't read ${f.name}`); }
+      }
       if (n) { toast(`Imported ${n} item${n === 1 ? "" : "s"}`); render(); fitFeatures(DR.doc.features.slice(-n)); }
     } },
     { label: "New layer…", icon: "layers", onclick: addLayer },

@@ -5,6 +5,8 @@ export const TILE = 256;
 export const EARTH_R = 6371008.8; // mean radius, metres
 export const MAX_LAT = 85.0511287798;
 import { ohIsOpen, ohState, ohStatusText } from "./oh.js";
+import { elements, elementList, firstText, attrNum, xmlText, XML_MAX_CHARS } from "./xmlscan.js";
+import { text, validLatLon as llOk, thin, MAX_TRACK_POINTS } from "./safe.js";
 
 const D2R = Math.PI / 180;
 const R2D = 180 / Math.PI;
@@ -295,10 +297,6 @@ export function instruction(step, opts = {}) {
 /* ------------------------------------------------------ GPX / GeoJSON */
 
 const xmlEsc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
-const xmlUnesc = (s) => String(s ?? "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-  .replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (_, e) => ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[e.toLowerCase()] ??
-    (e[1] === "x" || e[1] === "X" ? String.fromCodePoint(parseInt(e.slice(2), 16)) : String.fromCodePoint(+e.slice(1))));
-
 // track: { name, points: [[lon, lat, ele?, time?(ms)]], waypoints?: [{ name, lon, lat }] }
 export function toGPX(track) {
   const pts = track.points.map((p) => {
@@ -321,72 +319,133 @@ ${pts}
 `;
 }
 
-// Parses GPX text (tracks, routes, waypoints) without DOMParser, so it works anywhere.
-export function parseGPX(text) {
-  const out = { name: "", tracks: [], waypoints: [] };
-  const tag = (s, t) => { const m = s.match(new RegExp(`<(?:\\w+:)?${t}\\b[^>]*>([\\s\\S]*?)</(?:\\w+:)?${t}>`, "i")); return m ? xmlUnesc(m[1].trim()) : ""; };
-  const attr = (s, a) => { const m = s.match(new RegExp(`\\b${a}\\s*=\\s*["']([^"']+)["']`, "i")); return m ? +m[1] : NaN; };
-  const pts = (body, t) => {
-    const re = new RegExp(`<(?:\\w+:)?${t}\\b([^>]*?)(?:/>|>([\\s\\S]*?)</(?:\\w+:)?${t}>)`, "gi");
-    const list = [];
-    let m;
-    while ((m = re.exec(body))) {
-      const lat = attr(m[1], "lat"), lon = attr(m[1], "lon");
-      if (!isFinite(lat) || !isFinite(lon)) continue;
-      const inner = m[2] || "";
-      const ele = parseFloat(tag(inner, "ele"));
-      const time = Date.parse(tag(inner, "time"));
-      list.push({ p: [lon, lat, isFinite(ele) ? ele : null, isFinite(time) ? time : null], name: tag(inner, "name") });
-    }
-    return list;
-  };
-  const meta = text.match(/<(?:\w+:)?metadata\b[\s\S]*?<\/(?:\w+:)?metadata>/i);
-  out.name = meta ? tag(meta[0], "name") : "";
-  const trkRe = /<(?:\w+:)?trk\b[^>]*>([\s\S]*?)<\/(?:\w+:)?trk>/gi;
-  let m;
-  while ((m = trkRe.exec(text))) {
-    const body = m[1];
-    const name = tag(body.replace(/<(?:\w+:)?trkseg[\s\S]*$/i, ""), "name");
-    const points = pts(body, "trkpt").map((x) => x.p);
-    if (points.length) out.tracks.push({ name, points });
+// Imported files are untrusted: parsing is linear-time (xmlscan.js), points
+// must be finite and on Earth, names are plain capped strings, and a file can
+// hold at most MAX_IMPORT_POINTS points (larger tracks are evenly thinned and
+// flagged `thinned`), MAX_IMPORT_TRACKS tracks and MAX_IMPORT_WAYPOINTS points of interest.
+export const MAX_IMPORT_POINTS = MAX_TRACK_POINTS;
+export const MAX_IMPORT_TRACKS = 500;
+export const MAX_IMPORT_WAYPOINTS = 10000;
+export const MAX_IMPORT_CHARS = XML_MAX_CHARS;
+const tooBig = (text) => { if (typeof text === "string" && text.length > MAX_IMPORT_CHARS) throw new Error("This file is too large to import (over 64 MB)."); };
+const okPt = (lon, lat) => llOk(lat, lon);
+// Thins every track so the file's total stays under MAX_IMPORT_POINTS.
+function capImport(out) {
+  out.tracks = out.tracks.filter((t) => t.points.length).slice(0, MAX_IMPORT_TRACKS);
+  out.waypoints = out.waypoints.slice(0, MAX_IMPORT_WAYPOINTS);
+  const total = out.tracks.reduce((a, t) => a + t.points.length, 0);
+  if (total > MAX_IMPORT_POINTS) {
+    out.thinned = true;
+    for (const t of out.tracks) t.points = thin(t.points, Math.max(2, Math.floor(t.points.length * MAX_IMPORT_POINTS / total)));
   }
-  const rteRe = /<(?:\w+:)?rte\b[^>]*>([\s\S]*?)<\/(?:\w+:)?rte>/gi;
-  while ((m = rteRe.exec(text))) {
-    const body = m[1];
-    const name = tag(body.replace(/<(?:\w+:)?rtept[\s\S]*$/i, ""), "name");
-    const points = pts(body, "rtept").map((x) => x.p);
-    if (points.length) out.tracks.push({ name, points });
-  }
-  const noTrk = text.replace(/<(?:\w+:)?(trk|rte)\b[\s\S]*?<\/(?:\w+:)?\1>/gi, "");
-  out.waypoints = pts(noTrk, "wpt").map((x) => ({ name: x.name || "Waypoint", lon: x.p[0], lat: x.p[1] }));
-  if (!out.name) out.name = out.tracks[0]?.name || "";
+  out.name = text(out.name, 200);
   return out;
 }
 
-// GeoJSON (object or text) → { tracks: [{ name, points }], waypoints: [{ name, lon, lat, props }] }
-export function parseGeoJSON(input) {
-  const gj = typeof input === "string" ? JSON.parse(input) : input;
-  const out = { name: gj.name || gj.properties?.name || "", tracks: [], waypoints: [] };
-  const feats = gj.type === "FeatureCollection" ? gj.features : gj.type === "Feature" ? [gj] : [{ type: "Feature", properties: {}, geometry: gj }];
-  const fix = (c) => [c[0], c[1], c[2] ?? null, null];
-  for (const f of feats || []) {
-    const g = f && f.geometry, props = (f && f.properties) || {};
-    if (!g) continue;
-    const name = props.name || props.title || "";
-    const times = props.coordTimes || props.coordinateProperties?.times;
-    const add = (coords, tm) => out.tracks.push({ name, points: coords.map((c, i) => { const p = fix(c); if (tm && tm[i]) p[3] = Date.parse(tm[i]) || null; return p; }) });
-    if (g.type === "Point") out.waypoints.push({ name: name || "Point", lon: g.coordinates[0], lat: g.coordinates[1], props });
-    else if (g.type === "MultiPoint") g.coordinates.forEach((c) => out.waypoints.push({ name: name || "Point", lon: c[0], lat: c[1], props }));
-    else if (g.type === "LineString") add(g.coordinates, times);
-    else if (g.type === "MultiLineString") g.coordinates.forEach((l, i) => add(l, times && times[i]));
-    else if (g.type === "Polygon") add(g.coordinates[0]);
-    else if (g.type === "MultiPolygon") g.coordinates.forEach((p) => add(p[0]));
-    else if (g.type === "GeometryCollection") {
-      const sub = parseGeoJSON({ type: "FeatureCollection", features: g.geometries.map((geometry) => ({ type: "Feature", properties: props, geometry })) });
-      out.tracks.push(...sub.tracks); out.waypoints.push(...sub.waypoints);
+// Parses GPX text (tracks, routes, waypoints) without DOMParser, so it works anywhere.
+export function parseGPX(text_) {
+  const src = String(text_ ?? "");
+  tooBig(src);
+  const out = { name: "", tracks: [], waypoints: [] };
+  let budget = MAX_IMPORT_POINTS * 4; // raw points read before thinning
+  const pts = (body, t) => {
+    const list = [];
+    for (const el of elements(body, t)) {
+      if (budget-- <= 0) break;
+      const lat = attrNum(el.attrs, "lat"), lon = attrNum(el.attrs, "lon");
+      if (!okPt(lon, lat)) continue;
+      const inner = el.body;
+      const ele = inner ? parseFloat(firstText(inner, "ele", 40)) : NaN;
+      const time = inner ? Date.parse(firstText(inner, "time", 60)) : NaN;
+      list.push({ p: [lon, lat, isFinite(ele) && Math.abs(ele) < 1e5 ? ele : null, isFinite(time) ? time : null], name: inner ? firstText(inner, "name", 200) : "", note: inner ? firstText(inner, "desc", 2000) || firstText(inner, "cmt", 2000) : "" });
+    }
+    return list;
+  };
+  // A track's or route's own <name> comes before its first point.
+  const ownName = (body, first) => { const i = body.search(new RegExp(`<(?:[\\w.-]+:)?${first}(?![\\w.:-])`, "i")); for (const el of elements(body, "name", 0, i < 0 ? body.length : i)) return xmlText(el.body, 200); return ""; };
+  for (const meta of elements(src, "metadata")) { out.name = firstText(meta.body, "name", 200); break; }
+  const skip = [];
+  for (const [blk, pt, first] of [["trk", "trkpt", "trkseg"], ["rte", "rtept", "rtept"]]) {
+    for (const el of elements(src, blk)) {
+      skip.push([el.start, el.end]);
+      if (out.tracks.length >= MAX_IMPORT_TRACKS) continue;
+      const points = pts(el.body, pt).map((x) => x.p);
+      if (points.length) out.tracks.push({ name: ownName(el.body, first), points });
     }
   }
-  return out;
+  // Waypoints outside tracks and routes.
+  const inside = (i) => skip.some(([a, b]) => i >= a && i < b);
+  for (const el of elements(src, "wpt")) {
+    if (out.waypoints.length >= MAX_IMPORT_WAYPOINTS) break;
+    if (inside(el.start)) continue;
+    const lat = attrNum(el.attrs, "lat"), lon = attrNum(el.attrs, "lon");
+    if (!okPt(lon, lat)) continue;
+    const w = { name: (el.body && firstText(el.body, "name", 200)) || "Waypoint", lon, lat };
+    const note = el.body ? firstText(el.body, "desc", 2000) || firstText(el.body, "cmt", 2000) : "";
+    if (note) w.props = { note };
+    out.waypoints.push(w);
+  }
+  if (!out.name) out.name = out.tracks[0]?.name || "";
+  return capImport(out);
+}
+
+// GeoJSON (object or text) → { tracks: [{ name, points }], waypoints: [{ name, lon, lat, props }] }
+// Never throws on odd shapes (missing or non-numeric coordinates are skipped);
+// GeometryCollections nest at most 8 deep.
+export function parseGeoJSON(input) {
+  if (typeof input === "string") tooBig(input);
+  const gj = typeof input === "string" ? JSON.parse(input) : input;
+  const out = { name: "", tracks: [], waypoints: [] };
+  if (!gj || typeof gj !== "object") return out;
+  out.name = text(gj.name, 200) || text(gj.properties && gj.properties.name, 200);
+  let budget = MAX_IMPORT_POINTS * 4;
+  const line = (coords, tm) => {
+    const pts = [];
+    if (!Array.isArray(coords)) return pts;
+    for (let i = 0; i < coords.length && budget > 0; i++, budget--) {
+      const c = coords[i];
+      if (!Array.isArray(c) || !okPt(c[0], c[1])) continue;
+      const ele = typeof c[2] === "number" && isFinite(c[2]) && Math.abs(c[2]) < 1e5 ? c[2] : null;
+      const t = tm && typeof tm[i] === "string" ? Date.parse(tm[i]) : NaN;
+      pts.push([c[0], c[1], ele, isFinite(t) ? t : null]);
+    }
+    return pts;
+  };
+  const cleanProps = (p) => {
+    const o = {};
+    if (!p || typeof p !== "object") return o;
+    for (const k of ["name", "title", "note", "description", "list", "address", "type"]) { const v = text(p[k], k === "note" || k === "description" ? 5000 : 300); if (v) o[k] = v; }
+    if (Array.isArray(p.labels)) o.labels = p.labels.slice(0, 40).map((x) => text(x, 40)).filter(Boolean);
+    return o;
+  };
+  const geom = (g, props, depth) => {
+    if (!g || typeof g !== "object" || depth > 8) return;
+    const name = text(props.name, 200) || text(props.title, 200);
+    const times = Array.isArray(props.coordTimes) ? props.coordTimes : props.coordinateProperties && Array.isArray(props.coordinateProperties.times) ? props.coordinateProperties.times : null;
+    const add = (coords, tm) => { if (out.tracks.length < MAX_IMPORT_TRACKS) { const points = line(coords, tm); if (points.length) out.tracks.push({ name, points }); } };
+    const pt = (c) => { if (out.waypoints.length < MAX_IMPORT_WAYPOINTS && Array.isArray(c) && okPt(c[0], c[1])) out.waypoints.push({ name: name || "Point", lon: c[0], lat: c[1], props: cleanProps(props) }); };
+    const C = g.coordinates;
+    const each = (a, f) => { if (Array.isArray(a)) for (let i = 0; i < a.length && budget > 0; i++) f(a[i], i); };
+    switch (g.type) {
+      case "Point": pt(C); break;
+      case "MultiPoint": each(C, (c) => { budget--; pt(c); }); break;
+      case "LineString": add(C, times); break;
+      case "MultiLineString": each(C, (l, i) => add(l, times && Array.isArray(times[i]) ? times[i] : null)); break;
+      case "Polygon": if (Array.isArray(C)) add(C[0]); break;
+      case "MultiPolygon": each(C, (p) => { if (Array.isArray(p)) add(p[0]); }); break;
+      case "GeometryCollection": each(g.geometries, (sub) => geom(sub, props, depth + 1)); break;
+    }
+  };
+  const feats = gj.type === "FeatureCollection" ? gj.features : gj.type === "Feature" ? [gj] : [{ type: "Feature", properties: {}, geometry: gj }];
+  if (Array.isArray(feats)) {
+    for (let i = 0; i < feats.length && i < 200000 && budget > 0; i++) {
+      const f = feats[i];
+      if (!f || typeof f !== "object") continue;
+      const props = f.properties && typeof f.properties === "object" ? f.properties : {};
+      geom(f.geometry, props, 0);
+    }
+  }
+  return capImport(out);
 }
 
 export function trackToGeoJSON(track) {
@@ -438,7 +497,7 @@ export function sunMinutes(lat, lon) {
 
 const DAY_NAME = { Mo: "Mon", Tu: "Tue", We: "Wed", Th: "Thu", Fr: "Fri", Sa: "Sat", Su: "Sun", PH: "Public holidays", SH: "School holidays" };
 export function formatHours(oh) {
-  return String(oh || "").split(";").map((r) => r.trim()).filter(Boolean).map((r) =>
+  return (typeof oh === "string" ? oh : "").slice(0, 2000).split(";").slice(0, 50).map((r) => r.trim()).filter(Boolean).map((r) =>
     r.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH|SH)\b/g, (x) => DAY_NAME[x])
       .replace(/([a-z])-([A-Z])/g, "$1–$2").replace(/(\d)-(\d)/g, "$1–$2")
       .replace(/\boff\b|\bclosed\b/gi, "closed").replace(/^24\/7$/, "Open 24 hours, every day").replace(/,(\S)/g, ", $1"));
@@ -697,28 +756,53 @@ export function toKML({ name = "FreeMaps", places = [], tracks = [] }) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${xmlEsc(name)}</name>\n${pm.concat(tr).join("\n")}\n</Document></kml>\n`;
 }
 // KML placemarks (Point, LineString, Polygon outer ring, gx:Track) → { name, tracks, waypoints }
-export function parseKML(text) {
+export function parseKML(text_) {
+  const src = String(text_ ?? "");
+  tooBig(src);
   const out = { name: "", tracks: [], waypoints: [] };
-  const tag = (s, t) => { const m = s.match(new RegExp(`<(?:\\w+:)?${t}\\b[^>]*>([\\s\\S]*?)</(?:\\w+:)?${t}>`, "i")); return m ? xmlUnesc(m[1].trim()) : ""; };
-  const coords = (s) => s.trim().split(/\s+/).map((c) => c.split(",").map(Number)).filter((c) => isFinite(c[0]) && isFinite(c[1])).map((c) => [c[0], c[1], isFinite(c[2]) ? c[2] : null, null]);
-  const doc = text.replace(/<Placemark\b[\s\S]*$/i, "");
-  out.name = tag(doc, "name");
-  const re = /<Placemark\b[^>]*>([\s\S]*?)<\/Placemark>/gi;
-  let m;
-  while ((m = re.exec(text))) {
-    const b = m[1], name = tag(b, "name"), desc = tag(b, "description").replace(/<[^>]+>/g, " ").trim();
-    const pt = b.match(/<Point\b[\s\S]*?<coordinates>([\s\S]*?)<\/coordinates>/i);
-    if (pt) { const c = coords(pt[1])[0]; if (c) out.waypoints.push({ name: name || "Placemark", lon: c[0], lat: c[1], props: desc ? { note: desc } : {} }); }
-    const lsRe = /<(LineString|LinearRing)\b[\s\S]*?<coordinates>([\s\S]*?)<\/coordinates>/gi;
-    let l;
-    while ((l = lsRe.exec(b))) { const pts = coords(l[2]); if (pts.length > 1) out.tracks.push({ name, points: pts }); }
-    const gx = b.match(/<gx:Track\b[\s\S]*?<\/gx:Track>/i);
-    if (gx) {
-      const when = [...gx[0].matchAll(/<when>([^<]+)<\/when>/g)].map((x) => Date.parse(x[1]));
-      const pts = [...gx[0].matchAll(/<gx:coord>([^<]+)<\/gx:coord>/g)].map((x, i) => { const c = x[1].trim().split(/\s+/).map(Number); return [c[0], c[1], isFinite(c[2]) ? c[2] : null, when[i] || null]; });
-      if (pts.length > 1) out.tracks.push({ name, points: pts });
+  let budget = MAX_IMPORT_POINTS * 4;
+  const coords = (s) => {
+    const list = [];
+    for (const c of String(s).trim().split(/\s+/)) {
+      if (budget-- <= 0) break;
+      const v = c.split(",").map(Number);
+      if (okPt(v[0], v[1])) list.push([v[0], v[1], isFinite(v[2]) && Math.abs(v[2]) < 1e5 ? v[2] : null, null]);
+    }
+    return list;
+  };
+  const firstPm = src.search(/<(?:[\w.-]+:)?Placemark(?![\w.:-])/i);
+  for (const el of elements(src, "name", 0, firstPm < 0 ? src.length : firstPm)) { out.name = xmlText(el.body, 200); break; }
+  for (const pm of elements(src, "Placemark")) {
+    if (budget <= 0) break;
+    const b = pm.body, name = firstText(b, "name", 200), desc = firstText(b, "description", 5000).replace(/<[^<>]{0,500}>/g, " ").replace(/\s+/g, " ").trim();
+    for (const p of elements(b, "Point")) {
+      for (const c of elements(p.body, "coordinates")) {
+        const pt = coords(c.body)[0];
+        if (pt && out.waypoints.length < MAX_IMPORT_WAYPOINTS) out.waypoints.push({ name: name || "Placemark", lon: pt[0], lat: pt[1], props: desc ? { note: desc } : {} });
+        break;
+      }
+      break;
+    }
+    for (const kind of ["LineString", "LinearRing"]) {
+      for (const l of elements(b, kind)) {
+        if (out.tracks.length >= MAX_IMPORT_TRACKS) break;
+        for (const c of elements(l.body, "coordinates")) { const pts = coords(c.body); if (pts.length > 1) out.tracks.push({ name, points: pts }); break; }
+      }
+    }
+    for (const gx of elements(b, "Track")) {
+      const when = elementList(gx.body, "when").map((x) => Date.parse(xmlText(x.body, 60)));
+      const pts = [];
+      let i = 0;
+      for (const x of elements(gx.body, "coord")) {
+        if (budget-- <= 0) break;
+        const c = xmlText(x.body, 100).split(/\s+/).map(Number);
+        if (okPt(c[0], c[1])) pts.push([c[0], c[1], isFinite(c[2]) && Math.abs(c[2]) < 1e5 ? c[2] : null, isFinite(when[i]) ? when[i] : null]);
+        i++;
+      }
+      if (pts.length > 1 && out.tracks.length < MAX_IMPORT_TRACKS) out.tracks.push({ name, points: pts });
+      break;
     }
   }
   if (!out.name) out.name = out.tracks[0]?.name || "";
-  return out;
+  return capImport(out);
 }

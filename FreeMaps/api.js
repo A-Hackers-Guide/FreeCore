@@ -7,6 +7,7 @@
 // Every function returns normalised objects and throws ApiError with a
 // human-readable message on failure.
 import { fetchJSON } from "../core/core.js";
+import { text as str, cleanTags, osmRef } from "./safe.js";
 import { makeGate, makeLimiter, makeCache, queryKey } from "./netpolicy.js";
 import { haversine, sampleLine } from "./geo.js";
 import { unpavedFromEdges } from "./routeflags.js";
@@ -77,6 +78,10 @@ export function placeIcon(key, value) {
 
 const joinAddr = (parts) => parts.filter((x, i, a) => x && a.indexOf(x) === i).join(", ");
 
+// Answers from the geocoders and Overpass are data anyone can edit: names and
+// addresses become plain strings, tags string → string, osm a checked "N123".
+const finish = (o) => ({ ...o, name: str(o.name, 300) || "Unnamed place", address: str(o.address, 500), type: str(o.type, 120), osm: osmRef(o.osm),
+  tags: cleanTags(o.tags), display: o.display == null ? undefined : str(o.display, 1000) });
 // A normalised place: { id, name, lat, lon, address, type, icon, osm: "N123"|null, bbox, tags, source }
 export function placeFromPhoton(f) {
   const p = f.properties || {}, [lon, lat] = f.geometry.coordinates;
@@ -87,8 +92,8 @@ export function placeFromPhoton(f) {
   const osm = p.osm_type && p.osm_id ? p.osm_type + p.osm_id : null;
   let bbox = null;
   if (p.extent) bbox = [Math.min(p.extent[0], p.extent[2]), Math.min(p.extent[1], p.extent[3]), Math.max(p.extent[0], p.extent[2]), Math.max(p.extent[1], p.extent[3])];
-  return { id: osm ? "osm:" + osm : `pt:${lat.toFixed(6)},${lon.toFixed(6)}`, name, lat, lon, address, type: typeName(p.osm_key, p.osm_value),
-    icon: placeIcon(p.osm_key, p.osm_value), osm, bbox, tags: {}, source: "photon" };
+  return finish({ id: osm ? "osm:" + osm : `pt:${lat.toFixed(6)},${lon.toFixed(6)}`, name, lat, lon, address, type: typeName(p.osm_key, p.osm_value),
+    icon: placeIcon(p.osm_key, p.osm_value), osm, bbox, tags: {}, source: "photon" });
 }
 
 const OSM_T = { node: "N", way: "W", relation: "R", N: "N", W: "W", R: "R" };
@@ -104,9 +109,9 @@ export function placeFromNominatim(j) {
     : (j.display_name || "").split(",").slice(1).join(",").trim();
   const osm = j.osm_type && j.osm_id ? OSM_T[j.osm_type] + j.osm_id : null;
   const bb = j.boundingbox ? j.boundingbox.map(Number) : null;
-  return { id: osm ? "osm:" + osm : `pt:${lat.toFixed(6)},${lon.toFixed(6)}`, name, lat, lon, address,
+  return finish({ id: osm ? "osm:" + osm : `pt:${lat.toFixed(6)},${lon.toFixed(6)}`, name, lat, lon, address,
     type: typeName(j.category || j.class, j.type), icon: placeIcon(j.category || j.class, j.type), osm,
-    bbox: bb ? [bb[2], bb[0], bb[3], bb[1]] : null, tags: j.extratags || {}, source: "nominatim", display: j.display_name };
+    bbox: bb && bb.length === 4 && bb.every(isFinite) ? [bb[2], bb[0], bb[3], bb[1]] : null, tags: j.extratags || {}, source: "nominatim", display: j.display_name });
 }
 
 export function placeFromOverpass(el) {
@@ -118,8 +123,8 @@ export function placeFromOverpass(el) {
   const osm = OSM_T[el.type] + el.id;
   const named = nameFromTags(t);
   // Unnamed things (viewpoints, toilets, benches...) are labelled by their type; unnamed: true stops the type being shown twice.
-  return { id: "osm:" + osm, name: named || typeName(key, t[key]), unnamed: !named, lat, lon, address,
-    type: typeName(key, t[key]), icon: placeIcon(key, t[key]), osm, bbox: null, tags: t, source: "overpass" };
+  return finish({ id: "osm:" + osm, name: named || typeName(key, t[key]), unnamed: !named, lat, lon, address,
+    type: typeName(key, t[key]), icon: placeIcon(key, t[key]), osm, bbox: null, tags: t, source: "overpass" });
 }
 
 /* ------------------------------------------------ Photon suggestions */
@@ -197,6 +202,7 @@ export async function countryAt(lat, lon, { signal } = {}) {
 // Full OSM details (opening hours, phone, website...) for "N123"/"W123"/"R123".
 const detailCache = new Map();
 export async function details(osm, { signal } = {}) {
+  if (!osmRef(osm)) return null; // only "N123"/"W1"/"R2" ever reaches the lookup
   if (detailCache.has(osm)) return detailCache.get(osm);
   try {
     const j = await nominatim("/lookup", { format: "jsonv2", osm_ids: osm, addressdetails: 1, extratags: 1 }, signal);

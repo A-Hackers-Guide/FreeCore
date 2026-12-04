@@ -3,6 +3,7 @@
 // suite backup). Shown on place sheets and listed in "My ratings & notes".
 import { h, clear, toast, debounce, downloadBlob, fmt, pickFiles, dialog, uid } from "../core/core.js";
 import { shrink } from "./parking.js";
+import { photoBlob, text, latLon, osmRef } from "./safe.js";
 import * as data from "./data.js";
 import { haversine } from "./geo.js";
 import { app, ico, ibtn, header, loadingBox, distText } from "./ui.js";
@@ -11,7 +12,16 @@ import { Loc } from "./location.js";
 const PREFIX = "pn:";
 // Stable key for a place: its OSM id, else its rounded position.
 export const noteKey = (p) => (p.osm ? "osm:" + p.osm : `pt:${(+p.lat).toFixed(5)},${(+p.lon).toFixed(5)}`);
-export const getNote = (p) => data.getState(PREFIX + noteKey(p)).catch(() => null);
+// Notes may come back from a restored backup: plain strings and numbers only
+// (an object as a name would become attributes when it's shown).
+const cleanNote = (v) => {
+  if (!v || typeof v !== "object") return null;
+  const ll = latLon(v.lat, v.lon);
+  const num = (x, lo, hi) => (typeof x === "number" && isFinite(x) ? Math.max(lo, Math.min(hi, x)) : 0);
+  return { ...v, ...(ll || { lat: NaN, lon: NaN }), name: text(v.name, 200), note: text(v.note, 5000), type: text(v.type, 120), osm: osmRef(v.osm),
+    rating: Math.round(num(v.rating, 0, 5)), photos: Math.round(num(v.photos, 0, 99)), visited: num(v.visited, 0, 1e14) || null, updated: num(v.updated, 0, 1e14), created: num(v.created, 0, 1e14) };
+};
+export const getNote = (p) => data.getState(PREFIX + noteKey(p)).then(cleanNote).catch(() => null);
 export async function setNote(p, patch) {
   const key = noteKey(p);
   const cur = (await data.getState(PREFIX + key).catch(() => null)) || { key, created: Date.now() };
@@ -22,7 +32,7 @@ export async function setNote(p, patch) {
 }
 export async function allNotes() {
   const entries = await data.db.entries("state");
-  return entries.filter(([k]) => String(k).startsWith(PREFIX)).map(([, v]) => v).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  return entries.filter(([k]) => String(k).startsWith(PREFIX)).map(([, v]) => cleanNote(v)).filter((v) => v && isFinite(v.lat)).sort((a, b) => (b.updated || 0) - (a.updated || 0));
 }
 
 // Photos of a place (waypoint photos), shrunk on the device and kept in
@@ -83,8 +93,9 @@ export function notesBox(p) {
     };
     photoRow.replaceChildren(
       ...keys.map((k, i) => {
-        if (!(blobs[i] instanceof Blob)) return null;
-        const u = URL.createObjectURL(blobs[i]); urls.push(u);
+        const b = photoBlob(blobs[i]); // only real Blobs, never a type that could run as a page
+        if (!b) return null;
+        const u = URL.createObjectURL(b); urls.push(u);
         return h("button.fm-notephoto", { type: "button", "aria-label": `Photo ${i + 1} of ${keys.length}`, onclick: () => viewPhoto(u, k) }, h("img", { src: u, alt: "" }));
       }).filter(Boolean),
       h("button.fm-notephoto.add", { type: "button", onclick: () => add(true), title: "Take a photo", "aria-label": "Take a photo of this place" }, ico("camera")),

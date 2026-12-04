@@ -105,14 +105,14 @@ export class MapView {
   getCenter() { const c = unproject(this.x, this.y); return [c.lon, c.lat]; }
   get worldSize() { return TILE * 2 ** this.zoom; }
   setLayer(id) {
-    this.layer = LAYERS[id] || LAYERS.osm;
+    this.layer = Object.prototype.hasOwnProperty.call(LAYERS, id) ? LAYERS[id] : LAYERS.osm; // a restored setting can't pick "constructor"
     this.updateAttribution();
     this.redraw();
     this.emit("layer", { layer: this.layer });
   }
   // Turns transparent overlays on/off: setOverlays(["hiking", "hillshade"]).
   setOverlays(ids) {
-    this.overlays = ids.map((id) => OVERLAYS[id]).filter(Boolean);
+    this.overlays = (Array.isArray(ids) ? ids : []).filter((id) => Object.prototype.hasOwnProperty.call(OVERLAYS, id)).map((id) => OVERLAYS[id]);
     this.updateAttribution();
     this.redraw();
   }

@@ -5,6 +5,7 @@
 import { h, clear, fmt } from "../core/core.js";
 import { formatLatLon, compassShort } from "./geo.js";
 import { app, ico, ibtn, header } from "./ui.js";
+import { latLon } from "./safe.js";
 import { localTime } from "./travel.js";
 
 const PI = Math.PI, rad = PI / 180, dayMs = 864e5, J1970 = 2440588, J2000 = 2451545, e = rad * 23.4397;
@@ -155,10 +156,11 @@ const clk = (d) => (d ? (S.zone ? new Date(d).toLocaleTimeString([], { hour: "nu
 export function skyView(params, query, isCurrent) {
   app.view("sky", "half");
   app.setSearchText("");
-  let lat = +query.lat, lon = +query.lon;
-  if (!isFinite(lat) || !isFinite(lon)) [lon, lat] = app.map.getCenter();
+  const ll = latLon(query.lat, query.lon); // a link's coordinates: finite and on Earth
+  let lat = ll ? ll.lat : NaN, lon = ll ? ll.lon : NaN;
+  if (!ll) [lon, lat] = app.map.getCenter();
   S.pt = [lon, lat];
-  S.t = query.t ? new Date(+query.t) : null;
+  S.t = query.t && isFinite(new Date(+query.t)) ? new Date(+query.t) : null;
   const marker = app.addViewMarker({ lon, lat, el: h("div.fm-dot.start", { title: "Sun & moon point" }) });
   if (!app.inView(lon, lat)) app.focus(lon, lat, Math.max(app.map.zoom, 13));
   app.map.addLayer({ id: "sky", z: 13, draw: drawSky });

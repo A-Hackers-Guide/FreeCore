@@ -7,6 +7,7 @@
 import { fetchJSON, cached, settings } from "../core/core.js";
 import { ApiError } from "./api.js";
 import { decodePolyline, haversine, cumulative, bboxOf } from "./geo.js";
+import { gtfsColor, text as str, httpUrl, wikiLang } from "./safe.js";
 
 const offline = () => navigator.onLine === false;
 function fail(e, what) {
@@ -96,8 +97,8 @@ export async function wikiNearby(lat, lon, { radius = 1500, limit = 12, signal }
     const pages = Object.values((j.query && j.query.pages) || {});
     return pages.map((p) => {
       const c = (p.coordinates || [])[0] || {};
-      return { title: p.title, lat: c.lat, lon: c.lon, dist: isFinite(c.lat) ? haversine([lon, lat], [c.lon, c.lat]) : null, thumb: p.thumbnail && p.thumbnail.source,
-        desc: p.description || "", url: `https://${l}.wikipedia.org/wiki/${encodeURIComponent(p.title.replace(/ /g, "_"))}`, lang: l };
+      return { title: str(p.title, 300), lat: c.lat, lon: c.lon, dist: isFinite(c.lat) ? haversine([lon, lat], [c.lon, c.lat]) : null, thumb: httpUrl(p.thumbnail && p.thumbnail.source) || null,
+        desc: str(p.description, 300), url: `https://${l}.wikipedia.org/wiki/${encodeURIComponent(p.title.replace(/ /g, "_"))}`, lang: l };
     }).sort((a, b) => (a.dist ?? 1e9) - (b.dist ?? 1e9));
   };
   try {
@@ -112,19 +113,22 @@ export async function wikiNearby(lat, lon, { radius = 1500, limit = 12, signal }
 export async function wikiSummary({ wikipedia, wikidata }, { signal } = {}) {
   try {
     let l, title;
-    if (wikipedia && wikipedia.includes(":")) { [l, ...title] = wikipedia.split(":"); title = title.join(":"); }
+    // The language goes into the host name: only real language codes ("en", "zh-yue"), never
+    // "evil.example/x?" (that tag used to make the app fetch from any server).
+    if (typeof wikipedia === "string" && wikipedia.includes(":")) { [l, ...title] = wikipedia.split(":"); title = title.join(":").trim(); l = wikiLang(l.trim()); if (!l) title = ""; }
     if (!title && wikidata) {
       const L = lang();
       const j = await fetchJSON(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(wikidata)}&props=sitelinks&sitefilter=${L}wiki|enwiki&format=json&origin=*`, { signal, timeout: 12000 });
       const sl = (j.entities && j.entities[wikidata] && j.entities[wikidata].sitelinks) || {};
       const link = sl[L + "wiki"] || sl.enwiki;
       if (!link) return null;
-      l = link.site.replace(/wiki$/, ""); title = link.title;
+      l = wikiLang(String(link.site || "").replace(/wiki$/, "")); title = str(link.title, 300);
+      if (!l) return null;
     }
     if (!title) return null;
     return await cached(`ws:${l}:${title}`, 86400e3, async () => {
       const j = await fetchJSON(`https://${l}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, "_"))}`, { signal, timeout: 12000 });
-      return { title: j.title, extract: j.extract, thumb: j.thumbnail && j.thumbnail.source, url: j.content_urls && j.content_urls.desktop.page, lang: l };
+      return { title: str(j.title, 300), extract: str(j.extract, 5000), thumb: httpUrl(j.thumbnail && j.thumbnail.source) || null, url: httpUrl(j.content_urls && j.content_urls.desktop && j.content_urls.desktop.page), lang: l };
     });
   } catch (e) { if (e.status === 404) return null; throw fail(e, "Wikipedia"); }
 }
@@ -137,7 +141,7 @@ export async function commonsNearby(lat, lon, { radius = 200, limit = 10, signal
       const j = await fetchJSON(u, { signal, timeout: 12000 });
       return Object.values((j.query && j.query.pages) || {}).filter((p) => p.imageinfo && /\.(jpe?g|png|webp)$/i.test(p.title)).map((p) => {
         const ii = p.imageinfo[0], md = ii.extmetadata || {};
-        return { title: p.title.replace(/^File:/, ""), thumb: ii.thumburl, url: ii.descriptionurl, artist: md.Artist ? md.Artist.value.replace(/<[^>]+>/g, "").trim() : "", license: md.LicenseShortName ? md.LicenseShortName.value : "" };
+        return { title: str(p.title, 300).replace(/^File:/, ""), thumb: httpUrl(ii.thumburl), url: httpUrl(ii.descriptionurl), artist: md.Artist ? str(md.Artist.value, 2000).replace(/<[^<>]{0,500}>/g, "").trim().slice(0, 200) : "", license: md.LicenseShortName ? str(md.LicenseShortName.value, 100) : "" };
       });
     });
   } catch (e) { throw fail(e, "photos"); }
@@ -152,9 +156,9 @@ export async function streetPhotos(lat, lon, { radius = 60, limit = 8, signal } 
     const j = await fetchJSON(u, { signal, timeout: 15000 });
     return (j.features || []).map((f) => {
       const [plon, plat] = f.geometry.coordinates, a = f.assets || {}, pr = f.properties || {};
-      return { id: f.id, lat: plat, lon: plon, dist: haversine([lon, lat], [plon, plat]), thumb: a.thumb && a.thumb.href, sd: a.sd && a.sd.href,
+      return { id: f.id, lat: plat, lon: plon, dist: haversine([lon, lat], [plon, plat]), thumb: httpUrl(a.thumb && a.thumb.href), sd: httpUrl(a.sd && a.sd.href),
         date: pr.datetime ? new Date(pr.datetime) : null, heading: pr["view:azimuth"], pano: (pr["pers:interior_orientation"] || {}).field_of_view === 360,
-        url: `https://api.panoramax.xyz/#focus=pic&pic=${f.id}&map=19/${plat.toFixed(6)}/${plon.toFixed(6)}` };
+        url: `https://api.panoramax.xyz/#focus=pic&pic=${encodeURIComponent(f.id)}&map=19/${plat.toFixed(6)}/${plon.toFixed(6)}` };
     }).filter((p) => p.thumb).sort((a, b) => a.dist - b.dist).slice(0, limit);
   } catch (e) { throw fail(e, "street-level photos"); }
 }
@@ -182,10 +186,10 @@ export async function transitPlan(from, to, { time, arriveBy = false, signal } =
     const legs = it.legs.map((l) => {
       const coords = l.legGeometry && l.legGeometry.points ? decodePolyline(l.legGeometry.points, l.legGeometry.precision || 6) : [[l.from.lon, l.from.lat], [l.to.lon, l.to.lat]];
       return {
-        mode: l.mode, ...transitMode(l.mode), walk: l.mode === "WALK", from: l.from.name, to: l.to.name, fromTrack: l.from.track || l.from.scheduledTrack || "",
+        mode: l.mode, ...transitMode(l.mode), walk: l.mode === "WALK", from: str(l.from.name, 200), to: str(l.to.name, 200), fromTrack: str(l.from.track || l.from.scheduledTrack, 40),
         start: new Date(l.startTime), end: new Date(l.endTime), schedStart: l.scheduledStartTime ? new Date(l.scheduledStartTime) : null,
-        realTime: !!l.realTime, duration: l.duration, distance: l.distance, line: l.routeShortName || l.displayName || "", headsign: l.headsign || "",
-        agency: l.agencyName || "", color: l.routeColor ? "#" + l.routeColor : null, textColor: l.routeTextColor ? "#" + l.routeTextColor : null,
+        realTime: !!l.realTime, duration: l.duration, distance: l.distance, line: str(l.routeShortName, 40) || str(l.displayName, 80), headsign: str(l.headsign, 200),
+        agency: str(l.agencyName, 200), color: gtfsColor(l.routeColor), textColor: gtfsColor(l.routeTextColor),
         stops: (l.intermediateStops || []).length, cancelled: !!l.cancelled, coords,
       };
     });
@@ -203,7 +207,7 @@ export async function transitStops(bbox, { signal } = {}) {
     const seen = new Map();
     for (const st of j) {
       const key = st.parentId || st.stopId;
-      if (!seen.has(key)) seen.set(key, { id: key, stopId: st.stopId, name: st.name, lat: st.lat, lon: st.lon, modes: new Set(st.modes || []) });
+      if (!seen.has(key)) seen.set(key, { id: key, stopId: st.stopId, name: str(st.name, 200), lat: st.lat, lon: st.lon, modes: new Set(st.modes || []) });
       else (st.modes || []).forEach((m) => seen.get(key).modes.add(m));
     }
     return [...seen.values()].map((s) => ({ ...s, modes: [...s.modes] }));
@@ -223,8 +227,8 @@ export async function departures(stopId, { n = 12, signal } = {}) {
   try { j = await fetchJSON(`${MOTIS}/v5/stoptimes?stopId=${encodeURIComponent(stopId)}&n=${n}`, { signal, timeout: 15000 }); }
   catch (e) { throw fail(e, "departures"); }
   return (j.stopTimes || []).map((s) => ({
-    ...transitMode(s.mode), mode: s.mode, line: s.routeShortName || s.displayName || "", headsign: s.headsign || "", time: new Date(s.place.departure || s.place.arrival),
-    sched: new Date(s.place.scheduledDeparture || s.place.scheduledArrival), realTime: !!s.realTime, track: s.place.track || s.place.scheduledTrack || "",
-    color: s.routeColor ? "#" + s.routeColor : null, textColor: s.routeTextColor ? "#" + s.routeTextColor : null, cancelled: !!(s.cancelled || s.tripCancelled), agency: s.agencyName || "",
+    ...transitMode(s.mode), mode: s.mode, line: str(s.routeShortName, 40) || str(s.displayName, 80), headsign: str(s.headsign, 200), time: new Date(s.place.departure || s.place.arrival),
+    sched: new Date(s.place.scheduledDeparture || s.place.scheduledArrival), realTime: !!s.realTime, track: str(s.place.track || s.place.scheduledTrack, 40),
+    color: gtfsColor(s.routeColor), textColor: gtfsColor(s.routeTextColor), cancelled: !!(s.cancelled || s.tripCancelled), agency: str(s.agencyName, 200),
   }));
 }

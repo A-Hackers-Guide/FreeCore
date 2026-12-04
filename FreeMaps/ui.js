@@ -73,7 +73,9 @@ export function lineChart(pts, { H = 80, label = "", yText = (v) => String(Math.
   if (!pts || pts.length < 2) return null;
   const W = 320;
   const x0 = pts[0][0], x1 = pts[pts.length - 1][0] || 1;
-  let lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
+  // A loop, not Math.min(...list): spreading a long imported track throws RangeError.
+  let lo = Infinity, hi = -Infinity;
+  for (const p of pts) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }
   if (hi - lo < minSpan) { const m = (hi + lo) / 2; hi = m + minSpan / 2; lo = m - minSpan / 2; }
   const step = Math.max(1, Math.floor(pts.length / 400));
   const path = pts.filter((_, i) => i % step === 0 || i === pts.length - 1)

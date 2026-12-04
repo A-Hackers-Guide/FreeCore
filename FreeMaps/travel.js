@@ -6,6 +6,8 @@ import { h, clear, fetchJSON, cached, fmt } from "../core/core.js";
 import * as api from "./api.js";
 import * as svc from "./services.js";
 import { haversine, formatLatLon } from "./geo.js";
+import { text as str, httpUrl, latLon } from "./safe.js";
+
 import { app, ico, header, errorBox, loadingBox } from "./ui.js";
 // The country table (~24 KB) is only loaded when a country card is shown.
 const countries = () => import("./countries.js").then((m) => m.COUNTRIES);
@@ -45,7 +47,7 @@ export async function wikivoyage(name, lat, lon, { signal } = {}) {
         const hit = (g.query && g.query.geosearch || [])[0];
         if (hit) { const j = await voyQuery(l, { ...props, pageids: hit.pageid }, signal); page = (j.query && j.query.pages || [])[0]; }
       }
-      if (page && page.extract) return { title: page.title, extract: page.extract, url: page.fullurl || `https://${l}.wikivoyage.org/wiki/${encodeURIComponent(page.title.replace(/ /g, "_"))}`, lang: l };
+      if (page && typeof page.extract === "string" && typeof page.title === "string") return { title: str(page.title, 300), extract: str(page.extract, 20000), url: httpUrl(page.fullurl) || `https://${l}.wikivoyage.org/wiki/${encodeURIComponent(page.title.replace(/ /g, "_"))}`, lang: l };
     }
     return null;
   });
@@ -110,8 +112,10 @@ const fmtPop = (n) => n >= 1e9 ? (n / 1e9).toFixed(2) + " billion" : n >= 1e6 ? 
 export function guideView(params, query, isCurrent) {
   app.view("guide", "half");
   app.setSearchText("");
-  let lat = +query.lat, lon = +query.lon;
-  if (!isFinite(lat) || !isFinite(lon)) [lon, lat] = app.map.getCenter();
+  const ll = latLon(query.lat, query.lon); // a link's coordinates: finite and on Earth
+  let lat = ll ? ll.lat : NaN, lon = ll ? ll.lon : NaN;
+  if (!ll) [lon, lat] = app.map.getCenter();
+  query = { ...query, name: str(query.name, 200) };
   const node = h("div.fm-guide", header(query.name || "Travel guide", { sub: query.name ? "Travel guide" : formatLatLon(lat, lon, 3), onClose: app.back }));
   app.addViewMarker({ lon, lat, el: h("div.fm-dot.start", { title: query.name || "Here" }) });
   if (!app.inView(lon, lat)) app.focus(lon, lat, Math.max(app.map.zoom, 10));

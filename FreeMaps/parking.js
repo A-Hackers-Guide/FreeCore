@@ -5,6 +5,7 @@ import { h, clear, toast, fmt, haptic, pickFiles } from "../core/core.js";
 import * as data from "./data.js";
 import { app, ico, ibtn } from "./ui.js";
 import { Voice } from "./nav.js";
+import { photoBlob } from "./safe.js";
 
 const PHOTO = "parkingPhoto";
 let timerT = 0, photoUrl = null;
@@ -39,7 +40,7 @@ function scheduleReminder() {
     haptic("warn");
     toast(msg, { action: "Walk to car", onAction: () => app.walkToCar && app.walkToCar(), ms: 12000 });
     if (Voice.enabled) Voice.speak(msg, 2, true);
-    try { if ("Notification" in window && Notification.permission === "granted") new Notification("FreeMaps", { body: msg, icon: "icon-192.png", tag: "parking" }); } catch {}
+    try { if ("Notification" in window && Notification.permission === "granted") new Notification("FreeMaps", { body: msg, icon: "icon-192.png", tag: "parking" }); } catch {} // fixed text only
   };
   const now = Date.now();
   if (now < warnAt) timerT = setTimeout(() => { fire(false); scheduleReminder(); }, Math.min(warnAt - now, 2 ** 31 - 1));
@@ -55,7 +56,9 @@ export function parkingBox() {
     clearInterval(tick);
     const c = car();
     if (!c) { clear(box); return; }
-    const blob = await data.getState(PHOTO).catch(() => null);
+    // Only a real picture Blob is shown (a restored or odd value used to throw here),
+    // and its blob: URL never carries a type a browser would run as a page.
+    const blob = photoBlob(await data.getState(PHOTO).catch(() => null));
     if (photoUrl) URL.revokeObjectURL(photoUrl);
     photoUrl = blob ? URL.createObjectURL(blob) : null;
     const note = h("input.input", { type: "text", value: c.note || "", placeholder: "Level, row or bay (e.g. P2, blue zone, pillar 14)", "aria-label": "Parking note",
@@ -87,6 +90,7 @@ export function parkingBox() {
         h("button.btn.sm", { type: "button", onclick: async () => {
           const f = await pickPhoto();
           if (!f) return;
+          if (!/^image\//.test(f.type) || f.size > 50 * 1024 * 1024) { toast("That isn't a photo"); return; }
           await data.setState(PHOTO, await shrink(f)); patchCar({ photo: true }); toast("Photo saved on this device"); render();
         } }, ico("camera"), photoUrl ? "Retake photo" : "Add a photo")),
       note,

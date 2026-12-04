@@ -49,6 +49,7 @@ import { indoorWorthy } from "./levels.js";
 import { viewsDialog, saveCurrentView } from "./mapviews.js";
 import { initReminders, addReminder, remindersDialog } from "./reminders.js";
 import { costDialog } from "./tripcost.js";
+import { cleanTags, phoneList, webHref, webLabel, mailHref, wikipediaRef, wikidataHref, latLon, parseAtPath, osmRef, text, zoomLevel, parseGeoParam } from "./safe.js";
 // Screens opened from the menu load on first use (smaller first load).
 // The router awaits the view function, so a lazy view is just an async one.
 const lazyView = (load, name) => async (params, query, isCurrent) => (await load())[name](params, query, isCurrent);
@@ -707,13 +708,13 @@ app.openPlace = (place, { recent = false, replace = false } = {}) => {
 app.placeUrl = (p) => {
   const base = location.origin + location.pathname;
   const z = Math.max(15, Math.round(map.zoom));
-  return `${base}#/@${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)},${z}z?q=${enc(p.name || "")}${p.osm ? "&osm=" + p.osm : ""}`;
+  return `${base}#/@${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)},${z}z?q=${enc(text(p.name, 200))}${osmRef(p.osm) ? "&osm=" + p.osm : ""}`;
 };
 app.osmUrl = (p) => {
-  if (p.osm) return `https://www.openstreetmap.org/${{ N: "node", W: "way", R: "relation" }[p.osm[0]]}/${p.osm.slice(1)}`;
+  if (osmRef(p.osm)) return `https://www.openstreetmap.org/${{ N: "node", W: "way", R: "relation" }[p.osm[0]]}/${p.osm.slice(1)}`;
   return `https://www.openstreetmap.org/?mlat=${(+p.lat).toFixed(6)}&mlon=${(+p.lon).toFixed(6)}#map=18/${(+p.lat).toFixed(6)}/${(+p.lon).toFixed(6)}`;
 };
-app.geoUrl = (p) => `geo:${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}?q=${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}(${enc(p.name || "Place")})`;
+app.geoUrl = (p) => `geo:${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}?q=${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}(${enc(text(p.name, 200) || "Place")})`;
 app.distanceFromMe = (lon, lat) => (Loc.last ? haversine([Loc.last.lon, Loc.last.lat], [lon, lat]) : null);
 // The last GPS fix if it's recent (10 min), else null.
 app.lastPos = () => (Loc.last && (Date.now() - Loc.last.timestamp < 600000 || Loc.last.simulated) ? Loc.last : null);
@@ -780,13 +781,15 @@ function openAtCentre(path, extra = "") {
 app.openAtCentre = openAtCentre;
 
 function atView(params, query, isCurrent) {
-  const m = /^@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)(?:,(\d+(?:\.\d+)?)z?)?(?:,(-?\d+(?:\.\d+)?)b?)?$/.exec(params.at || "");
-  if (!m) return homeView();
-  const lat = +m[1], lon = +m[2], z = m[3] ? +m[3] : 15, b = m[4] ? +m[4] : 0;
-  if (query.q || query.osm) {
+  // Coordinates, zoom and bearing from a link are checked (finite, on Earth); anything else opens the home view.
+  const at = parseAtPath(params.at);
+  if (!at) return homeView();
+  const { lat, lon, z, b } = at;
+  const osm = osmRef(query.osm), q = text(query.q, 200);
+  if (q || osm) {
     // Shared place link: open the place sheet.
-    const id = query.osm ? "osm:" + query.osm : `pt:${lat.toFixed(6)},${lon.toFixed(6)}`;
-    const p = app.placeCache.get(id) || { id, name: query.q || "Shared place", lat, lon, osm: query.osm || null, address: "", type: "", icon: "place", tags: {}, shared: true };
+    const id = osm ? "osm:" + osm : `pt:${lat.toFixed(6)},${lon.toFixed(6)}`;
+    const p = app.placeCache.get(id) || { id, name: q || "Shared place", lat, lon, osm, address: "", type: "", icon: "place", tags: {}, shared: true };
     app.placeCache.set(id, p);
     map.setView([lon, lat], z, 0);
     return placeView({ id }, { lat, lon, name: p.name, z }, isCurrent);
@@ -861,7 +864,7 @@ function placeView(params, query, isCurrent) {
   let p = app.placeCache.get(id);
   if (!p && id.startsWith("pt:")) {
     const ll = parseLatLon(id.slice(3));
-    if (ll) p = { id, name: query.name || "Dropped pin", lat: ll.lat, lon: ll.lon, address: "", type: "", icon: "place", tags: {}, pin: !query.name };
+    if (ll) p = { id, name: text(query.name, 200) || "Dropped pin", lat: ll.lat, lon: ll.lon, address: "", type: "", icon: "place", tags: {}, pin: !text(query.name, 200) };
   }
   if (!p && id.startsWith("saved:")) {
     const node = h("div", loadingBox());
@@ -875,9 +878,10 @@ function placeView(params, query, isCurrent) {
     app.view("place", "half");
     return node;
   }
-  if (!p && query.lat && query.lon) {
-    p = { id, name: query.name || "Place", lat: +query.lat, lon: +query.lon, address: "", type: "", icon: "place", tags: {},
-      osm: id.startsWith("osm:") ? id.slice(4) : null };
+  const qll = !p ? latLon(query.lat, query.lon) : null;
+  if (!p && qll) {
+    p = { id, name: text(query.name, 200) || "Place", lat: qll.lat, lon: qll.lon, address: "", type: "", icon: "place", tags: {},
+      osm: id.startsWith("osm:") ? osmRef(id.slice(4)) : null };
   }
   if (!p && /^(osm:)?[NWR]\d+$/.test(id)) {
     // bare OSM id: look it up
@@ -898,7 +902,7 @@ function placeView(params, query, isCurrent) {
   app.setSearchText(p.pin ? "" : p.name);
   const marker = pinMarker(p.icon || "place", { title: p.name });
   app.addViewMarker({ lon: p.lon, lat: p.lat, el: marker, z: 5 });
-  const z = query.z ? +query.z : null;
+  const z = query.z ? zoomLevel(query.z, null) : null;
   if (p.bbox && (p.bbox[2] - p.bbox[0] > 0.002 || p.bbox[3] - p.bbox[1] > 0.002)) app.fitBounds(p.bbox, 17);
   else if (!app.inView(p.lon, p.lat) || map.zoom < 14 || z) app.focus(p.lon, p.lat, z || Math.max(map.zoom, 16));
 
@@ -957,7 +961,8 @@ function placeView(params, query, isCurrent) {
 const H12 = (() => { try { return !!new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12; } catch { return false; } })();
 function renderPlace(p, state, rerender) {
   const dist = app.distanceFromMe(p.lon, p.lat);
-  const t = p.tags || {};
+  // Tags come from map data anyone can edit (or a restored backup): strings only, and links are checked below.
+  const t = cleanTags(p.tags);
   const title = p.pin ? (p.title ? p.title : "Dropped pin") : p.name;
   const sub = [p.pin ? "Dropped pin" : distinctType(p), dist != null ? distText(dist) + " away" : null].filter(Boolean).join(" · ");
   const saved = state.saved && state.saved.length;
@@ -982,12 +987,13 @@ function renderPlace(p, state, rerender) {
     week ? h("table.fm-week", { "aria-label": "Opening hours this week" }, h("tbody", week.map((d) => h("tr" + (d.today ? ".today" : "") + (d.closed ? ".closed" : ""), h("th", { scope: "row" }, d.day), h("td", d.text)))))
       : h("div.fm-hours", formatHours(t.opening_hours).map((l) => h("div", l))),
     week ? h("details.fm-ohraw", h("summary.small.muted", "As written on OpenStreetMap"), h("div.fm-hours", formatHours(t.opening_hours).map((l) => h("div", l)))) : null));
-  const phone = t.phone || t["contact:phone"];
-  if (phone) row("phone", phone.split(";").map((ph, i) => [i ? ", " : "", h("a", { href: "tel:" + ph.replace(/[^\d+]/g, "") }, ph.trim())]));
-  const web = t.website || t["contact:website"] || t.url;
-  if (web) { const u = /^https?:/i.test(web) ? web : "https://" + web; row("globe", h("a", { href: u, target: "_blank", rel: "noopener" }, u.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""))); }
-  const email = t.email || t["contact:email"];
-  if (email) row("link", h("a", { href: "mailto:" + email }, email));
+  // Phone numbers become tel: links (digits only), websites http(s) only, e-mail one plain address.
+  const phones = phoneList(t.phone || t["contact:phone"]);
+  if (phones.length) row("phone", phones.map((ph, i) => [i ? ", " : "", h("a", { href: ph.href }, ph.label)]));
+  const web = webHref(t.website || t["contact:website"] || t.url);
+  if (web) row("globe", h("a", { href: web, target: "_blank", rel: "noopener noreferrer" }, webLabel(web)));
+  const email = mailHref(t.email || t["contact:email"]);
+  if (email) row("link", h("a", { href: email }, email.slice(7)));
   const facts = [];
   if (t.cuisine) facts.push(["Cuisine", t.cuisine.replace(/_/g, " ").replace(/;/g, ", ")]);
   if (t.wheelchair) row("accessible", h("span", { class: t.wheelchair === "yes" ? "ok-text" : t.wheelchair === "no" ? "danger-text" : "" }, "Wheelchair: " + ({ yes: "accessible", no: "not accessible", limited: "limited access" }[t.wheelchair] || t.wheelchair)));
@@ -1009,13 +1015,11 @@ function renderPlace(p, state, rerender) {
   if (t["diet:vegan"] === "yes" || t["diet:vegetarian"] === "yes") facts.push(["Diet", [t["diet:vegan"] === "yes" ? "vegan options" : null, t["diet:vegetarian"] === "yes" ? "vegetarian options" : null].filter(Boolean).join(", ")]);
   if (t.outdoor_seating) facts.push(["Outdoor seating", t.outdoor_seating === "yes" ? "Yes" : "No"]);
   if (t.takeaway) facts.push(["Takeaway", t.takeaway === "yes" ? "Yes" : t.takeaway === "only" ? "Takeaway only" : "No"]);
-  if (t.wikidata && !t.wikipedia) facts.push(["Wikidata", h("a", { href: "https://www.wikidata.org/wiki/" + enc(t.wikidata), target: "_blank", rel: "noopener" }, t.wikidata)]);
+  if (wikidataHref(t.wikidata) && !wikipediaRef(t.wikipedia)) facts.push(["Wikidata", h("a", { href: wikidataHref(t.wikidata), target: "_blank", rel: "noopener" }, t.wikidata)]);
   if (t.description) facts.push(["About", t.description]);
-  if (t.wikipedia) {
-    const [lang, ...rest] = t.wikipedia.split(":");
-    const titleW = rest.join(":");
-    if (titleW) facts.push(["Wikipedia", h("a", { href: `https://${lang}.wikipedia.org/wiki/${enc(titleW.replace(/ /g, "_"))}`, target: "_blank", rel: "noopener" }, titleW)]);
-  }
+  // "lang:Title": the language becomes part of the host name, so only real language codes are linked.
+  const wp = wikipediaRef(t.wikipedia);
+  if (wp) facts.push(["Wikipedia", h("a", { href: wp.href, target: "_blank", rel: "noopener" }, wp.title)]);
   const more = (e) => menu(e, [
     { label: "Share", icon: "share", onclick: () => sharePlace(p) },
     { label: "Copy coordinates", icon: "copy", onclick: () => copyText(coords, "Coordinates copied") },
@@ -1726,24 +1730,21 @@ if ("launchQueue" in window) {
   const shared = [sp.get("text"), sp.get("url")].filter(Boolean).join(" ");
   // Shared text that is itself a geo: URI (Android "share location").
   if (!geo && /(^|\s)geo:/i.test(shared)) geo = shared.match(/geo:[^\s]+/i)[0];
-  const q = sp.get("q") || shared || sp.get("title");
+  const q = text(sp.get("q") || shared || sp.get("title") || "", 500);
   if (!geo && !q) return;
   history.replaceState(null, "", location.pathname + location.hash);
   if (geo) {
-    const raw = decodeURIComponent(geo).replace(/^geo:/i, "");
-    const [coord, qs] = raw.split("?");
-    const ll = parseLatLon(coord.split(";")[0]);
-    const gq = new URLSearchParams(qs || "").get("q") || "";
-    const named = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*(?:\((.*)\))?\s*$/.exec(gq);
-    if (named) {
-      const id = `pt:${(+named[1]).toFixed(6)},${(+named[2]).toFixed(6)}`;
-      app.placeCache.set(id, { id, name: named[3] || "Shared place", lat: +named[1], lon: +named[2], address: "", type: "", icon: "place", tags: {}, shared: true });
+    // Checked and never throws (a stray "%" used to stop the app from starting).
+    const g = parseGeoParam(geo, parseLatLon);
+    if (g && g.place && g.place.name) {
+      const id = `pt:${g.place.lat.toFixed(6)},${g.place.lon.toFixed(6)}`;
+      app.placeCache.set(id, { id, name: g.place.name, lat: g.place.lat, lon: g.place.lon, address: "", type: "", icon: "place", tags: {}, shared: true });
       history.replaceState(null, "", `#/place/${enc(id)}`);
-    } else if (gq) {
-      if (ll && (ll.lat || ll.lon)) map.setView([ll.lon, ll.lat], 13);
-      history.replaceState(null, "", "#/search?q=" + enc(gq));
-    } else if (ll) {
-      const id = `pt:${ll.lat.toFixed(6)},${ll.lon.toFixed(6)}`;
+    } else if (g && g.search) {
+      if (g.near) map.setView([g.near.lon, g.near.lat], 13);
+      history.replaceState(null, "", "#/search?q=" + enc(g.search));
+    } else if (g && g.place) {
+      const id = `pt:${g.place.lat.toFixed(6)},${g.place.lon.toFixed(6)}`;
       history.replaceState(null, "", `#/place/${enc(id)}`);
     }
     return;
