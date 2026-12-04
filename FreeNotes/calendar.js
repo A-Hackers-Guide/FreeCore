@@ -213,7 +213,7 @@ function timeGrid(days) {
     }
     for (const t of tasks.filter((t) => t.due === d && t.time)) {
       const m = minutes(t.time);
-      col.append(h("button.tg-task", { type: "button", style: { top: (m / 60) * HOUR + "px", "--pc": PRIORITY[t.priority || 0].color }, class: t.done ? "done" : "", title: "Task: " + t.title, onclick: () => openTask(t) },
+      col.append(h("button.tg-task", { type: "button", style: { top: (m / 60) * HOUR + "px", "--pc": PRIORITY[t.priority || 0].color, ...(t.est ? { height: Math.max(20, (t.est / 60) * HOUR - 2) + "px" } : {}) }, class: t.done ? "done" : "", title: "Task: " + t.title, onclick: () => openTask(t) },
         h("span.tc-box", { html: t.done ? ico("check") : "" }), h("span.ellipsis", t.title)));
     }
     if (d === today) {

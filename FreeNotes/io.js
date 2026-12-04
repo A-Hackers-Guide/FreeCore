@@ -8,6 +8,7 @@ import { bodyOf } from "./lock.js";
 import { parseICS, generateICS } from "./ics.js";
 import { todayYmd } from "./dates.js";
 import { isEncryptedExport, importEncrypted, encryptedExport } from "./sync.js";
+import { exportVault, importZip, isZip } from "./vault.js";
 
 const safeName = (s) => (String(s || "note").replace(/[\\/:*?"<>|#^[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "note");
 const yaml = (v) => /^[\w ./-]*$/.test(v) && v.trim() === v ? v : JSON.stringify(v);
@@ -67,12 +68,13 @@ export async function exportDialog() {
     title: "Export",
     body: h("div.stack",
       h("p.muted", `${notes.length} notes, ${liveTasks().length} tasks, ${state.events.size} events on this device.`),
-      h("p.small.muted", "Attachments (images, sketches, voice memos) aren't inside these files. Locked notes are exported only while unlocked.")),
+      h("p.small.muted", "The Markdown zip includes attachments (images, sketches, voice memos), your open tasks and an .ics calendar — open it in Obsidian or any Markdown app. The other files leave attachments out. Locked notes are exported only while unlocked.")),
     actions: [
       { label: "Cancel", value: null },
       { label: "Encrypted (.json)", value: "enc" },
       { label: "Calendar (.ics)", value: "ics" },
       { label: "Each note as .md", value: "each" },
+      { label: "Markdown + attachments (.zip)", value: "zip" },
       { label: "One combined .md", value: "md" },
       { label: "Everything (.json)", value: "json", primary: true },
     ],
@@ -88,6 +90,7 @@ export async function exportDialog() {
     for (const n of notes) { exportNoteMd(n); await sleep(250); }
   } else if (v === "ics") exportICS();
   else if (v === "enc") encryptedExport();
+  else if (v === "zip") exportVault();
 }
 export function exportICS(events = [...state.events.values()], todos = liveTasks()) {
   const text = generateICS({ events, todos });
@@ -160,6 +163,7 @@ export async function importFiles(files) {
   for (const f of files) {
     const name = f.name || "";
     try {
+      if (isZip(f)) { const r = await importZip(f); notes += r.notes; if (r.last) last = r.last; continue; }
       const text = await f.text();
       if (/\.ics$/i.test(name) || /^BEGIN:VCALENDAR/m.test(text.slice(0, 200))) {
         const r = await importICS(text);
@@ -186,6 +190,6 @@ export async function importFiles(files) {
   return { notes, other, last };
 }
 export async function importDialog() {
-  const files = await pickFiles({ accept: ".md,.markdown,.txt,.json,.ics,text/markdown,text/plain,application/json,text/calendar", multiple: true });
+  const files = await pickFiles({ accept: ".md,.markdown,.txt,.json,.ics,.zip,application/zip,text/markdown,text/plain,application/json,text/calendar", multiple: true });
   if (files.length) return importFiles(files);
 }

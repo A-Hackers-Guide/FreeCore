@@ -6,7 +6,7 @@
 // unlinked mentions, local graph, block references, image annotation.
 import { h, toast, menu, dialog, promptDialog, debounce, pickFiles, sendToMessenger, device, keepAwake, fmt, uid } from "../core/core.js";
 import { render, toggleTask, countWords, readingMinutes, headings, stripMarkdown, taskStats } from "./md.js";
-import { state, prefs, saveNote, noteTitle, trashNote, findNoteByTitle, backlinks, snapshot, versions, putFile, fileURL, allFolders, unlocked, on, newNote, blockIndex } from "./store.js";
+import { state, prefs, saveNote, noteTitle, trashNote, findNoteByTitle, backlinks, snapshot, versions, putFile, fileURL, allFolders, unlocked, on, newNote, blockIndex, getFile } from "./store.js";
 import { ico, ibtn, btn, go, colorDots, plural, popover } from "./ui.js";
 import { setLock, unlockNote, bodyOf, saveLockedBody, removeLock } from "./lock.js";
 import { openSketch, recordVoice, canRecord } from "./media.js";
@@ -18,13 +18,17 @@ import { outliner } from "./outliner.js";
 import { linkFirstMention, moveBlockLines } from "./outline.js";
 import { goalProgress } from "./writing.js";
 import { rowPropsPanel } from "./collections.js";
-import { findBar, canDictate, dictate, stopDictation, writingPanel, mentionsPanel, localGraph, sortableTables, blockHandles, annotateAttachment, exportHtml } from "./edtools.js";
+import { findBar, canDictate, dictate, prepareRecognizer, stopDictation, writingPanel, mentionsPanel, localGraph, sortableTables, blockHandles, annotateAttachment, exportHtml } from "./edtools.js";
+
+import { hydrateLive } from "./queries.js";
+import { ocrAvailable, ocrImage } from "./ocr.js";
 
 let current = null; // { note, el, destroy }
 export const currentEditor = () => current;
 
 // Hydrate a rendered preview: attachments, copy buttons, task toggles, links.
 export function hydrateAtts(root) {
+  hydrateLive(root);
   root.querySelectorAll("img.att[data-att]:not([src])").forEach(async (img) => {
     const f = await fileURL(img.dataset.att);
     if (!f) { img.replaceWith(h("span.att-missing", "⚠ attachment not on this device")); return; }
@@ -362,7 +366,20 @@ export function noteEditor(note, { onBack } = {}) {
             toast("Annotated copy saved in the note. The original image is kept in older versions.");
           } },
           { label: "Open full size", icon: "image", onclick: async () => { const f = await fileURL(att); if (f) window.open(f.url, "_blank", "noopener"); } },
-        ]) });
+          ocrAvailable() ? { label: "Copy text from image (on this device)", icon: "copy", onclick: async () => {
+            try {
+              const rec = await getFile(att);
+              const text = rec ? await ocrImage(rec.blob) : "";
+              if (!text) { toast("No text found in that image."); return; }
+              const i = body.indexOf("(att:" + att + ")");
+              const nl = i < 0 ? -1 : body.indexOf("\n", i);
+              const end = nl < 0 ? body.length : nl;
+              body = body.slice(0, end) + "\n\n> " + text.split("\n").join("\n> ") + "\n" + body.slice(end);
+              ta.value = body; changed(); renderPreview();
+              toast("Text added under the image.");
+            } catch (err) { toast("Couldn't read text: " + err.message); }
+          } } : null,
+        ].filter(Boolean)) });
       sortableTables(preview);
       if (!note.trashed) blockHandles(preview, (from, to, starts) => { body = moveBlockLines(body, from, to, starts); ta.value = body; changed(); renderPreview(); });
       preview.addEventListener("dblclick", (e) => {
@@ -454,23 +471,26 @@ export function noteEditor(note, { onBack } = {}) {
     },
     voice: async () => {
       const s = ta.selectionStart, e = ta.selectionEnd;
-      const r = await recordVoice();
+      const recognizer = canDictate() && prefs.get("voiceTranscribe", true) ? await prepareRecognizer({ quiet: true }) : null;
+      const r = await recordVoice({ recognizer });
       if (!r) return;
       const id = await putFile(r.blob, "voice-memo");
       ta.setSelectionRange(s, e);
-      insertText(ta, `\n![Voice memo ${fmt.time(r.seconds)}](att:${id})\n`);
+      insertText(ta, `\n![Voice memo ${fmt.time(r.seconds)}](att:${id})\n` + (r.transcript ? `\n> [!quote]- Transcript\n> ${r.transcript}\n` : ""));
     },
     indent: () => indent(ta, false), outdent: () => indent(ta, true),
     dictate: () => dictate((t) => { if (mode === "read" || mode === "outline") setMode("edit"); insertText(ta, t); }, { onState: (on) => { root.classList.toggle("dictating", on); } }),
     find: () => { if (mode === "read" || mode === "outline") setMode("edit"); fbar.open(false); },
     replace: () => { if (mode === "read" || mode === "outline") setMode("edit"); fbar.open(true); },
     template: async () => {
-      const { pickTemplate, fill } = await import("./templates.js");
+      const { pickTemplate, fillAsync } = await import("./templates.js");
       const s = ta.selectionStart, e = ta.selectionEnd;
       const t = await pickTemplate();
       if (!t) return;
+      const x = await fillAsync(t);
+      if (!x) return;
       ta.setSelectionRange(s, e);
-      insertText(ta, fill(t).body.replace(/\u0000/g, ""));
+      insertText(ta, x.body.replace(/\u0000/g, ""));
     },
   };
   async function attach(file) {
@@ -649,7 +669,7 @@ export function noteEditor(note, { onBack } = {}) {
   current = {
     note, el: root, flush, focus: () => (note.title || body ? ta : title).focus(),
     focusBody(pos) { if (mode === "read") setMode("edit"); ta.focus(); if (pos != null) ta.setSelectionRange(pos, pos); },
-    setMode, toggleFocus: () => setFocus(!focusMode), actions, insert: (t) => { if (mode === "read" || mode === "outline") setMode("edit"); insertText(ta, t); },
+    setMode, getMode: () => mode, toggleFocus: () => setFocus(!focusMode), actions, insert: (t) => { if (mode === "read" || mode === "outline") setMode("edit"); insertText(ta, t); },
     destroy() {
       if (ol) ol.flush();
       stopDictation();

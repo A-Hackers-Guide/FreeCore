@@ -7,7 +7,7 @@ import { stripMarkdown } from "./md.js";
 import { todayYmd, addDays, addMonths, startOfMonth, startOfWeek, parseYmd, monthTitle, fmtDate, fmtTime, relDay, at, minutes } from "./dates.js";
 import { ico, ibtn, btn, go, emptyState, highlight, snippet, plural } from "./ui.js";
 import { searchScore } from "./notes.js";
-import { allTemplates, fill } from "./templates.js";
+import { allTemplates, fillAsync } from "./templates.js";
 import { instances, editEvent } from "./calendar.js";
 import { openTask, taskRow } from "./tasks.js";
 
@@ -16,7 +16,7 @@ export async function openDaily(d = todayYmd()) {
   let n = liveNotes().find((x) => x.daily === d);
   if (!n) {
     const tpl = allTemplates().find((t) => t.id === prefs.get("journalTpl", "b:journal")) || allTemplates().find((t) => t.id === "b:journal");
-    const x = fill(tpl, { date: parseYmd(d) });
+    const x = (await fillAsync(tpl, { date: parseYmd(d) })) || { title: "", body: "" };
     n = newNote({ title: x.title, body: x.body, daily: d, folder: "Journal" });
     await saveNote(n);
   }

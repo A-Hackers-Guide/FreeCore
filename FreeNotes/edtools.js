@@ -98,10 +98,12 @@ export function findBar(ta, { onReplace }) {
 const SR = () => window.SpeechRecognition || window.webkitSpeechRecognition;
 export const canDictate = () => !!SR();
 let activeRec = null;
-export async function dictate(insert, { onState } = {}) {
+// A SpeechRecognition ready to start (on-device when the browser can; online
+// only with the person's permission), or null. Shared by dictation and voice
+// notes with a transcript.
+export async function prepareRecognizer({ quiet = false } = {}) {
   const Rec = SR();
-  if (!Rec) { toast("Speech-to-text isn't available in this browser."); return; }
-  if (activeRec) { activeRec.stop(); return; }
+  if (!Rec) { if (!quiet) toast("Speech-to-text isn't available in this browser."); return null; }
   const lang = navigator.language || "en-US";
   const rec = new Rec();
   let local = false;
@@ -117,18 +119,26 @@ export async function dictate(insert, { onState } = {}) {
     } catch {}
   }
   if (local) rec.processLocally = true;
-  else if (prefs.get("cloudDictation", "") === "no") { toast("On-device dictation isn't available in this browser, and online dictation is turned off in Settings. Try your system's dictation (Windows: Win+H)."); return; }
+  else if (prefs.get("cloudDictation", "") === "no") { toast("On-device dictation isn't available in this browser, and online dictation is turned off in Settings. Try your system's dictation (Windows: Win+H)."); return null; }
   else if (![true, "yes"].includes(prefs.get("cloudDictation", ""))) {
     const ok = await dialog({ title: "Dictation needs an online service here", body: h("div.stack",
       h("p", "This browser can't recognise speech on this device. Its built-in dictation sends your voice to the browser maker's speech service (for Chrome that's Google)."),
       h("p.small.muted", "FreeNotes itself never uploads anything. Your system's own dictation (Windows: Win+H, macOS: Fn Fn, phone keyboards' mic button) is often a better choice.")),
       actions: [{ label: "Cancel", value: false }, { label: "Allow online dictation", value: true }] });
-    if (!ok) return;
+    if (!ok) return null;
     prefs.set("cloudDictation", "yes");
   }
   rec.lang = lang;
   rec.continuous = true;
   rec.interimResults = false;
+  return { rec, local };
+}
+export const cleanSpeech = (t) => t.replace(/\s+(period|full stop)$/i, ".").replace(/\s+comma$/i, ",").replace(/\s+question mark$/i, "?").replace(/\s*new line$/i, "\n");
+export async function dictate(insert, { onState } = {}) {
+  if (activeRec) { activeRec.stop(); return; }
+  const prep = await prepareRecognizer();
+  if (!prep) return;
+  const { rec, local } = prep;
   rec.onresult = (e) => {
     for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) {
       let t = e.results[i][0].transcript.trim();

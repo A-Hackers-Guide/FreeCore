@@ -6,7 +6,7 @@ import { state, prefs, on, newNote, saveNote, noteTitle, liveNotes, trashNote, r
 import { stripMarkdown, taskStats } from "./md.js";
 import { noteEditor, currentEditor, moveToFolder } from "./editor.js";
 import { ico, ibtn, btn, go, emptyState, swipeable, onContext, highlight, snippet, COLORS, plural } from "./ui.js";
-import { pickTemplate, fill } from "./templates.js";
+import { pickTemplate, fillAsync } from "./templates.js";
 import { importDialog, exportDialog, exportNoteMd } from "./io.js";
 import { todayYmd } from "./dates.js";
 import { parseQuery, hasOperators } from "./search.js";
@@ -97,7 +97,7 @@ function build(filter, openId) {
       link("#/notes?view=pinned", "pin", "Pinned", count((n) => n.pinned && !n.archived), f.view === "pinned"),
       link("#/journal", "book", "Journal", count((n) => n.daily), f.view === "journal"),
       h("div.fp-head", h("span.grow", "Folders"), ibtn("add", "New folder", newFolder, "sm")),
-      tree.length ? tree.map((name) => {
+      ...(tree.length ? tree.map((name) => {
         const depth = name.split("/").length - 1;
         const a = link("#/notes?folder=" + encodeURIComponent(name), "folder", name.split("/").pop(), count((n) => !n.archived && (n.folder === name || (n.folder || "").startsWith(name + "/"))), f.folder === name,
           { menu: (e) => menu(e, [
@@ -116,15 +116,15 @@ function build(filter, openId) {
           if (n) { n.folder = name; await saveNote(n, { touch: false }); toast(`Moved to ${name}.`); }
         });
         return a;
-      }) : h("p.small.muted.fp-empty", "No folders yet."),
+      }) : [h("p.small.muted.fp-empty", "No folders yet.")]),
       h("div.fp-head", h("span.grow", "Smart folders"), ibtn("add", "New smart folder (saved search)", () => saveSmartFolder(f.q || search.value).then((sf) => sf && go("#/notes?smart=" + sf.id)), "sm")),
-      state.smart.length ? state.smart.map((sf) => {
+      ...(state.smart.length ? state.smart.map((sf) => {
         const fn = queryMatcher(sf.q);
         return link("#/notes?smart=" + sf.id, "smart", sf.name, all.filter((n) => fn(n)).length, f.smart === sf.id, { menu: (e) => menu(e, [
           { label: "Edit smart folder", icon: "edit", onclick: () => editSmartFolder(sf) },
           { label: "Open as board", icon: "board", onclick: () => go("#/kanban?smart=" + sf.id) },
         ]) });
-      }) : h("p.small.muted.fp-empty", "Search, then save it here."),
+      }) : [h("p.small.muted.fp-empty", "Search, then save it here.")]),
       tags.length ? h("div.fp-head", h("span.grow", "Tags"), h("a.small.fp-more", { href: "#/tags" }, "Manage")) : null,
       tags.length ? h("div.fp-tags", tags.map(([t, n]) => h("a.chip.small", { href: "#/notes?tag=" + encodeURIComponent(t), class: f.tag === t ? "on" : "", title: plural(n, "note") }, "#" + t))) : null,
       h("div.fp-head", h("span.grow", "Colours")),
@@ -137,6 +137,7 @@ function build(filter, openId) {
       link("#/habits", "fire", "Habits & mood", null, false),
       link("#/focus", "timer", "Focus timer", null, false),
       link("#/review", "review", "Weekly review", null, false),
+      link("#/cards", "cards", "Flashcards", null, false),
       link("#/sync", "sync", "Sync & move", null, false),
       h("div.fp-sep"),
       link("#/notes?view=archive", "archive", "Archive", count((n) => n.archived), f.view === "archive"),
@@ -268,7 +269,8 @@ function build(filter, openId) {
   async function createFromTemplate() {
     const t = await pickTemplate();
     if (!t) return;
-    const x = fill(t);
+    const x = await fillAsync(t);
+    if (!x) return;
     createNote({ title: x.title, body: x.body, cursor: x.cursor });
   }
   async function trash(n) {

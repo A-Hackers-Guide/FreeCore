@@ -1,7 +1,7 @@
 // Tasks: natural-language quick add, Today / Upcoming / Overdue / All /
 // Completed lists, lists (projects) and tags, subtasks, priorities, repeats,
 // reminders, a Kanban board, drag + keyboard reordering, and stats/streaks.
-import { h, toast, menu, dialog, confirmDialog, promptDialog, debounce, device, haptic, uid } from "../core/core.js";
+import { h, toast, menu, dialog, confirmDialog, promptDialog, debounce, device, haptic, uid, sendToMessenger } from "../core/core.js";
 import { state, prefs, on, newTask, saveTask, deleteTask, completeTask, liveTasks, streak, saveMeta } from "./store.js";
 import { parseQuickAdd, describeParse } from "./nlp.js";
 import { describeRule, PRESETS, presetRule, rulePreset, nextOccurrence } from "./recur.js";
@@ -9,6 +9,8 @@ import { instances, editEvent } from "./calendar.js";
 import { startFocus } from "./pomodoro.js";
 import { todayYmd, addDays, relDay, fmtTime, fmtDate, daysBetween, parseYmd } from "./dates.js";
 import { ico, ibtn, btn, go, emptyState, swipeable, onContext, PRIORITY, plural } from "./ui.js";
+import { matrixView } from "./matrix.js";
+import { planView } from "./planner.js";
 
 export const VIEWS = [
   { id: "today", label: "Today", icon: "today" },
@@ -16,6 +18,8 @@ export const VIEWS = [
   { id: "overdue", label: "Overdue", icon: "overdue" },
   { id: "all", label: "All tasks", icon: "inbox" },
   { id: "board", label: "Board", icon: "board" },
+  { id: "matrix", label: "Matrix", icon: "matrix" },
+  { id: "plan", label: "Plan day", icon: "week" },
   { id: "completed", label: "Completed", icon: "done" },
   { id: "stats", label: "Stats", icon: "stats" },
 ];
@@ -47,7 +51,7 @@ export function quickAdd({ defaults = {}, autofocus = false, onAdded } = {}) {
     if (!v) return;
     const p = parseQuickAdd(v, new Date(), parseOpts());
     const t = newTask({ ...defaults, title: p.title || v, due: p.due ?? defaults.due ?? null, time: p.time, priority: p.priority || defaults.priority || 0,
-      tags: [...new Set([...(defaults.tags || []), ...p.tags])], list: p.list || defaults.list || "Inbox", recur: p.recur, remind: p.remind ?? (p.time ? 0 : null), order: Date.now() });
+      tags: [...new Set([...(defaults.tags || []), ...p.tags])], list: p.list || defaults.list || "Inbox", recur: p.recur, remind: p.remind ?? (p.time ? 0 : null), est: p.est || defaults.est || null, order: Date.now() });
     await saveTask(t);
     haptic("success");
     input.value = ""; update();
@@ -82,6 +86,7 @@ export function taskRow(t, { draggable = true, showList = true, compact = false 
       compact ? null : h("div.t-meta.small",
         dueLabel(t),
         t.recur ? h("span.t-recur", { title: describeRule(t.recur), html: ico("repeat") }) : null,
+        t.est ? h("span.t-est", { title: "Time needed" }, "~" + (t.est >= 60 ? +(t.est / 60).toFixed(1) + "h" : t.est + "m")) : null,
         t.remind != null && t.time ? h("span", { title: "Reminder", html: ico("bell") }) : null,
         subs.length ? h("button.t-subcount", { type: "button", title: "Show subtasks", onclick: (e) => { e.stopPropagation(); expanded = !expanded; prefs.set("open." + t.id, expanded); subList.hidden = !expanded; } }, h("span", { html: ico("subtask"), style: "display:contents" }), `${subDone}/${subs.length}`) : null,
         showList && t.list && t.list !== "Inbox" ? h("span.t-list", "@" + t.list) : null,
@@ -188,6 +193,7 @@ function taskMenu(e, t) {
     !t.done ? { label: "Focus on this (Pomodoro)", icon: "timer", onclick: () => startFocus(t) } : null,
     t.recur && t.due ? { label: "Skip this occurrence", icon: "repeat", onclick: () => skipOccurrence(t) } : null,
     t.recur ? { label: "Stop repeating after this", icon: "repeat", onclick: async () => { t.recur = null; delete t.recurStart; await saveTask(t); toast("No longer repeats."); } } : null,
+    { label: "Send in FreeMessenger", icon: "chat", onclick: () => sendToMessenger({ text: "☐ " + t.title + (t.due ? " — " + relDay(t.due) + (t.time ? " " + fmtTime(t.time) : "") : "") + (t.notes ? "\n" + t.notes : "") + ((t.subtasks || []).length ? "\n" + t.subtasks.map((s) => (s.done ? "☑ " : "☐ ") + s.title).join("\n") : "") }) },
     { label: "Duplicate", icon: "copy", onclick: async () => { await saveTask(newTask({ ...t, id: uid(), done: false, completedAt: null, status: "todo", order: (t.order || 0) + 0.5, created: Date.now() })); toast("Duplicated."); } },
     { label: "Delete", icon: "delete", danger: true, onclick: () => removeTask(t) },
   ]);
@@ -227,6 +233,9 @@ export async function openTask(t, { isNew = false } = {}) {
     ruleInfo.textContent = rule ? describeRule(rule) : "";
     if (rule && !due.value) due.value = todayYmd();
   });
+  const EST = [["", "No estimate"], ["5", "5 min"], ["10", "10 min"], ["15", "15 min"], ["30", "30 min"], ["45", "45 min"], ["60", "1 hour"], ["90", "1½ hours"], ["120", "2 hours"], ["180", "3 hours"], ["240", "4 hours"]];
+  if (t.est && !EST.some(([v]) => +v === t.est)) EST.push([String(t.est), t.est + " min"]);
+  const est = h("select.input", EST.map(([v, l]) => h("option", { value: v, selected: String(t.est || "") === v }, l)));
   const remind = h("select.input", [["", "No reminder"], ["0", "At the due time"], ["5", "5 minutes before"], ["10", "10 minutes before"], ["15", "15 minutes before"], ["30", "30 minutes before"], ["60", "1 hour before"], ["1440", "1 day before"]]
     .map(([v, l]) => h("option", { value: v, selected: String(t.remind ?? "") === v }, l)));
   const subs = (t.subtasks || []).map((s) => ({ ...s }));
@@ -240,7 +249,7 @@ export async function openTask(t, { isNew = false } = {}) {
   drawSubs();
   const body = h("div.stack.task-form",
     title,
-    h("div.grid2", f("Due date", due), f("Time", time), f("Priority", pri), f("List", list), f("Repeat", h("div.stack", rep, ruleInfo)), f("Reminder", remind), f("Status", status), f("Tags", tags)),
+    h("div.grid2", f("Due date", due), f("Time", time), f("Priority", pri), f("List", list), f("Repeat", h("div.stack", rep, ruleInfo)), f("Reminder", remind), f("Status", status), f("Tags", tags), f("Time needed", est)),
     f("Subtasks", subBox),
     f("Notes", notes),
     !isNew && t.created ? h("p.small.muted", "Created " + new Date(t.created).toLocaleString() + (t.completedAt ? " · completed " + new Date(t.completedAt).toLocaleString() : "")) : null);
@@ -268,7 +277,7 @@ export async function openTask(t, { isNew = false } = {}) {
   let l = list.value;
   if (l === "\u0000") { l = ((await promptDialog("New list", { okLabel: "Create" })) || "").trim() || "Inbox"; }
   Object.assign(t, { title: title.value.trim() || t.title || "Untitled task", notes: notes.value, due: due.value || null, time: time.value || null, priority: +pri.value, list: l,
-    tags: [...new Set(tags.value.split(/[\s,]+/).map((x) => x.replace(/^#/, "").toLowerCase()).filter(Boolean))], recur: rule, remind: remind.value === "" ? null : +remind.value,
+    tags: [...new Set(tags.value.split(/[\s,]+/).map((x) => x.replace(/^#/, "").toLowerCase()).filter(Boolean))], recur: rule, remind: remind.value === "" ? null : +remind.value, est: est.value ? +est.value : null,
     subtasks: subs.filter((s) => s.title.trim()), reminded: null });
   if (rule && !t.due) t.due = todayYmd();
   if (!rule) delete t.recurStart; else t.recurStart = t.due;
@@ -324,7 +333,7 @@ export function tasksPage(params) {
   if (VIEWS.some((v) => v.id === view)) prefs.set("taskView", view);
   const page = h("div.page.tasks-page", { dataset: { view } });
   const body = h("div.tasks-body");
-  const titleOf = { today: "Today", upcoming: "Upcoming", overdue: "Overdue", all: "All tasks", board: "Board", completed: "Completed", stats: "Productivity", list: "@" + (params.name || ""), tag: "#" + (params.name || "") };
+  const titleOf = { today: "Today", upcoming: "Upcoming", overdue: "Overdue", all: "All tasks", board: "Board", completed: "Completed", stats: "Productivity", matrix: "Eisenhower matrix", plan: "Plan your day", list: "@" + (params.name || ""), tag: "#" + (params.name || "") };
   const sortBtn = ibtn("sort", "Sort", (e) => menu(e, [["manual", "Manual (drag to reorder)"], ["due", "Due date"], ["priority", "Priority"], ["title", "Title"]].map(([v, l]) =>
     ({ label: (prefs.get("taskSort", "manual") === v ? "✓ " : "   ") + l, onclick: () => { prefs.set("taskSort", v); draw(); } }))));
   const listMenu = view === "list" && params.name !== "Inbox" ? ibtn("more", "List actions", (e) => menu(e, [
@@ -394,6 +403,8 @@ export function tasksPage(params) {
       }, "ghost sm")));
     } else if (view === "board") content = [board(open.concat(all.filter((t) => t.done && t.completedAt > Date.now() - 7 * 86400000)))];
     else if (view === "stats") content = [statsView()];
+    else if (view === "matrix") content = [matrixView(open)];
+    else if (view === "plan") content = [planView()];
     body.replaceChildren(...content.filter(Boolean));
   };
   const off = on("tasks", debounce(draw, 40));

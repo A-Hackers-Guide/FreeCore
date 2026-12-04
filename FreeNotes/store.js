@@ -18,6 +18,7 @@ export const state = {
   folders: [], templates: [], lists: ["Inbox"], categories: [], log: [],
   // newer features (all in the "meta" store, so backups and sync include them)
   collections: [], canvases: [], habits: [], moods: {}, goals: [], pomo: [], smart: [], calsubs: [], boards: {},
+  cards: {}, // flashcard review state: cardId → { due, ivl, ef, reps, lapses, updated }
   loaded: false,
 };
 // Unlocked note bodies for this session only: id → { key, body }
@@ -27,14 +28,18 @@ const subs = {};
 export const on = (ev, fn) => { (subs[ev] = subs[ev] || []).push(fn); return () => { subs[ev] = subs[ev].filter((f) => f !== fn); }; };
 export const emit = (ev, data) => (subs[ev] || []).forEach((f) => { try { f(data); } catch (e) { console.error(e); } });
 
-export const META_KEYS = ["folders", "templates", "lists", "categories", "log", "collections", "canvases", "habits", "moods", "goals", "pomo", "smart", "calsubs", "boards"];
-const META_DEFAULTS = () => ({ folders: [], templates: [], lists: ["Inbox"], categories: [], log: [], collections: [], canvases: [], habits: [], moods: {}, goals: [], pomo: [], smart: [], calsubs: [], boards: {} });
+export const META_KEYS = ["folders", "templates", "lists", "categories", "log", "collections", "canvases", "habits", "moods", "goals", "pomo", "smart", "calsubs", "boards", "cards"];
+const META_DEFAULTS = () => ({ folders: [], templates: [], lists: ["Inbox"], categories: [], log: [], collections: [], canvases: [], habits: [], moods: {}, goals: [], pomo: [], smart: [], calsubs: [], boards: {}, cards: {} });
 export async function load() {
   const [notes, tasks, events, meta] = await Promise.all([db.all("notes"), db.all("tasks"), db.all("events"), db.entries("meta")]);
   for (const n of notes) state.notes.set(n.id, n);
   for (const t of tasks) state.tasks.set(t.id, t);
   for (const e of events) state.events.set(e.id, e);
-  for (const [k, v] of meta) if (META_KEYS.includes(k) && v != null) state[k] = v;
+  for (const [k, v] of meta) {
+    if (!META_KEYS.includes(k) || v == null) continue;
+    if (k === "cards" && (typeof v !== "object" || Array.isArray(v))) continue; // newer key: ignore anything malformed
+    state[k] = v;
+  }
   if (!state.lists.includes("Inbox")) state.lists.unshift("Inbox");
   state.loaded = true;
   await purgeTrash();

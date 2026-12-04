@@ -5,7 +5,7 @@
 //
 // Everything is stored on this device only (IndexedDB "freenotes" +
 // "freenotes-files", localStorage "freenotes.*"). Nothing is uploaded.
-import { h, shell, makeRouter, boot, shortcut, extraSettings, registerCommand, toast, confirmDialog, device, gamepadMap, storageInfo, fmt, persistStorage } from "../core/core.js";
+import { h, shell, makeRouter, boot, shortcut, extraSettings, registerCommand, toast, confirmDialog, device, gamepadMap, storageInfo, fmt, persistStorage, openPalette } from "../core/core.js";
 import { state, prefs, load, on, newNote, saveNote, wipeAll, liveTasks, newTask } from "./store.js";
 import { notesPage, notesView, notesMounted } from "./notes.js";
 import { tasksPage, openTask, VIEWS } from "./tasks.js";
@@ -14,7 +14,7 @@ import { journalPage, graphPage, searchPage, watchPage, openDaily, startReminder
 import { currentEditor, openWiki } from "./editor.js";
 import { importDialog, exportDialog, importFiles, exportICS } from "./io.js";
 import { lockAll } from "./lock.js";
-import { allTemplates, fill } from "./templates.js";
+import { allTemplates, fillAsync } from "./templates.js";
 import { ico, go, emptyState, btn } from "./ui.js";
 import { newEvent } from "./store.js";
 import { todayYmd, minutes, hhmm } from "./dates.js";
@@ -31,6 +31,11 @@ import { availabilityDialog } from "./calendar.js";
 import { parseQuickAdd } from "./nlp.js";
 import { parseOpts } from "./tasks.js";
 import { saveTask, saveEvent } from "./store.js";
+import { cardsPage, dueCount } from "./flashcards.js";
+import { clipDialog, clipUrl } from "./clip.js";
+import { isUrl } from "./clipcore.js";
+import { onThisDay, randomNote } from "./memories.js";
+import { exportVault } from "./vault.js";
 
 const { main, dock } = shell({
   app: "notes",
@@ -45,6 +50,8 @@ const { main, dock } = shell({
     { href: "#/tasks/upcoming", label: "Upcoming", icon: "timer" },
     { href: "#/tasks/all", label: "All tasks", icon: "playlist" },
     { href: "#/tasks/board", label: "Board", icon: "grid" },
+    { href: "#/tasks/plan", label: "Plan day", icon: "timer" },
+    { href: "#/tasks/matrix", label: "Matrix", icon: "grid" },
     { href: "#/tasks/stats", label: "Stats & streaks", icon: "equalizer" },
     "-",
     { label: "Organise" },
@@ -58,6 +65,7 @@ const { main, dock } = shell({
     { href: "#/habits", label: "Habits & mood", icon: "star" },
     { href: "#/focus", label: "Focus timer", icon: "timer" },
     { href: "#/review", label: "Weekly review", icon: "check" },
+    { href: "#/cards", label: "Flashcards", icon: "book" },
     "-",
     { href: "#/sync", label: "Sync & move", icon: "backup" },
     { href: "#/notes?view=archive", label: "Archive", icon: "folder" },
@@ -67,7 +75,7 @@ const { main, dock } = shell({
 boot("notes");
 // Our own icons in the shell nav where core has no good match.
 for (const [href, name] of [["#/calendar", "calendar"], ["#/tasks/today", "today"], ["#/tasks/upcoming", "upcoming"], ["#/tasks/all", "inbox"], ["#/tasks/board", "board"], ["#/tasks/stats", "stats"], ["#/graph", "graph"], ["#/notes?view=archive", "archive"],
-  ["#/db", "database"], ["#/canvas", "canvas"], ["#/kanban", "board"], ["#/tags", "tag"], ["#/habits", "fire"], ["#/focus", "timer"], ["#/review", "review"], ["#/sync", "sync"]]) {
+  ["#/db", "database"], ["#/canvas", "canvas"], ["#/kanban", "board"], ["#/tags", "tag"], ["#/habits", "fire"], ["#/focus", "timer"], ["#/review", "review"], ["#/sync", "sync"], ["#/tasks/plan", "week"], ["#/tasks/matrix", "matrix"], ["#/cards", "cards"]]) {
   document.querySelectorAll(`a[href="${href}"] > span:first-child`).forEach((s) => { s.innerHTML = ico(name); });
 }
 
@@ -134,7 +142,8 @@ router
   .add("/habits", (p, q) => trackersPage(p, q))
   .add("/focus", (p, q) => focusPage(p, q))
   .add("/review", (p, q) => reviewPage(p, q))
-  .add("/sync", () => syncPage());
+  .add("/sync", () => syncPage())
+  .add("/cards", (p, q) => cardsPage(p, q));
 router.onChange((path) => {
   const top = path.split("/")[1] || "home";
   document.documentElement.dataset.route = top;
@@ -234,7 +243,7 @@ cmd("new-note", "New note", "add", () => newNoteNow(), { key: "N", keywords: ["c
 cmd("new-task", "New task", "check", () => { go("#/tasks/today"); setTimeout(() => document.getElementById("quick-add")?.focus(), 150); }, { key: "Shift+N", keywords: ["todo", "add"] });
 cmd("new-event", "New event", "calendar", () => editEvent(newEvent()), { keywords: ["calendar", "appointment"] });
 cmd("template", "New note from template", "note", fromTemplate, { key: "T" });
-for (const t of allTemplates().filter((x) => x.id !== "b:blank")) cmd("tpl:" + t.id, "New " + t.name.toLowerCase(), "note", async () => { const x = fill(t); newNoteNow({ title: x.title, body: x.body, cursor: x.cursor }); }, { keywords: ["template"] });
+for (const t of allTemplates().filter((x) => x.id !== "b:blank")) cmd("tpl:" + t.id, "New " + t.name.toLowerCase(), "note", async () => { const x = await fillAsync(t); if (!x) return; newNoteNow({ title: x.title, body: x.body, cursor: x.cursor }); }, { keywords: ["template"] });
 cmd("journal", "Today's journal entry", "book", () => openDaily(), { key: "J", keywords: ["daily note", "diary"] });
 cmd("search", "Search everything", "search", () => go("#/search"), { key: "/" });
 cmd("notes", "All notes", "note", () => go("#/notes"), { key: "G N" });
@@ -286,12 +295,20 @@ cmd("enc-export", "Encrypted export", "download", encryptedExport, { keywords: [
 cmd("merge", "Merge from another device's export", "upload", mergeFromFile, { keywords: ["sync", "import"] });
 cmd("app-lock", "App lock (passcode / fingerprint)", "settings", appLockSettings, { keywords: ["security", "pin", "biometric", "webauthn"] });
 cmd("lock-now", "Lock FreeNotes now", "settings", () => lockNow(), { when: appLockOn, keywords: ["app lock"] });
+cmd("plan-day", "Plan your day (time-block tasks)", "timer", () => go("#/tasks/plan"), { key: "Shift+P", keywords: ["time blocking", "schedule", "timebox", "day planner", "agenda"] });
+cmd("matrix", "Eisenhower matrix (urgent / important)", "grid", () => go("#/tasks/matrix"), { key: "Shift+M", keywords: ["priority", "quadrant", "prioritise"] });
+cmd("cards", "Flashcards", "book", () => go("#/cards"), { keywords: ["anki", "spaced repetition", "study", "quiz", "learn"] });
+cmd("cards-study", "Study due flashcards", "play", () => go("#/cards"), { key: "Shift+S", keywords: ["anki", "review", "spaced repetition"] });
+cmd("clip", "Clip a web page (save a link as a note)", "link", () => clipDialog(), { key: "Shift+W", keywords: ["web clipper", "bookmark", "url", "read later", "save page"] });
+cmd("on-this-day", "On this day (memories)", "history", onThisDay, { key: "Shift+O", keywords: ["memories", "anniversary", "throwback", "journal"] });
+cmd("random", "Open a random note", "shuffle", randomNote, { keywords: ["serendipity", "surprise", "rediscover"] });
+cmd("export-zip", "Export Markdown + attachments (.zip)", "download", () => exportVault(), { keywords: ["obsidian", "vault", "markdown", "zip", "backup"] });
 // Commands that take what you type in the palette
 registerCommand({ id: "notes:quick-note", input: true, icon: "add", label: (q) => `Quick note: “${q}”`, run: async (q) => { q = q.trim(); if (!q) return; const [first, ...rest] = q.split(/\s*\/\/\s*/); const n = newNote({ title: first.slice(0, 120), body: rest.join("\n") }); await saveNote(n); toast("Note saved.", { action: "Open", onAction: () => go("#/note/" + n.id) }); } });
 registerCommand({ id: "notes:quick-task", input: true, icon: "check", label: (q) => `Add task: “${q}”`, run: async (q) => {
   const p = parseQuickAdd(q, new Date(), parseOpts());
   if (!p.title) return;
-  const t = newTask({ title: p.title, due: p.due, time: p.time, priority: p.priority, tags: p.tags, list: p.list || "Inbox", recur: p.recur, remind: p.remind ?? (p.time ? 0 : null), order: Date.now() });
+  const t = newTask({ title: p.title, due: p.due, time: p.time, priority: p.priority, tags: p.tags, list: p.list || "Inbox", recur: p.recur, remind: p.remind ?? (p.time ? 0 : null), est: p.est || null, order: Date.now() });
   await saveTask(t);
   toast(`Task added${p.due ? " · " + p.due : ""}${p.time ? " " + p.time : ""}.`);
 } });
@@ -303,6 +320,7 @@ registerCommand({ id: "notes:quick-event", input: true, icon: "calendar", label:
   await saveEvent(e);
   toast(`Event added: ${e.title} · ${d}${p.time ? " " + p.time : ""}.`, { action: "Edit", onAction: () => editEvent(e) });
 } });
+registerCommand({ id: "notes:clip-url", input: true, icon: "link", label: (q) => isUrl(q.trim()) ? `Clip web page: ${q.trim()}` : `Clip a web page (type or paste a link)`, run: (q) => (isUrl(q.trim()) ? clipUrl(q.trim()) : clipDialog()) });
 registerCommand({ id: "notes:search-for", input: true, icon: "search", label: (q) => `Search notes for “${q}”`, run: (q) => go("#/search?q=" + encodeURIComponent(q.trim())) });
 
 /* ------------------------------------------------------------- shortcuts */
@@ -329,6 +347,11 @@ shortcut("8", "Databases", () => go("#/db"));
 shortcut("9", "Canvases", () => go("#/canvas"));
 shortcut("shift+f", "Start a focus timer", focusPicker);
 shortcut("shift+r", "Weekly review", () => go("#/review"));
+shortcut("shift+p", "Plan your day", () => go("#/tasks/plan"));
+shortcut("shift+m", "Eisenhower matrix", () => go("#/tasks/matrix"));
+shortcut("shift+s", "Study flashcards", () => go("#/cards"));
+shortcut("shift+w", "Clip a web page", () => clipDialog());
+shortcut("shift+o", "On this day", onThisDay);
 shortcut("ctrl+shift+l", "Lock FreeNotes (app lock)", () => lockNow(), { when: appLockOn });
 shortcut("c", "New calendar event", () => editEvent(newEvent({ start: new URLSearchParams(location.hash.split("?")[1] || "").get("d") || todayYmd() })), { when: () => route().startsWith("/calendar") });
 shortcut("arrowleft", "Calendar: previous", () => document.querySelector(".cal-page")?.calStep(-1), { when: () => route().startsWith("/calendar") && noDialog() });
@@ -343,6 +366,11 @@ gamepadMap[4] = () => document.querySelector(".cal-page")?.calStep(-1); // LB
 gamepadMap[5] = () => document.querySelector(".cal-page")?.calStep(1);  // RB
 gamepadMap[9] = () => go("#/tasks/today");         // Menu: today
 gamepadMap[8] = () => go("#/habits");              // View/Back-select: trackers
+gamepadMap[6] = () => go("#/tasks/plan");          // LT: plan the day
+gamepadMap[7] = () => go("#/cards");               // RT: flashcards
+gamepadMap[10] = () => openPalette();              // L3: command palette
+gamepadMap[11] = () => { const ed = currentEditor(); if (ed && ed.setMode) ed.setMode(ed.getMode && ed.getMode() === "read" ? "edit" : "read"); }; // R3: read / edit
+gamepadMap[16] = () => go(prefs.get("home", "#/notes")); // Home
 
 /* -------------------------------------------------------------- settings */
 extraSettings.notes = () => {
@@ -361,7 +389,8 @@ extraSettings.notes = () => {
     h("div.row.wrap",
       sel("Spellcheck while writing", "spellcheck", true, [[true, "On"], [false, "Off"]], (v) => v === "true"),
       sel("Voice dictation", "cloudDictation", prefs.get("cloudDictation", "") === true ? "yes" : "", [["", "Ask first"], ["no", "On-device only (never online)"], ["yes", "Allow online recognition"]]),
-      sel("Schedule on Today", "todayAgenda", true, [[true, "Show"], [false, "Hide"]], (v) => v === "true")),
+      sel("Schedule on Today", "todayAgenda", true, [[true, "Show"], [false, "Hide"]], (v) => v === "true"),
+      sel("Transcribe voice memos", "voiceTranscribe", true, [[true, "When speech recognition is available"], [false, "Never"]], (v) => v === "true")),
     h("div.row.wrap",
       h("button.btn.ghost.sm", { type: "button", onclick: appLockSettings }, appLockOn() ? "App lock settings" : "Turn on app lock"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => go("#/sync") }, "Sync & move"),
@@ -371,6 +400,7 @@ extraSettings.notes = () => {
       h("button.btn.ghost.sm", { type: "button", onclick: askNotifications }, "Reminder notifications"),
       h("button.btn.ghost.sm", { type: "button", onclick: importDialog }, "Import"),
       h("button.btn.ghost.sm", { type: "button", onclick: exportDialog }, "Export"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => exportVault() }, "Markdown .zip"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => toast(lockAll() ? "All notes locked." : "No notes were unlocked.") }, "Lock all notes"),
       h("button.btn.danger.sm", { type: "button", onclick: async () => {
         if (await confirmDialog("Erase all FreeNotes data?", "Every note, task, event, attachment and version on this device will be deleted. Export first if you want a copy. This can't be undone.", "Erase everything", true)) { await wipeAll(); toast("FreeNotes data erased."); go("#/notes"); }
@@ -378,6 +408,17 @@ extraSettings.notes = () => {
     usage,
     h("p.small.muted", "Your notes never leave this device unless you export, share or back them up yourself. Reminders work while FreeNotes is open; missed ones show the next time you open it."));
 };
+
+/* ------------------------------------------- paste a link → web clip */
+addEventListener("paste", (e) => {
+  const t = e.target;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  if (document.querySelector(".backdrop")) return;
+  const text = (e.clipboardData && e.clipboardData.getData("text/plain") || "").trim();
+  if (!isUrl(text)) return;
+  e.preventDefault();
+  clipUrl(text);
+});
 
 /* --------------------------------------------------------- device bits */
 const applyForm = () => { document.documentElement.classList.toggle("fn-tv", device.form === "tv"); };

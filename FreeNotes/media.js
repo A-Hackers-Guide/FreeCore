@@ -77,7 +77,8 @@ export function openSketch({ background } = {}) {
 
 /* ----------------------------------------------------------- voice memo */
 export function canRecord() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
-export function recordVoice() {
+// recognizer (optional, from prepareRecognizer): also transcribe while recording.
+export function recordVoice({ recognizer = null } = {}) {
   return new Promise(async (resolve) => {
     if (!canRecord()) { toast("This browser can't record audio."); return resolve(null); }
     let stream;
@@ -108,15 +109,36 @@ export function recordVoice() {
     } catch { const iv = setInterval(() => { clock.textContent = fmt.time((Date.now() - t0) / 1000); }, 500); raf = -iv; }
     rec.start(250);
     keepAwake(true, "voice-memo");
-    const ok = await dialog({ title: "Recording voice memo", body: h("div.stack.rec", h("div.row", h("span.rec-dot"), clock), meter, h("p.small.muted", "Saved on this device only.")),
+    // Live transcript (speech recognition runs alongside the recorder).
+    let transcript = "";
+    const live = h("p.rec-transcript", { "aria-live": "polite", hidden: !recognizer });
+    if (recognizer) {
+      const sr = recognizer.rec;
+      sr.interimResults = true;
+      sr.onresult = (e) => {
+        let interim = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const t = e.results[i][0].transcript;
+          if (e.results[i].isFinal) transcript += (transcript ? " " : "") + t.trim(); else interim += t;
+        }
+        live.textContent = (transcript + " " + interim).trim() || "Listening…";
+      };
+      sr.onerror = () => {};
+      sr.onend = () => { if (recognizer.on) { try { sr.start(); } catch {} } };
+      recognizer.on = true;
+      live.textContent = "Listening…";
+      try { sr.start(); } catch { recognizer.on = false; }
+    }
+    const ok = await dialog({ title: "Recording voice memo", body: h("div.stack.rec", h("div.row", h("span.rec-dot"), clock), meter, live, h("p.small.muted", recognizer ? (recognizer.local ? "Saved and transcribed on this device only." : "Saved on this device. The transcript comes from your browser's speech service.") : "Saved on this device only.")),
       actions: [{ label: "Discard", value: false }, { label: "Stop & insert", value: true, primary: true }] });
     const secs = (Date.now() - t0) / 1000;
+    if (recognizer) { recognizer.on = false; try { recognizer.rec.stop(); } catch {} await new Promise((r) => setTimeout(r, 400)); }
     await new Promise((r) => { rec.onstop = r; try { rec.stop(); } catch { r(); } });
     stream.getTracks().forEach((t) => t.stop());
     if (raf > 0) cancelAnimationFrame(raf); else clearInterval(-raf);
     if (ac) ac.close().catch(() => {});
     keepAwake(false, "voice-memo");
     if (!ok || !chunks.length) return resolve(null);
-    resolve({ blob: new Blob(chunks, { type: rec.mimeType || type || "audio/webm" }), seconds: secs });
+    resolve({ blob: new Blob(chunks, { type: rec.mimeType || type || "audio/webm" }), seconds: secs, transcript: transcript.trim() });
   });
 }

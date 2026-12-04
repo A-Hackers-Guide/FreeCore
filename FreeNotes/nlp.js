@@ -98,6 +98,12 @@ export function parseQuickAdd(input, now = new Date(), { dmy = false, weekStart 
     }
     if (/^!{1,3}$/.test(w)) { out.priority = w.length; continue; }
     if ((m = /^p([1-4])$/.exec(w))) { out.priority = Math.max(0, 4 - +m[1]); continue; }
+    // ---- time estimate: "~30m", "~1h", "~1.5h", "~2" (hours up to 8)
+    if ((m = /^~(\d+(?:\.\d+)?)\s*(m|min|mins|h|hr|hrs)?$/.exec(w))) {
+      const v = +m[1];
+      const mins = Math.round(v * (m[2] ? (m[2][0] === "h" ? 60 : 1) : v <= 8 ? 60 : 1));
+      if (mins > 0 && mins <= 24 * 60) { out.est = mins; continue; }
+    }
     // ---- reminder: "remind 15m", "remind me 1h before"
     if (w === "remind" || w === "reminder") {
       let j = i + 1;
@@ -278,6 +284,7 @@ export function describeParse(p, fmt) {
   if (p.priority) bits.push(["", "Low", "Medium", "High"][p.priority] + " priority");
   if (p.recur) bits.push(fmt.recur(p.recur));
   if (p.list) bits.push("@" + p.list);
+  if (p.est) bits.push("~" + (p.est >= 60 ? +(p.est / 60).toFixed(2) + " h" : p.est + " min"));
   for (const t of p.tags) bits.push("#" + t);
   if (p.remind != null) bits.push(p.remind ? `Remind ${p.remind} min before` : "Remind at time");
   return bits;

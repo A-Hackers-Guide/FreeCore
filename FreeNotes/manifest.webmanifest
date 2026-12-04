@@ -114,6 +114,9 @@
         ],
         "text/calendar": [
           ".ics"
+        ],
+        "application/zip": [
+          ".zip"
         ]
       },
       "icons": [
