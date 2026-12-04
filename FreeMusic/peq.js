@@ -221,7 +221,7 @@ export function openPEQ() {
         btn("download", "Export", () => { const p2 = activeProfile(); downloadBlob(new Blob([toAutoEQText(p2.preamp, p2.filters, p2.name)], { type: "text/plain" }), (p2.name || "eq").replace(/[^\w -]+/g, "") + " ParametricEQ.txt"); }, "ghost sm")),
       h("label.setting", h("div.grow", h("div", "Switch profile with the output device"), h("div.muted.small", "When the browser shares device names, a profile linked to your headphones turns on when you plug them in.")),
         h("span.switch", h("input", { type: "checkbox", checked: state.auto, onchange: (e) => setPeq({ auto: e.target.checked }) }), h("i"))),
-      h("p.muted.small", "Drag a dot to move a filter, scroll over it to change its width (Q). Shelves keep their Q, exactly like Equalizer APO, so AutoEQ files sound as intended."),
+      h("p.muted.small", "Drag a dot to move a filter, scroll over it to change its width (Q). Shelves keep their Q, exactly as parametric EQ text files expect, so imported headphone profiles sound as intended."),
       (() => { const t = P.player.current; return t && isStream(t) ? h("p.note.small", h("span", { html: icon("info") }), "Radio stations don't allow browsers to process their audio, so the EQ doesn't apply to them.") : null; })());
     renderRows();
     requestAnimationFrame(() => g.draw());

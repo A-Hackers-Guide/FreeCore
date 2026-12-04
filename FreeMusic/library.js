@@ -126,7 +126,9 @@ async function persistStorage() { try { if (navigator.storage && navigator.stora
 // Import plain File objects (from a file picker, folder input or drag & drop).
 // The audio data is copied into IndexedDB so it survives reloads and works offline.
 export async function importFiles(files) {
+  const lrcs = files.filter((f) => /\.lrc$/i.test(f.name));
   files = files.filter((f) => isAudioFile(f.name, f.type));
+  if (!files.length && lrcs.length) { const { sidecarsFromFiles } = await import("./sidecar.js"); await sidecarsFromFiles(lrcs, await libraryTracks()); return 0; }
   if (!files.length) { toast("No audio files found there."); return 0; }
   await persistStorage();
   const L = await loadLibrary();
@@ -168,6 +170,8 @@ export async function importFiles(files) {
     if (canPickFolder()) setTimeout(() => toast("Tip: “Add a folder” links your music instead of copying it, so it takes almost no space.", { ms: 9000 }), 1200);
   } else toast(added ? `Added ${added} song${added === 1 ? "" : "s"} to your library${failed ? ` (${failed} couldn't be read)` : ""}.` : failed ? `${failed} file${failed === 1 ? "" : "s"} couldn't be read.` : "Those songs are already in your library.");
   backfillDurations();
+  // .lrc lyric files picked or dropped together with the songs.
+  if (lrcs.length) import("./sidecar.js").then(async (m) => m.sidecarsFromFiles(lrcs, [...L.values()], { quiet: false })).catch(() => {});
   return added;
 }
 
@@ -263,6 +267,8 @@ export async function rescanFolder(dirId, { quiet = false } = {}) {
   emit("dirs");
   if (!quiet || added || updated || gone.length) toast(`"${d.name}": ${added} new, ${updated} updated${gone.length ? `, ${gone.length} removed` : ""}. ${seen.size} songs in total.`);
   backfillDurations();
+  // Synced lyrics from .lrc files next to the songs.
+  import("./sidecar.js").then((m) => m.sidecarsForFolder(d, [...L.values()], { quiet })).catch(() => {});
 }
 
 export async function removeFolder(dirId) {
@@ -409,7 +415,7 @@ export function toM3U(name, tracks) {
   }
   return lines.join("\n") + "\n";
 }
-// PLS (Winamp / Shoutcast playlists), the other format radio sites hand out.
+// PLS (classic desktop player / internet radio playlists), the other format radio sites hand out.
 export function toPLS(tracks) {
   const lines = ["[playlist]"];
   tracks.forEach((t, i) => {

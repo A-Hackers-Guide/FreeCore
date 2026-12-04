@@ -1,4 +1,4 @@
-// Five-star ratings (like foobar2000 / iTunes), kept on this device in
+// Five-star ratings (like desktop music players), kept on this device in
 // localStorage "freemusic.ratings" ({ trackId: 1..5 }). Smart playlists,
 // mixes and the library sort can use them.
 import { h, toast } from "../core/core.js";

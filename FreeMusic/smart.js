@@ -10,6 +10,7 @@ import { store, emit, onWhile, liked, plural } from "./store.js";
 import { libraryTracks, playlists, exportPlaylist } from "./library.js";
 import { playCounts } from "./stats.js";
 import { rating } from "./ratings.js";
+import { skipMap } from "./skips.js";
 import { trackList, emptyState, skeletonRows, btn, totalTime, go } from "./ui.js";
 import { FIELDS, CMPS, SORTS, applyRules, fromLegacy, describe, forgottenFavourites } from "./rules.js";
 
@@ -23,6 +24,7 @@ const BUILTIN = [
   { id: "added", name: "Recently added", rule: "recentAdded", value: 30, pool: "library", limit: 100, icon: "add" },
   { id: "never", name: "Never played", rule: "never", pool: "library", limit: 100, icon: "music" },
   { id: "toprated", name: "Top rated", match: { op: "and", rules: [{ field: "rating", cmp: "gte", value: "4" }] }, sort: "rating", pool: "all", limit: 100, icon: "star" },
+  { id: "skipped", name: "Often skipped", match: { op: "and", rules: [{ field: "skips", cmp: "gte", value: "2" }] }, sort: "skips", pool: "all", limit: 100, icon: "next", about: "Songs you skipped early at least twice. Good candidates to remove or to give another chance." },
   { id: "forgotten", name: "Forgotten favourites", special: "forgotten", pool: "all", limit: 50, icon: "heart", about: "Songs you liked, rated highly or played a lot, but not in the last two months." },
 ];
 export const smartLists = () => [...BUILTIN.map((b) => ({ ...b, builtin: true })), ...store.get("smart", [])];
@@ -32,7 +34,8 @@ export const smartGet = (id) => smartLists().find((s) => s.id === id);
 export async function ruleContext() {
   const counts = await playCounts();
   const likedIds = new Set(liked.all().map((t) => t.id));
-  return { counts, ctx: { plays: (id) => (counts.get(id) || { n: 0 }).n, last: (id) => (counts.get(id) || {}).last || 0, rating, liked: (id) => likedIds.has(id), now: Date.now() } };
+  const sk = skipMap();
+  return { counts, ctx: { plays: (id) => (counts.get(id) || { n: 0 }).n, last: (id) => (counts.get(id) || {}).last || 0, rating, liked: (id) => likedIds.has(id), skips: (id) => (sk[id] || {}).n || 0, now: Date.now() } };
 }
 // Songs for a smart playlist. Radio stations are never part of smart playlists.
 export async function evaluate(def) {
@@ -43,6 +46,7 @@ export async function evaluate(def) {
     const m = new Map(lib.map((t) => [t.id, t]));
     for (const t of liked.all()) if (!m.has(t.id)) m.set(t.id, t);
     for (const [id, c] of counts) if (!m.has(id)) m.set(id, c.t);
+    for (const [id, s] of Object.entries(skipMap())) if (!m.has(id) && s && s.t) m.set(id, s.t);
     pool = [...m.values()];
   }
   pool = pool.filter((t) => t && t.kind !== "radio" && t.kind !== "url");

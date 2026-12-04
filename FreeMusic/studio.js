@@ -1,4 +1,4 @@
-// Studio: a small multitrack recorder (GarageBand / Audacity-lite) plus the
+// Studio: a small multitrack recorder (a light audio workstation) plus the
 // drum machine and synth. Takes come from the microphone, audio files, the
 // drum machine or the synth; each track has volume, pan, mute, solo and an
 // offset. The mix is rendered on this device to a WAV file (or added to your

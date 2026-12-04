@@ -12,7 +12,7 @@ import { rating } from "./ratings.js";
 import { queryWords, searchTracks, FAST_SORTS, keyOf } from "./libindex.js";
 
 const TABS = [["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["genres", "Genres"], ["decades", "Decades"], ["files", "Files"], ["folders", "Folders"]];
-const ACCEPT = "audio/*,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.wav,.webm";
+const ACCEPT = "audio/*,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.wav,.webm,.lrc";
 
 export const importButtons = (compact) => h("div.row.wrap",
   btn("upload", compact ? "Add files" : "Add music files", async () => { const f = await pickFiles({ accept: ACCEPT, multiple: true }); if (f.length) importFiles(f); }, "primary" + (compact ? " sm" : "")),

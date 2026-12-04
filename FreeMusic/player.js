@@ -18,7 +18,7 @@
 // can have their own), ReplayGain-style loudness levelling from on-device
 // analysis (analysis.js provides the gain), CUE-sheet slices of one file
 // (track.start / track.end, with seamless hand-over between slices) and
-// "smart speed" for spoken word (speeds through silences, like Overcast).
+// "smart speed" for spoken word (speeds through silences).
 import { toast, clamp, shuffleArray, uid, throttle } from "../core/core.js";
 import { dbToGain, rmsDb, smartSpeedStep } from "./audiomath.js";
 import { store, emit, history, isStream, isSpoken, pageIsHttps, prefs, snapshot, positions, podPrefs, liked } from "./store.js";
@@ -26,6 +26,7 @@ import { isDownloaded, offlineURL } from "./offline.js";
 import { registerClick } from "./sources.js";
 import { localFile, artURL, fixDuration } from "./library.js";
 import { autoNext, manualNext, manualPrev, shouldCrossfade, restoreSession, safeStart } from "./playlogic.js";
+import { sleepFadeMul, cappedVolume, duplicateIndexes, isSkip } from "./playmath.js";
 
 export const BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const PRESETS = {
@@ -80,6 +81,7 @@ let errors = 0;
 let played = false;
 let stallTimer = null;
 let sleep = null, sleepTimer = null, sleepMul = 1;
+let volCap = store.get("volumeCap", 1); // hearing-safety volume limit (1 = none)
 let queueFade = null; // crossfade seconds for this queue (null = the setting)
 const fadeSec = () => (queueFade != null ? queueFade : prefs.fade);
 const state = { playing: false, buffering: false };
@@ -202,8 +204,12 @@ export function setNormalize(on) {
   emit("mode");
 }
 export const getEQ = () => ({ ...eq, gains: eq.gains.slice() });
-export function setEQ(patch) {
-  eq = { ...eq, ...patch };
+// opts.auto: a change made by the genre EQ (genreeq.js), not by you; your own
+// last choice is kept in eq.manual so it can be put back.
+export function setEQ(patch, { auto = false } = {}) {
+  if (!auto) { eq.auto = false; eq.manual = null; }
+  else if (!eq.auto) eq.manual = { enabled: eq.enabled, preset: eq.preset, gains: eq.gains.slice() };
+  eq = { ...eq, ...patch, auto };
   if (patch.preset && PRESETS[patch.preset] && !patch.gains) eq.gains = PRESETS[patch.preset].g.slice();
   store.set("eq", eq);
   if (eqActive()) ensureGraph();
@@ -221,7 +227,7 @@ export function getAnalyser() {
 export const processingAvailable = () => processingFor(current());
 
 function applyLevels() {
-  const base = (muted ? 0 : volume) * sleepMul;
+  const base = (muted ? 0 : cappedVolume(volume, volCap)) * sleepMul;
   for (const el of EL) {
     const m = el._mul == null ? 1 : el._mul;
     const rg = el._rg || 1;
@@ -239,6 +245,10 @@ export function setPreservePitch(on) {
 }
 // The element playing right now (DJ mode pauses it; BPM detection reads its track).
 export const activeElement = () => cur;
+// All three media elements and the Web Audio context (output.js routes them
+// to the chosen speakers / headphones).
+export const mediaElements = () => EL.slice();
+export const audioContext = () => ctx;
 
 /* -------------------------------------------------------------- elements */
 // Only blob: URLs the player made itself (library files, downloads) are
@@ -295,6 +305,8 @@ async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true }
   // Podcasts / audiobooks pick up where you left off; podcasts can skip their intro.
   if (!at && isSpoken(t)) at = positions.resumeAt(t.id);
   if (!at && t.kind === "podcast" && t.podId) at = podPrefs.get(t.podId).intro || 0;
+  // Long music tracks (concerts, mixes) resume too (resume.js).
+  if (!at && resumeFor && !isSpoken(t) && !isStream(t) && t.start == null) { try { at = resumeFor(t) || 0; } catch {} }
   let el, ready = false;
   // The next slice of the same CUE-sheet file just carries on playing.
   const contiguous = !plain && !at && old && old !== R && t.fileId && old._fileId === t.fileId && old.getAttribute("src") && !old.paused && Math.abs(old.currentTime - off0(t)) < 1.5;
@@ -335,6 +347,15 @@ async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true }
   }
   el._end = t.end != null ? +t.end : null;
   el._cueEnd = false;
+  // Silence at the start / end of a song is skipped when that setting is on (trim.js).
+  if (trimFor && t.start == null && !isSpoken(t) && !plain && !contiguous) {
+    const tr = await Promise.race([Promise.resolve().then(() => trimFor(t)).catch(() => null), new Promise((r) => setTimeout(() => r(null), 250))]);
+    if (tok !== loadTok) return;
+    if (tr) {
+      if (tr.end != null) el._end = tr.end;
+      if (!at && tr.start > 0) at = tr.start;
+    }
+  }
   el.defaultPlaybackRate = el.playbackRate = rateFor(t);
   applyRG(el, t, tok);
   if (el !== R) el.preservesPitch = el.mozPreservesPitch = el.webkitPreservesPitch = isSpoken(t) ? true : keepPitch;
@@ -474,8 +495,8 @@ function onTime() {
   if (el.currentTime - off0(t) > 3 && (rem < 45 || el.currentTime - off0(t) > d / 2) && !sameFile) preloadNext();
   const ni = nextIndex();
   if (shouldCrossfade({ fade: fadeSec(), spoken: isSpoken(t), plain: cur === R, fading: !!fading, sameFile, duration: d, remaining: rem, repeat,
-    sleepTrack: !!(sleep && sleep.mode === "track"), paused: el.paused, abLoop: !!(ab && ab.b != null),
-    nextOk: ni >= 0 && ni !== index && !needsPlain(queue[ni]) && !isSpoken(queue[ni]) })) startAt(ni, { xfade: true, ask: false });
+    sleepTrack: !!(sleep && (sleep.mode === "track" || (sleep.mode === "songs" && sleep.left <= 1))), paused: el.paused, abLoop: !!(ab && ab.b != null),
+    nextOk: ni >= 0 && ni !== index && !needsPlain(queue[ni]) && !isSpoken(queue[ni]) })) { sleepSongEnded(); startAt(ni, { xfade: true, ask: false }); }
 }
 // Remember the spot in podcasts / audiobooks (at most every 5 s unless forced).
 let posAt = 0;
@@ -513,7 +534,7 @@ function flushListen() {
 function onEnded() {
   const t = current();
   if (t && isSpoken(t)) { positions.markDone(t.id); flushListen(); }
-  if (sleep && sleep.mode === "track") {
+  if ((sleep && sleep.mode === "track") || sleepSongEnded()) {
     setSleep(null);
     state.playing = false; emitState();
     toast("Sleep timer: playback stopped.");
@@ -529,6 +550,7 @@ function onEnded() {
     state.playing = false; state.buffering = false;
     try { if (cur) { cur.pause(); cur.currentTime = off0(t); cur._cueEnd = false; } } catch {}
     pendingPos = 0; emitState(); save(); positionState();
+    if (sleep && sleep.mode === "queue") setSleep(null);
     emit("queueend");
   }
 }
@@ -681,6 +703,11 @@ export function pause() {
 export const toggle = () => (state.playing || state.buffering ? pause() : play());
 export function next() {
   if (!queue.length) return;
+  const t0 = current();
+  if (t0 && !isStream(t0) && !isSpoken(t0) && cur && cur._qid === t0.qid) {
+    const { time, duration } = times();
+    if (isSkip(time, duration)) emit("skip", { track: snapshot(t0), time, duration });
+  }
   const ni = manualNext(index, queue.length, repeat);
   if (ni < 0) { toast("That was the last song in the queue."); return; }
   startAt(ni, { autoplay: true });
@@ -944,11 +971,17 @@ export function setSmartSpeed(on) {
 export const smartSpeedInfo = () => ({ on: ssOn(), saved: (store.get("smartSaved", 0) || 0) + ssSavedAcc });
 
 /* ------------------------------------------------------------ sleep timer */
-export function setSleep(v) {
+// Modes: { mode: "time", until } (fades out over the last `fade` seconds),
+// "track" (end of this song / episode), "songs" (after N more songs) and
+// "queue" (when the queue runs out). The fade length is a setting.
+export const sleepFadeSec = () => Math.max(0, +store.get("sleepFade", 15) || 0);
+export function setSleep(v, opts = {}) {
   clearInterval(sleepTimer);
   sleepMul = 1; applyLevels();
   if (v == null) sleep = null;
   else if (v === "track") sleep = { mode: "track" };
+  else if (v === "queue") sleep = { mode: "queue" };
+  else if (v === "songs") sleep = { mode: "songs", left: Math.max(1, opts.songs | 0 || 1), qid: current() ? current().qid : null };
   else {
     sleep = { mode: "time", until: Date.now() + v * 60000 };
     sleepTimer = setInterval(() => {
@@ -956,17 +989,63 @@ export function setSleep(v) {
       if (left <= 0) {
         pause();
         setSleep(null);
-        toast("Sleep timer: playback paused. Good night!");
+        toast("Sleep timer: playback paused. Good night!", { action: "10 more min", onAction: () => { setSleep(10); play(); } });
         return;
       }
-      sleepMul = left < 15000 ? left / 15000 : 1; // gentle fade over the last 15 s
+      sleepMul = sleepFadeMul(left, sleepFadeSec() * 1000);
       applyLevels();
       emit("sleep", sleepInfo());
     }, 500);
   }
   emit("sleep", sleepInfo());
 }
-export const sleepInfo = () => (sleep ? { ...sleep, left: sleep.mode === "time" ? Math.max(0, sleep.until - Date.now()) : null } : null);
+// Adds minutes to a running timed sleep timer (or starts one).
+export function extendSleep(min = 10) {
+  if (sleep && sleep.mode === "time") { sleep.until += min * 60000; emit("sleep", sleepInfo()); return sleepInfo(); }
+  setSleep(min);
+  return sleepInfo();
+}
+// "After N songs" counts songs that finish while the timer is set.
+function sleepSongEnded() {
+  if (!sleep || sleep.mode !== "songs") return false;
+  sleep.left = Math.max(0, sleep.left - 1);
+  emit("sleep", sleepInfo());
+  return sleep.left <= 0;
+}
+export const sleepInfo = () => (sleep ? { ...sleep, left: sleep.mode === "time" ? Math.max(0, sleep.until - Date.now()) : sleep.mode === "songs" ? sleep.left : null } : null);
+
+/* ---------------------------------------------------- volume limit */
+export function setVolumeCap(cap) {
+  volCap = cap > 0 && cap < 1 ? Math.round(cap * 100) / 100 : 1;
+  store.set("volumeCap", volCap);
+  applyLevels();
+  emit("mode");
+}
+export const volumeCap = () => volCap;
+
+/* ---------------------------------------------- providers (round 7) */
+// resume.js: where a long music track should start (seconds, sync).
+let resumeFor = null;
+export function setResumeProvider(fn) { resumeFor = fn; }
+// trim.js: { start, end } of the audible part of a song (async; null = none).
+let trimFor = null;
+export function setTrimProvider(fn) { trimFor = fn; }
+
+/* ------------------------------------------------- queue clean-up */
+// Removes repeated songs from the queue (the current entry always stays).
+export function dedupeQueue() {
+  const drop = new Set(duplicateIndexes(queue, index));
+  if (!drop.size) return 0;
+  remember("Remove duplicates");
+  const curQ = current();
+  const gone = new Set(queue.filter((_, i) => drop.has(i)).map((q) => q.qid));
+  queue = queue.filter((_, i) => !drop.has(i));
+  if (orig) orig = orig.filter((q) => !gone.has(q));
+  index = curQ ? queue.indexOf(curQ) : -1;
+  pre = null;
+  emit("queue"); save();
+  return drop.size;
+}
 
 export const player = {
   get queue() { return queue; },

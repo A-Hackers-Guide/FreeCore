@@ -5,7 +5,7 @@
 import { h, icon, clear, toast, dialog, confirmDialog, fmt, debounce, shortcut, menu, sendToMessenger } from "../core/core.js";
 import * as P from "./player.js";
 import { store, db, emit, on, onWhile, norm, collator, plural, liked } from "./store.js";
-import { loadLibrary, libraryTracks, folders, rescanFolder, ensurePermission, removeTracks, byDiscTrack, localFile } from "./library.js";
+import { loadLibrary, libraryTracks, folders, rescanFolder, ensurePermission, removeTracks, byDiscTrack, localFile, playlists } from "./library.js";
 import { retagMP3, isMP3Name } from "./id3write.js";
 import { trackList, emptyState, btn, artBox, addToPlaylist, pageHead, totalTime } from "./ui.js";
 import { playCounts } from "./stats.js";
@@ -152,8 +152,21 @@ export async function editTags(tracks) {
   // Liked songs / playlists keep snapshots; refresh the liked copies too.
   const ids = new Set(recs.map((r) => r.id));
   if (liked.all().some((t) => ids.has(t.id))) liked.set(liked.all().map((t) => (ids.has(t.id) ? { ...t, ...patch } : t)));
+  // Playlists keep snapshots too: without this they showed the old titles.
+  if (Object.keys(patch).length) await refreshPlaylistSnapshots(ids, patch);
   emit("library");
   toast(many ? `Updated ${plural(recs.length, "song")}.` : "Song updated.");
+}
+
+async function refreshPlaylistSnapshots(ids, patch) {
+  const keep = ["title", "artist", "album", "albumArtist", "genre", "year", "track", "disc"];
+  const p2 = Object.fromEntries(Object.entries(patch).filter(([k]) => keep.includes(k)));
+  if (!Object.keys(p2).length) return;
+  for (const p of await playlists.all().catch(() => [])) {
+    if (!p.tracks || !p.tracks.some((t) => ids.has(t.id))) continue;
+    p.tracks = p.tracks.map((t) => (ids.has(t.id) ? { ...t, ...p2 } : t));
+    await playlists.save(p).catch(() => {});
+  }
 }
 
 // Writes a library record's tags into its MP3: in place for copies stored in

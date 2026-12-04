@@ -1,5 +1,5 @@
 // Library → Files: browse your music the way it sits in your folders (like
-// foobar2000's / Poweramp's folder browser), with breadcrumbs, folder play /
+// a classic desktop player's folder browser), with breadcrumbs, folder play /
 // shuffle / queue, and the songs of the current folder.
 import { h, icon } from "../core/core.js";
 import * as P from "./player.js";

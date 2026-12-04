@@ -1,10 +1,27 @@
 // Listening stats, all computed on this device: a play log in IndexedDB
 // ("plays"), the Stats / Year in review screen and the play history page.
-import { h, icon, clear, fmt, confirmDialog, toast, uid } from "../core/core.js";
+import { h, icon, clear, fmt, confirmDialog, toast, uid, downloadBlob, menu } from "../core/core.js";
 import * as P from "./player.js";
 import { db, on, onWhile, plural, hrefFor, stationTrack } from "./store.js";
 import { trackList, emptyState, skeletonRows, section, btn, artBox, go } from "./ui.js";
 import { countResets, countsAfterReset, resetAllPlayCounts } from "./notes.js";
+import { playsToCSV } from "./playmath.js";
+import { topSkipped, resetSkips, skipsOn } from "./skips.js";
+
+// Your listening log as a file (CSV for spreadsheets, JSON for other apps).
+// Made on this device and saved straight to your downloads; nothing is uploaded.
+export async function exportListeningLog(format = "csv", year = "all") {
+  const all = await plays();
+  const list = year === "all" ? all : all.filter((p) => new Date(p.at).getFullYear() === +year);
+  if (!list.length) return toast("There's no listening history to export yet.");
+  const stamp = new Date().toISOString().slice(0, 10);
+  const name = `freemusic-listening-${year === "all" ? "all" : year}-${stamp}.${format}`;
+  if (format === "json") {
+    const rows = list.map((p) => ({ at: new Date(p.at).toISOString(), seconds: p.sec, continued: !!p.cont, title: p.t.title || "", artist: p.t.kind === "radio" ? "" : p.t.artist || "", album: p.t.album || "", kind: p.t.kind || "", duration: p.t.duration ? Math.round(p.t.duration) : null }));
+    downloadBlob(new Blob([JSON.stringify({ app: "FreeMusic", exported: new Date().toISOString(), plays: rows }, null, 1)], { type: "application/json" }), name);
+  } else downloadBlob(new Blob([playsToCSV(list)], { type: "text/csv" }), name);
+  toast(`Exported ${plural(list.length, "listen")}.`);
+}
 
 /* ------------------------------------------------------------- the log */
 // One record per listen of 5+ seconds: { at, sec, t: track snapshot }.
@@ -114,7 +131,14 @@ export function statsPage(query) {
         section("What you listen to", null, topList(s.kinds, (x) => h("span.grow", x.label)))),
       year !== "all" ? section("By month", null, bars(s.months, MONTHS, "Listening time by month")) : null,
       section("By time of day", null, bars(s.hours, s.hours.map((_, i) => (i % 6 === 0 ? String(i) : "")), "Listening time by hour of day")),
-      h("p.muted.small.foot", "Stats are computed from your play history on this device only. ", h("button.linkish", { type: "button", onclick: clearAll }, "Clear play history"), " · ",
+      skipsOn() && topSkipped(1).length ? section("Most skipped", null, h("ol.toplist", topSkipped(10).map((x, i) => h("li", h("span.rank", String(i + 1)),
+        h("button.linkish.grow.ellipsis.plain", { type: "button", onclick: () => P.setQueue([x.t], 0) }, x.t.title || "Untitled", h("span.muted", " · " + (x.t.artist || ""))),
+        h("span.muted.small", plural(x.n, "skip"))))),
+        h("p.muted.small", h("a", { href: "#/smart/skipped" }, "All often-skipped songs"), " · ", h("button.linkish", { type: "button", onclick: async () => { if (await confirmDialog("Forget skips?", "Skip counts start over. Nothing else changes.", "Forget", true)) { resetSkips(); go("#/stats?r=" + Date.now()); } } }, "Forget skips"))) : null,
+      h("p.muted.small.foot", "Stats are computed from your play history on this device only. ",
+        h("button.linkish", { type: "button", onclick: (e) => menu(e, [
+          { label: "Export as CSV (spreadsheets)", icon: "download", onclick: () => exportListeningLog("csv", year) },
+          { label: "Export as JSON", icon: "download", onclick: () => exportListeningLog("json", year) }]) }, "Export listening history"), " · ", h("button.linkish", { type: "button", onclick: clearAll }, "Clear play history"), " · ",
         h("button.linkish", { type: "button", onclick: resetCounts }, "Reset play counts only")));
   })();
   return page;

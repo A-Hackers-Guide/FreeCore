@@ -44,6 +44,12 @@ import { startTour } from "./app-tour.js";
 import "./peq.js";
 import "./chapters.js";
 import "./commands.js";
+import "./resume.js";
+import "./skips.js";
+import "./trim.js";
+import "./remote.js";
+import { setGenreEq, editGenreEq } from "./genreeq.js";
+import { chooseOutput, canChooseOutput, outputName } from "./output.js";
 
 // Secondary destinations: side nav on big screens, the ☰ menu on phones.
 const MORE = [
@@ -317,12 +323,24 @@ extraSettings.music = () => {
     h("div.setting", h("div.grow", h("div", "Audio effects"), h("div.muted.small", fxSummary() || "Off · vocal remover, 8D, bass boost, reverb, key shift, mono, balance")), btn("tune", "Open", () => openEffects(), "ghost sm")),
     toggle("normalize", false, "Volume normalisation", "Evens out loud and quiet songs (free music, your library, downloads).", (on) => P.setNormalize(on)),
     toggle("replayGain", false, "Loudness matching (ReplayGain)", "Measures each song on this device (−14 LUFS) and plays them all at the same loudness. Works for your library and downloads.", (on) => P.setReplayGain(on)),
-    toggle("rgTags", true, "Use ReplayGain tags from my files", "Songs tagged by foobar2000, mp3gain, beets and others use their stored loudness instead of being measured."),
+    toggle("rgTags", true, "Use ReplayGain tags from my files", "Songs already tagged with ReplayGain by a desktop music tool use their stored loudness instead of being measured."),
     select("rgMode", "track", "ReplayGain mode", [["track", "Track (every song equally loud)"], ["album", "Album (keeps an album's quiet and loud songs)"]]),
     toggle("analyzeStreams", false, "Waveforms for streamed songs", "Also measure free Internet Archive songs (downloads each one a second time)."),
     toggle("waveSeek", true, "Waveform seek bar", "Show the song's shape behind the seek bar in Now playing."),
     toggle("smartSpeed", false, "Smart speed for spoken audio", "Shortens silences in audiobooks and downloaded podcast episodes.", (on) => P.setSmartSpeed(on)),
     h("div.setting", h("div.grow", h("div", "Analyse my library"), analysed), btn("equalizer", "Analyse", () => analyzeLibrary(), "ghost sm")),
+    toggle("trimSilence", false, "Skip silence at the start and end of songs", "Uses the waveform measured on this device (library, downloads). Songs not measured yet are measured in the background and trimmed next time."),
+    toggle("longResume", true, "Resume long tracks", "Live concerts, DJ mixes and other tracks of 20 minutes or more continue where you stopped."),
+    toggle("countSkips", true, "Count skipped songs", "Songs you skip early are counted on this device, for the “Often skipped” smart playlist and Stats."),
+    toggle("genreEq", false, "EQ preset by genre", "Picks the equalizer preset from each song's genre (podcasts get the spoken-word preset). Your own EQ comes back for other songs.", (on) => setGenreEq(on)),
+    h("div.setting", h("div.grow", h("div", "Genre EQ rules"), h("div.muted.small", "Which genres use which preset.")), btn("tune", "Edit", () => editGenreEq(), "ghost sm")),
+    (() => {
+      const cur = P.volumeCap();
+      const s = h("select.input", { onchange: () => { P.setVolumeCap(+s.value); toast(+s.value < 1 ? `Volume limited to ${Math.round(+s.value * 100)} %.` : "Volume limit off."); } },
+        [[1, "No limit"], [0.9, "90 %"], [0.8, "80 %"], [0.7, "70 %"], [0.6, "60 %"], [0.5, "50 %"], [0.4, "40 %"]].map(([v, l]) => h("option", { value: String(v), selected: Math.abs(cur - v) < 0.001 }, l)));
+      return h("label.field", h("span", "Volume limit (protects your hearing, e.g. for children)"), s);
+    })(),
+    canChooseOutput() ? h("div.setting", h("div.grow", h("div", "Audio output"), h("div.muted.small", outputName() || "System default")), btn("devices", "Choose", () => chooseOutput(), "ghost sm")) : null,
     toggle("smartShuffle", true, "Smart shuffle", "Shuffle plays liked songs a little sooner, avoids repeats and the same artist twice in a row."),
     select("fade", 0, "Crossfade between songs", [[0, "Off (gapless)"], [2, "2 seconds"], [4, "4 seconds"], [6, "6 seconds"], [8, "8 seconds"], [12, "12 seconds"]], Number),
     select("quality", "high", "Internet Archive audio quality", [["high", "High (VBR MP3, best available)"], ["standard", "Standard (128 kbps)"], ["saver", "Data saver (64 kbps when available)"]]),

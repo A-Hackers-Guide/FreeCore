@@ -17,6 +17,7 @@ import { waveformFor } from "./analysis.js";
 import { onAirLine } from "./nowonair.js";
 import { openLyricsEditor } from "./lrcsync.js";
 import { noteFor, editNote } from "./notes.js";
+import { queueTimeLeft } from "./playmath.js";
 
 const RATES = [0.5, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const SLEEP = [5, 10, 15, 30, 45, 60, 90, 120];
@@ -309,7 +310,7 @@ export function nowPage(query) {
   onWhile(page, "time", (tm) => { seek.update(tm); wave.progress(tm); });
   onWhile(page, "analysis", (d) => { const t = P.player.current; if (t && d && (d.id === t.id || d.id === t.fileId)) wave.load(t); });
   onWhile(page, "mode", () => { shuffleBtn(shuffleB); repeatBtn(repeatB); const t = P.player.current; speedB.textContent = (t && !isStream(t) ? P.player.rate : 1) + "×"; });
-  onWhile(page, "sleep", (s) => { sleepB.classList.toggle("on", !!s); sleepB.title = s ? (s.mode === "track" ? "Sleep at end of song" : `Sleep in ${Math.ceil(s.left / 60000)} min`) : "Sleep timer"; });
+  onWhile(page, "sleep", (s) => { sleepB.classList.toggle("on", !!s); sleepB.title = sleepLabel(s); });
   const sl = P.sleepInfo();
   if (sl) { sleepB.classList.add("on"); }
   return page;
@@ -326,14 +327,37 @@ function speedMenu(e) {
   ]);
 }
 const endLabel = () => { const t = P.player.current; return t && t.kind === "podcast" ? "End of this episode" : t && t.kind === "book" ? "End of this chapter" : "End of this song"; };
+export const sleepLabel = (s) => !s ? "Sleep timer" : s.mode === "track" ? "Stops at the end of this one" : s.mode === "queue" ? "Stops when the queue ends"
+  : s.mode === "songs" ? `Stops after ${plural(s.left, "more song")}` : `Stops in ${Math.ceil(s.left / 60000)} min`;
+export async function customSleep() {
+  const v = await promptDialog("Sleep timer", { label: "Minutes (1-600)", value: "20", okLabel: "Start", type: "number" });
+  const m = Math.round(+v);
+  if (v == null) return;
+  if (!(m >= 1 && m <= 600)) return toast("Enter between 1 and 600 minutes.");
+  P.setSleep(m); toast(`Playback will stop in ${m} minutes.`);
+}
+export async function sleepAfterSongs(n) {
+  if (n == null) { const v = await promptDialog("Stop after how many songs?", { label: "Songs (counting this one)", value: "3", okLabel: "Start", type: "number" }); if (v == null) return; n = Math.round(+v); }
+  if (!(n >= 1 && n <= 200)) return toast("Enter between 1 and 200 songs.");
+  P.setSleep("songs", { songs: n }); toast(n === 1 ? "Playback will stop at the end of this one." : `Playback will stop after ${n} songs.`);
+}
 function sleepMenu(e) {
   const s = P.sleepInfo();
+  const fade = P.sleepFadeSec();
+  const anchor = e && e.target && e.target.closest ? e.target.closest("button") || e.target : e;
   menu(e, [
-    s ? { label: s.mode === "track" ? "Stops at the end of this song" : `Stops in ${Math.ceil(s.left / 60000)} min`, icon: "timer" } : null,
+    s ? { label: sleepLabel(s), icon: "timer" } : null,
+    s && s.mode === "time" ? { label: "Add 10 minutes", icon: "add", onclick: () => { P.extendSleep(10); toast(sleepLabel(P.sleepInfo()) + "."); } } : null,
     s ? { label: "Turn off sleep timer", icon: "close", onclick: () => { P.setSleep(null); toast("Sleep timer off."); } } : null,
     s ? "-" : null,
     ...SLEEP.map((m) => ({ label: m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? "s" : ""}`, icon: "sleep", onclick: () => { P.setSleep(m); toast(`Playback will stop in ${m} minutes.`); } })),
+    { label: "Custom minutes…", icon: "timer", onclick: () => customSleep() },
     { label: endLabel(), icon: "sleep", onclick: () => { P.setSleep("track"); toast(`Playback will stop at the ${endLabel().toLowerCase()}.`); } },
+    { label: "After a number of songs…", icon: "queue", onclick: () => sleepAfterSongs() },
+    { label: "When the queue ends", icon: "queue", onclick: () => { P.setSleep("queue"); toast("Playback will stop when the queue ends (repeat is ignored)."); } },
+    "-",
+    { label: `Fade out: ${fade >= 60 ? fade / 60 + " min" : fade + " s"} (change)`, icon: "volume", onclick: () => menu(anchor, [[0, "No fade"], [15, "15 seconds"], [60, "1 minute"], [180, "3 minutes"], [300, "5 minutes"], [600, "10 minutes"]].map(([v, l]) =>
+      ({ label: l + (v === fade ? "  ✓" : ""), icon: "volume", onclick: () => { store.set("sleepFade", v); toast(`Sleep timer fades out over ${l.toLowerCase()}.`); } }))) },
   ]);
 }
 
@@ -345,6 +369,9 @@ function queuePanel() {
     const prevFocus = box._inner && box._inner.dataset.refocus;
     if (!q.length) { clear(box).append(emptyState("queue", "The queue is empty", "Play something to fill it up.")); return; }
     const upcoming = q.length - idx - 1;
+    const left = queueTimeLeft(q, idx, P.times().time, P.player.rate);
+    const ends = left.sec > 0 ? new Date(Date.now() + left.sec * 1000) : null;
+    const hasDupes = new Set(q.map((t) => t.id)).size < q.length;
     const list = h("div.list.tracks.queue-list");
     const wrap = chunked(list, q, (t, i) => {
       const row = trackRow(t, {
@@ -367,7 +394,9 @@ function queuePanel() {
     box._inner = list;
     clear(box).append(
       h("div.row.wrap.queue-head",
-        h("span.muted.small.grow", upcoming > 0 ? `${plural(upcoming, "song")} up next` : "Last song in the queue"),
+        h("span.muted.small.grow", upcoming > 0 ? `${plural(upcoming, "song")} up next` : "Last song in the queue",
+          ends ? h("span.queue-ends", ` · ${fmt.duration(left.sec)} left${left.unknown ? "+" : ""}, ends about ${fmt.clock(ends)}`) : null),
+        hasDupes ? btn("remove", "Duplicates", () => { const n = P.dedupeQueue(); toast(n ? `Removed ${plural(n, "repeated song")}.` : "No repeats in the queue.", { ms: 1800 }); }, "ghost sm") : null,
         P.undoLabel() ? btn("history", "Undo", () => { const l = P.undoQueue(); if (l) toast(`Undid "${l}".`, { ms: 1500 }); }, "ghost sm") : null,
         P.queueHistory().length ? btn("queue", "Earlier", (e) => earlierQueues(e), "ghost sm") : null,
         btn("playlistAdd", "Save", () => saveQueue(), "ghost sm"),
@@ -416,7 +445,7 @@ function lyricsPanel() {
         btn("edit", "Write & sync", () => openLyricsEditor(t, v).then((nv) => { if (nv) render(nv); }), "ghost sm")));
       return;
     }
-    const own = v.source === "Embedded in the file" || v.source === "Your timing";
+    const own = v.source === "Embedded in the file" || v.source === "Your timing" || v.source === "LRC file next to the song";
     const foot = h("p.lyrics-foot.muted.small", `Lyrics: ${v.source || "LRCLIB"}${own ? "" : " via LRCLIB.net"} · `, h("button.linkish", { type: "button", onclick: () => manual() }, "Wrong lyrics?"),
       " · ", h("button.linkish", { type: "button", onclick: () => openLyricsEditor(t, v).then((nv) => { if (nv) render(nv); }) }, v.synced ? "Edit timing" : "Sync these lyrics"));
     if (v.synced && v.synced.length) {

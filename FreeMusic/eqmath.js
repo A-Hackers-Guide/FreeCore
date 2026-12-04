@@ -101,7 +101,7 @@ export function parseAutoEQ(text, fs = 48000) {
     const f = fitGraphic(graphic, fs);
     return { preamp: havePre ? preamp : suggestPreamp(f, fs), filters: f, format: "graphic" };
   }
-  throw new Error("No EQ filters found. Use an AutoEQ \"ParametricEQ.txt\" or \"GraphicEQ.txt\" file (Equalizer APO format).");
+  throw new Error("No EQ filters found. Use a \"ParametricEQ.txt\" or \"GraphicEQ.txt\" headphone correction file.");
 }
 
 export function toAutoEQText(preamp, filters, name = "") {

@@ -14,6 +14,7 @@ export const FIELDS = {
   year: { label: "Year", type: "num" },
   duration: { label: "Length (minutes)", type: "num" },
   plays: { label: "Play count", type: "num" },
+  skips: { label: "Skips (skipped early)", type: "num" },
   lastPlayed: { label: "Last played (days ago)", type: "days" },
   added: { label: "Added (days ago)", type: "days" },
   rating: { label: "Rating (stars)", type: "num" },
@@ -28,16 +29,17 @@ export const CMPS = {
   bool: [["yes", "yes"], ["no", "no"]],
   enum: [["is", "is"], ["isnt", "is not"]],
 };
-export const SORTS = [["none", "As found"], ["plays", "Most played"], ["recent", "Recently played"], ["added", "Recently added"], ["rating", "Highest rated"],
+export const SORTS = [["none", "As found"], ["plays", "Most played"], ["recent", "Recently played"], ["added", "Recently added"], ["rating", "Highest rated"], ["skips", "Most skipped"],
   ["title", "Title"], ["artist", "Artist"], ["year", "Newest year"], ["random", "Random"]];
 
 const nrm = (s) => String(s || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").trim();
 const DAY = 86400e3;
 
-// ctx: { plays(id) -> n, last(id) -> ms or 0, rating(id) -> 0..5, liked(id) -> bool, now }
+// ctx: { plays(id) -> n, last(id) -> ms or 0, rating(id) -> 0..5, liked(id) -> bool, skips(id) -> n (optional), now }
 function value(t, field, ctx) {
   switch (field) {
     case "plays": return ctx.plays(t.id) || 0;
+    case "skips": return ctx.skips ? ctx.skips(t.id) || 0 : 0;
     case "lastPlayed": return ctx.last(t.id) || 0;
     case "rating": return ctx.rating(t.id) || 0;
     case "liked": return !!ctx.liked(t.id);
@@ -96,6 +98,7 @@ export function sortTracks(list, sort, ctx, seed = Date.now()) {
     title: (a, b) => nrm(a.title).localeCompare(nrm(b.title)),
     artist: (a, b) => nrm(a.artist).localeCompare(nrm(b.artist)) || nrm(a.album).localeCompare(nrm(b.album)) || (a.track || 0) - (b.track || 0),
     year: (a, b) => (parseInt(b.year, 10) || 0) - (parseInt(a.year, 10) || 0),
+    skips: (a, b) => (ctx.skips ? (ctx.skips(b.id) || 0) - (ctx.skips(a.id) || 0) : 0),
   }[sort];
   if (by) return out.sort(by);
   if (sort === "random") return seededShuffle(out, seed);

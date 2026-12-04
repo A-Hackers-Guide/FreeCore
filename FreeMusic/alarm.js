@@ -1,14 +1,15 @@
 // Alarm clock: wakes you with a station, playlist or your liked songs at a
 // set time, fading the volume in. Works while FreeMusic stays open (the
 // screen is kept awake while an alarm is set, where the browser allows it).
-import { h, icon, clear, toast, fmt, keepAwake } from "../core/core.js";
+import { h, icon, clear, toast, fmt, keepAwake, dialog } from "../core/core.js";
 import * as P from "./player.js";
 import { store, emit, onWhile, favStations, liked, stationTrack, history as hist } from "./store.js";
 import { playlists } from "./library.js";
 import { btn, go } from "./ui.js";
 
-// store "alarm": { on, time: "07:00", days: [0-6] (empty = every day), source: "fav:<uuid>" | "pl:<id>" | "liked" | "resume", fade: seconds, lastFired }
-const get = () => ({ on: false, time: "07:00", days: [], source: "resume", fade: 60, ...store.get("alarm", {}) });
+// store "alarm": { on, time: "07:00", days: [0-6] (empty = every day), source: "fav:<uuid>" | "pl:<id>" | "liked" | "resume", fade: seconds, lastFired,
+//   snooze: minutes, snoozeUntil: ms (0 = not snoozed) }
+const get = () => ({ on: false, time: "07:00", days: [], source: "resume", fade: 60, snooze: 9, snoozeUntil: 0, ...store.get("alarm", {}) });
 const save = (a) => { store.set("alarm", a); emit("alarm", a); arm(); };
 
 function nextFire(a, from = new Date()) {
@@ -26,11 +27,12 @@ let timer = null;
 export function arm() {
   clearInterval(timer);
   const a = get();
-  keepAwake(a.on, "alarm");
-  if (!a.on) return;
+  keepAwake(a.on || !!a.snoozeUntil, "alarm");
+  if (!a.on && !a.snoozeUntil) return;
   timer = setInterval(() => {
     const al = get();
-    if (!al.on) return clearInterval(timer);
+    if (al.snoozeUntil && Date.now() >= al.snoozeUntil) { fire({ ...al, snoozeUntil: 0 }); return; }
+    if (!al.on) { if (!al.snoozeUntil) clearInterval(timer); return; }
     keepAwake(true, "alarm"); // re-assert: other views may have released it
     const now = new Date();
     const [hh, mm] = al.time.split(":").map(Number);
@@ -40,10 +42,31 @@ export function arm() {
   }, 10000);
 }
 
+// The alarm that is ringing now (fade-in running, dialog open).
+let ringing = null;
+function stopFade() { if (ringing) { clearInterval(ringing.step); ringing.step = null; } }
+export const isRinging = () => !!ringing;
+export function stopAlarm() {
+  if (!ringing) return false;
+  const r = ringing; ringing = null;
+  clearInterval(r.step); P.pause(); P.setVolume(r.target);
+  if (r.closeDialog) r.closeDialog();
+  return true;
+}
+export function snoozeAlarm() {
+  const a = get();
+  const r = ringing;
+  if (r) { ringing = null; clearInterval(r.step); P.pause(); P.setVolume(r.target); if (r.closeDialog) r.closeDialog(); }
+  const min = a.snooze || 9;
+  save({ ...a, snoozeUntil: Date.now() + min * 60000 });
+  toast(`Snoozed for ${min} minutes.`, { action: "Cancel", onAction: () => save({ ...get(), snoozeUntil: 0 }) });
+}
+
 async function fire(a) {
   const once = !a.days.length && a.once;
-  save({ ...a, lastFired: Date.now(), on: once ? false : a.on });
-  const target = Math.max(0.3, P.player.volume || 0.8);
+  save({ ...a, lastFired: Date.now(), snoozeUntil: 0, on: once ? false : a.on });
+  if (ringing) stopFade();
+  const target = ringing ? ringing.target : Math.max(0.3, P.player.volume || 0.8);
   P.setVolume(0.05);
   let tracks = null;
   if (a.source.startsWith("fav:")) { const s = favStations.all().find((x) => x.stationuuid === a.source.slice(4)); if (s) tracks = [stationTrack(s)]; }
@@ -52,11 +75,31 @@ async function fire(a) {
   if (tracks) P.setQueue(tracks, 0, { keepOrder: tracks[0].kind === "radio", shuffle: tracks[0].kind !== "radio" ? true : undefined });
   else if (P.player.current) P.play();
   else { const s = hist.stations()[0] || favStations.all()[0]; if (s) P.setQueue([stationTrack(s)], 0, { keepOrder: true }); }
-  // Fade in over `fade` seconds.
+  // Fade in over `fade` seconds. Touching the volume yourself (or pausing)
+  // ends the fade, so it never fights you.
   const t0 = Date.now(), dur = (a.fade || 60) * 1000;
-  const step = setInterval(() => { const k = Math.min(1, (Date.now() - t0) / dur); P.setVolume(0.05 + (target - 0.05) * k); if (k >= 1) clearInterval(step); }, 1000);
-  toast("Good morning! Your alarm is playing.", { action: "Stop", onAction: () => { clearInterval(step); P.pause(); P.setVolume(target); }, ms: 60000 });
+  let mine = 0.05;
+  const r = ringing = { target, step: null, closeDialog: null };
+  r.step = setInterval(() => {
+    if (Math.abs(P.player.volume - mine) > 0.02 || (!P.player.playing && !P.player.buffering && Date.now() - t0 > 8000)) { stopFade(); return; }
+    const k = Math.min(1, (Date.now() - t0) / dur);
+    mine = 0.05 + (target - 0.05) * k;
+    P.setVolume(mine);
+    if (k >= 1) stopFade();
+  }, 1000);
   go("#/now");
+  const choice = await dialog({
+    title: "Good morning!",
+    body: h("p.alarm-ring", `It's ${fmt.clock(new Date())}. Your alarm is playing.`),
+    actions: [{ label: `Snooze ${a.snooze || 9} min`, value: "snooze" }, { label: "Stop", value: "stop", primary: true }, { label: "Keep playing", value: "keep" }],
+    sheet: false,
+    onOpen: (_, close) => { r.closeDialog = () => close("closed"); },
+  });
+  if (ringing !== r) return; // handled elsewhere (command, another alarm)
+  r.closeDialog = null;
+  if (choice === "snooze") snoozeAlarm();
+  else if (choice === "stop") stopAlarm();
+  else { ringing = null; } // keep playing: the fade-in carries on to its end
 }
 
 export function alarmPage() {
@@ -80,6 +123,8 @@ export function alarmPage() {
     }, dayName(d))));
     const fade = h("select.input", { "aria-label": "Fade in", onchange: (e) => save({ ...get(), fade: +e.target.value }) },
       [[15, "15 seconds"], [30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"], [300, "5 minutes"]].map(([v, l]) => h("option", { value: v, selected: a.fade === v }, l)));
+    const snooze = h("select.input", { "aria-label": "Snooze length", onchange: (e) => save({ ...get(), snooze: +e.target.value }) },
+      [5, 9, 10, 15, 20].map((v) => h("option", { value: v, selected: (a.snooze || 9) === v }, `${v} minutes`)));
     const nf = a.on && nextFire(a);
     clear(page).append(
       h("div.page-head", h("h1", "Alarm clock")),
@@ -89,6 +134,8 @@ export function alarmPage() {
         h("label.field", h("span", "Wake up to"), src),
         h("label.field", h("span", "Repeat on (none selected = every day)"), days),
         h("label.field", h("span", "Fade in"), fade),
+        h("label.field", h("span", "Snooze"), snooze),
+        a.snoozeUntil ? h("p.muted", `Snoozed until ${fmt.clock(new Date(a.snoozeUntil))}. `, h("button.linkish", { type: "button", onclick: () => save({ ...get(), snoozeUntil: 0 }) }, "Cancel snooze")) : null,
         h("div.row.wrap", btn("play", "Test it now", () => fire({ ...get(), lastFired: 0 }), "ghost sm"))),
       h("p.note.small", h("span", { html: icon("info") }), "Keep FreeMusic open with the device plugged in: web apps can't wake a sleeping device. While an alarm is set, FreeMusic keeps the screen on where your browser allows it."));
   };

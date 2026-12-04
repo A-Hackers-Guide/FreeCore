@@ -3,7 +3,7 @@
 // else you typed: "radio jazz" → search stations for "jazz".
 import { registerCommand, toast, pickFiles, shareOrCopy, sendToMessenger } from "../core/core.js";
 import * as P from "./player.js";
-import { isSpoken, isStream, hrefFor } from "./store.js";
+import { isSpoken, isStream, hrefFor, store } from "./store.js";
 import { toggleLike, go } from "./ui.js";
 import { openEQ } from "./nowplaying.js";
 import { openKaraoke, openAmbient } from "./karaoke.js";
@@ -24,6 +24,7 @@ import { VIZ_STYLES } from "./nowplaying.js";
 import { voiceAction } from "./car.js";
 import { analyzeLibrary } from "./analysis.js";
 import { importPlaylistFile } from "./library.js";
+import { isRinging as alarmRinging } from "./alarm.js";
 
 // What's left of the typed text once the command's own words are removed.
 function rest(input, cmd) {
@@ -65,7 +66,7 @@ const SCREENS = [
   ["metronome", "Metronome", "#/tools?tab=metronome", "timer", ["tempo", "click", "beat"]],
   ["bpm", "Song BPM", "#/tools?tab=bpm", "equalizer", ["tempo", "beats per minute"]],
   ["dj", "Party mode (DJ decks)", "#/dj", "equalizer", ["dj", "party", "crossfade", "mix", "decks"]],
-  ["listenbrainz", "ListenBrainz stats", "#/listenbrainz", "history", ["scrobble", "scrobbling", "last.fm"]],
+  ["listenbrainz", "ListenBrainz stats", "#/listenbrainz", "history", ["scrobble", "scrobbling"]],
   ["discover", "Discover: made for you", "#/discover", "star", ["daily mix", "recommendations", "for you", "forgotten"]],
   ["moods", "Discover: moods & activities", "#/discover?tab=moods", "star", ["mood", "activity", "workout", "focus", "chill"]],
   ["genres", "Discover: genre explorer", "#/discover?tab=genres", "star", ["genre", "styles", "explore"]],
@@ -75,7 +76,7 @@ const SCREENS = [
   ["heard", "Heard on the radio", "#/heard", "radio", ["now playing", "song log", "icy", "what was that song"]],
   ["files", "Your library: files & folders", "#/library/files", "folder", ["browse", "file browser", "tree"]],
   ["party", "Party queue (friends add songs)", "#/party", "devices", ["party", "guests", "webrtc", "collaborative", "jam"]],
-  ["studio", "Studio: multitrack recorder", "#/studio?tab=recorder", "record", ["record", "mixer", "multitrack", "garageband", "audacity", "wav"]],
+  ["studio", "Studio: multitrack recorder", "#/studio?tab=recorder", "record", ["record", "mixer", "multitrack", "daw", "wav"]],
   ["drums", "Studio: drum machine", "#/studio?tab=drums", "record", ["beat", "sequencer", "808", "drum"]],
   ["synth", "Studio: synth keyboard", "#/studio?tab=synth", "keyboard", ["piano", "synthesizer", "midi", "keys"]],
   ["storage", "Storage manager", "#/storage", "folder", ["space", "disk", "clear", "cache", "persist"]],
@@ -216,11 +217,35 @@ add({ id: "ringtone", label: "Make a ringtone from this song", icon: "timer", ke
 }) });
 
 /* ---------------------------------------------------------- round 5 */
-add({ id: "peq", label: "Parametric EQ & headphone correction", icon: "tune", keywords: ["autoeq", "equalizer apo", "parametric", "headphones", "stereo width", "widener", "eq profile"], run: () => import("./peq.js").then((m) => m.openPEQ()) });
+add({ id: "peq", label: "Parametric EQ & headphone correction", icon: "tune", keywords: ["autoeq", "parametric", "headphones", "stereo width", "widener", "eq profile"], run: () => import("./peq.js").then((m) => m.openPEQ()) });
 add({ id: "peq:toggle", label: "Parametric EQ on / off", icon: "tune", keywords: ["autoeq", "headphone correction"], run: () => import("./peq.js").then((m) => { const on = !m.peqEnabled(); m.setPeq({ enabled: on }); toast(on ? "Parametric EQ on." : "Parametric EQ off."); }) });
 add({ id: "practice", label: "Practice mode (speed, A-B loop, key, click)", icon: "speed", keywords: ["slow down", "loop", "transcribe", "learn", "trainer", "tempo", "pitch"], run: need(() => import("./practice.js").then((m) => m.openPractice())) });
 add({ id: "record", label: "Record this radio station", icon: "record", keywords: ["record", "tape", "save radio"], run: need(() => import("./radiorec.js").then((m) => m.recording() ? m.stopRecording() : m.recordStation(P.player.current))) });
 add({ id: "songofday", label: "Song of the day card", icon: "share", keywords: ["share", "image", "card", "story"], run: need(() => import("./cards.js").then((m) => m.songOfTheDay(P.player.current))) });
 add({ id: "albumshuffle", label: "Album shuffle my library", icon: "album", keywords: ["shuffle albums", "random album"], run: async () => { const [{ libraryTracks }, m] = await Promise.all([import("./library.js"), import("./browse.js")]); const ts = await libraryTracks(); if (!ts.length) return toast("Your library is empty."); m.playAlbumShuffle(ts); } });
+
+/* ---------------------------------------------------------- round 7 */
+const lazy = (mod, fn) => (...a) => import(mod).then((m) => m[fn](...a));
+const flip = (key, def, on, off, after) => () => { const v = !store.get(key, def); store.set(key, v); if (after) after(v); toast(v ? on : off); };
+add({ id: "go:skipped", label: "Often skipped songs", icon: "next", hint: "Go to", keywords: ["skips", "skipped", "smart playlist"], run: () => go("#/smart/skipped") });
+add({ id: "jumpto", label: "Jump to a time in this song", icon: "speed", keywords: ["seek", "goto", "position", "minute", "percent"], run: (input, c) => import("./remote.js").then((m) => m.jumpTo(rest(input, c))) });
+add({ id: "sleepcustom", label: "Sleep timer: custom minutes", icon: "sleep", keywords: ["stop", "night", "timer"], run: lazy("./nowplaying.js", "customSleep") });
+add({ id: "sleepsongs", label: "Sleep timer: after a number of songs", icon: "sleep", keywords: ["stop", "night", "timer", "tracks"], run: lazy("./nowplaying.js", "sleepAfterSongs") });
+add({ id: "sleepqueue", label: "Sleep timer: when the queue ends", icon: "sleep", keywords: ["stop", "night", "timer", "end"], run: () => { P.setSleep("queue"); toast("Playback will stop when the queue ends."); } });
+add({ id: "sleepmore", label: "Sleep timer: add 10 minutes", icon: "sleep", keywords: ["extend", "snooze", "longer", "timer"], run: () => { const s = P.extendSleep(10); toast(`Playback will stop in ${Math.ceil(s.left / 60000)} minutes.`); } });
+for (const [v, l] of [[0, "no fade"], [60, "1 minute"], [300, "5 minutes"]]) add({ id: "sleepfade" + v, label: `Sleep timer fade-out: ${l}`, icon: "volume", keywords: ["sleep", "fade", "timer", "gentle"], run: () => { store.set("sleepFade", v); toast(`Sleep timer fades out over ${l}.`); } });
+add({ id: "dedupequeue", label: "Remove repeated songs from the queue", icon: "remove", keywords: ["duplicates", "dupes", "queue", "clean"], run: () => { const n = P.dedupeQueue(); toast(n ? `Removed ${n} repeated song${n === 1 ? "" : "s"}.` : "No repeats in the queue."); } });
+add({ id: "lrcfiles", label: "Load .lrc lyric files", icon: "lyrics", keywords: ["lrc", "synced lyrics", "karaoke", "import", "sidecar"], run: lazy("./sidecar.js", "loadLrcFiles") });
+add({ id: "exportcsv", label: "Export listening history (CSV)", icon: "download", keywords: ["stats", "history", "spreadsheet", "plays", "backup"], run: () => import("./stats.js").then((m) => m.exportListeningLog("csv")) });
+add({ id: "exportjson", label: "Export listening history (JSON)", icon: "download", keywords: ["stats", "history", "plays", "backup"], run: () => import("./stats.js").then((m) => m.exportListeningLog("json")) });
+add({ id: "trim", label: "Skip silence at song start / end on / off", icon: "speed", keywords: ["silence", "trim", "gap", "gapless"], run: flip("trimSilence", false, "Silence at the start and end of songs will be skipped.", "Songs play in full again.") });
+add({ id: "longresume", label: "Resume long tracks on / off", icon: "history", keywords: ["resume", "concert", "mix", "position"], run: flip("longResume", true, "Long tracks resume where you stopped.", "Long tracks start from the beginning.") });
+add({ id: "countskips", label: "Count skipped songs on / off", icon: "next", keywords: ["skips", "stats"], run: flip("countSkips", true, "Skipped songs are counted.", "Skipped songs are no longer counted.") });
+add({ id: "genreeq", label: "EQ preset by genre on / off", icon: "tune", keywords: ["equalizer", "auto eq", "genre", "preset"], run: () => import("./genreeq.js").then((m) => { const on = !m.genreEqOn(); m.setGenreEq(on); toast(on ? "EQ follows each song's genre." : "EQ by genre off."); }) });
+add({ id: "genreeqedit", label: "Edit EQ presets by genre", icon: "tune", keywords: ["equalizer", "genre", "rules"], run: lazy("./genreeq.js", "editGenreEq") });
+add({ id: "output", label: "Choose audio output (speakers / headphones)", icon: "devices", keywords: ["output", "device", "speaker", "headphones", "dac", "hdmi", "sink"], run: lazy("./output.js", "chooseOutput") });
+for (const v of [1, 0.8, 0.6]) add({ id: "volcap" + Math.round(v * 100), label: v < 1 ? `Volume limit: ${Math.round(v * 100)} %` : "Volume limit off", icon: "volume", keywords: ["hearing", "max volume", "kids", "limit", "cap"], run: () => { P.setVolumeCap(v); toast(v < 1 ? `Volume limited to ${Math.round(v * 100)} %.` : "Volume limit off."); } });
+add({ id: "alarmsnooze", label: "Snooze the alarm", icon: "timer", keywords: ["alarm", "snooze", "later"], when: () => alarmRinging(), run: lazy("./alarm.js", "snoozeAlarm") });
+add({ id: "alarmstop", label: "Stop the alarm", icon: "close", keywords: ["alarm", "off", "wake"], when: () => alarmRinging(), run: lazy("./alarm.js", "stopAlarm") });
 
 export const musicCommands = () => cmds.slice();
