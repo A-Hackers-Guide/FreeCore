@@ -2,7 +2,7 @@
   "id": "./",
   "name": "FreeArithmetic",
   "short_name": "FreeArithmetic",
-  "description": "Every school subject for every grade, Pre-K to college: lessons, simulations, practice, tests and games. Free, no ads, no account.",
+  "description": "Every school subject for every grade, Pre-K to college: lessons, step-by-step examples, adaptive practice, tests, science labs, games and worksheets. Free, no ads, no account.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -45,6 +45,85 @@
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Practice",
+      "short_name": "Practice",
+      "description": "Practice modes: quiz, test, drills, survival and more",
+      "url": "./#/modes",
+      "icons": [
+        {
+          "src": "icons/practice.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Daily challenge",
+      "short_name": "Daily",
+      "description": "Today's 10-question challenge",
+      "url": "./#/daily",
+      "icons": [
+        {
+          "src": "icons/daily.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Worksheets",
+      "short_name": "Worksheets",
+      "description": "Print a worksheet with an answer key",
+      "url": "./#/worksheet",
+      "icons": [
+        {
+          "src": "icons/worksheet.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Games",
+      "short_name": "Games",
+      "description": "Learning games, solo or 2 players",
+      "url": "./#/games",
+      "icons": [
+        {
+          "src": "icons/games.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    }
+  ],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  },
+  "screenshots": [
+    {
+      "src": "screenshots/wide.png",
+      "sizes": "1280x800",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Every subject, every grade"
+    },
+    {
+      "src": "screenshots/narrow.png",
+      "sizes": "412x915",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Every subject, every grade"
     }
   ]
 }

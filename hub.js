@@ -46,7 +46,7 @@ storageInfo().then((s) => {
 
 // What's new (newest first) — shown on the hub so people discover features.
 const NEWS = [
-  ["FreeArithmetic", "New app: every school subject for every grade, Pre-K to college, with fun practice, lessons, science simulations, tests, games and printable worksheets."],
+  ["FreeArithmetic", "New app: every school subject for every grade, Pre-K to college, with 2,300+ skills, lessons, 53 science and maths labs, practice, tests, games and printable worksheets."],
   ["FreeWeather", "New app: forecasts, rain radar, air quality, pollen, UV and severe-weather alerts."],
   ["FreeBooks", "New app: 70,000+ free classic ebooks and your own EPUBs, with read-aloud and highlights."],
   ["FreeNotes", "New app: notes, to-dos, checklists and a calendar that stay on your device."],
@@ -72,7 +72,7 @@ document.body.append(h("div.hub",
     iconBtn("settings", "Settings", () => openSettings("hub"))),
   h("section.hero",
     h("h1", { html: "Everyday apps, <em>completely free.</em>" }),
-    h("p", "FreeCore is a family of open-source apps for talking, listening, getting around, watching, reading, writing, photos, games and everyday tools. No ads, no accounts, no tracking, and free for everyone, including the people who host it."),
+    h("p", "FreeCore is a family of open-source apps for talking, listening, getting around, watching, reading, writing, learning, photos, games and everyday tools. No ads, no accounts, no tracking, and free for everyone, including the people who host it."),
     h("div.pills", ["No ads", "No sign-up", "Open source", "Works offline", "Every device"].map((t) => h("span.pill", { html: icon("check") + t })))),
   h("button.hub-search", { type: "button", onclick: openPalette, "aria-label": "Search Free apps and actions" },
     h("span", { html: icon("search"), style: "display:contents" }), h("span.grow", "Open an app or search any action…"), h("kbd.badge", device.apple ? "⌘K" : "Ctrl K")),

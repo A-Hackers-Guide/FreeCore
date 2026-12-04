@@ -1,0 +1,103 @@
+// Social studies fact banks: Grade 8 (U.S. history to 1914). Original text.
+import { F } from "./bankfmt.js";
+
+export const FACTS_G8 = {};
+const add = (b) => { FACTS_G8[b.key] = b; };
+
+add(F("constitution", "The Constitution",
+  "The first U.S. plan of government, the **Articles of Confederation**, left the national government too weak to tax or keep order. In 1787 delegates met at the **Constitutional Convention** in Philadelphia and wrote a new **Constitution**. **James Madison** did so much of the planning that he is called its father.\n\nCompromises made it possible. The **Great Compromise** created a Senate with equal votes per state and a House based on population. The **Three-Fifths Compromise** decided how enslaved people would be counted.\n\nKey principles include **popular sovereignty** (power comes from the people, \"We the People\" in the **Preamble**), **federalism**, **separation of powers**, and **checks and balances**. **Federalists** supported ratification; **Anti-Federalists** demanded a **Bill of Rights**, added in 1791.",
+  "Think about the problems the framers were solving.",
+  `The opening words "We the People" begin the... || Preamble || Bill of Rights|Article I|Declaration of Independence|Federalist Papers || The Preamble states the Constitution's goals.
+The Constitution was written in 1787 at a meeting in Philadelphia called the... || Constitutional Convention || Stamp Act Congress|Seneca Falls Convention|Albany Congress|Hartford Convention || Delegates met from May to September 1787.
+Which document was the first U.S. plan of government, replaced because it made the national government too weak? || Articles of Confederation || Declaration of Independence|Mayflower Compact|Magna Carta|Bill of Rights || It was in effect from 1781 to 1789.
+The idea that government's power comes from the people is called... || popular sovereignty || federalism|monarchy|judicial review|separation of powers || "We the People" expresses this idea.
+Dividing power between the national government and the states is called... || federalism || popular sovereignty|checks and balances|judicial review|monarchy || Both levels have their own powers.
+Which compromise created a Senate with equal votes per state and a House based on population? || the Great Compromise || the Three-Fifths Compromise|the Missouri Compromise|the Virginia Plan|the New Jersey Plan || It is also called the Connecticut Compromise.
+Changes to the Constitution made through the process in Article V are called... || amendments || vetoes|treaties|executive orders|precedents || There are 27 amendments.
+Which article of the Constitution describes the legislative branch? || Article I || Article II|Article III|Article V|Article VII || Article I covers Congress.
+Article II of the Constitution describes which branch? || the executive branch || the legislative branch|the judicial branch|the states || Article II covers the President.
+Who is often called the Father of the Constitution? || James Madison || George Washington|Thomas Jefferson|Benjamin Franklin|John Adams || Madison drafted the Virginia Plan and took detailed notes.
+The Anti-Federalists insisted on adding a... || Bill of Rights || king|national religion|lifetime president|second Senate || The Bill of Rights was ratified in 1791.
+Who were the Federalists? || supporters of ratifying the Constitution and a stronger national government || opponents of the Constitution|British soldiers|supporters of keeping the Articles of Confederation || Hamilton, Madison and Jay wrote the Federalist Papers.
+The Three-Fifths Compromise concerned... || how enslaved people would be counted for representation and taxes || how many senators each state gets|how long presidents serve|where the capital would be || It was a compromise with slavery, later undone by the 14th Amendment.`));
+
+add(F("westward", "Westward expansion",
+  "In 1803 the U.S. doubled in size with the **Louisiana Purchase** from France, and **Lewis and Clark** explored it from 1804. Many Americans came to believe in **Manifest Destiny**, the idea that the country was meant to spread across the continent.\n\nTexas won independence from Mexico in **1836** and joined the U.S. in 1845. The **Mexican-American War** (1846-1848) ended with the **Treaty of Guadalupe Hidalgo**, giving the U.S. the Southwest and California. Gold found in 1848 started the **California Gold Rush**. Settlers took the **Oregon Trail**, and the **Homestead Act** (1862) offered free land. The **transcontinental railroad** was finished in 1869.\n\nExpansion came at a terrible cost to Native nations, forced off their lands by laws such as the **Indian Removal Act** (1830).",
+  "Put the land deal, law or event into the story of expansion.",
+  `The 1803 deal in which the U.S. bought a huge territory from France was the... || Louisiana Purchase || Gadsden Purchase|Alaska Purchase|Oregon Treaty|Adams-Onís Treaty || It cost about 15 million dollars.
+The belief that the U.S. was destined to expand across North America was called... || Manifest Destiny || the Monroe Doctrine|the Great Compromise|popular sovereignty|the Square Deal || The phrase was first used in 1845.
+Pioneers travelled to Oregon in covered wagons along the... || Oregon Trail || Trail of Tears|Erie Canal|Underground Railroad|Natchez Trace || The trail was about 2,000 miles long.
+The discovery of gold at Sutter's Mill in 1848 started the... || California Gold Rush || Klondike Gold Rush|Dust Bowl|Homestead Act|Great Migration || Gold seekers in 1849 were called forty-niners.
+Texas declared independence from Mexico in... || 1836 || 1776|1812|1848|1861 || The Republic of Texas joined the U.S. in 1845.
+The 1862 law that gave 160 acres of public land to settlers who farmed it for five years was the... || Homestead Act || Indian Removal Act|Dawes Act|Kansas-Nebraska Act|Morrill Act || Millions of acres were claimed.
+The Mexican-American War ended in 1848 with the Treaty of... || Guadalupe Hidalgo || Paris|Ghent|Versailles|Tordesillas || Mexico gave up about half its territory.
+The 1830 law that forced many Native nations to move west of the Mississippi River was the... || Indian Removal Act || Homestead Act|Dawes Act|Monroe Doctrine|Northwest Ordinance || President Andrew Jackson signed it.
+The first transcontinental railroad was completed in 1869 at... || Promontory Summit, Utah || St. Louis, Missouri|Chicago, Illinois|Sacramento, California|Denver, Colorado || A golden spike marked the joining of the lines.
+Many Chinese immigrants worked building the... || Central Pacific Railroad || Erie Canal|Brooklyn Bridge|Hoover Dam|Panama Canal || They laid track through the Sierra Nevada.
+The U.S. bought Alaska from Russia in... || 1867 || 1803|1898|1912|1959 || Alaska became a state in 1959.
+The 1846 agreement with Britain that set the northern border of the Oregon Country at the 49th parallel was the... || Oregon Treaty || Treaty of Paris|Gadsden Purchase|Treaty of Ghent|Rush-Bagot Agreement || It avoided a war with Britain.`));
+
+add(F("civilWar", "The Civil War",
+  "Disputes over **slavery** and its spread into new territories divided North and South. After **Abraham Lincoln** was elected in 1860, Southern states seceded and formed the **Confederate States of America**, led by **Jefferson Davis**. The war began when Confederates attacked **Fort Sumter** in April 1861.\n\nThe Union's **Anaconda Plan** aimed to blockade Southern ports and control the Mississippi. **Antietam** (1862) was the bloodiest single day in U.S. history. Lincoln's **Emancipation Proclamation** took effect on January 1, 1863. The Union victory at **Gettysburg** in July 1863 was a turning point, followed by the Gettysburg Address.\n\nGeneral **Ulysses S. Grant** pressed the Confederates, and **William T. Sherman** marched through Georgia. **Robert E. Lee** surrendered at **Appomattox Court House** in April 1865. Days later, **John Wilkes Booth** assassinated Lincoln.",
+  "Union or Confederacy? Which year?",
+  `Which event in April 1861 began the Civil War? || the attack on Fort Sumter || the Battle of Gettysburg|Lincoln's assassination|the Emancipation Proclamation|the Battle of Yorktown || Fort Sumter is in Charleston Harbor, South Carolina.
+The states that left the Union formed the... || Confederate States of America || Republic of Texas|Northwest Territory|Thirteen Colonies|Union Pacific || Eleven states joined the Confederacy.
+Who was President of the Confederacy? || Jefferson Davis || Robert E. Lee|Ulysses S. Grant|Andrew Johnson|Stonewall Jackson || Davis had been a U.S. senator from Mississippi.
+Who commanded the Confederate Army of Northern Virginia? || Robert E. Lee || Ulysses S. Grant|William T. Sherman|George McClellan|Jefferson Davis || Lee was the Confederacy's best-known general.
+Lincoln's 1863 order declaring enslaved people in Confederate-held areas free was the... || Emancipation Proclamation || Gettysburg Address|Missouri Compromise|Bill of Rights|Compromise of 1850 || It took effect January 1, 1863.
+Which Union general accepted Lee's surrender at Appomattox Court House in 1865? || Ulysses S. Grant || William T. Sherman|George Meade|Abraham Lincoln|George McClellan || Grant later became President.
+Which 1863 battle in Pennsylvania was a turning point, followed by Lincoln's famous short speech there? || Gettysburg || Antietam|Bull Run|Shiloh|Vicksburg || The battle lasted three days in July.
+Who assassinated President Lincoln in April 1865? || John Wilkes Booth || Lee Harvey Oswald|Jefferson Davis|Robert E. Lee|Andrew Johnson || Booth shot Lincoln at Ford's Theatre.
+The Union's plan to blockade Southern ports and control the Mississippi River was called the... || Anaconda Plan || Marshall Plan|Great Compromise|Manifest Destiny|Square Deal || It aimed to squeeze the South like a snake.
+Which 1862 battle was the bloodiest single day in American history? || Antietam || Gettysburg|Fort Sumter|Appomattox|Bull Run || About 23,000 soldiers were killed, wounded or missing.
+Which general led the Union's destructive March to the Sea through Georgia in 1864? || William T. Sherman || Ulysses S. Grant|George Meade|Robert E. Lee|Stonewall Jackson || The march ran from Atlanta to Savannah.
+The all-Black 54th Massachusetts Infantry became famous for its 1863 assault on... || Fort Wagner || Fort Sumter|Fort McHenry|Fort Ticonderoga|Fort Knox || Their courage helped change Northern opinion.
+The border states that allowed slavery but stayed in the Union included... || Kentucky, Missouri, Maryland and Delaware || Virginia and Texas|Georgia and Alabama|Ohio and Indiana || West Virginia also joined the Union as a new state in 1863.`));
+
+add(F("reconstruction", "Reconstruction",
+  "**Reconstruction** (1865-1877) was the period of rebuilding the South and bringing Confederate states back into the Union. Three amendments changed the Constitution: the **13th** (1865) abolished slavery, the **14th** (1868) made everyone born in the U.S. a citizen with **equal protection** of the laws, and the **15th** (1870) barred denying the vote because of race.\n\nThe **Freedmen's Bureau** helped formerly enslaved people with food, schools and work. Black men voted and held office; **Hiram Revels** became the first Black U.S. senator in 1870.\n\nBut Southern states passed **Black Codes**, many families were trapped in **sharecropping**, and violent groups terrorised Black citizens. President **Andrew Johnson** was impeached in 1868. The **Compromise of 1877** removed federal troops, and **Jim Crow** segregation laws followed.",
+  "Which amendment, which agency, which setback?",
+  `Which amendment abolished slavery? || 13th Amendment || 14th Amendment|15th Amendment|19th Amendment|1st Amendment || It was ratified in December 1865.
+Reconstruction (1865-1877) was the period when the U.S... || rebuilt the South and brought Confederate states back into the Union || fought Britain|built the first canals|bought Alaska || Reconstruction ended in 1877.
+Which amendment made everyone born in the U.S. a citizen and promised equal protection of the laws? || 14th Amendment || 13th Amendment|15th Amendment|19th Amendment|10th Amendment || It was ratified in 1868.
+Which amendment said the right to vote cannot be denied because of race? || 15th Amendment || 13th Amendment|14th Amendment|19th Amendment|26th Amendment || It was ratified in 1870.
+Who became President after Lincoln was assassinated? || Andrew Johnson || Ulysses S. Grant|Rutherford B. Hayes|Jefferson Davis|James Buchanan || Johnson had been Vice President.
+The federal agency that helped formerly enslaved people with food, schools and jobs was the... || Freedmen's Bureau || Peace Corps|Red Cross|Works Progress Administration|Bureau of Prisons || It founded many schools.
+Laws passed by Southern states right after the war to restrict the freedom of Black Americans were called... || Black Codes || Navigation Acts|Homestead Acts|Intolerable Acts|Townshend Acts || Congress responded with the Civil Rights Act of 1866.
+A system in which farmers rented land and paid with part of their crop, often trapping them in debt, was... || sharecropping || homesteading|barter|mercantilism|apprenticeship || Many formerly enslaved families became sharecroppers.
+Which President was impeached by the House in 1868 and acquitted by the Senate by one vote? || Andrew Johnson || Ulysses S. Grant|Abraham Lincoln|Rutherford B. Hayes|Chester Arthur || He clashed with Congress over Reconstruction.
+Hiram Revels of Mississippi was the first African American to serve in the... || U.S. Senate || Supreme Court|presidency|Cabinet|Confederate Congress || He took his seat in 1870.
+The deal that ended Reconstruction by removing federal troops from the South is known as the... || Compromise of 1877 || Compromise of 1850|Missouri Compromise|Great Compromise|Gadsden Purchase || It settled the disputed 1876 election.
+After Reconstruction, laws that enforced racial segregation in the South were called... || Jim Crow laws || Navigation Acts|Townshend Acts|Granger laws|Stamp Acts || Segregation lasted until the civil rights era.`));
+
+add(F("industrialization", "Industrialisation",
+  "The **Industrial Revolution** began in **Great Britain** in the late 1700s, when machines and factories replaced hand work. **Samuel Slater** brought textile-mill know-how to the U.S. in the 1790s, and **Eli Whitney's cotton gin** (1793) reshaped Southern farming and expanded slavery.\n\nCanals like the **Erie Canal** (1825), railroads and the **telegraph** connected the country. After the Civil War, industry boomed: **Andrew Carnegie** in steel, **John D. Rockefeller** in oil, inventors like **Thomas Edison** and **Alexander Graham Bell**. **Henry Ford's** moving **assembly line** (1913) made cars affordable.\n\nWorkers faced long hours and dangerous conditions, such as the 1911 **Triangle Shirtwaist Factory fire**. They formed **labor unions**, and **Progressive** reformers pushed for safety laws and limits on child labour.",
+  "Match the inventor, business leader or reform to the change it caused.",
+  `The Industrial Revolution began in the late 1700s in... || Great Britain || the United States|China|Russia|Brazil || Britain had coal, iron and capital.
+Eli Whitney's 1793 invention that quickly separated cotton fibres from seeds was the... || cotton gin || spinning jenny|steam engine|telegraph|mechanical reaper || It made cotton far more profitable.
+Who patented the telephone in 1876? || Alexander Graham Bell || Thomas Edison|Henry Ford|Samuel Morse|Nikola Tesla || Bell's first call was to his assistant, Thomas Watson.
+Henry Ford made cars affordable by using a moving... || assembly line || cotton gin|steam engine|telegraph|canal || Each worker did one small task.
+Samuel Morse helped develop which communication invention in the 1830s and 1840s? || telegraph || telephone|radio|television|light bulb || Morse code sent messages by wire.
+Thomas Edison's lab in Menlo Park developed a practical... || light bulb || telephone|cotton gin|airplane|steam engine || Edison's bulb was demonstrated in 1879.
+Who led the steel industry and later gave away much of his fortune to build libraries? || Andrew Carnegie || John D. Rockefeller|J. P. Morgan|Cornelius Vanderbilt|Henry Ford || Carnegie funded over 2,500 libraries.
+A company that controls a whole market, as Standard Oil nearly did, is a... || monopoly || union|cooperative|charity|tariff || The Sherman Antitrust Act of 1890 targeted monopolies.
+Workers organised groups to bargain for better pay and safer conditions. These are... || labor unions || monopolies|trusts|tariffs|corporations || Unions used strikes and bargaining.
+The 1911 fire in New York that killed 146 garment workers and led to new safety laws was the... || Triangle Shirtwaist Factory fire || Great Chicago Fire|Johnstown Flood|Dust Bowl|Haymarket Affair || Locked doors trapped many workers.
+The Erie Canal, opened in 1825, connected the Great Lakes to the... || Hudson River and New York City || Mississippi River|Pacific Ocean|Gulf of Mexico|Chesapeake Bay || It made New York City a trade hub.
+Reformers in the early 1900s who fought child labour and unsafe conditions were part of the... || Progressive movement || Federalist Party|Confederacy|Loyalist movement|Know-Nothing Party || The Progressive Era ran from about 1890 to 1920.`));
+
+add(F("immigration", "Immigration",
+  "The United States has been shaped by **immigrants**. People are pushed from home by **push factors** such as war, famine or persecution, and pulled to a new country by **pull factors** such as jobs, land and freedom.\n\nIn the 1840s-1850s many Irish fled the **Great Famine**, and Germans came seeking land and freedom. From about 1880 to 1920, millions of \"new immigrants\" came from **southern and eastern Europe**. Most arriving by the Atlantic passed through **Ellis Island** (1892-1954); many from Asia came through **Angel Island** in San Francisco Bay.\n\nImmigrants often faced crowded **tenements** and prejudice. Laws such as the **Chinese Exclusion Act** (1882) and 1920s quotas limited immigration until the **Immigration and Nationality Act of 1965** ended national-origin quotas. Immigrants can become citizens through **naturalization**.",
+  "Push or pull? East Coast or West Coast? Which law?",
+  `Which island in New York Harbor was the main immigration station from 1892 to 1954? || Ellis Island || Angel Island|Long Island|Staten Island|Liberty Island || About 12 million people passed through it.
+A push factor is a reason people... || leave their home country || are attracted to a new country|stay where they are|travel for a vacation || Wars and famines are push factors.
+Which is a pull factor for immigrants? || jobs and freedom in the new country || war at home|famine at home|persecution at home || Pull factors attract people.
+Becoming a citizen of a new country through a legal process is called... || naturalization || emigration|segregation|ratification|annexation || New citizens take an oath of allegiance.
+Which immigration station in San Francisco Bay processed many immigrants from Asia? || Angel Island || Ellis Island|Alcatraz|Catalina Island|Coney Island || It operated from 1910 to 1940.
+Millions of Irish people came to the U.S. in the 1840s and 1850s, many fleeing the... || Great Famine || French Revolution|Black Death|World War I|Dust Bowl || A potato disease destroyed Ireland's main crop.
+The 1882 law that banned most Chinese labourers from immigrating was the... || Chinese Exclusion Act || Homestead Act|Dawes Act|Indian Removal Act|Immigration Act of 1965 || It was not repealed until 1943.
+Crowded city apartment buildings where many immigrant families lived around 1900 were called... || tenements || mansions|plantations|pueblos|barracks || Many lacked light, air and plumbing.
+Jane Addams opened Hull House in Chicago in 1889 to help immigrants. Hull House was a... || settlement house || factory|tenement|bank|prison || It offered classes, childcare and services.
+Jacob Riis's 1890 photo book exposing poor immigrant housing was titled... || How the Other Half Lives || The Jungle|Common Sense|Uncle Tom's Cabin|The Grapes of Wrath || His photos shocked middle-class readers.
+Between about 1880 and 1920, many "new immigrants" came from... || southern and eastern Europe || Antarctica|Australia|Canada only|South America only || Italians, Poles, Greeks and Jews from Russia were among them.
+The Immigration and Nationality Act of 1965 ended... || quotas based on national origin || all immigration|the Gold Rush|slavery|Prohibition || Immigration from Asia and Latin America then grew.`));
