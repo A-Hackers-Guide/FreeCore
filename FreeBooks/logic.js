@@ -1,0 +1,330 @@
+// FreeBooks pure logic: no DOM, no storage, no network, so it can be unit
+// tested in Node (tests/logic.test.mjs) and shared by the UI modules.
+//   RSVP speed reading, Kindle "My Clippings.txt" parsing, finish-date
+//   forecasts, goal pace, reading heatmap, achievements, reading mix,
+//   configurable tap zones, note #tags, vocabulary context, Wikisource
+//   chapter discovery, night-shift schedule and HTML highlight export.
+
+export const ymd = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const addDaysTo = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+/* ================================================================ RSVP */
+// Words with their character offset in the source text, plus a flag when a
+// paragraph break came before them (for a longer pause).
+export function tokenizeRsvp(text = "") {
+  const out = [];
+  const re = /\S+/g;
+  let m, lastEnd = 0;
+  while ((m = re.exec(text))) {
+    const gap = text.slice(lastEnd, m.index);
+    out.push({ w: m[0], i: m.index, para: out.length > 0 && /\n\s*\n|\n/.test(gap) });
+    lastEnd = m.index + m[0].length;
+  }
+  return out;
+}
+// Optimal recognition point: the letter the eye should land on.
+export function orpIndex(word = "") {
+  const lead = (word.match(/^[^\p{L}\p{N}]*/u) || [""])[0].length;
+  const core = word.slice(lead).replace(/[^\p{L}\p{N}]+$/u, "");
+  const L = core.length;
+  const k = L <= 1 ? 0 : L <= 5 ? 1 : L <= 9 ? 2 : L <= 13 ? 3 : 4;
+  return Math.min(word.length - 1, Math.max(0, lead + k));
+}
+// Milliseconds to show a word at `wpm`, with natural pauses.
+export function rsvpDelay(tok, wpm = 300) {
+  const w = typeof tok === "string" ? tok : tok.w;
+  const base = 60000 / Math.max(50, Math.min(1500, wpm));
+  let f = 1;
+  const letters = (w.match(/[\p{L}\p{N}]/gu) || []).length;
+  if (letters > 8) f += 0.3;
+  if (letters > 12) f += 0.3;
+  if (/[.!?…]["”’)\]]*$/.test(w)) f += 1.2;
+  else if (/[,;:—–]["”’)\]]*$/.test(w)) f += 0.5;
+  if (typeof tok === "object" && tok.para) f += 1;
+  return Math.round(base * f);
+}
+
+/* ============================================== Kindle "My Clippings.txt" */
+const KIND = [
+  ["note", /\b(note|notiz|nota|remarque)\b/i],
+  ["bookmark", /\b(bookmark|signet|lesezeichen|marcador|segnalibro|marque-page)\b/i],
+  ["highlight", /\b(highlight|surlignement|markierung|subrayado|evidenziazione|destaque|clip)\b/i],
+];
+export function looksLikeClippings(text = "") { return /^﻿?.+\r?\n- .+\|.+\r?\n/m.test(text.slice(0, 2000)) && /={8,}/.test(text.slice(0, 20000)); }
+export function parseClippings(text = "") {
+  const entries = [];
+  for (const raw of text.replace(/^﻿/, "").replace(/\r\n?/g, "\n").split(/\n?={8,}\s*\n?/)) {
+    const lines = raw.replace(/^﻿/, "").split("\n");
+    while (lines.length && !lines[0].trim()) lines.shift();
+    if (lines.length < 2) continue;
+    const head = lines[0].replace(/^﻿/, "").trim();
+    const info = lines[1].trim();
+    if (!info.startsWith("-")) continue;
+    const body = lines.slice(2).join("\n").trim();
+    let title = head, author = "";
+    const am = /^(.*)\(([^()]*)\)\s*$/.exec(head);
+    if (am && am[1].trim()) { title = am[1].trim(); author = am[2].trim(); }
+    // "Lastname, Firstname" -> "Firstname Lastname"
+    if (/^[^,;]+,\s*[^,;]+$/.test(author)) { const [l, f] = author.split(/,\s*/); author = `${f} ${l}`; }
+    const kind = (KIND.find(([, re]) => re.test(info.split("|")[0])) || ["highlight"])[0];
+    const locM = /(?:location|loc\.|position|emplacement|posición|posizione)\s*(\d+)(?:\s*-\s*(\d+))?/i.exec(info);
+    const pageM = /(?:page|seite|página|pagina)\s*(\d+)/i.exec(info);
+    const anyM = /(\d+)(?:\s*-\s*(\d+))?/.exec(info.split("|")[0]);
+    const loc = locM ? +locM[1] : pageM ? null : anyM ? +anyM[1] : null;
+    const locEnd = locM && locM[2] ? +locM[2] : loc;
+    const dm = /\|\s*[^|]*?(?:added on|ajouté le|hinzugefügt am|añadido el|aggiunto il)\s*(.+)$/i.exec(info);
+    let date = dm ? Date.parse(dm[1].replace(/^[A-Za-zéû]+,\s*/, "")) : NaN;
+    if (!isFinite(date)) date = null;
+    if (kind !== "bookmark" && !body) continue;
+    entries.push({ title, author, kind, loc, locEnd, page: pageM ? +pageM[1] : null, text: body, date });
+  }
+  // Group by book; attach notes to the highlight that ends where the note is.
+  const books = new Map();
+  for (const e of entries) {
+    const key = (e.title + "|" + e.author).toLowerCase();
+    if (!books.has(key)) books.set(key, { title: e.title, author: e.author, highlights: [], notes: [], bookmarks: 0 });
+    const b = books.get(key);
+    if (e.kind === "bookmark") { b.bookmarks++; continue; }
+    if (e.kind === "note") {
+      const target = [...b.highlights].reverse().find((x) => e.loc != null && x.loc != null && e.loc >= x.loc && e.loc <= (x.locEnd || x.loc) + 1 && !x.note);
+      if (target) target.note = e.text; else b.notes.push(e);
+      continue;
+    }
+    // Kindle keeps both versions when you extend a highlight: keep the longer one.
+    const dup = b.highlights.find((x) => x.text.includes(e.text) || e.text.includes(x.text));
+    if (dup) { if (e.text.length > dup.text.length) Object.assign(dup, e, { note: dup.note }); continue; }
+    b.highlights.push({ ...e, note: "" });
+  }
+  // Notes that didn't belong to a highlight become highlights of their own.
+  for (const b of books.values()) for (const n of b.notes) b.highlights.push({ ...n, kind: "note", text: n.text, note: n.text });
+  return [...books.values()].map(({ notes, ...b }) => b).filter((b) => b.highlights.length);
+}
+
+/* ============================================================ forecasts */
+// Average seconds a day spent on one book over the last `days` days.
+export function bookDailySec(stats = {}, id, days = 14, now = new Date()) {
+  let sum = 0, first = -1;
+  for (let i = days - 1; i >= 0; i--) {
+    const v = ((stats[ymd(addDaysTo(now, -i))] || {}).books || {})[id] || 0;
+    if (v && first < 0) first = i;
+    sum += v;
+  }
+  if (first < 0) return 0;
+  return sum / Math.max(3, first + 1); // at least a 3-day window, so one long session isn't the whole story
+}
+// When you'll finish at your recent pace. null when there isn't enough data.
+export function forecastFinish({ pct = 0, readSec = 0, dailySec = 0, now = new Date() } = {}) {
+  if (pct >= 0.995) return { remainingSec: 0, days: 0, date: ymd(now) };
+  if (pct < 0.02 || readSec < 300) return null;
+  const remainingSec = Math.round((readSec / pct) * (1 - pct));
+  if (dailySec < 60) return { remainingSec, days: null, date: null };
+  const days = Math.max(1, Math.ceil(remainingSec / dailySec));
+  return { remainingSec, days, date: ymd(addDaysTo(now, days)) };
+}
+// Yearly goal pace: ahead / behind / on track.
+export function goalPace({ finished = 0, goal = 12, now = new Date() } = {}) {
+  const y = now.getFullYear();
+  const start = new Date(y, 0, 1), end = new Date(y + 1, 0, 1);
+  const frac = (now - start) / (end - start);
+  const expected = goal * frac;
+  const diff = finished - expected;
+  const left = Math.max(0, goal - finished);
+  const weeksLeft = Math.max(1, (end - now) / (7 * 86400000));
+  const status = finished >= goal ? "done" : diff >= 1 ? "ahead" : diff <= -1 ? "behind" : "on";
+  return { expected: Math.round(expected * 10) / 10, diff: Math.round(diff * 10) / 10, status, left, perWeek: Math.round((left / weeksLeft) * 100) / 100, perMonth: Math.round((left / (weeksLeft / 4.345)) * 10) / 10 };
+}
+
+/* ============================================================ heatmap */
+// Weeks (Sunday first) ending with the week of `end`; each day has a level 0-4
+// relative to the daily goal in minutes.
+export function heatmapWeeks(stats = {}, { end = new Date(), weeks = 53, goalMin = 20 } = {}) {
+  const last = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+  const start = addDaysTo(last, -(last.getDay() + (weeks - 1) * 7));
+  const out = [];
+  let total = 0, daysRead = 0;
+  for (let w = 0; w < weeks; w++) {
+    const col = [];
+    for (let d = 0; d < 7; d++) {
+      const day = addDaysTo(start, w * 7 + d);
+      const key = ymd(day);
+      const future = day > last;
+      const sec = future ? 0 : (stats[key] || {}).sec || 0;
+      const min = sec / 60;
+      const level = !sec ? 0 : min >= goalMin * 2 ? 4 : min >= goalMin ? 3 : min >= goalMin / 2 ? 2 : 1;
+      if (sec >= 60) daysRead++;
+      total += sec;
+      col.push({ key, sec, level, future, month: day.getDate() <= 7 && d === 0 ? day.getMonth() : null });
+    }
+    out.push(col);
+  }
+  return { weeks: out, total, daysRead };
+}
+
+// Longest run of consecutive days with at least `min` seconds.
+export function bestStreak(stats = {}, min = 60) {
+  const days = Object.keys(stats).filter((k) => /^\d{4}-\d\d-\d\d$/.test(k) && (stats[k].sec || 0) >= min).sort();
+  let best = 0, run = 0, prev = null;
+  for (const k of days) {
+    const [y, m, d] = k.split("-").map(Number);
+    const t = Date.UTC(y, m - 1, d);
+    run = prev != null && t - prev === 86400000 ? run + 1 : 1;
+    best = Math.max(best, run);
+    prev = t;
+  }
+  return best;
+}
+
+/* ======================================================== achievements */
+export function achievements({ stats = {}, books = [], highlights = [], vocab = 0, reviewed = 0 } = {}) {
+  const days = Object.values(stats);
+  const totalSec = days.reduce((s, d) => s + (d.sec || 0), 0);
+  const pages = days.reduce((s, d) => s + (d.pages || 0), 0);
+  const maxDay = days.reduce((m, d) => Math.max(m, d.sec || 0), 0);
+  const finished = books.filter((b) => b.status === "finished");
+  const streak = bestStreak(stats);
+  const langs = new Set(books.filter((b) => (b.readSec || 0) >= 600 || b.status === "finished").map((b) => (b.lang || "").slice(0, 2).toLowerCase()).filter(Boolean));
+  const moods = new Set(books.flatMap((b) => b.moods || []));
+  const reviews = books.filter((b) => b.review && b.review.trim()).length;
+  const notes = highlights.filter((x) => x.note && x.note.trim()).length;
+  const series = {};
+  for (const b of finished) if (b.series && b.series.name) series[b.series.name] = (series[b.series.name] || 0) + 1;
+  const bestSeries = Math.max(0, ...Object.values(series));
+  const own = books.filter((b) => b.source && b.source.kind === "local").length;
+  const A = (id, icon, title, desc, value, target) => ({ id, icon, title, desc, value, target, got: value >= target, progress: Math.max(0, Math.min(1, value / target)) });
+  return [
+    A("first", "check", "First chapter closed", "Finish your first book", finished.length, 1),
+    A("ten", "library", "Bookworm", "Finish 10 books", finished.length, 10),
+    A("fifty", "star", "Well read", "Finish 50 books", finished.length, 50),
+    A("streak7", "history", "Week of words", "Read 7 days in a row", streak, 7),
+    A("streak30", "history", "Habit formed", "Read 30 days in a row", streak, 30),
+    A("streak100", "history", "Unstoppable", "Read 100 days in a row", streak, 100),
+    A("hours10", "timer", "Ten hours", "Read for 10 hours in total", Math.floor(totalSec / 3600), 10),
+    A("hours100", "timer", "Century", "Read for 100 hours in total", Math.floor(totalSec / 3600), 100),
+    A("marathon", "speed", "Marathon", "Read 2 hours in one day", Math.floor(maxDay / 60), 120),
+    A("pages", "book", "Page turner", "Turn 1,000 pages", pages, 1000),
+    A("highlighter", "edit", "Highlighter", "Make 25 highlights", highlights.length, 25),
+    A("notes", "note", "Marginalia", "Write 10 notes", notes, 10),
+    A("critic", "star", "Critic", "Write 5 reviews", reviews, 5),
+    A("polyglot", "globe", "Polyglot", "Read books in 3 languages", langs.size, 3),
+    A("moods", "heart", "Mood ring", "Tag books with 8 different moods", moods.size, 8),
+    A("series", "library", "Binge reader", "Finish 3 books in one series", bestSeries, 3),
+    A("vocab", "textsize", "Wordsmith", "Save 50 words to your vocabulary", vocab, 50),
+    A("review", "history", "Remember it", "Review 50 highlights", reviewed, 50),
+    A("dnf", "close", "Life's too short", "Put down a book that wasn't for you", books.filter((b) => b.status === "dnf").length, 1),
+    A("own", "upload", "Personal library", "Import 5 of your own files", own, 5),
+  ];
+}
+
+/* ========================================================== reading mix */
+export function readingMix(books = []) {
+  const pool = books.filter((b) => b.status === "finished" || b.status === "reading" || (b.readSec || 0) > 600);
+  const count = (arr) => { const m = {}; for (const k of arr) if (k) m[k] = (m[k] || 0) + 1; return Object.entries(m).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); };
+  const rated = pool.filter((b) => b.rating);
+  return {
+    n: pool.length,
+    moods: count(pool.flatMap((b) => b.moods || [])),
+    pace: count(pool.map((b) => b.pace)),
+    formats: count(pool.map((b) => (b.format || "").toUpperCase())),
+    langs: count(pool.map((b) => (b.lang || "").slice(0, 2).toLowerCase())),
+    authors: count(pool.map((b) => b.author)).slice(0, 8),
+    avgRating: rated.length ? Math.round((rated.reduce((s, b) => s + b.rating, 0) / rated.length) * 10) / 10 : 0,
+    hours: Math.round(pool.reduce((s, b) => s + (b.readSec || 0), 0) / 360) / 10,
+  };
+}
+
+/* ============================================================ tap zones */
+export const TAP_LAYOUTS = [["sides", "Left back, right forward"], ["kindle", "Kindle: left edge back, menu at the top"], ["topbottom", "Top back, bottom forward"], ["reverse", "Left forward, right back"]];
+// x, y as fractions of the page. Returns "prev" | "next" | "menu".
+export function tapAction(x, y, layout = "sides", oneHand = false) {
+  let a;
+  if (layout === "kindle") a = y < 0.12 ? "menu" : x < 0.22 ? "prev" : "next";
+  else if (layout === "topbottom") a = y < 0.33 ? "prev" : y > 0.67 ? "next" : x < 0.2 ? "prev" : x > 0.8 ? "next" : "menu";
+  else if (layout === "reverse") a = x < 0.28 ? "next" : x > 0.72 ? "prev" : "menu";
+  else a = x < 0.28 ? "prev" : x > 0.72 ? "next" : "menu";
+  if (oneHand && a === "prev") a = "next";
+  return a;
+}
+
+/* ======================================================== tags, context */
+export function extractTags(note = "") {
+  return [...new Set([...String(note).matchAll(/(?:^|[^\p{L}\p{N}&])#([\p{L}\p{N}_-]{1,40})/gu)].map((m) => m[1].toLowerCase()))];
+}
+// The sentence around [start, end) in `text`, trimmed to at most `max` characters.
+export function contextSentence(text = "", start = 0, end = start, max = 320) {
+  const before = text.slice(0, start);
+  const m = before.match(/[\s\S]*[.!?…]["”’)\]]*\s+/);
+  let a = m ? m[0].length : 0;
+  const rest = text.slice(end);
+  const n = rest.search(/[.!?…]["”’)\]]*(\s|$)/);
+  let b = n < 0 ? text.length : end + n + (rest.slice(n).match(/^[.!?…]["”’)\]]*/) || [""])[0].length;
+  if (b - a > max) { a = Math.max(a, start - Math.floor((max - (end - start)) / 2)); b = Math.min(b, a + max); }
+  return text.slice(a, b).replace(/\s+/g, " ").trim();
+}
+
+/* ============================================================ Wikisource */
+// Subpage titles of a work, in reading order, from the links in its main page.
+export function wsSubpages(hrefs = [], title = "") {
+  const base = title.replace(/ /g, "_");
+  const seen = new Set(), out = [];
+  for (const raw of hrefs) {
+    let h = String(raw).replace(/^\.\//, "").split("#")[0].split("?")[0];
+    try { h = decodeURIComponent(h); } catch {}
+    h = h.replace(/ /g, "_");
+    if (!h.startsWith(base + "/") || h.length <= base.length + 1) continue;
+    if (seen.has(h)) continue;
+    seen.add(h); out.push(h);
+  }
+  return out;
+}
+
+/* ============================================================ night shift */
+// mode: "off" | "on" | "night"; night window from `from` to `to` (hours, 0-23).
+export function warmActive(mode = "off", hour = new Date().getHours(), from = 21, to = 7) {
+  if (mode === "on") return true;
+  if (mode !== "night") return false;
+  return from > to ? hour >= from || hour < to : hour >= from && hour < to;
+}
+
+/* ============================================================ custom CSS */
+// Scope the user's CSS to the book text: "p { … }" -> ".reader .rd-flow p { … }".
+// Bare declarations apply to the text block itself. No nesting, no imports.
+export function scopeCss(css = "", scope = ".reader .rd-flow") {
+  css = String(css).replace(/<\/?style[^>]*>/gi, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@import[^;]*;?/gi, "").trim();
+  if (!css) return "";
+  if (!css.includes("{")) return `${scope} { ${css.replace(/[{}]/g, "")} }`;
+  const out = [];
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m;
+  while ((m = re.exec(css))) {
+    const sel = m[1].trim();
+    if (!sel || sel.startsWith("@")) continue;
+    const scoped = sel.split(",").map((s) => s.trim()).filter(Boolean).map((s) => (/^(html|body|:root)$/i.test(s) ? scope : `${scope} ${s}`)).join(", ");
+    out.push(`${scoped} { ${m[2].trim()} }`);
+  }
+  return out.join("\n");
+}
+
+/* ============================================================ exports */
+const CSS_COLORS = { yellow: "#ffe58a", green: "#bfe8b0", blue: "#b6d8ff", pink: "#ffc2d6", purple: "#dac6ff" };
+export function highlightsHtml(record = {}, hls = [], date = new Date()) {
+  const rows = [];
+  let last = null;
+  for (const x of [...hls].sort((a, b) => a.ch - b.ch || a.start - b.start)) {
+    if (x.chTitle !== last) { rows.push(`<h2>${esc(x.chTitle || "Section " + ((x.ch || 0) + 1))}</h2>`); last = x.chTitle; }
+    rows.push(`<blockquote style="border-left-color:${CSS_COLORS[x.color] || CSS_COLORS.yellow}">${esc(x.text).replace(/\n/g, "<br>")}</blockquote>`);
+    if (x.note) rows.push(`<p class="note">${esc(x.note).replace(/\n/g, "<br>")}</p>`);
+  }
+  return `<!doctype html><html lang="${esc(record.lang || "en")}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(record.title || "Highlights")} - highlights</title>
+<style>body{font:17px/1.6 Georgia,"Iowan Old Style",serif;max-width:720px;margin:40px auto;padding:0 20px;color:#222;background:#fffdf8}h1{margin-bottom:0}h2{font:600 15px system-ui,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:#8a6a45;margin-top:2em}
+blockquote{margin:1em 0;padding:.2em 0 .2em 1em;border-left:5px solid #ffe58a}.note{margin:-.4em 0 1.2em 1.4em;font:15px/1.5 system-ui,sans-serif;color:#555}.meta{color:#777;font:14px system-ui,sans-serif}@media print{body{margin:0}}</style></head>
+<body><h1>${esc(record.title || "Untitled")}</h1>${record.author ? `<p><em>${esc(record.author)}</em></p>` : ""}<p class="meta">${hls.length} highlight${hls.length === 1 ? "" : "s"} · exported from FreeBooks on ${esc(date.toLocaleDateString())}</p>
+${rows.join("\n")}
+</body></html>`;
+}
+const csvCell = (v) => { const s = String(v ?? ""); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+export function vocabCsv(list = []) {
+  const rows = [["Word", "Definition", "Context", "Book", "Author", "Added", "Mastered"]];
+  for (const v of list) rows.push([v.word, v.def || "", v.context || "", v.bookTitle || "", v.author || "", new Date(v.added || 0).toISOString().slice(0, 10), v.mastered ? "yes" : ""]);
+  return "﻿" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n");
+}

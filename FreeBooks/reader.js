@@ -18,6 +18,9 @@ import { xrayDialog } from "./xray.js";
 import { quoteCardDialog, highlightsCsv } from "./review.js";
 import { starPicker } from "./journal.js";
 import * as AB from "./audio.js";
+import { openRsvp, closeRsvp, rsvpOpen } from "./rsvp.js";
+import { saveWord, vocabOn, setVocabDef } from "./vocab.js";
+import { tapAction, TAP_LAYOUTS, warmActive, contextSentence, highlightsHtml, scopeCss } from "./logic.js";
 
 export const COLORS = [["yellow", "Yellow"], ["green", "Green"], ["blue", "Blue"], ["pink", "Pink"], ["purple", "Purple"]];
 const MARGINS = [6, 14, 24, 40, 64, 96];
@@ -37,7 +40,7 @@ const PRESETS = [
   ["Wide margins", { size: 105, line: 1.7, margin: 4, justify: true, paraSpace: false, spread: "single" }],
   ["Two columns", { size: 95, line: 1.55, margin: 2, justify: true, paraSpace: false, spread: "double", mode: "paged" }],
 ];
-const THEMES = [["auto", "Auto"], ["light", "Paper"], ["sepia", "Sepia"], ["green", "Calm"], ["dark", "Dusk"], ["black", "Night"]];
+const THEMES = [["auto", "Auto"], ["light", "Paper"], ["sepia", "Sepia"], ["green", "Calm"], ["dark", "Dusk"], ["black", "Night"], ["custom", "Custom"]];
 const BLOCK = "p, h1, h2, h3, h4, h5, h6, li, dt, dd, blockquote, pre, figcaption, caption, td, th, div, section, article, header, footer, aside";
 const hasHL = () => typeof CSS !== "undefined" && CSS.highlights && typeof Highlight === "function";
 
@@ -55,9 +58,11 @@ export function readerView(id, query = {}) {
   const flow = h("div.rd-flow", { tabindex: "0", "aria-live": "off" });
   const stage = h("div.rd-stage", flow);
   const headTitle = h("div.rd-head.ellipsis", "");
-  const status = h("div.rd-status", h("span.rd-ch.ellipsis", ""), h("span.rd-info", ""));
+  const status = h("div.rd-status", h("span.rd-ch.ellipsis", ""), h("span.rd-timer", { hidden: true }), h("span.rd-clock", { hidden: true }), h("span.rd-info", ""));
   const ribbon = h("div.rd-ribbon", { hidden: true, html: icon("bookmark") });
   const dim = h("div.rd-dim");
+  const warm = h("div.rd-warm", { "aria-hidden": "true" });
+  const cssEl = h("style.rd-css");
   const flash = h("div.rd-flash");
   const titleEl = h("div.rd-title.ellipsis", "");
   const slider = h("input.range.rd-slider", { type: "range", min: "0", max: "1000", value: "0", "aria-label": "Position in book" });
@@ -81,10 +86,10 @@ export function readerView(id, query = {}) {
   const panel = h("div.rd-panel", { hidden: true, role: "dialog", "aria-label": "Reader settings" });
   const selbar = h("div.rd-selbar", { hidden: true, role: "toolbar", "aria-label": "Selection" });
   const loading = h("div.rd-loading", h("div.spinner"), h("p.muted", "Opening book…"));
-  root.append(headTitle, stage, ribbon, status, top, bottom, panel, selbar, dim, flash, loading);
+  root.append(headTitle, stage, ribbon, status, top, bottom, panel, selbar, dim, warm, flash, loading, cssEl);
 
   S = {
-    id, root, flow, stage, status, ribbon, dim, flash, top, bottom, panel, selbar, slider, sliderLabel, titleEl, headTitle, bmBtn, ttsBtn, loading,
+    id, root, flow, stage, status, ribbon, dim, warm, cssEl, flash, top, bottom, panel, selbar, slider, sliderLabel, titleEl, headTitle, bmBtn, ttsBtn, loading, readTimer: null,
     prefs, record: null, book: null, ch: 0, page: 0, pages: 1, W: 0, H: 0, cols: 1, index: null, texts: new Map(), words: new Map(),
     hl: [], bm: [], chrome: false, offs: [], cleanup: [], lastTurn: Date.now(), lastActive: Date.now(), tts: null, auto: null, rendering: false,
     weights: [], total: 1, pendingSearch: null, einkTurns: 0, rulerY: null, par: null,
@@ -137,9 +142,11 @@ async function init(st, query) {
 export function closeReader() {
   const st = S;
   if (!st) return;
+  closeRsvp();
   saveNow();
   S = null;
   stopTTS(st);
+  if (st.readTimer) clearInterval(st.readTimer.iv);
   stopAuto(st);
   st.cleanup.forEach((f) => { try { f(); } catch {} });
   st.offs.forEach((f) => f());
@@ -182,6 +189,30 @@ function wire(st) {
   // Taps, clicks, swipes.
   let down = null, swiped = false;
   add(flow, "pointerdown", (e) => { down = { x: e.clientX, y: e.clientY, t: Date.now(), type: e.pointerType }; swiped = false; activity(); });
+  // Moon+ Reader-style: slide up/down along the left edge to change brightness
+  // (a thin strip on touch screens; a tap there still turns the page).
+  const edge = h("div.rd-edge", { "aria-hidden": "true" });
+  stage.append(edge);
+  let ed = null;
+  add(edge, "pointerdown", (e) => { ed = { y: e.clientY, x: e.clientX, b0: st.prefs.brightness, H: stage.clientHeight }; edge.setPointerCapture(e.pointerId); activity(); });
+  add(edge, "pointermove", (e) => {
+    if (!ed) return;
+    const dy = e.clientY - ed.y;
+    if (!ed.on && Math.abs(dy) > 12) ed.on = true;
+    if (!ed.on) return;
+    ed.v = clamp(ed.b0 - dy / (ed.H * 0.8), 0.3, 1);
+    st.dim.style.opacity = String(clamp(1 - ed.v, 0, 0.85));
+    showHint(`Brightness ${Math.round(ed.v * 100)}%`);
+  });
+  add(edge, "pointerup", (e) => {
+    if (!ed) return;
+    const was = ed; ed = null;
+    if (was.on) { if (was.v != null) setReaderPref("brightness", Math.round(was.v * 100) / 100); return; }
+    const r = stage.getBoundingClientRect();
+    const act = st.prefs.tapZones ? tapAction(0.02, (e.clientY - r.top) / r.height, st.prefs.tapLayout || "sides", !!st.prefs.oneHand) : "menu";
+    if (act === "prev") prev(); else if (act === "next") next(); else toggleChrome();
+  });
+  add(edge, "pointercancel", () => { ed = null; });
   add(flow, "pointerup", (e) => {
     if (!down) return;
     const dx = e.clientX - down.x, dy = e.clientY - down.y;
@@ -206,11 +237,9 @@ function wire(st) {
     if (!st.panel.hidden) { hidePanel(); return; }
     if (e.detail === 0 && !e.clientX && !e.clientY) { toggleChrome(); return; } // keyboard / gamepad "click"
     const r = stage.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width;
-    const zones = st.prefs.tapZones;
-    if (zones && x < 0.28) { if (st.prefs.oneHand) next(); else prev(); }
-    else if (zones && x > 0.72) next();
-    else toggleChrome();
+    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    const act = st.prefs.tapZones ? tapAction(x, y, st.prefs.tapLayout || "sides", !!st.prefs.oneHand) : "menu";
+    if (act === "prev") prev(); else if (act === "next") next(); else toggleChrome();
   });
   add(flow, "wheel", (e) => {
     if (st.prefs.mode !== "paged" || e.ctrlKey) return;
@@ -295,6 +324,9 @@ function wire(st) {
   sc("r", "Reading ruler", () => ACTIONS.ruler());
   sc("shift+arrowdown", "Move the reading ruler down", () => moveRuler(1));
   sc("shift+arrowup", "Move the reading ruler up", () => moveRuler(-1));
+  sc("s", "Speed reader (one word at a time)", () => ACTIONS.rsvp());
+  sc("w", "Night shift (warm light) on/off", () => ACTIONS.warm());
+  sc("shift+t", "Reading timer", () => ACTIONS.timer());
 
   // Palette commands while reading
   const cmd = (id, label, ic, run, keywords = []) => st.offs.push(registerCommand({ id: "reader:" + id, label, icon: ic, run, keywords: ["book", "reader", ...keywords] }));
@@ -321,6 +353,11 @@ function wire(st) {
   cmd("pron", "Read-aloud pronunciations", "mic", () => pronDialog(), ["pronunciation", "dictionary", "tts"]);
   cmd("fonts", "Add a font from this device", "textsize", () => importFonts().then((f) => f && setReaderPref("font", "custom:" + f)), ["font", "typeface", "ttf", "otf"]);
   cmd("translate", "Translate a word", "globe", () => { const t = String(getSelection()).trim(); if (t) translateDialog(t, st.flow.lang); else toast("Select a word or sentence first."); }, ["translation", "language"]);
+  cmd("rsvp", "Speed reader (RSVP, one word at a time)", "speed", () => ACTIONS.rsvp(), ["spritz", "speed reading", "rsvp", "fast"]);
+  cmd("warm", "Night shift: warm light on/off", "moon", () => ACTIONS.warm(), ["blue light", "night", "warm", "amber", "f.lux"]);
+  cmd("timer", "Reading timer (read for 10–60 minutes)", "timer", () => ACTIONS.timer(), ["pomodoro", "session", "focus"]);
+  cmd("html", "Export highlights as a printable web page", "file", () => exportHighlights("html"), ["html", "print", "pdf"]);
+  cmd("vocab", "Vocabulary: words you looked up", "textsize", () => go("#/vocab"), ["words", "flashcards", "dictionary"]);
   cmd("dnf", "Mark as did not finish", "close", () => patchBook(st.id, { status: "dnf" }).then(() => { st.record.status = "dnf"; toast("Marked as did not finish."); }), ["abandon", "dnf"]);
 
   st.offs.push(onStore("readerPrefs", (p) => {
@@ -356,6 +393,20 @@ function wire(st) {
     if (listening || st.auto || Date.now() - st.lastActive < 120000) addStats({ sec: 5, bookId: st.id });
   }, 5000);
   st.cleanup.push(() => clearInterval(tick));
+  // Clock & battery in the status line, and the night-shift schedule.
+  let battery = null;
+  if (navigator.getBattery) navigator.getBattery().then((b) => { battery = b; updateClock(); }).catch(() => {});
+  const updateClock = () => {
+    if (S !== st) return;
+    const el = st.status.querySelector(".rd-clock");
+    el.hidden = !st.prefs.clock;
+    if (st.prefs.clock) el.textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + (battery && !(battery.charging && battery.level === 1) ? ` · ${Math.round(battery.level * 100)}%${battery.charging ? "+" : ""}` : "");
+    applyWarm();
+  };
+  st.updateClock = updateClock;
+  updateClock();
+  const clockIv = setInterval(updateClock, 20000);
+  st.cleanup.push(() => clearInterval(clockIv));
   if (st.prefs.awake) keepAwake(true, "reader");
   buildRuler(st);
   if (st.prefs.sidebar) setTimeout(() => S === st && renderSidebar(), 0);
@@ -363,6 +414,16 @@ function wire(st) {
 }
 
 function activity() { if (S) S.lastActive = Date.now(); }
+let hintTimer = 0;
+function showHint(text) {
+  const st = S;
+  if (!st) return;
+  let el = st.root.querySelector(".rd-hint");
+  if (!el) { el = h("div.rd-hint", { role: "status" }); st.root.append(el); }
+  el.textContent = text;
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => el.remove(), 900);
+}
 
 /* =========================================================== appearance */
 
@@ -392,9 +453,29 @@ function applyPrefs() {
   r.style.setProperty("--rd-line", String(p.line));
   r.style.setProperty("--rd-font", fontStack(p.font));
   r.classList.toggle("ruler-on", !!p.ruler);
-  r.style.setProperty("--rd-ls", p.font === "dyslexic" ? ".04em" : "normal");
-  r.style.setProperty("--rd-ws", p.font === "dyslexic" ? ".14em" : "normal");
+  r.style.setProperty("--rd-ls", p.ls ? p.ls + "em" : p.font === "dyslexic" ? ".04em" : "normal");
+  r.style.setProperty("--rd-ws", p.ws ? p.ws + "em" : p.font === "dyslexic" ? ".14em" : "normal");
   st.dim.style.opacity = String(clamp(1 - p.brightness, 0, 0.85));
+  // Your own colours ("Custom" theme).
+  const custom = r.dataset.rtheme === "custom";
+  const bg = p.customBg || "#f6f1e7", fg = p.customFg || "#2b2b2b";
+  for (const [k, v] of [["--rd-bg", bg], ["--rd-fg", fg], ["--rd-muted", `color-mix(in srgb, ${fg} 58%, ${bg})`], ["--rd-link", `color-mix(in srgb, ${fg} 70%, var(--accent))`], ["--rd-line", `color-mix(in srgb, ${fg} 16%, transparent)`], ["--rd-chrome", `color-mix(in srgb, ${bg} 92%, ${fg})`], ["--rd-sel", `color-mix(in srgb, var(--accent) 30%, transparent)`]]) {
+    if (custom) r.style.setProperty(k, v); else r.style.removeProperty(k);
+  }
+  r.classList.toggle("edge-on", device.touch && p.edgeBright !== false && p.mode === "paged" && !p.eink);
+  // Power users: extra CSS for the text, scoped to the page.
+  st.cssEl.textContent = scopeCss(p.css || "");
+  applyWarm();
+  if (st.updateClock) st.updateClock();
+}
+// Night shift: a warm amber filter, always or only at night.
+function applyWarm() {
+  const st = S;
+  if (!st) return;
+  const p = st.prefs;
+  const on = !p.eink && warmActive(p.warm || "off", new Date().getHours(), p.warmFrom ?? 21, p.warmTo ?? 7);
+  st.warm.style.opacity = on ? String(clamp(p.warmLevel ?? 0.35, 0.05, 0.8)) : "0";
+  st.root.classList.toggle("warm-on", on);
 }
 
 /* =============================================================== layout */
@@ -412,7 +493,7 @@ function layout() {
   if (prefs.mode === "paged") {
     const wide = W >= 900 && W > H * 1.1;
     cols = prefs.spread === "double" ? (W >= 560 ? 2 : 1) : prefs.spread === "single" ? 1 : wide ? 2 : 1;
-    const maxCol = fontPx * 36;
+    const maxCol = fontPx * (prefs.width || 36);
     const colW = (W - 2 * M - (cols - 1) * 2 * M) / cols;
     if (colW > maxCol) M = (W - cols * maxCol) / (2 * cols);
     flow.style.columnCount = String(cols);
@@ -420,7 +501,7 @@ function layout() {
     flow.style.padding = `0 ${M}px`;
     flow.style.height = H + "px";
   } else {
-    const maxW = fontPx * 38;
+    const maxW = fontPx * (prefs.width || 38);
     const side = Math.max(M, (W - maxW) / 2);
     flow.style.columnCount = "";
     flow.style.columnGap = "";
@@ -828,8 +909,12 @@ function moreMenu(e) {
     { label: st.prefs.sidebar ? "Hide notes sidebar" : "Notes sidebar", icon: "note", onclick: ACTIONS.sidebar },
     { label: st.par ? "Close side-by-side book" : "Side by side with another book", icon: "book", onclick: ACTIONS.parallel },
     { label: st.prefs.ruler ? "Reading ruler: on" : "Reading ruler", icon: "straighten", onclick: ACTIONS.ruler },
+    { label: "Speed reader (RSVP)", icon: "speed", onclick: ACTIONS.rsvp },
+    { label: "Night shift: " + ({ off: "off", on: "on", night: "at night" }[st.prefs.warm || "off"]), icon: "moon", onclick: ACTIONS.warm },
+    { label: st.readTimer ? "Reading timer: stop" : "Reading timer…", icon: "timer", onclick: ACTIONS.timer },
     "-",
     { label: "Export highlights (Markdown)", icon: "download", onclick: () => exportHighlights("file") },
+    { label: "Export highlights (printable page)", icon: "file", onclick: () => exportHighlights("html") },
     { label: "Export highlights (CSV)", icon: "download", onclick: () => exportHighlights("csv") },
     { label: "Share this book", icon: "share", onclick: () => shareOrCopy({ title: st.record.title, text: `I'm reading "${st.record.title}"${st.record.author ? " by " + st.record.author : ""} in FreeBooks`, url: st.record.source && st.record.source.url ? st.record.source.url : location.href }) },
     { label: "About this book", icon: "info", onclick: () => go(bookHref(st.id)) },
@@ -888,6 +973,42 @@ const ACTIONS = {
       toast(`Playing "${ab.tracks[track].title}" from LibriVox.`, { action: "Choose another reading", onAction: async () => { const id2 = await AB.chooseAudiobook(st.record.title, st.record.author); if (id2) AB.playAudiobook(st.id, st.record.title, id2, { track: 0, time: 0 }); } });
     } catch (e) { toast("Couldn't load the audiobook: " + e.message); }
   },
+  async rsvp() {
+    const st = S;
+    if (rsvpOpen()) { closeRsvp(); return; }
+    if (st.tts && st.tts.on) stopTTS(st);
+    stopAuto(st);
+    const start = st.curRange ? st.curRange[0] : visibleStart();
+    let ch = st.ch;
+    openRsvp({
+      host: st.root, text: await chapterText(ch), start, lang: st.flow.lang, title: st.record.title, chapter: chapterTitle(ch),
+      next: async () => {
+        if (S !== st || ch >= st.book.spine.length - 1) return null;
+        ch++;
+        return { text: await chapterText(ch), chapter: chapterTitle(ch) };
+      },
+      onClose: async (off) => {
+        if (S !== st) return;
+        if (ch !== st.ch) await renderChapter(ch, { at: off });
+        else { goToOffset(off); update(); }
+        st.flow.focus({ preventScroll: true });
+      },
+    });
+  },
+  warm() {
+    const order = ["off", "on", "night"];
+    const v = order[(order.indexOf(S.prefs.warm || "off") + 1) % 3];
+    setReaderPref("warm", v);
+    toast(v === "off" ? "Night shift off." : v === "on" ? "Night shift on: warmer light for evening reading." : `Night shift from ${S.prefs.warmFrom ?? 21}:00 to ${S.prefs.warmTo ?? 7}:00.`);
+  },
+  timer() {
+    const st = S;
+    if (st.readTimer) { clearInterval(st.readTimer.iv); st.readTimer = null; st.status.querySelector(".rd-timer").hidden = true; toast("Reading timer stopped."); return; }
+    let close;
+    dialog({ title: "Reading timer", body: h("div.stack", h("p.small.muted", "Read without watching the clock. A soft chime tells you when the time's up."),
+      h("div.chips.wrap.timer-chips", [10, 15, 20, 30, 45, 60].map((m) => h("button.chip", { type: "button", onclick: () => { close(); startReadTimer(m); } }, `${m} min`)))),
+    actions: [{ label: "Cancel" }], onOpen: (_b, c) => { close = c; } });
+  },
   rotate() {
     const order = ["auto", "portrait", "landscape"];
     const v = order[(order.indexOf(S.prefs.rotation) + 1) % 3];
@@ -896,6 +1017,42 @@ const ACTIONS = {
     toast(v === "auto" ? "Rotation: automatic." : `Rotation locked to ${v}` + (document.fullscreenElement ? "." : " (works in full screen)."));
   },
 };
+
+function startReadTimer(min) {
+  const st = S;
+  if (!st) return;
+  if (st.readTimer) clearInterval(st.readTimer.iv);
+  const end = Date.now() + min * 60000;
+  const el = st.status.querySelector(".rd-timer");
+  const tickT = () => {
+    if (S !== st) return;
+    const left = Math.max(0, end - Date.now());
+    el.hidden = false;
+    el.textContent = `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, "0")}`;
+    if (left > 0) return;
+    clearInterval(st.readTimer.iv); st.readTimer = null; el.hidden = true;
+    chime();
+    toast(`Time's up: you read for ${min} minutes.`, { action: "10 more", onAction: () => startReadTimer(10), ms: 10000 });
+  };
+  st.readTimer = { end, iv: setInterval(tickT, 1000) };
+  tickT();
+  toast(`Reading timer: ${min} minutes.`);
+}
+function chime() {
+  try {
+    const C = window.AudioContext || window.webkitAudioContext;
+    const ac = new C();
+    [0, 0.18].forEach((t, i) => {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = "sine"; o.frequency.value = i ? 1046.5 : 784;
+      g.gain.setValueAtTime(0.0001, ac.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.18, ac.currentTime + t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + t + 0.9);
+      o.connect(g).connect(ac.destination); o.start(ac.currentTime + t); o.stop(ac.currentTime + t + 1);
+    });
+    setTimeout(() => ac.close().catch(() => {}), 1500);
+  } catch {}
+}
 
 function lockRotation() {
   const o = screen.orientation;
@@ -1079,7 +1236,7 @@ function onSelection() {
     ...COLORS.map(([c, label]) => h("button.sw.c-" + c, { type: "button", title: "Highlight " + label.toLowerCase(), "aria-label": "Highlight " + label.toLowerCase(), onclick: () => addHighlight(info, c) })),
     h("span.sep"),
     selBtn("note", "Note", () => addHighlight(info, "yellow", true)),
-    selBtn("book", word ? "Define" : "Look up", () => lookup(info.text, !!word)),
+    selBtn("book", word ? "Define" : "Look up", () => lookup(word || info.text, !!word, { start: info.start, end: info.end })),
     selBtn("copy", "Copy", () => { navigator.clipboard.writeText(info.text).then(() => toast("Copied."), () => toast("Couldn't copy.")); clearSel(); }),
     selBtn("share", "Share", () => { shareQuote(info.text); clearSel(); }),
     selBtn("globe", "Translate", () => { clearSel(); translateDialog(info.text, st.flow.lang); }),
@@ -1150,14 +1307,23 @@ function shareQuote(text, note) {
 
 /* ============================================================ lookups */
 
-async function lookup(text, isWord) {
+async function lookup(text, isWord, at = null) {
   clearSel();
+  const st = S;
   const body = h("div.stack", h("div.loading", h("div.spinner")));
-  dialog({ title: isWord ? `"${text}"` : "Look up", wide: true, body, actions: [{ label: "Close" }] });
+  let closeLookup = () => {};
+  dialog({ title: isWord ? `"${text}"` : "Look up", wide: true, body, actions: [{ label: "Close" }], onOpen: (_b, c) => { closeLookup = c; } });
   const parts = [];
+  // Kindle-style vocabulary builder: remember the word and its sentence.
+  let saved = null;
+  if (isWord && st && vocabOn()) {
+    const full = st.index && st.index.root ? st.index.root.textContent : "";
+    saved = saveWord({ word: text, lang: st.flow.lang, context: at && full ? contextSentence(full, at.start, at.end) : "", bookId: st.id, bookTitle: st.record.title, author: st.record.author, ch: st.ch, off: at ? at.start : 0 });
+  }
   try {
     if (isWord) {
-      const defs = await define(text.toLowerCase() === text ? text : text);
+      const defs = await define(text);
+      if (defs && defs.length && saved && !saved.def) setVocabDef(saved.id, `${defs[0].pos ? defs[0].pos + ": " : ""}${defs[0].defs[0].text}`);
       if (defs && defs.length) {
         parts.push(h("section.defs", h("h3", "Dictionary"), ...defs.map((d) => h("div.def", h("div.small.muted", `${d.pos}${d.lang !== "English" ? " · " + d.lang : ""}`),
           h("ol", d.defs.map((x) => h("li", x.text, x.example ? h("div.small.muted", h("i", x.example)) : null))))),
@@ -1172,6 +1338,7 @@ async function lookup(text, isWord) {
   } catch {}
   if (!parts.length) parts.push(h("p.muted", navigator.onLine === false ? "Look-ups need an internet connection." : `Nothing found for "${text.slice(0, 80)}".`),
     h("a.btn.ghost.sm", { href: `https://en.wiktionary.org/w/index.php?search=${encodeURIComponent(text.slice(0, 100))}`, target: "_blank", rel: "noopener" }, "Search Wiktionary"));
+  if (saved) parts.push(h("p.small.muted.vocab-saved", h("span", { html: icon("check"), style: "display:contents" }), " Saved to ", h("a", { href: "#/vocab", onclick: () => closeLookup() }, "your vocabulary"), " with its sentence."));
   body.replaceChildren(...parts);
 }
 
@@ -1206,7 +1373,7 @@ function notesDialog() {
       const items = [...st.hl].sort((a, b) => a.ch - b.ch || a.start - b.start);
       list = items.length ? h("div.list", items.map((x) => h("div.item.note-item",
         h("span.swatch.c-" + x.color),
-        h("button.meta", { type: "button", onclick: () => { close(); renderChapter(x.ch, { at: x.start, flash: [x.start, x.end] }); } },
+        h("button.meta", { type: "button", onclick: () => { close(); if (x.ch < 0) ACTIONS.search(x.text.replace(/\s+/g, " ").slice(0, 40)); else renderChapter(x.ch, { at: x.start, flash: [x.start, x.end] }); } },
           h("span.small.muted", x.chTitle || chapterTitle(x.ch)), h("span.qt", x.text.length > 240 ? x.text.slice(0, 240) + "…" : x.text), x.note ? h("span.nt", x.note) : null),
         iconBtn("more", "Options", (e) => menu(e, [
           { label: x.note ? "Edit note" : "Add note", icon: "note", onclick: async () => { const v = await noteDialog(x.note, x.text); if (v == null) return; x.note = v; await saveHighlight(x); if (x.ch === st.ch) repaint(); render(); } },
@@ -1225,6 +1392,7 @@ function notesDialog() {
       tab === "hl" && st.hl.length ? h("div.row.wrap",
         btn("ghost.sm", "download", "Markdown file", () => exportHighlights("file")),
         btn("ghost.sm", "download", "CSV", () => exportHighlights("csv")),
+        btn("ghost.sm", "file", "Printable page", () => exportHighlights("html")),
         btn("ghost.sm", "file", "Copy", () => exportHighlights("copy")),
         btn("ghost.sm", "share", "Share", () => exportHighlights("share")),
         btn("ghost.sm", "chat", "Send in FreeMessenger", () => exportHighlights("messenger"))) : null);
@@ -1251,6 +1419,7 @@ async function exportHighlights(how) {
   const name = st.record.title.replace(/[^\w\- ]+/g, "").trim().slice(0, 60) || "highlights";
   if (how === "file") downloadBlob(new Blob([md], { type: "text/markdown" }), `${name} - highlights.md`);
   else if (how === "csv") downloadBlob(new Blob([highlightsCsv(hls.map((x) => ({ ...x, book: st.record })))], { type: "text/csv;charset=utf-8" }), `${name} - highlights.csv`);
+  else if (how === "html") downloadBlob(new Blob([highlightsHtml(st.record, hls)], { type: "text/html" }), `${name} - highlights.html`);
   else if (how === "copy") navigator.clipboard.writeText(md).then(() => toast("Copied as Markdown."));
   else if (how === "share") {
     const f = new File([md], `${name} - highlights.md`, { type: "text/markdown" });
@@ -1298,6 +1467,17 @@ function settingsPanel() {
     range("line", 1.2, 2.2, 0.05, "Line spacing", (v) => v.toFixed(2)),
     range("margin", 0, 5, 1, "Margins", (v) => ["None", "Narrow", "Small", "Medium", "Wide", "Widest"][v]),
     range("brightness", 0.3, 1, 0.05, "Brightness", (v) => Math.round(v * 100) + "%"),
+    p.theme === "custom" ? h("div.row.wrap.custom-colors",
+      h("label.field", h("span", "Page colour"), h("input.color-in", { type: "color", value: p.customBg || "#f6f1e7", onchange: (e) => setReaderPref("customBg", e.target.value) })),
+      h("label.field", h("span", "Text colour"), h("input.color-in", { type: "color", value: p.customFg || "#2b2b2b", onchange: (e) => setReaderPref("customFg", e.target.value) }))) : null,
+    h("div.field", h("span", "Night shift (warm light)"), seg("warm", [["off", "Off"], ["on", "On"], ["night", "At night"]])),
+    p.warm && p.warm !== "off" ? range("warmLevel", 0.1, 0.7, 0.05, "Warmth", (v) => Math.round(v * 100) + "%") : null,
+    p.warm === "night" ? h("div.row.wrap.warm-hours",
+      h("label.field", h("span", "From"), h("select.input", { "aria-label": "Night shift starts", onchange: (e) => setReaderPref("warmFrom", +e.target.value) }, Array.from({ length: 24 }, (_, i) => h("option", { value: String(i), selected: i === (p.warmFrom ?? 21) }, hourLabel(i))))),
+      h("label.field", h("span", "Until"), h("select.input", { "aria-label": "Night shift ends", onchange: (e) => setReaderPref("warmTo", +e.target.value) }, Array.from({ length: 24 }, (_, i) => h("option", { value: String(i), selected: i === (p.warmTo ?? 7) }, hourLabel(i)))))) : null,
+    h("div.field", h("span", "Line length"), seg("width", [[0, "Auto"], [28, "Narrow"], [48, "Wide"], [80, "Full"]])),
+    range("ls", 0, 0.2, 0.01, "Letter spacing", (v) => (v ? "+" + Math.round(v * 100) + "%" : "Normal")),
+    range("ws", 0, 0.5, 0.02, "Word spacing", (v) => (v ? "+" + Math.round(v * 100) + "%" : "Normal")),
     h("div.field", h("span", "Layout"), seg("mode", [["paged", "Pages"], ["scroll", "Scroll"]])),
     p.mode === "paged" ? h("div.field", h("span", "Pages on screen"), seg("spread", [["auto", "Auto"], ["single", "One"], ["double", "Two"]])) : null,
     p.mode === "paged" ? h("div.field", h("span", "Page turn"), seg("anim", [["slide", "Slide"], ["flip", "Flip"], ["fade", "Fade"], ["none", "Instant"]])) : null,
@@ -1310,13 +1490,23 @@ function settingsPanel() {
     p.ruler ? range("rulerLines", 1, 8, 1, "Ruler height", (v) => plural2(v, "line")) : null,
     toggle("footPop", "Footnotes in a pop-up", "Instead of jumping to the end of the chapter"),
     toggle("sidebar", "Notes sidebar", "Your highlights and notes for this chapter beside the text (wide screens)"),
-    toggle("tapZones", "Tap sides to turn pages"),
+    toggle("tapZones", "Tap to turn pages"),
+    p.tapZones ? h("label.field", h("span", "Tap zones"), h("select.input", { "aria-label": "Tap zones", onchange: (e) => setReaderPref("tapLayout", e.target.value) }, TAP_LAYOUTS.map(([v, l]) => h("option", { value: v, selected: (p.tapLayout || "sides") === v }, l)))) : null,
     toggle("oneHand", "One-handed: both sides go forward", "Swipe right to go back"),
+    device.touch ? toggle("edgeBright", "Slide on the left edge for brightness", "Swipe up or down along the left edge of the page") : null,
+    toggle("clock", "Clock & battery while reading", "In the status line at the bottom"),
     toggle("eink", "E-ink mode", "Pure black on white, no animations, full-page refresh"),
     p.eink ? h("div.field", h("span", "E-ink full refresh"), seg("einkRefresh", [[1, "Every page"], [6, "Every 6"], [12, "Every 12"], [0, "Never"]])) : null,
     toggle("awake", "Keep the screen on while reading"),
+    h("div.row.wrap",
+      h("button.btn.ghost.sm", { type: "button", onclick: () => { hidePanel(); ACTIONS.rsvp(); } }, "Speed reader (S)"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => { hidePanel(); ACTIONS.timer(); } }, "Reading timer")),
+    h("details.css-box", h("summary.small", "Custom CSS (advanced)"),
+      h("p.small.muted", "Applied to the book's text, e.g. ", h("code", "p { text-indent: 2em }"), ". Kept on this device."),
+      h("textarea.input.css-ta", { rows: 4, spellcheck: "false", "aria-label": "Custom CSS", placeholder: "p { … }", onchange: (e) => setReaderPref("css", e.target.value.slice(0, 4000)) }, p.css || "")),
     h("button.btn.ghost.sm", { type: "button", onclick: () => { store.set("reader", {}); setReaderPref("theme", "auto"); settingsPanel(); } }, "Reset to defaults")));
 }
+const hourLabel = (i) => new Date(2000, 0, 1, i).toLocaleTimeString([], { hour: "numeric" });
 
 /* ============================================================ read aloud */
 

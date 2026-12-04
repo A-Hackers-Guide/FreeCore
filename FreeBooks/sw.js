@@ -25,9 +25,10 @@ self.addEventListener("fetch", (e) => {
 
 freecoreSW({
   name: "freebooks",
-  version: 2,
+  version: 3,
   shell: ["./", "index.html", "style.css", "app.js", "reader.js", "views.js", "libview.js", "books.js", "store.js", "sources.js", "formats.js", "formats-more.js", "zip.js", "ui.js",
     "pages.js", "profiles.js", "journal.js", "review.js", "discover.js", "opds.js", "audio.js", "translate.js", "fonts.js", "xray.js",
+    "logic.js", "rsvp.js", "vocab.js", "clippings.js", "insights.js", "wikisource.js",
     "manifest.webmanifest", "icon.svg", "icons/book.svg", "icons/search.svg", "icons/library.svg", "icons/note.svg", "icons/upload.svg"],
   runtime: [/^https:\/\/www\.gutenberg\.org\/cache\/epub\/\d+\/pg\d+\.cover/, /^https:\/\/archive\.org\/services\/img\//, /^https:\/\/covers\.openlibrary\.org\//, /^https:\/\/upload\.wikimedia\.org\//],
   runtimeMax: 400,

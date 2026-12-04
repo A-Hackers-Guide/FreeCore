@@ -142,6 +142,10 @@ export const READER_DEFAULTS = {
   // Added later: reading ruler, bionic-style word starts, e-ink full refresh every N pages,
   // notes sidebar, footnote pop-ups, read-aloud word highlighting and footnote skipping.
   ruler: false, rulerLines: 3, bionic: false, einkRefresh: 6, sidebar: false, footPop: true, ttsWords: true, ttsSkipNotes: true,
+  // Round 3: night shift, letter/word spacing, line length, your own colours,
+  // clock, tap-zone layouts, left-edge brightness and custom CSS.
+  warm: "off", warmLevel: 0.35, warmFrom: 21, warmTo: 7, ls: 0, ws: 0, width: 0, customBg: "#f6f1e7", customFg: "#2b2b2b",
+  clock: false, tapLayout: "sides", edgeBright: true, css: "",
 };
 export function readerPrefs() { return { ...READER_DEFAULTS, ...store.get("reader", {}) }; }
 export function setReaderPref(k, v) { store.update("reader", {}, (o) => ({ ...o, [k]: v })); emit("readerPrefs", readerPrefs()); }

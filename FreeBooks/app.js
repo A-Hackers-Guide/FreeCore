@@ -18,6 +18,9 @@ import { mountDock, rehost, toggle as audioToggle, current as audioCurrent, stop
 import { importFonts } from "./fonts.js";
 import { CURATED } from "./sources.js";
 import { emptyState, go, readHref } from "./ui.js";
+import { vocabPage, flashcards } from "./vocab.js";
+import { wikisourcePage, pasteDialog } from "./wikisource.js";
+import { importClippingsDialog } from "./clippings.js";
 
 // The text reader and the page viewer (PDF, comics) look the same to the rest of the app.
 const readerOpen = () => textReaderOpen() || pagesOpen();
@@ -31,6 +34,10 @@ const MORE = [
   { href: "#/kids", label: "Kids' corner", icon: "heart" },
   { href: "#/series", label: "Series", icon: "library" },
   { href: "#/opds", label: "Catalogs (OPDS)", icon: "cloud" },
+  { href: "#/vocab", label: "Vocabulary & flashcards", icon: "textsize" },
+  { href: "#/wikisource", label: "Wikisource & Wikipedia", icon: "globe" },
+  { label: "Read it later: paste text…", icon: "file", run: () => pasteDialog() },
+  { label: "Import Kindle highlights…", icon: "upload", run: () => importClippingsDialog() },
   { href: "#/browse", label: "Browse by language & subject", icon: "globe" },
   { label: "Profiles…", icon: "person", run: () => profilesDialog() },
 ];
@@ -47,6 +54,8 @@ const { main, dock } = shell({
     { href: "#/kids", label: "Kids' corner", icon: "heart" },
     { href: "#/series", label: "Series", icon: "library" },
     { href: "#/opds", label: "Catalogs (OPDS)", icon: "cloud" },
+    { href: "#/vocab", label: "Vocabulary", icon: "textsize" },
+    { href: "#/wikisource", label: "Wikisource", icon: "globe" },
     "-",
     { label: "Genres" },
     ...CURATED.slice(0, 9).map((c) => ({ href: "#/shelf/" + c.id, label: c.label, icon: c.icon })),
@@ -76,6 +85,8 @@ router
   .add("/series", (p, q) => seriesPage(q))
   .add("/opds", () => opdsPage())
   .add("/opds/feed", (p, q) => opdsFeedPage(q))
+  .add("/vocab", (p, q) => vocabPage(q))
+  .add("/wikisource", (p, q) => wikisourcePage(q))
   .add("/read/:id", async (p, q) => {
     const b = await getBook(p.id);
     return b && FIXED.has(b.format) ? pagesView(p.id, q) : readerView(p.id, q);
@@ -120,6 +131,14 @@ cmd("audio", "Audiobook: play / pause", "podcast", () => audioToggle(), ["libriv
 registerCommand({ id: "books:audiostop", label: "Stop the audiobook", icon: "stop", run: () => stopAudio(), when: () => !!audioCurrent(), keywords: ["books", "librivox"] });
 registerCommand({ id: "books:profile-switch", input: true, label: (q) => `Switch to profile "${q}"`, run: (q) => { const p = profiles().find((x) => x.name.toLowerCase().startsWith(q.trim().toLowerCase())); if (p) switchProfile(p.id); else toast("No profile called " + q); }, when: () => profiles().length > 1, keywords: ["books"] });
 registerCommand({ id: "books:search-input", input: true, label: (q) => `Search free books for "${q}"`, run: (q) => go("#/search?q=" + encodeURIComponent(q.trim())), keywords: ["books"] });
+cmd("vocab", "Vocabulary: words you looked up", "textsize", () => go("#/vocab"), ["words", "dictionary", "vocabulary builder", "kindle"]);
+cmd("flashcards", "Practise vocabulary flashcards", "history", () => flashcards(), ["words", "learn", "anki", "quiz"]);
+cmd("wikisource", "Wikisource: free source texts in many languages", "globe", () => go("#/wikisource"), ["poems", "speeches", "documents", "library"]);
+registerCommand({ id: "books:wikisource-input", input: true, label: (q) => `Search Wikisource for "${q}"`, run: (q) => go("#/wikisource?q=" + encodeURIComponent(q.trim())), keywords: ["books", "wikisource"] });
+cmd("wikipedia", "Save a Wikipedia article as a book", "globe", () => go("#/wikisource"), ["article", "offline", "encyclopedia"]);
+cmd("paste", "Read it later: paste text, Markdown or a link", "file", () => pasteDialog(), ["pocket", "instapaper", "clipboard", "article"]);
+cmd("clippings", "Import Kindle highlights (My Clippings.txt)", "upload", () => importClippingsDialog(), ["kindle", "readwise", "clippings", "import"]);
+cmd("heatmap", "Reading heatmap, forecasts & achievements", "equalizer", () => go("#/stats"), ["calendar", "badges", "awards", "finish date", "mix"]);
 cmd("continue", "Continue reading", "book", continueReading, ["resume", "last book"]);
 cmd("eink", "E-ink mode on/off", "contrast", () => { setReaderPref("eink", !readerPrefs().eink); toast(readerPrefs().eink ? "E-ink mode on." : "E-ink mode off."); }, ["kindle", "paper", "black and white"]);
 for (const c of CURATED) cmd("shelf:" + c.id, "Genre: " + c.label, c.icon, () => go("#/shelf/" + c.id), ["genre", "shelf"]);
@@ -148,6 +167,9 @@ gamepadMap[3] = () => readerOpen() ? readerAction("listen") : continueReading();
 gamepadMap[2] = () => readerOpen() && readerAction("bookmark");
 gamepadMap[8] = () => readerOpen() && readerAction("settings");
 gamepadMap[9] = () => readerOpen() ? readerAction("toc") : go("#/library");
+// Stick clicks: L3 speed reader, R3 night shift.
+gamepadMap[10] = () => textReaderOpen() && textReaderAction("rsvp");
+gamepadMap[11] = () => textReaderOpen() && textReaderAction("warm");
 shortcut("p", "Audiobook play / pause", () => audioToggle(), { when: () => !!audioCurrent() && !textReaderOpen() });
 
 /* --------------------------------------------------------- OS integrations */
@@ -235,6 +257,7 @@ extraSettings.books = () => {
           lic("Wiktionary", "https://www.wiktionary.org/", "dictionary definitions and translations (CC BY-SA 4.0)."),
           lic("LibriVox", "https://librivox.org/", "public-domain audiobooks read by volunteers, streamed from the Internet Archive."),
           lic("Wikipedia On this day", "https://en.wikipedia.org/wiki/Wikipedia:On_this_day", "authors born today (CC BY-SA 4.0)."),
-          lic("Open Library OPDS", "https://openlibrary.org/developers", "open-access catalog (data CC0).")),
+          lic("Open Library OPDS", "https://openlibrary.org/developers", "open-access catalog (data CC0)."),
+          lic("Wikisource", "https://wikisource.org/", "free library of source texts (public domain / CC BY-SA 4.0), via the Wikimedia REST API.")),
         h("p", "Read-aloud uses your device's own voices. EPUB and comic unzipping uses the browser's built-in DecompressionStream and PDFs use the browser's own viewer; no third-party code is included. Only public-domain and openly licensed books are listed. Your own files, ratings, reviews and profiles never leave this device."))));
 };

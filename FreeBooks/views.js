@@ -263,6 +263,7 @@ export async function bookPage({ key }) {
     const r = await getBook(key);
     actions.replaceChildren(
       r && r.downloaded ? h("a.btn.primary.lg-btn", { href: readHref(key) }, h("span", { html: icon("book"), style: "display:contents" }), r.status === "finished" ? "Read again" : "Read")
+        : r && r.source && r.source.kind === "clippings" ? btn("primary.lg-btn", "search", "Find a free copy", () => go("#/search?q=" + encodeURIComponent(title.replace(/[:;(].*$/, "").trim())))
         : btn("primary.lg-btn", "download", "Read now", () => getIt(true)),
       !(r && r.downloaded) && it.source === "gutenberg" ? btn("ghost", "", "Text only (smaller)", () => getIt(false)) : null,
       btn("ghost", r && r.status === "want" ? "check" : "bookmark", r && r.status === "want" ? "On your list" : "Want to read", async () => {
@@ -305,6 +306,8 @@ export async function bookPage({ key }) {
   };
 
   const subjects = [...new Set([...(it.subjects || []), ...((rec && rec.subjects) || [])])].slice(0, 12);
+  const journalBox = h("div.journal-box");
+  if (rec) import("./insights.js").then((m) => m.bookJournalSection(key)).then((n) => { if (n) journalBox.replaceChildren(n); }).catch(() => {});
   page.append(backLink(),
     h("div.book-hero",
       h("div.book-cover", cover(rec && rec.hasCover ? rec : it, { size: "big" })),
@@ -316,6 +319,7 @@ export async function bookPage({ key }) {
     summary ? h("section.book-summary", h("h2", "About this book"), ...summary.split(/\n{2,}/).slice(0, 8).map((p) => h("p", p.replace(/\s*\(This is an automatically generated summary\.\)\s*/i, "")))) : null,
     olBox,
     reviewBlock(key, it),
+    journalBox,
     subjects.length ? h("section", h("h2.sm-h", "Subjects"), h("div.chips.wrap", subjects.map((s) => h("a.chip", { href: "#/browse?topic=" + encodeURIComponent(s.replace(/\s*--.*$/, "").toLowerCase()) }, s.replace(/\s*--.*$/, ""))))) : null,
   );
   const bits = [];
