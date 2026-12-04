@@ -39,6 +39,8 @@ import { storagePage, clearLyricsCache } from "./storage.js";
 import { analyzeLibrary, analysisCount } from "./analysis.js";
 import { recapPage, recapReminder } from "./wrapped.js";
 import { recordingsPage } from "./radiorec.js";
+import { quizPage } from "./quiz.js";
+import { startTour } from "./app-tour.js";
 import "./peq.js";
 import "./chapters.js";
 import "./commands.js";
@@ -62,6 +64,7 @@ const MORE = [
   { href: "#/stats", label: "Stats & year in review", icon: "equalizer" },
   { href: "#/recap", label: "Your recap", icon: "star" },
   { href: "#/recordings", label: "Radio recordings", icon: "record" },
+  { href: "#/quiz", label: "Music quiz", icon: "music" },
   { href: "#/car", label: "Car mode", icon: "car" },
   { href: "#/alarm", label: "Alarm clock", icon: "timer" },
   { href: "#/heard", label: "Heard on the radio", icon: "radio" },
@@ -89,6 +92,7 @@ const { main, dock } = shell({
     { href: "#/tools", label: "Musician tools", icon: "mic" },
     { href: "#/studio", label: "Studio", icon: "record" },
     { href: "#/party", label: "Party queue", icon: "devices" },
+    { href: "#/quiz", label: "Music quiz", icon: "music" },
     "-",
     { label: "Your music" },
     { href: "#/liked", label: "Liked songs", icon: "heart" },
@@ -160,7 +164,8 @@ router
   .add("/studio", (p, q) => studioPage(q))
   .add("/storage", () => storagePage())
   .add("/recap", (p, q) => recapPage(q))
-  .add("/recordings", () => recordingsPage());
+  .add("/recordings", () => recordingsPage())
+  .add("/quiz", () => quizPage());
 router.onChange((path) => { document.documentElement.dataset.route = path.split("/")[1] || "home"; });
 
 // Window title follows what's playing.
@@ -205,7 +210,9 @@ addEventListener("keydown", (e) => {
 armAlarm();
 updateBadge();
 setTimeout(() => refreshSubs(), 6000); // check subscriptions for new episodes
-setTimeout(() => recapReminder().catch(() => {}), 9000); // "your November recap is ready" (once a month)
+setTimeout(() => recapReminder().catch(() => {}), 9000);
+// First visit: a short tour of the main tabs (once; "Show the tour again" in Ctrl+K).
+setTimeout(() => startTour(false), 1500); // "your November recap is ready" (once a month)
 
 /* -------------------------------------------------- OS integrations */
 // Files opened with FreeMusic (file_handlers in the manifest): audio files play

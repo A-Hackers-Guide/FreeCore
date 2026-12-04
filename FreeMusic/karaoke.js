@@ -11,7 +11,7 @@ let open = null; // the overlay currently shown (one at a time)
 
 function overlay(cls, label) {
   if (open) open.close();
-  const el = h("div." + cls, { role: "dialog", "aria-modal": "true", "aria-label": label });
+  const el = h("div." + cls, { role: "dialog", "aria-modal": "true", "aria-label": label, tabindex: "-1" });
   const offs = [];
   const prevFocus = document.activeElement;
   const close = () => {
@@ -23,6 +23,18 @@ function overlay(cls, label) {
     keepAwake(false, "karaoke");
     if (prevFocus && prevFocus.focus) prevFocus.focus();
   };
+  // Keep Tab inside the overlay (it's modal) and start on its first button.
+  const focusables = () => [...el.querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])")].filter((n) => !n.disabled && n.getClientRects().length);
+  const trap = (e) => {
+    if (e.key !== "Tab") return;
+    const f = focusables();
+    if (!f.length) { e.preventDefault(); return; }
+    const i = f.indexOf(document.activeElement);
+    if (e.shiftKey && (i <= 0)) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0].focus(); }
+  };
+  el.addEventListener("keydown", trap);
+  requestAnimationFrame(() => { if (el.isConnected && !el.contains(document.activeElement)) { const f = focusables(); (f[0] || el).focus({ preventScroll: true }); } });
   const onKey = (e) => { if (e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack" || e.keyCode === 10009 || e.keyCode === 461) { e.preventDefault(); e.stopPropagation(); close(); } };
   addEventListener("hashchange", close);
   document.addEventListener("keydown", onKey, true);
@@ -90,7 +102,7 @@ export function openKaraoke() {
     if (i === cur) return;
     els.forEach((e, k) => { e.classList.toggle("past", k < i); e.classList.toggle("on", k === i); });
     cur = i;
-    if (i >= 0 && Date.now() - userScroll > 4000) els[i].scrollIntoView({ block: "center", behavior: device.lowEnd ? "auto" : "smooth" });
+    if (i >= 0 && Date.now() - userScroll > 4000) els[i].scrollIntoView({ block: "center", behavior: device.lowEnd || document.documentElement.hasAttribute("data-reducemotion") ? "auto" : "smooth" });
   };
   const playIcon = () => { const p = P.player.playing || P.player.buffering; playB.innerHTML = icon(p ? "pause" : "play"); };
   offs.push(on("track", draw), on("state", playIcon), on("time", (tm) => {

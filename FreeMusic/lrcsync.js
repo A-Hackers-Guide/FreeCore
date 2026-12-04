@@ -96,7 +96,7 @@ export function openLyricsEditor(t, v = null) {
   const mark = () => {
     rows.forEach((r, i) => { r.classList.toggle("on", i === at); r.classList.toggle("done", stamps[i] != null && i < at); r.querySelector(".lrc-stamp").textContent = stamps[i] != null ? lrcTime(stamps[i]).slice(1, -1) : "—"; });
     const r = rows[at];
-    if (r && listEl) listEl.scrollTo({ top: Math.max(0, r.offsetTop - listEl.clientHeight / 2), behavior: "smooth" });
+    if (r && listEl) listEl.scrollTo({ top: Math.max(0, r.offsetTop - listEl.clientHeight / 2), behavior: document.documentElement.hasAttribute("data-reducemotion") ? "auto" : "smooth" });
   };
   function tap() {
     if (at >= lines.length) return;

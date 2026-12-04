@@ -140,7 +140,7 @@ function forYou(body, page) {
     for (const [, c] of counts) if (c.t && c.t.artist && c.t.kind !== "radio" && c.t.kind !== "podcast" && c.t.kind !== "book" && !/unknown/i.test(c.t.artist)) top.set(c.t.artist, (top.get(c.t.artist) || 0) + c.n);
     const artists = [...top.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([a]) => a);
     clear(sim);
-    if (navigator.onLine === false) return;
+    if (navigator.onLine === false) { sim.append(h("p.note.small", "You're offline: suggestions from the Internet Archive come back when you reconnect. Mixes from your own songs still play.")); return; }
     for (const a of artists) {
       const box = h("div");
       sim.append(section("Because you listen to " + a, null, h("p.muted.small.shelf-sub", "Similar artists (ListenBrainz open data) with free albums in the Internet Archive."), box));

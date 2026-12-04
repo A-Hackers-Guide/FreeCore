@@ -45,7 +45,7 @@ export function transcriptSheet(t = P.player.current) {
     let cur = null;
     for (const r of rows) { const v = parseFloat(r.dataset.t); if (isFinite(v) && v <= tm.time + 0.3) cur = r; else if (isFinite(v)) break; }
     rows.forEach((r) => r.classList.toggle("on", r === cur));
-    if (cur && !list.matches(":hover")) list.scrollTo({ top: Math.max(0, cur.offsetTop - list.clientHeight / 3), behavior: "smooth" });
+    if (cur && !list.matches(":hover")) list.scrollTo({ top: Math.max(0, cur.offsetTop - list.clientHeight / 3), behavior: document.documentElement.hasAttribute("data-reducemotion") ? "auto" : "smooth" });
   };
   search.addEventListener("input", draw);
   list.append(h("div.loading", h("div.spinner"), h("p.muted.small", "Loading the transcript…")));

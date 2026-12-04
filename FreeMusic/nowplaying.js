@@ -16,6 +16,7 @@ import { stars } from "./ratings.js";
 import { waveformFor } from "./analysis.js";
 import { onAirLine } from "./nowonair.js";
 import { openLyricsEditor } from "./lrcsync.js";
+import { noteFor, editNote } from "./notes.js";
 
 const RATES = [0.5, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const SLEEP = [5, 10, 15, 30, 45, 60, 90, 120];
@@ -93,6 +94,17 @@ function seekBar(cls, onTimeText) {
   r.addEventListener("input", () => { const { duration } = P.times(); if (isFinite(duration)) onTimeText && onTimeText((r.value / 1000) * duration, duration); fill(); });
   r.addEventListener("change", () => { const { duration } = P.times(); if (isFinite(duration) && duration > 0) P.seek((r.value / 1000) * duration); dragging = false; });
   r.addEventListener("pointerup", () => { setTimeout(() => { dragging = false; }, 50); });
+  // Keyboard: arrows jump 5 s (not 0.1 % of the song), Page Up/Down 30 s, Home/End.
+  r.addEventListener("keydown", (e) => {
+    const { time, duration } = P.times();
+    if (!isFinite(duration) || !duration || e.altKey || e.ctrlKey || e.metaKey) return;
+    const k = e.key;
+    const to = k === "ArrowRight" || k === "ArrowUp" ? time + 5 : k === "ArrowLeft" || k === "ArrowDown" ? time - 5
+      : k === "PageUp" ? time + 30 : k === "PageDown" ? time - 30 : k === "Home" ? 0 : k === "End" ? duration - 1 : null;
+    if (to == null) return;
+    e.preventDefault(); e.stopPropagation();
+    P.seek(Math.max(0, Math.min(duration - 0.5, to)));
+  });
   const update = ({ time, duration, live }) => {
     r.disabled = !!live || !isFinite(duration) || !duration;
     r.setAttribute("aria-valuetext", live ? "Live" : `${fmt.time(time)} of ${fmt.time(duration)}`);
@@ -131,7 +143,17 @@ export function buildDock(dock) {
         iconBtn("fullscreen", "Now playing", () => go("#/now")))),
     h("div.mini-progress-line", h("i")));
   const line = el.querySelector(".mini-progress-line i");
-  dock.append(el);
+  // Screen readers hear what starts playing (not on page load, not on every tick).
+  const live = h("div.sr-only", { role: "status", "aria-live": "polite", "aria-atomic": "true" });
+  let lastSaid = P.player.current ? P.player.current.qid : null, sayT = 0;
+  on("track", (t) => {
+    if (!t || t.qid === lastSaid) return;
+    lastSaid = t.qid;
+    clearTimeout(sayT);
+    sayT = setTimeout(() => { live.textContent = `Now playing: ${t.title}${t.artist && t.kind !== "radio" ? ", by " + t.artist : t.kind === "radio" ? ", live radio" : ""}.`; }, 600);
+  });
+  on("queueend", () => { live.textContent = "End of the queue."; });
+  dock.append(el, live);
   const onTrack = (t) => {
     el.hidden = !t;
     if (!t) return;
@@ -168,6 +190,12 @@ export function nowPage(query) {
   const subEl = h("p.np-sub");
   const note = h("p.np-note");
   const starSlot = h("div.np-stars");
+  const noteSlot = h("div");
+  const drawNote = () => {
+    const t = P.player.current, n = t ? noteFor(t.id) : "";
+    clear(noteSlot).append(n ? h("p.np-songnote", { role: "button", tabindex: "0", title: "Edit note", "aria-label": "Your note: " + n + ". Activate to edit.",
+      onclick: () => editNote(t), onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); editNote(t); } } }, n) : "");
+  };
   const timeEl = h("span.np-time"), durEl = h("span.np-time");
   const seek = seekBar("np-seek", (t, d, live) => { timeEl.textContent = live ? "" : fmt.time(t); durEl.textContent = live ? "LIVE" : fmt.time(d); });
   const wave = waveSeek(seek.el);
@@ -199,7 +227,7 @@ export function nowPage(query) {
       h("div.np-top", iconBtn("back", "Close", () => (history.length > 1 ? history.back() : go("#/"))), h("span.np-from.muted.small"),
         h("div.row.np-top-actions", iconBtn("car", "Car mode (C)", () => go("#/car"), "hide-xs"), canPiP() ? iconBtn("pip", "Mini player window (P)", () => openPiP()) : null, iconBtn("more", "More options", (e) => playerMenu(e)))),
       stage,
-      h("div.np-meta", h("div.grow", titleEl, subEl, onAirLine(), starSlot), likeSlot),
+      h("div.np-meta", h("div.grow", titleEl, subEl, onAirLine(), starSlot, noteSlot), likeSlot),
       h("div.np-seekrow", timeEl, wave.el, durEl),
       ctrls,
       h("div.np-extras", volumeControl(), h("span.grow"), speedB, abB, sleepB, eqB, vizB, iconBtn("playlistAdd", "Add to playlist", () => P.player.current && addToPlaylist([P.player.current]))),
@@ -243,6 +271,7 @@ export function nowPage(query) {
     page.querySelector(".np-from").textContent = { radio: "Live radio", archive: "Internet Archive", local: "Your library", podcast: "Podcast", book: "Audiobook · LibriVox" }[t.kind] || "Web stream";
     clear(likeSlot).append(likeOrMark(t, "lg2"));
     clear(starSlot).append(!isStream(t) && !isSpoken(t) ? stars(t, { size: "sm" }) : "");
+    drawNote();
     wave.load(t);
     const stream = isStream(t);
     const spoken = isSpoken(t);
@@ -275,6 +304,7 @@ export function nowPage(query) {
   onWhile(page, "track", () => { drawTrack(); if (tab === "lyrics") drawPanel(); });
   onWhile(page, "queue", drawTabs);
   onWhile(page, "ab", syncAB);
+  onWhile(page, "notes", drawNote);
   onWhile(page, "state", () => playIcon(playB));
   onWhile(page, "time", (tm) => { seek.update(tm); wave.progress(tm); });
   onWhile(page, "analysis", (d) => { const t = P.player.current; if (t && d && (d.id === t.id || d.id === t.fileId)) wave.load(t); });
@@ -416,7 +446,7 @@ function lyricsPanel() {
     if (Date.now() - userScroll > 4000 && box.isConnected) {
       const el = els[i];
       const top = el.offsetTop - box.clientHeight / 2 + el.offsetHeight / 2;
-      box.scrollTo({ top, behavior: "smooth" });
+      box.scrollTo({ top, behavior: document.documentElement.hasAttribute("data-reducemotion") ? "auto" : "smooth" });
     }
   };
   const load = async (force) => {

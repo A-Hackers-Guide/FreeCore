@@ -1,6 +1,8 @@
 // Shared state: settings store, IndexedDB, an event bus and small track
 // helpers used by every FreeMusic module.
-import { makeStore, openDB } from "../core/core.js";
+import { makeStore, openDB, toast } from "../core/core.js";
+import { isQuotaError } from "./playlogic.js";
+export { isQuotaError };
 
 export const store = makeStore("freemusic");
 // tracks: local library records    files: { blob } or { handle } per local track
@@ -10,6 +12,14 @@ export const db = openDB("freemusic", ["tracks", "files", "art", "dirs", "playli
 // Big or rebuildable data that backups leave out: analysis (waveform peaks +
 // loudness per track, recomputable) and studio (recorded / imported clips and projects).
 export const filesDb = openDB("freemusic-files", ["analysis", "studio", "recordings"], 2);
+
+// "Storage full" with a way out: the Storage screen lists what takes space.
+export function storageFullToast(what = "That couldn't be saved") {
+  toast(`${what}: this browser's storage for FreeMusic is full. Free up space (downloads, recordings, copied songs) and try again.`,
+    { action: "Manage storage", onAction: () => { location.hash = "#/storage"; }, ms: 12000, id: "storage-full" });
+}
+// Any save that fails because the disk is full and nobody handled it still tells you.
+addEventListener("unhandledrejection", (e) => { if (isQuotaError(e.reason)) { e.preventDefault(); storageFullToast(); } });
 
 /* ---------------------------------------------------------------- events */
 const bus = new EventTarget();
@@ -53,7 +63,10 @@ export function snapshot(t) {
   for (const k of KEEP) if (t[k] != null && t[k] !== "") o[k] = t[k];
   return o;
 }
-export const isStream = (t) => !!t && (t.kind === "radio" || t.kind === "url");
+// Web URLs are treated as live streams (no seeking, played without Web Audio),
+// except blob: URLs (files opened from the OS, radio recordings): those are
+// ordinary finite files on this device and seek, crossfade and EQ like songs.
+export const isStream = (t) => !!t && (t.kind === "radio" || (t.kind === "url" && !/^blob:/.test(t.src || "")));
 // Spoken word: podcasts and audiobooks get their own speed, resume and skip buttons.
 export const isSpoken = (t) => !!t && (t.kind === "podcast" || t.kind === "book");
 // Where a track's "album" lives inside FreeMusic (also used for share links).

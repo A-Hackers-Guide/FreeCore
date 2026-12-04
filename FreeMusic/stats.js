@@ -4,6 +4,7 @@ import { h, icon, clear, fmt, confirmDialog, toast, uid } from "../core/core.js"
 import * as P from "./player.js";
 import { db, on, onWhile, plural, hrefFor, stationTrack } from "./store.js";
 import { trackList, emptyState, skeletonRows, section, btn, artBox, go } from "./ui.js";
+import { countResets, countsAfterReset, resetAllPlayCounts } from "./notes.js";
 
 /* ------------------------------------------------------------- the log */
 // One record per listen of 5+ seconds: { at, sec, t: track snapshot }.
@@ -23,9 +24,10 @@ export async function plays() {
 // id -> { n: plays, sec, last } (a "play" is a listen of 30 s or more, or most of a short song)
 export async function playCounts() {
   const m = new Map();
+  const resets = countResets(); // songs whose play count you reset (stats keep the time)
   for (const p of await plays()) {
     // Continuation chunks (same listen, logged in parts) add time but not plays.
-    const counts = !p.cont && (p.sec >= 30 || (p.t.duration && p.sec >= p.t.duration * 0.6));
+    const counts = !p.cont && (p.sec >= 30 || (p.t.duration && p.sec >= p.t.duration * 0.6)) && countsAfterReset(resets, p.t.id, p.at);
     const x = m.get(p.t.id) || { n: 0, sec: 0, last: 0, t: p.t };
     if (counts) x.n++;
     x.sec += p.sec; x.last = Math.max(x.last, p.at); x.t = p.t;
@@ -112,11 +114,17 @@ export function statsPage(query) {
         section("What you listen to", null, topList(s.kinds, (x) => h("span.grow", x.label)))),
       year !== "all" ? section("By month", null, bars(s.months, MONTHS, "Listening time by month")) : null,
       section("By time of day", null, bars(s.hours, s.hours.map((_, i) => (i % 6 === 0 ? String(i) : "")), "Listening time by hour of day")),
-      h("p.muted.small.foot", "Stats are computed from your play history on this device only. ", h("button.linkish", { type: "button", onclick: clearAll }, "Clear play history")));
+      h("p.muted.small.foot", "Stats are computed from your play history on this device only. ", h("button.linkish", { type: "button", onclick: clearAll }, "Clear play history"), " · ",
+        h("button.linkish", { type: "button", onclick: resetCounts }, "Reset play counts only")));
   })();
   return page;
 }
 
+async function resetCounts() {
+  if (!(await confirmDialog("Reset all play counts?", "Every song starts again at 0 plays (for “Most played” sorting and smart playlists). Your listening time and stats are kept.", "Reset", true))) return;
+  resetAllPlayCounts();
+  toast("Play counts reset.");
+}
 async function clearAll() {
   if (!(await confirmDialog("Clear play history?", "Your stats, play counts and smart playlists based on them start over.", "Clear", true))) return;
   await db.clear("plays"); cache = null;
@@ -130,7 +138,7 @@ export function historyPage() {
   const render = async () => {
     const all = (await plays()).slice().reverse().slice(0, 1500);
     clear(page).append(h("div.page-head", h("h1", "Play history"), h("a.btn.ghost.sm", { href: "#/stats" }, h("span", { html: icon("equalizer"), style: "display:contents" }), "Stats")));
-    if (!all.length) { page.append(emptyState("history", "Nothing played yet", "Everything you listen to shows up here, newest first.")); return; }
+    if (!all.length) { page.append(emptyState("history", "Nothing played yet", "Everything you listen to for a few seconds shows up here, newest first. It stays on this device.", h("a.btn.primary", { href: "#/radio" }, "Try live radio"), h("a.btn", { href: "#/discover" }, "Discover free music"))); return; }
     // Group by day, collapse repeats of the same track in a row.
     const groups = new Map();
     let prev = null;

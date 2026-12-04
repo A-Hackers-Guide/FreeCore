@@ -104,7 +104,11 @@ function showChip() {
 }
 
 const fileName = (x) => `${x.title.replace(/[\\/:*?"<>|]+/g, "-")}.${EXT[x.type] || "mp3"}`;
-const playable = (x) => ({ id: "rec:" + x.id, kind: "url", transient: true, title: x.title, artist: "Radio recording", art: x.station.favicon || "", src: URL.createObjectURL(x.blob) });
+// One blob: URL per recording for the whole session (not a new one per Play), freed on delete.
+const recURLs = new Map();
+const recURL = (x) => { if (!recURLs.has(x.id)) recURLs.set(x.id, URL.createObjectURL(x.blob)); return recURLs.get(x.id); };
+const dropRecURL = (id) => { const u = recURLs.get(id); if (u && !(P.player.current && P.player.current.src === u)) { URL.revokeObjectURL(u); recURLs.delete(id); } };
+const playable = (x) => ({ id: "rec:" + x.id, kind: "url", transient: true, title: x.title, artist: "Radio recording", art: x.station.favicon || "", src: recURL(x) });
 
 /* --------------------------------------------------------------- the page */
 export function recordingsPage() {
@@ -122,7 +126,7 @@ export function recordingsPage() {
         btn("play", "Play", () => P.setQueue([playable(x)], 0, { keepOrder: true }), "ghost sm"),
         btn("download", "Save", () => downloadBlob(x.blob, fileName(x)), "ghost sm"),
         btn("library", "To library", async () => { await importFiles([new File([x.blob], fileName(x), { type: x.type })]); toast("Added to your library (you can seek and edit tags there)."); }, "ghost sm"),
-        iconBtn("delete", "Delete recording", async () => { if (await confirmDialog("Delete this recording?", `“${x.title}” (${fmt.bytes(x.size)}) is removed from this device. This can't be undone.`, "Delete", true)) { await filesDb.del("recordings", x.id); draw(); } }))))
+        iconBtn("delete", "Delete recording", async () => { if (await confirmDialog("Delete this recording?", `“${x.title}” (${fmt.bytes(x.size)}) is removed from this device. This can't be undone.`, "Delete", true)) { await filesDb.del("recordings", x.id); dropRecURL(x.id); draw(); } }))))
         : emptyState("record", "No recordings yet", "Open a radio station and choose Record. Most stations allow it; a few don't let browsers read their stream.", btn("radio", "Find a station", () => go("#/radio"), "primary")),
       list.length ? h("p.muted.small", `${plural(list.length, "recording")} · ${fmt.bytes(list.reduce((a, x) => a + x.size, 0))}`) : null);
   };

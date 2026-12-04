@@ -201,7 +201,7 @@ function recentView() {
   const wrap = h("div");
   const render = () => {
     const list = history.stations();
-    clear(wrap).append(list.length ? stationList(list) : emptyState("history", "Nothing played yet", "Stations you listen to show up here."));
+    clear(wrap).append(list.length ? stationList(list) : emptyState("history", "Nothing played yet", "Stations you listen to show up here, so your regulars are one tap away. Try a genre to start.", h("a.btn", { href: "#/radio/tag/jazz" }, "Jazz"), h("a.btn", { href: "#/radio/tag/news" }, "News"), h("a.btn", { href: "#/radio/map" }, "Radio map")));
   };
   render();
   onWhile(wrap, "history", render);

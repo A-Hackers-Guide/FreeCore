@@ -8,6 +8,8 @@ import { archiveDetails, countryName, flag, isInsecure } from "./sources.js";
 import { canDownload, isDownloaded, download, removeDownloads } from "./offline.js";
 import { startRadio } from "./radiofrom.js";
 import { rateItems, rating, starText } from "./ratings.js";
+import { visibleRange } from "./libindex.js";
+import { hasNote, editNote, resetPlayCount } from "./notes.js";
 
 export const go = (hash) => { location.hash = hash; };
 // The party module is only loaded once a party starts; it announces itself with "party" events.
@@ -95,6 +97,8 @@ export function trackMenu(e, t, ctx = {}) {
   if (t.kind !== "radio" && t.kind !== "url" && t.kind !== "podcast" && t.kind !== "book") items.push({ label: "Edit / sync lyrics…", icon: "lyrics", onclick: () => import("./lrcsync.js").then(async (m) => m.openLyricsEditor(t, await import("./sources.js").then((x) => x.getLyrics(t).catch(() => null)))) });
   if (t.kind === "local" || (t.kind === "archive" && t.src)) items.push({ label: "Make a ringtone…", icon: "timer", onclick: () => import("./ringtone.js").then((m) => m.ringtoneFor(t)) });
   if ((t.kind === "archive" || t.kind === "book") && t.ident) items.push({ label: "Open on archive.org", icon: "link", onclick: () => window.open(archiveDetails(t.ident), "_blank", "noopener") });
+  if (t.kind !== "radio" && !t.transient) items.push({ label: hasNote(t.id) ? "Edit note…" : "Add a note…", icon: "edit", onclick: () => editNote(t) });
+  if (t.kind !== "radio" && t.kind !== "url" && !t.transient) items.push({ label: "Reset play count", icon: "history", onclick: () => { resetPlayCount([t.id]); toast(`"${t.title}" is back to 0 plays (stats keep the listening time).`); } });
   if (ctx.extra && ctx.extra.length) items.push("-", ...ctx.extra);
   if (t.kind === "local" && !t.fileId && !ctx.noRemove) {
     items.push("-", { label: "Remove from library", icon: "delete", danger: true, onclick: async () => {
@@ -129,11 +133,129 @@ export function trackRow(t, opts = {}) {
 }
 
 // A list of tracks where clicking one plays the whole list from there.
+// Long lists (300+ rows, not reorderable) are virtualised: only the rows on
+// screen exist in the page, so 20,000 songs scroll as smoothly as 20.
+export const VIRTUAL_MIN = 300;
 export function trackList(tracks, opts = {}) {
   const list = h("div.list.tracks");
-  const render = (t, i) => trackRow(t, { ...opts, idx: opts.drag ? i : undefined, num: opts.numbers ? (opts.numberOf ? opts.numberOf(t, i) : i + 1) : undefined,
-    onPlay: () => (opts.onPlay ? opts.onPlay(t, i) : P.setQueue(tracks, i, opts.queueOpts || {})), ctx: opts.ctxFor ? opts.ctxFor(t, i) : opts.ctx });
+  const render = (t, i) => {
+    const row = trackRow(t, { ...opts, idx: opts.drag ? i : undefined, num: opts.numbers ? (opts.numberOf ? opts.numberOf(t, i) : i + 1) : undefined,
+      onPlay: () => (opts.onPlay ? opts.onPlay(t, i) : P.setQueue(tracks, i, opts.queueOpts || {})), ctx: opts.ctxFor ? opts.ctxFor(t, i) : opts.ctx });
+    if (opts.decorate) opts.decorate(row, t, i);
+    return row;
+  };
+  if (!opts.drag && opts.virtual !== false && tracks.length >= VIRTUAL_MIN) return virtualList(list, tracks, render, { label: opts.label || plural(tracks.length, "song") });
   return chunked(list, tracks, render, opts.chunk || 150);
+}
+
+// Windowed rendering for long lists of equal-height rows. Spacers above and
+// below stand in for the rows that aren't rendered; rows are reused while
+// they stay in view (so a focused row keeps focus), and arrow keys move
+// between rows, rendering more as needed.
+export function virtualList(container, items, render, { label, overscan = 10 } = {}) {
+  container.classList.add("vlist");
+  if (label) container.setAttribute("aria-label", label);
+  const top = h("div.vpad", { "aria-hidden": "true" }), bottom = h("div.vpad", { "aria-hidden": "true" });
+  container.append(top, bottom);
+  const wrap = h("div.chunked.vwrap", container);
+  const nodes = new Map(); // index -> row
+  let rowH = 0, scroller = null, raf = 0, attached = false, start = 0, end = 0, io = null;
+  const findScroller = () => {
+    for (let e = container.parentElement; e; e = e.parentElement) {
+      const o = getComputedStyle(e).overflowY;
+      if ((o === "auto" || o === "scroll") && e.scrollHeight > e.clientHeight) return e;
+    }
+    return document.getElementById("main") || document.scrollingElement;
+  };
+  const rowFor = (i) => {
+    let n = nodes.get(i);
+    if (!n) { n = render(items[i], i); n.dataset.vi = String(i); nodes.set(i, n); }
+    return n;
+  };
+  const measure = () => {
+    if (rowH) return true;
+    const probe = rowFor(Math.min(1, items.length - 1)); // the 2nd row has the row divider like the rest
+    if (!probe.isConnected) container.insertBefore(probe, bottom);
+    const hgt = probe.getBoundingClientRect().height;
+    if (!hgt) return false;
+    rowH = Math.ceil(hgt);
+    container.style.setProperty("--vrow", rowH + "px");
+    return true;
+  };
+  const update = () => {
+    raf = 0;
+    if (!container.isConnected) { if (attached) detach(); return; }
+    if (!scroller) scroller = findScroller();
+    if (!measure()) return;
+    const sr = scroller === document.scrollingElement ? { top: 0, height: innerHeight } : scroller.getBoundingClientRect();
+    const listTop = container.getBoundingClientRect().top - sr.top; // where the list starts, relative to the viewport of the scroller
+    const r = visibleRange(-listTop, sr.height || innerHeight, rowH, items.length, overscan);
+    if (r.start === start && r.end === end && container.childElementCount === end - start + 2) return;
+    start = r.start; end = r.end;
+    const keep = document.activeElement && container.contains(document.activeElement) ? document.activeElement.closest("[data-vi]") : null;
+    for (const [i, n] of nodes) if ((i < start || i >= end) && n !== keep) { n.remove(); nodes.delete(i); }
+    let before = top.nextSibling;
+    for (let i = start; i < end; i++) {
+      const n = rowFor(i);
+      if (n !== before) container.insertBefore(n, before);
+      else before = before.nextSibling;
+      before = n.nextSibling;
+    }
+    // A focused row scrolled far away stays in the page (focus isn't lost) but out of the flow.
+    if (keep && (+keep.dataset.vi < start || +keep.dataset.vi >= end)) keep.classList.add("v-away"); else if (keep) keep.classList.remove("v-away");
+    top.style.height = start * rowH + "px";
+    bottom.style.height = Math.max(0, items.length - end) * rowH + "px";
+  };
+  const schedule = () => { if (!raf) raf = requestAnimationFrame(update); };
+  const onResize = () => { rowH = 0; container.style.removeProperty("--vrow"); schedule(); };
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    scroller = findScroller();
+    (scroller === document.scrollingElement ? window : scroller).addEventListener("scroll", schedule, { passive: true });
+    addEventListener("resize", onResize);
+  };
+  const detach = () => {
+    attached = false;
+    if (scroller) (scroller === document.scrollingElement ? window : scroller).removeEventListener("scroll", schedule);
+    removeEventListener("resize", onResize);
+    if (io) io.disconnect();
+  };
+  // Arrow keys move between rows (TV remotes and keyboards), Home/End jump.
+  container.addEventListener("keydown", (e) => {
+    const row = e.target.closest && e.target.closest("[data-vi]");
+    if (!row || row !== e.target || e.altKey || e.ctrlKey || e.metaKey) return;
+    let i = +row.dataset.vi;
+    if (e.key === "ArrowDown") i++; else if (e.key === "ArrowUp") i--;
+    else if (e.key === "Home") i = 0; else if (e.key === "End") i = items.length - 1;
+    else if (e.key === "PageDown") i += 10; else if (e.key === "PageUp") i -= 10;
+    else return;
+    i = Math.max(0, Math.min(items.length - 1, i));
+    e.preventDefault(); e.stopPropagation();
+    focusIndex(i);
+  });
+  function focusIndex(i) {
+    if (!scroller) scroller = findScroller();
+    if (rowH && scroller) {
+      const sr = scroller === document.scrollingElement ? { top: 0, height: innerHeight } : scroller.getBoundingClientRect();
+      const y = container.getBoundingClientRect().top - sr.top + i * rowH; // row top inside the scroller's viewport
+      if (y < 0) scroller.scrollTop += y - rowH;
+      else if (y + rowH > sr.height) scroller.scrollTop += y + rowH * 2 - sr.height;
+    }
+    update();
+    const n = nodes.get(i) || rowFor(i);
+    if (!n.isConnected) update();
+    n.focus({ preventScroll: true });
+  }
+  // First rows right away (no blank flash), the rest once we're in the page.
+  for (let i = 0; i < Math.min(items.length, 30); i++) container.insertBefore(rowFor(i), bottom);
+  end = Math.min(items.length, 30);
+  bottom.style.height = Math.max(0, items.length - end) * 60 + "px";
+  io = "IntersectionObserver" in window ? new IntersectionObserver(() => { if (container.isConnected) { attach(); schedule(); } }, {}) : null;
+  if (io) io.observe(container); else requestAnimationFrame(() => { attach(); schedule(); });
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (container.isConnected) { attach(); schedule(); } }));
+  wrap.vscrollTo = focusIndex;
+  return wrap;
 }
 
 // Renders long lists in chunks as you scroll.
@@ -364,6 +486,7 @@ export function errorState(err, retry, what = "this") {
     off ? h("a.btn.ghost", { href: "#/library" }, "Open your library") : null);
 }
 export function friendly(e) {
+  if (navigator.onLine === false) return "You're offline. Connect to the internet and try again; your own library still plays.";
   if (!e) return "Something went wrong.";
   if (e.name === "AbortError") return "The server took too long to answer.";
   if (e instanceof TypeError) return "The server couldn't be reached.";

@@ -4,11 +4,12 @@
 // and keyboard, and a filter + sort bar used by Liked songs and playlists.
 import { h, icon, clear, toast, dialog, confirmDialog, fmt, debounce, shortcut, menu, sendToMessenger } from "../core/core.js";
 import * as P from "./player.js";
-import { store, db, emit, onWhile, norm, collator, plural, liked } from "./store.js";
+import { store, db, emit, on, onWhile, norm, collator, plural, liked } from "./store.js";
 import { loadLibrary, libraryTracks, folders, rescanFolder, ensurePermission, removeTracks, byDiscTrack, localFile } from "./library.js";
 import { retagMP3, isMP3Name } from "./id3write.js";
 import { trackList, emptyState, btn, artBox, addToPlaylist, pageHead, totalTime } from "./ui.js";
 import { playCounts } from "./stats.js";
+import { matches } from "./libindex.js";
 import { coverForAlbum } from "./info.js";
 
 /* ------------------------------------------------------- watched folders */
@@ -254,6 +255,7 @@ const CMP = {
   duration: (a, b) => (b.duration || 0) - (a.duration || 0),
 };
 let countsP = null;
+on("playcounts", () => { countsP = null; });
 export async function sortTracks(list, key) {
   if (!key || key === "default") return list;
   if (key === "plays") {
@@ -262,7 +264,7 @@ export async function sortTracks(list, key) {
   }
   return CMP[key] ? list.slice().sort(CMP[key]) : list;
 }
-export const matchTrack = (q, t) => !q || norm([t.title, t.artist, t.album, t.genre, t.year].join(" ")).includes(q);
+export const matchTrack = (q, t) => !q || matches(t, String(q).split(/\s+/).filter(Boolean));
 // A filter box + sort menu remembered per list (`key`). onChange() re-renders.
 export function filterSortBar(key, onChange, { sorts = TRACK_SORTS } = {}) {
   const filter = h("input.input", { type: "search", placeholder: "Filter", "aria-label": "Filter songs", value: "" });

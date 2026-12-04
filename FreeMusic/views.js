@@ -4,6 +4,7 @@ import * as P from "./player.js";
 import { store, history as hist, favStations, liked, onWhile, stationTrack, norm, plural, isStream, hrefFor as hrefOf, positions } from "./store.js";
 import { smartLists, smartArt, editSmart } from "./smart.js";
 import { libraryTracks, albumsOf, albumKey, playlists, exportPlaylist, importPlaylistFile } from "./library.js";
+import { searchTracks } from "./libindex.js";
 import { trendingStations, searchStations, archiveSearch, archiveText, archiveItem, archiveDetails, SHELVES, ARCHIVE_SORTS, GENRES } from "./sources.js";
 import { trackList, tile, stationTile, stationList, emptyState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, addToPlaylist, playlistArt, totalTime, sortable, refocus, errorState, friendly, go } from "./ui.js";
 import { importButtons } from "./libview.js";
@@ -93,7 +94,7 @@ export function homePage() {
   trending.append(section("Trending stations", "#/radio", trendBox), onThisDayShelf());
   loadInto(trendBox, skeletonTiles(8, true), async () => {
     const list = await trendingStations(18);
-    return list.length ? h("div.shelf", list.map((s) => stationTile(s, list))) : emptyState("radio", "No stations right now", "");
+    return list.length ? h("div.shelf", list.map((s) => stationTile(s, list))) : emptyState("radio", "No stations right now", "The station directory didn't send any. Browse by genre or country instead.", h("a.btn", { href: "#/radio" }, "Browse radio"));
   }, "trending stations");
   for (const s of SHELVES) {
     const box = h("div");
@@ -121,7 +122,9 @@ export function searchPage(query) {
   let scope = SCOPES.some(([k]) => k === query.in) ? query.in : "all";
   const input = h("input#search-input.input", { type: "search", value: q, placeholder: "Songs, artists, albums, stations…", "aria-label": "Search", autocomplete: "off", enterkeyhint: "search" });
   const chips = h("div.chips.tabs", { role: "tablist" });
-  const results = h("div.results", { "aria-live": "polite" });
+  const results = h("div.results");
+  // Screen readers hear a short summary, not the whole results area.
+  const status = h("p.sr-only", { role: "status", "aria-live": "polite" });
   // Voice search (Web Speech API, where the browser offers it).
   const micB = canVoice() ? h("button.icon-btn.mic-btn", { type: "button", "aria-label": "Search by voice", title: "Search by voice", html: icon("mic"), onclick: async () => {
     micB.classList.add("on");
@@ -129,21 +132,22 @@ export function searchPage(query) {
     micB.classList.remove("on");
     if (text) { input.value = q = text; sync(); run(); remember(text); }
   } }) : null;
-  const page = h("div.page.search-page", h("h1.sr-only", "Search"), h("form.search.big", { role: "search", html: icon("search"), onsubmit: (e) => { e.preventDefault(); remember(input.value); input.blur(); } }, input, micB), chips, results);
+  const page = h("div.page.search-page", h("h1.sr-only", "Search"), h("form.search.big", { role: "search", html: icon("search"), onsubmit: (e) => { e.preventDefault(); remember(input.value); input.blur(); } }, input, micB), chips, status, results);
   const drawChips = () => clear(chips).append(...SCOPES.map(([k, l]) => h("button.chip" + (k === scope ? ".on" : ""), { type: "button", role: "tab", "aria-selected": String(k === scope), onclick: () => { scope = k; drawChips(); sync(); run(); } }, l)));
   const sync = () => history.replaceState(null, "", "#/search" + (q ? "?q=" + encodeURIComponent(q) + (scope !== "all" ? "&in=" + scope : "") : ""));
   let token = 0;
   const run = async () => {
     const my = ++token;
-    if (!q.trim()) { clear(results).append(idle()); return; }
+    if (!q.trim()) { status.textContent = ""; clear(results).append(idle()); return; }
     const needle = norm(q);
     clear(results);
     const all = scope === "all";
     if (scope === "all" || scope === "library") {
       const box = h("div");
       results.append(box);
-      const tracks = (await libraryTracks()).filter((t) => [t.title, t.artist, t.album, t.genre].some((f) => norm(f).includes(needle)));
+      const tracks = searchTracks(await libraryTracks(), q);
       if (my !== token) return;
+      status.textContent = tracks.length ? `${plural(tracks.length, "song")} in your library match "${q.trim()}".` : scope === "library" ? `Nothing in your library matches "${q.trim()}".` : "";
       if (tracks.length) box.append(section("In your library", all && tracks.length > 6 ? h("button.btn.ghost.sm", { type: "button", onclick: () => { scope = "library"; drawChips(); sync(); run(); } }, `All ${tracks.length}`) : null, trackList(all ? tracks.slice(0, 6) : tracks)));
       else if (scope === "library") box.append(emptyState("library", "Nothing in your library matches", `No songs, artists or albums match "${q}".`));
     }
@@ -293,7 +297,7 @@ export function playlistsPage() {
         if (p.tracks.length) t.querySelector(".art").append(h("button.icon-btn.fill.over", { type: "button", "aria-label": "Play " + p.name, html: icon("play"), onclick: (e) => { e.preventDefault(); P.setQueue(p.tracks, 0, { shuffle: false }); } }));
         return t;
       })),
-    list.length ? null : h("p.muted.center-text", "Playlists can mix your own songs, free music and radio stations."),
+    list.length ? null : h("p.muted.center-text", "Playlists can mix your own songs, free music and radio stations. Use “Add to playlist…” in any song's ⋯ menu, or import an M3U / PLS / XSPF file."),
     section("Smart playlists", h("button.btn.ghost.sm", { type: "button", onclick: async () => { const d = await editSmart(); if (d) go("#/smart/" + d.id); } }, h("span", { html: icon("add"), style: "display:contents" }), "New smart playlist"),
       h("p.muted.small.shelf-sub", "These fill themselves from rules: most played, recently added, never played, a genre, a decade…"),
       h("div.grid", smartLists().map((s) => h("div.tile", h("a.art.pl-art", { href: "#/smart/" + s.id, "aria-label": s.name }, smartArt(s, "fill")), h("a.title", { href: "#/smart/" + s.id }, s.name), h("div.sub", s.builtin ? "Automatic" : "Smart playlist"))))));

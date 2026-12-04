@@ -2,7 +2,7 @@
 // episodes saved as Blobs in IndexedDB ("dl" store), so they play with no
 // connection. The player asks isDownloaded()/offlineURL() before streaming.
 import { toast, persistStorage } from "../core/core.js";
-import { db, emit, store, snapshot } from "./store.js";
+import { db, emit, store, snapshot, isQuotaError, storageFullToast } from "./store.js";
 
 let ids = new Set();
 export const downloadsReady = db.keys("dl").then((k) => { ids = new Set(k); emit("downloads"); }).catch(() => {});
@@ -41,7 +41,7 @@ export async function download(tracks, { quiet = false } = {}) {
 
 async function run() {
   running = true;
-  let ok = 0, failed = 0, cors = 0;
+  let ok = 0, failed = 0, cors = 0, full = false;
   while (jobs.length) {
     const t = jobs.shift();
     try {
@@ -52,13 +52,15 @@ async function run() {
     } catch (e) {
       failed++;
       if (e instanceof TypeError) cors++;
-      if (e && e.name === "QuotaExceededError") { toast("Your browser's storage is full. Delete some downloads first."); jobs.forEach((j) => progress.delete(j.id)); jobs.length = 0; }
+      if (isQuotaError(e)) { full = true; jobs.forEach((j) => progress.delete(j.id)); jobs.length = 0; }
     }
     progress.delete(t.id);
     emit("downloads");
   }
   running = false;
-  if (failed && cors) toast(ok ? `Downloaded ${ok}; ${failed} couldn't be saved: the host doesn't allow downloads from web apps (you can still stream them).`
+  if (full) storageFullToast(ok ? `Downloaded ${ok}, then storage ran out` : "Couldn't download");
+  else if (failed && !navigator.onLine) toast(`You're offline: ${failed} download${failed === 1 ? "" : "s"} stopped. Try again when you're connected.`, { action: "Downloads", onAction: () => { location.hash = "#/downloads"; } });
+  else if (failed && cors) toast(ok ? `Downloaded ${ok}; ${failed} couldn't be saved: the host doesn't allow downloads from web apps (you can still stream them).`
     : "Couldn't download: this host doesn't allow web apps to save its audio. You can still stream it.", { ms: 6000 });
   else if (failed) toast(`Downloaded ${ok}, ${failed} failed.`);
   else if (ok) toast(ok === 1 ? "Download finished. It plays offline now." : `${ok} downloads finished.`);

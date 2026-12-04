@@ -4,7 +4,7 @@
 // offset. The mix is rendered on this device to a WAV file (or added to your
 // library). The project lives in IndexedDB "freemusic-files" → "studio".
 import { h, icon, iconBtn, clear, toast, confirmDialog, promptDialog, downloadBlob, pickFiles, fmt, clamp, uid, debounce, rangeFill } from "../core/core.js";
-import { filesDb, store } from "./store.js";
+import { filesDb, store, isQuotaError, storageFullToast } from "./store.js";
 import { peaksOf, encodeWAV, decodeWAV, mixTracks } from "./audiomath.js";
 import { importFiles } from "./library.js";
 import { pageHead } from "./ui.js";
@@ -58,7 +58,7 @@ async function saveNow() {
   if (!project) return;
   const tracks = project.tracks.map((t) => ({ id: t.id, name: t.name, offset: t.offset, gain: t.gain, pan: t.pan, mute: t.mute, solo: t.solo,
     wav: t._wav || (t._wav = new Blob([encodeWAV(t.channels, FS)], { type: "audio/wav" })) }));
-  await filesDb.put("studio", KEY, { bpm: project.bpm, tracks, saved: Date.now() }).catch(() => toast("Couldn't save the studio project (storage full?)."));
+  await filesDb.put("studio", KEY, { bpm: project.bpm, tracks, saved: Date.now() }).catch((e) => (isQuotaError(e) ? storageFullToast("The studio project couldn't be saved") : toast("Couldn't save the studio project.")));
 }
 const save = debounce(saveNow, 600);
 const listeners = new Set();

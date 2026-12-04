@@ -25,6 +25,7 @@ import { store, emit, history, isStream, isSpoken, pageIsHttps, prefs, snapshot,
 import { isDownloaded, offlineURL } from "./offline.js";
 import { registerClick } from "./sources.js";
 import { localFile, artURL, fixDuration } from "./library.js";
+import { autoNext, manualNext, manualPrev, shouldCrossfade, restoreSession, safeStart } from "./playlogic.js";
 
 export const BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const PRESETS = {
@@ -106,7 +107,7 @@ function shuffled(list) {
   return out;
 }
 const current = () => queue[index] || null;
-const nextIndex = () => (index + 1 < queue.length ? index + 1 : repeat === "all" && queue.length ? 0 : -1);
+const nextIndex = () => autoNext(index, queue.length, repeat);
 const emitState = () => {
   emit("state", { ...state });
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = state.playing ? "playing" : current() ? "paused" : "none";
@@ -240,15 +241,21 @@ export function setPreservePitch(on) {
 export const activeElement = () => cur;
 
 /* -------------------------------------------------------------- elements */
+// Only blob: URLs the player made itself (library files, downloads) are
+// revoked when an element moves on. Others belong to their track (files opened
+// from the OS, radio recordings) and must keep working when you go back to them.
+const owned = new Set();
+const own = (url) => { owned.add(url); return url; };
+const revoke = (url) => { if (url && owned.delete(url)) URL.revokeObjectURL(url); };
 function setSrc(el, url) {
-  if (el._blob && el._blob !== url) URL.revokeObjectURL(el._blob);
+  if (el._blob && el._blob !== url) revoke(el._blob);
   el._blob = url && url.startsWith("blob:") ? url : null;
   el.src = url;
 }
 function stopEl(el) {
   if (!el) return;
   el.pause();
-  if (el._blob) { URL.revokeObjectURL(el._blob); el._blob = null; }
+  if (el._blob) { revoke(el._blob); el._blob = null; }
   el.removeAttribute("src");
   el._qid = null;
   el._mul = 1;
@@ -264,8 +271,8 @@ export const processingFor = (t) => !!t && !needsPlain(t);
 export const rateFor = (t) => (!t || isStream(t) ? 1 : isSpoken(t) ? spokenRate : rate);
 const off0 = (t) => (t && t.start != null ? +t.start || 0 : 0);
 async function srcFor(t, ask) {
-  if (t.kind !== "radio" && isDownloaded(t.id)) { const u = await offlineURL(t.id); if (u) return u; }
-  if (t.kind === "local") return URL.createObjectURL(await localFile(t, ask));
+  if (t.kind !== "radio" && isDownloaded(t.id)) { const u = await offlineURL(t.id); if (u) return own(u); }
+  if (t.kind === "local") return own(URL.createObjectURL(await localFile(t, ask)));
   if (t.kind === "radio") {
     const u = t.src || (t.station && t.station.url_resolved) || "";
     // http streams are blocked on https pages; try the same host over https.
@@ -295,7 +302,11 @@ async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true }
   else if (contiguous) { el = old; ready = true; }
   else if (pre && pre.qid === t.qid && pre.el._qid === t.qid && pre.el !== old) { el = pre.el; ready = true; }
   else el = old === A ? B : A;
+  // A song preloaded on the other element that isn't used now (switching to
+  // radio, a podcast, or jumping elsewhere) is unloaded instead of lingering.
+  const stale = pre && pre.el !== el && pre.el !== old && !(fading && fading.el === pre.el) ? pre.el : null;
   pre = null;
+  if (stale) stopEl(stale);
   if (fading && (fading.el === el || !xfade)) { stopEl(fading.el); fading = null; }
   if (old && old !== el) { if (xfade && !plain) startFade(old); else stopEl(old); }
   if (contiguous) el._qid = t.qid;
@@ -315,7 +326,7 @@ async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true }
       if (tok !== loadTok) return;
       return failed(t, e.message || "Couldn't open this song.", e.code === "permission");
     }
-    if (tok !== loadTok) { if (url && url.startsWith("blob:")) URL.revokeObjectURL(url); return; }
+    if (tok !== loadTok) { revoke(url); return; }
     if (!url) return failed(t, `"${t.title}" has no playable address.`);
     el._upgraded = t.kind === "radio" && url !== (t.src || "");
     setSrc(el, url);
@@ -386,7 +397,7 @@ async function preloadNext() {
   pre = { qid: t.qid, el };
   try {
     const url = await srcFor(t, false);
-    if (tok !== loadTok || !pre || pre.qid !== t.qid) { if (url.startsWith("blob:")) URL.revokeObjectURL(url); return; }
+    if (tok !== loadTok || !pre || pre.qid !== t.qid) { revoke(url); return; }
     setSrc(el, url);
     el._qid = t.qid;
     el._fileId = t.fileId || null;
@@ -461,11 +472,10 @@ function onTime() {
   const ni0 = nextIndex();
   const sameFile = t.fileId && ni0 >= 0 && queue[ni0] && queue[ni0].fileId === t.fileId;
   if (el.currentTime - off0(t) > 3 && (rem < 45 || el.currentTime - off0(t) > d / 2) && !sameFile) preloadNext();
-  const f = fadeSec();
-  if (f > 0 && !isSpoken(t) && cur !== R && !fading && !sameFile && d > f * 2 + 5 && rem <= f && rem > 0.25 && repeat !== "one" && !(sleep && sleep.mode === "track") && !el.paused) {
-    const ni = nextIndex();
-    if (ni >= 0 && ni !== index && !needsPlain(queue[ni]) && !isSpoken(queue[ni])) startAt(ni, { xfade: true, ask: false });
-  }
+  const ni = nextIndex();
+  if (shouldCrossfade({ fade: fadeSec(), spoken: isSpoken(t), plain: cur === R, fading: !!fading, sameFile, duration: d, remaining: rem, repeat,
+    sleepTrack: !!(sleep && sleep.mode === "track"), paused: el.paused, abLoop: !!(ab && ab.b != null),
+    nextOk: ni >= 0 && ni !== index && !needsPlain(queue[ni]) && !isSpoken(queue[ni]) })) startAt(ni, { xfade: true, ask: false });
 }
 // Remember the spot in podcasts / audiobooks (at most every 5 s unless forced).
 let posAt = 0;
@@ -513,7 +523,14 @@ function onEnded() {
   if (repeat === "one") { cur.currentTime = off0(t); cur._cueEnd = false; doPlay(); return; }
   const ni = nextIndex();
   if (ni >= 0) startAt(ni, { ask: false });
-  else { state.playing = false; emitState(); pendingPos = 0; save(); }
+  else {
+    // End of the queue: rewind so Play (now, or after a reload) starts the
+    // song again instead of jumping to its very end and stopping at once.
+    state.playing = false; state.buffering = false;
+    try { if (cur) { cur.pause(); cur.currentTime = off0(t); cur._cueEnd = false; } } catch {}
+    pendingPos = 0; emitState(); save(); positionState();
+    emit("queueend");
+  }
 }
 
 function onError(el) {
@@ -628,20 +645,16 @@ addEventListener("pagehide", () => { save(); savePos(true); flushListen(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") save(); });
 
 export function restore() {
-  const s = store.get("session");
-  if (!s || !Array.isArray(s.queue) || !s.queue.length) return;
   // Files opened from the OS (blob: URLs) don't survive a reload.
-  const curQ = s.queue[s.index | 0];
-  queue = s.queue.filter((q) => !q.transient).map((q) => (q.qid ? q : { ...q, qid: uid() }));
-  if (!queue.length) return;
-  index = clamp(curQ && !curQ.transient ? queue.findIndex((q) => q.qid === curQ.qid) : 0, 0, queue.length - 1);
-  if (curQ && curQ.transient) s.pos = 0;
-  orig = Array.isArray(s.orig) ? s.orig : null;
-  queueFade = typeof s.fade === "number" ? s.fade : null;
-  pendingPos = +s.pos || 0;
+  const r = restoreSession(store.get("session"), uid);
+  if (!r) return;
+  ({ queue, index, orig } = r);
+  queueFade = r.fade;
+  pendingPos = r.pos;
   emit("queue");
   emit("track", current());
   emit("time", times());
+  emitState(); // lock screens show "paused" with the restored song
   updateMediaSession();
 }
 
@@ -655,6 +668,7 @@ export function play() {
     state.buffering = true; emitState();
     const src = cur.getAttribute("src");
     cur.src = src;
+    clearTimeout(stallTimer);
     stallTimer = setTimeout(() => { if (current() === t && !state.playing && state.buffering) failed(t, `"${t.title}" isn't responding.`); }, 20000);
   }
   return doPlay();
@@ -667,7 +681,7 @@ export function pause() {
 export const toggle = () => (state.playing || state.buffering ? pause() : play());
 export function next() {
   if (!queue.length) return;
-  const ni = index + 1 < queue.length ? index + 1 : repeat !== "off" || queue.length === 1 ? 0 : -1;
+  const ni = manualNext(index, queue.length, repeat);
   if (ni < 0) { toast("That was the last song in the queue."); return; }
   startAt(ni, { autoplay: true });
 }
@@ -675,7 +689,7 @@ export function prev() {
   if (!queue.length) return;
   const t = current();
   if (cur && t && !isStream(t) && times().time > 3) { seek(0); return; }
-  const pi = index > 0 ? index - 1 : repeat === "all" ? queue.length - 1 : 0;
+  const pi = manualPrev(index, queue.length, repeat);
   if (pi === index && t && !isStream(t)) { seek(0); return; }
   startAt(pi, { autoplay: true });
 }
@@ -683,6 +697,9 @@ export function seek(sec) {
   const t = current();
   if (!t || isStream(t)) return;
   if (!cur || !cur.getAttribute("src") || cur._qid !== t.qid) { pendingPos = Math.max(0, sec); emit("time", times()); return; }
+  // Seeking while the previous song is still fading out: finish the fade now,
+  // so the old song doesn't keep playing over the spot you jumped to.
+  if (fading && fading.el !== cur) { stopEl(fading.el); fading = null; cur._mul = 1; applyLevels(); }
   const o = off0(t);
   const d = t.end != null ? +t.end : isFinite(cur.duration) ? cur.duration : o + (t.duration || 0);
   try { cur.currentTime = clamp(sec + o, o, Math.max(o, d - 0.25)); cur._cueEnd = false; } catch {}
@@ -698,7 +715,9 @@ export function setQueue(tracks, start = 0, { shuffle: sh, autoplay = true, keep
   remember("Play something else");
   archiveQueue();
   queueFade = typeof fade === "number" ? fade : null;
-  const q = tracks.map(withQid);
+  const q = tracks.filter(Boolean).map(withQid);
+  if (!q.length) return;
+  start = safeStart(start, q.length);
   const useShuffle = keepOrder ? false : sh != null ? sh : shuffle;
   if (sh != null && sh !== shuffle) { shuffle = sh; store.set("shuffle", shuffle); emit("mode"); }
   if (useShuffle) {

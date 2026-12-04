@@ -3,7 +3,7 @@
 // + export), CUE sheets (one file, many tracks), your own cover art, and
 // compilation albums (many artists, no album artist) kept together.
 import { uid, toast, pickFiles, downloadBlob, h, dialog } from "../core/core.js";
-import { db, emit, hashStr, snapshot, collator, norm, liked, on } from "./store.js";
+import { db, emit, hashStr, snapshot, collator, norm, liked, on, isQuotaError, storageFullToast } from "./store.js";
 import { parseTags, guessFromPath, isAudioFile } from "./tags.js";
 import { toXSPF, parseXSPF, parseCUE, cueTracks } from "./formats.js";
 
@@ -131,11 +131,12 @@ export async function importFiles(files) {
   await persistStorage();
   const L = await loadLibrary();
   const ui = progressSheet(`Importing ${files.length} file${files.length === 1 ? "" : "s"}`);
-  let added = 0, failed = 0, batch = [];
+  let added = 0, failed = 0, batch = [], full = false;
   const flush = async () => {
     if (!batch.length) return;
-    await db.putMany("tracks", batch.map((r) => [r.id, r]));
+    // Audio first: a song record never points at audio that didn't fit.
     await db.putMany("files", batch.map((r) => [r.id, { blob: r._file }]));
+    await db.putMany("tracks", batch.map((r) => [r.id, r]));
     for (const r of batch) { delete r._file; L.set(r.id, r); }
     batch = [];
     emit("library");
@@ -153,13 +154,19 @@ export async function importFiles(files) {
       added++;
       if (batch.length >= 20) await flush();
     } catch (e) {
+      if (isQuotaError(e)) { full = true; added -= batch.length; batch = []; break; }
       failed++;
-      if (e && e.name === "QuotaExceededError") { toast("Your browser's storage is full. Try adding a folder instead: it isn't copied."); break; }
     }
   }
-  try { await flush(); } catch (e) { toast("Couldn't save to the library: " + (e && e.message || e)); }
+  if (!full) {
+    try { await flush(); }
+    catch (e) { if (isQuotaError(e)) { full = true; added -= batch.length; } else toast("Couldn't save to the library: " + (e && e.message || e)); batch = []; }
+  }
   ui.close();
-  toast(added ? `Added ${added} song${added === 1 ? "" : "s"} to your library${failed ? ` (${failed} couldn't be read)` : ""}.` : "Those songs are already in your library.");
+  if (full) {
+    storageFullToast(added > 0 ? `Added ${added} song${added === 1 ? "" : "s"}, then storage ran out` : "Songs couldn't be copied");
+    if (canPickFolder()) setTimeout(() => toast("Tip: “Add a folder” links your music instead of copying it, so it takes almost no space.", { ms: 9000 }), 1200);
+  } else toast(added ? `Added ${added} song${added === 1 ? "" : "s"} to your library${failed ? ` (${failed} couldn't be read)` : ""}.` : failed ? `${failed} file${failed === 1 ? "" : "s"} couldn't be read.` : "Those songs are already in your library.");
   backfillDurations();
   return added;
 }
@@ -275,12 +282,18 @@ export async function removeTracks(ids, { quiet } = {}) {
 }
 async function pruneArt() {
   const used = new Set([...(await loadLibrary()).values()].map((t) => t.artId).filter(Boolean));
-  for (const k of await db.keys("art")) if (!used.has(k)) { await db.del("art", k); artUrls.delete(k); }
+  for (const k of await db.keys("art")) if (!used.has(k)) { await db.del("art", k); dropArtURL(k); }
+}
+// Cover URLs are cached per art id; free the Blob URL when the cover goes.
+function dropArtURL(k) {
+  const p = artUrls.get(k);
+  artUrls.delete(k);
+  if (p) p.then((u) => { if (u) URL.revokeObjectURL(u); });
 }
 export async function clearLibrary() {
   for (const s of ["tracks", "files", "art", "dirs"]) await db.clear(s);
   lib = new Map();
-  artUrls.clear();
+  for (const k of [...artUrls.keys()]) dropArtURL(k);
   emit("library"); emit("dirs");
 }
 

@@ -7,6 +7,8 @@
 // [appId, hash, label, keywords?]
 export const LINKS = [
   ["music", "#/radio", "Radio", "live stations fm"],
+  ["music", "#/quiz", "Music quiz", "guess the song game"],
+  ["music", "#/recap", "Your listening recap", "wrapped stats year"],
   ["music", "#/podcasts", "Podcasts", "episodes shows"],
   ["music", "#/books", "Audiobooks", "librivox listen"],
   ["music", "#/library", "Your music library", "songs albums artists files"],

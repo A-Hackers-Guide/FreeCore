@@ -84,6 +84,7 @@ const SCREENS = [
   ["genres-lib", "Your library: genres", "#/library/genres", "album", ["genre", "browse"]],
   ["decades", "Your library: decades", "#/library/decades", "album", ["years", "80s", "90s", "era", "browse"]],
   ["keychords", "Key & chords of this song", "#/tools?tab=key", "tune", ["key", "chords", "camelot", "harmonic", "detect"]],
+  ["quiz", "Music quiz (guess the song)", "#/quiz", "music", ["game", "guess", "trivia", "name that tune", "clip"]],
 ];
 for (const [id, label, href, icon, keywords] of SCREENS) add({ id: "go:" + id, label, icon, hint: "Go to", keywords: ["open", ...keywords], run: () => go(href) });
 
@@ -106,6 +107,10 @@ add({ id: "bookmark", label: "Bookmark this spot", icon: "bookmark", key: "B", k
 add({ id: "chapters", label: "Chapters of this episode", icon: "listView", keywords: ["podcast", "audiobook", "chapter marks"], run: need(() => chaptersSheet()) });
 add({ id: "share", label: "Share what's playing", icon: "share", run: need(() => { const t = P.player.current, href = hrefFor(t); shareOrCopy({ title: t.title, text: `${t.title}${t.artist ? " · " + t.artist : ""}`, url: href ? location.origin + location.pathname + href : "" }); }) });
 add({ id: "messenger", label: "Send what's playing in FreeMessenger", icon: "chat", keywords: ["message", "text", "friend"], run: need(() => { const t = P.player.current, href = hrefFor(t); sendToMessenger({ text: `Listening to ${t.title}${t.artist && !isStream(t) ? " · " + t.artist : ""}`, url: href && t.kind !== "local" ? location.origin + location.pathname + href : "" }); }) });
+
+add({ id: "note", label: "Add / edit a note for this song", icon: "edit", keywords: ["notes", "memo", "comment", "chords"], run: need(() => import("./notes.js").then((m) => m.editNote(P.player.current))) });
+add({ id: "resetcount", label: "Reset this song's play count", icon: "history", keywords: ["plays", "most played", "zero"], run: need(() => import("./notes.js").then((m) => { m.resetPlayCount([P.player.current.id]); toast("Play count reset."); })) });
+add({ id: "tour", label: "Show the FreeMusic tour again", icon: "info", keywords: ["help", "onboarding", "intro", "welcome", "guide"], run: () => import("./app-tour.js").then((m) => m.startTour(true)) });
 
 /* ------------------------------------------------------------------ views */
 add({ id: "lyrics", label: "Full-screen lyrics", icon: "lyrics", key: "F", keywords: ["karaoke", "sing"], run: need(() => openKaraoke()) });

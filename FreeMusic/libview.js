@@ -5,10 +5,11 @@ import * as P from "./player.js";
 import { store, onWhile, norm, collator, plural } from "./store.js";
 import { libraryTracks, albumsOf, artistsOf, albumKey, byDiscTrack, importFiles, addFolder, canPickFolder, folders, rescanFolder, removeFolder, storageInfo, removeTracks, albumArtistOf, setCover, removeCover } from "./library.js";
 import { archiveSearch, CURATED } from "./sources.js";
-import { trackList, tile, emptyState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, addToPlaylist, totalTime, go } from "./ui.js";
+import { trackList, chunked, tile, emptyState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, addToPlaylist, totalTime, go } from "./ui.js";
 import { selection, selectionBar, editTags, rescanAll, sortTracks } from "./libtools.js";
 import { artistInfo, coverForAlbum, findMissingCovers } from "./info.js";
 import { rating } from "./ratings.js";
+import { queryWords, searchTracks, FAST_SORTS, keyOf } from "./libindex.js";
 
 const TABS = [["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["genres", "Genres"], ["decades", "Decades"], ["files", "Files"], ["folders", "Folders"]];
 const ACCEPT = "audio/*,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.wav,.webm";
@@ -112,28 +113,19 @@ function songsView(all) {
     [...new Set(all.map((t) => (t.genre || "").trim()).filter(Boolean))].sort(collator.compare).slice(0, 200).map((g) => h("option", { value: g, selected: store.get("filter.genre", "") === g }, g)));
   genre.addEventListener("change", () => { store.set("filter.genre", genre.value); draw(); });
   const draw = async () => {
-    const q = norm(c.filter.value);
+    const words = queryWords(c.filter.value);
     const key = c.sort.value;
     const g = genre.value;
-    let res = all.filter((t) => match(q, t.title, t.artist, t.album, t.genre, t.year) && (!g || (t.genre || "").trim() === g));
-    const cmp = {
-      title: (a, b) => collator.compare(a.title, b.title),
-      artist: (a, b) => collator.compare(a.artist, b.artist) || collator.compare(a.album, b.album) || byDiscTrack(a, b),
-      album: (a, b) => collator.compare(a.album, b.album) || byDiscTrack(a, b),
-      year: (a, b) => (parseInt(b.year, 10) || 0) - (parseInt(a.year, 10) || 0) || collator.compare(a.album, b.album) || byDiscTrack(a, b),
-      genre: (a, b) => collator.compare(a.genre || "\uffff", b.genre || "\uffff") || collator.compare(a.artist, b.artist),
-      added: (a, b) => (b.added || 0) - (a.added || 0),
-      duration: (a, b) => (b.duration || 0) - (a.duration || 0),
-      bpm: (a, b) => (a.bpm || 999) - (b.bpm || 999),
-      rating: (a, b) => rating(b.id) - rating(a.id) || collator.compare(a.title, b.title),
-    }[key];
+    let res = searchTracks(g ? all.filter((t) => (t.genre || "").trim() === g) : all, words);
+    const cmp = key === "rating" ? (a, b) => rating(b.id) - rating(a.id) || FAST_SORTS.title(a, b) : FAST_SORTS[key];
     res = cmp ? res.sort(cmp) : await sortTracks(res, key);
     shown = res;
     count.textContent = `${plural(shown.length, "song")}${totalTime(shown) ? " · " + totalTime(shown) : ""}`;
     clear(list).append(shown.length ? trackList(shown, {
       onPlay: (t, i) => (sel.active ? sel.toggle(t, i) : P.setQueue(shown, i)),
+      decorate: (row, t) => { if (sel.active) { const on = sel.sel.has(t.id); row.classList.toggle("sel", on); row.setAttribute("aria-pressed", String(on)); } },
       ctxFor: (t) => ({ extra: [{ label: "Edit tags…", icon: "edit", onclick: () => editTags([t]) }, { label: "Select", icon: "check", onclick: () => { if (!sel.active) setSelecting(true); sel.sel.add(t.id); markSel(); bar.sync(); } }] }),
-    }) : emptyState("search", "No songs match", "Try a different filter."));
+    }) : emptyState("search", "No songs match", words.length ? `Nothing in your library matches "${c.filter.value.trim()}". Try fewer words.` : "Try a different filter or genre."));
     markSel();
   };
   out.addEventListener("keydown", (e) => {
@@ -179,8 +171,9 @@ function albumsView(tracks) {
       added: (a, b) => b.added - a.added,
     }[c.sort.value];
     list.sort(cmp);
-    clear(grid).append(list.length ? h("div.grid", list.map((a) => tile({ href: "#/local-album/" + a.key, title: a.title, sub: a.artist + (a.year ? " · " + a.year : ""), artId: a.artId,
-      onPlay: () => P.setQueue(a.tracks, 0, { shuffle: false }) }))) : emptyState("search", "No albums match", "Try a different filter."));
+    // Big libraries have thousands of albums: tiles are added in chunks as you scroll.
+    clear(grid).append(list.length ? chunked(h("div.grid"), list, (a) => tile({ href: "#/local-album/" + a.key, title: a.title, sub: a.artist + (a.year ? " · " + a.year : ""), artId: a.artId,
+      onPlay: () => P.setQueue(a.tracks, 0, { shuffle: false }) }), 96) : emptyState("search", "No albums match", "Try a different filter."));
   };
   out.append(c.el, h("div.row.wrap", h("p.muted.small.grow", plural(albums.length, "album")),
     btn("album", "Album shuffle", () => import("./browse.js").then((m) => m.playAlbumShuffle(tracks)), "ghost sm")), grid);
@@ -206,8 +199,8 @@ function artistsView(tracks) {
     const q = norm(c.filter.value);
     const list = artists.filter((a) => match(q, a.name));
     list.sort(c.sort.value === "songs" ? (a, b) => b.tracks.length - a.tracks.length : (a, b) => collator.compare(a.name, b.name));
-    clear(listBox).append(list.length ? h("div.grid.artists", list.map((a) => tile({ href: "#/artist/" + encodeURIComponent(a.name), title: a.name, round: true, artId: a.artId,
-      sub: `${plural(a.albums.size, "album")} · ${plural(a.tracks.length, "song")}`, onPlay: () => P.setQueue(a.tracks.slice().sort(byDiscTrack), 0, { shuffle: false }) })))
+    clear(listBox).append(list.length ? chunked(h("div.grid.artists"), list, (a) => tile({ href: "#/artist/" + encodeURIComponent(a.name), title: a.name, round: true, artId: a.artId,
+      sub: `${plural(a.albums.size, "album")} · ${plural(a.tracks.length, "song")}`, onPlay: () => P.setQueue(a.tracks.slice().sort(byDiscTrack), 0, { shuffle: false }) }), 96)
       : emptyState("search", "No artists match", "Try a different filter."));
   };
   out.append(c.el, h("div.row.wrap", modeChips, h("span.grow"), countEl), listBox);

@@ -874,3 +874,46 @@ button.folder-row { width: 100%; text-align: left; background: none; border: 0; 
 .browse-tile span { font-size: 13px; opacity: .9; }
 .browse-tile.on, .browse-tile:focus-visible { border-color: var(--text); }
 :root[data-form="tv"] .browse-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+
+/* ---------------------------------------------------------- round 6: polish */
+/* Virtualised long lists: fixed row height (measured), spacers stand in for off-screen rows. */
+.vlist { position: relative; }
+.vlist > .item { height: var(--vrow, auto); min-height: 0; contain: layout style; }
+.vlist > .vpad { pointer-events: none; }
+.vlist > .v-away { position: absolute; left: 0; right: 0; top: 0; opacity: 0; pointer-events: none; }
+/* Lists clip their corners (overflow: hidden), so focus rings on rows sit inside the row. */
+.list > .item:focus-visible { outline-offset: -3px; }
+:root[data-form="tv"] .list > .item:focus, :root[data-input="gamepad"] .list > .item:focus { outline: 3px solid var(--accent); outline-offset: -4px; background: var(--accent-soft); border-radius: 0; }
+:root[data-form="tv"] .chip:focus, :root[data-form="tv"] .btn:focus, :root[data-form="tv"] .icon-btn:focus { box-shadow: 0 0 0 6px var(--accent-soft); }
+:root[data-form="tv"] .mini .icon-btn:focus { outline-offset: 1px; }
+/* High contrast: states that were only colour get a shape too. */
+:root[data-theme="contrast"] .item.track.playing { box-shadow: inset 6px 0 0 #ffd400; }
+:root[data-theme="contrast"] .item.track.playing .title { color: #ffd400; text-decoration: underline; }
+:root[data-theme="contrast"] .chip.on, :root[data-theme="contrast"] .icon-btn.on { outline: 2px solid #ffd400; outline-offset: 1px; }
+:root[data-theme="contrast"] .selecting .track.sel { box-shadow: inset 0 0 0 3px #ffd400; }
+:root[data-theme="contrast"] input.range { accent-color: #ffd400; }
+:root[data-theme="contrast"] .muted, :root[data-theme="contrast"] .sub { color: #e6e6e6; opacity: 1; }
+:root[data-theme="contrast"] .mini { border-top: 2px solid #fff; }
+@media (forced-colors: active) {
+  .item.track.playing { outline: 2px solid Highlight; outline-offset: -2px; }
+  .chip.on, .icon-btn.on { outline: 2px solid Highlight; }
+}
+/* Reduced motion: no pulsing equaliser bars, no spinning art. */
+:root[data-reducemotion] .eq-anim i { animation: none !important; transform: scaleY(.6); }
+
+/* Music quiz */
+.quiz { max-width: 640px; margin: 0 auto; }
+.quiz-stage { display: grid; place-items: center; gap: 14px; padding: 18px 0; text-align: center; }
+.quiz-ring { width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(var(--accent) calc(var(--p, 0) * 1turn), var(--accent-soft) 0); }
+.quiz-ring > button { width: 96px; height: 96px; border-radius: 50%; }
+.quiz-opts { display: grid; gap: 10px; }
+.quiz-opts .btn { justify-content: flex-start; text-align: left; min-height: 56px; white-space: normal; }
+.quiz-opts .btn.right { background: color-mix(in srgb, #2a9d50 30%, var(--panel)); border-color: #2a9d50; }
+.quiz-opts .btn.wrong { background: color-mix(in srgb, #d0453a 30%, var(--panel)); border-color: #d0453a; }
+:root[data-theme="contrast"] .quiz-opts .btn.right::after { content: " ✓"; }
+:root[data-theme="contrast"] .quiz-opts .btn.wrong::after { content: " ✗"; }
+.quiz-score { display: flex; gap: 18px; justify-content: center; flex-wrap: wrap; }
+/* Song notes */
+.np-songnote { white-space: pre-wrap; margin: 6px 0 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 6px; font-size: .92em; cursor: pointer; }
+.quiz-opts .btn:disabled { opacity: .55; cursor: default; }
+.quiz-opts .btn.right:disabled, .quiz-opts .btn.wrong:disabled { opacity: 1; color: var(--text); }
