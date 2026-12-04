@@ -3,6 +3,8 @@
 // trash, search and linked folders. Everything happens on this device.
 import { device, persistStorage, toast } from "../core/core.js";
 import { db, files, emit, prefs, hashStr } from "./store.js";
+import { fingerprint, legacyKey } from "./librarytools.js";
+import { crc32 } from "./zip.js";
 import { parseMeta, parseMoov, cameraName, sniff } from "./exif.js";
 import { isRawName, rawImage } from "./raw.js";
 import { parseSearchTokens, matchFilter, normLabel } from "./cullmath.js";
@@ -197,11 +199,27 @@ export async function importFiles(list, opts = {}) {
   const added = [];
   let dup = 0, failed = 0, i = 0;
   const progress = opts.quiet ? null : progressToast(media.length);
+  // Duplicate skipping by content: the same photo from another folder, renamed or copied
+  // twice is recognised by size + a checksum of its first and last 64 KB (librarytools.js).
+  const dedupe = opts.skipDuplicates !== false && !opts.force && !opts.id && !opts.handles;
+  let fpIndex = null, nameIndex = null;
+  if (dedupe) {
+    fpIndex = new Map(); nameIndex = new Map();
+    for (const it of lib.items.values()) { if (it.missing) continue; if (it.fp) fpIndex.set(it.fp, it); nameIndex.set(legacyKey(it.name, it.size, it.lastModified), it); }
+  }
   const work = async (file) => {
     const path = opts.paths ? opts.paths.get(file) || "" : "";
     const id = opts.id || itemId(file, path);
-    const prev = lib.items.get(id);
+    let prev = lib.items.get(id);
     const handle = opts.handles ? opts.handles.get(file) : null;
+    let fp = "";
+    if (dedupe && !(prev && !prev.missing)) {
+      try { fp = await fingerprint(file.size, async (a, b) => new Uint8Array(await file.slice(a, b).arrayBuffer()), crc32); } catch { fp = ""; }
+      const same = (fp && fpIndex.get(fp)) || nameIndex.get(legacyKey(file.name, file.size, file.lastModified));
+      if (same && same.id !== id) prev = same;
+      else if (fp) fpIndex.set(fp, { id, pending: true });
+    }
+    if (prev && prev.pending) { dup++; return; } // the same file twice in this batch
     if (prev && !prev.missing && !opts.force) {
       if (prev.trashed) { prev.trashed = 0; await saveItem(prev); added.push(prev); } else dup++;
       return;
@@ -227,6 +245,7 @@ export async function importFiles(list, opts = {}) {
         thumb: !!(th && th.thumb), missing: false, broken: !th && kind === "image",
       });
       if (opts.copyOf) it.copyOf = opts.copyOf;
+      if (fp) it.fp = fp;
       if (handle) await files.put("handles", id, handle);
       else await files.put("blobs", id, file);
       if (th && th.thumb) await files.put("thumbs", id, th.thumb);
@@ -250,6 +269,7 @@ export async function importFiles(list, opts = {}) {
     if (unshown.length) parts.push(unshown.some((it) => /\.(heic|heif)$/i.test(it.name)) ? `${unshown.length} HEIC photo${unshown.length === 1 ? "" : "s"} this browser can't show (kept, they'll open in a browser that can)` : `${unshown.length} this browser can't show`);
     if (parts.length) toast(parts.join(" · ") + ".");
   }
+  if (opts.stats) Object.assign(opts.stats, { added: added.length, dup, failed, total: media.length });
   emit("library");
   if (added.length) scheduleAnalysis();
   return added;
@@ -452,7 +472,7 @@ export async function deleteForever(ids) {
   emit("library");
 }
 export async function emptyTrash() { const ids = trashedItems().map((i) => i.id); await deleteForever(ids); return ids.length; }
-async function purgeOldTrash() {
+export async function purgeOldTrash() {
   const limit = Date.now() - prefs.trashDays * 86400000;
   const old = trashedItems().filter((i) => i.trashed < limit).map((i) => i.id);
   if (old.length) await deleteForever(old);
@@ -745,9 +765,9 @@ export async function reconnectFolders() {
 }
 
 // Folder picked through <input webkitdirectory> (no File System Access): copies in.
-export async function importFolderFiles(list) {
+export async function importFolderFiles(list, opts = {}) {
   const paths = new Map(list.map((f) => [f, f.webkitRelativePath || f.name]));
-  return importFiles(list, { paths });
+  return importFiles(list, { ...opts, paths });
 }
 
 // Drag-and-drop: files, and whole folders (handles where possible, else entries).

@@ -164,6 +164,24 @@ export function photoGrid(opts) {
     flat = groups.flatMap((g) => g.items);
     sel.order = flat.map((i) => i.id);
     clear(root);
+    // The first ~300 tiles (the first screens) are built now, across groups; everything
+    // else is filled in idle time, in order. A day-grouped timeline of 10,000 photos
+    // has thousands of small groups, so a per-group budget alone would build them all at once.
+    let budget = 300;
+    const queue = [];
+    const pump = () => {
+      if (my !== gen || (!root.isConnected && root.dataset.seen)) return;
+      if (root.isConnected) root.dataset.seen = "1";
+      let n = 0;
+      while (queue.length && n < 400) {
+        const q = queue[0];
+        const to = Math.min(q.g.items.length, q.at + (400 - n));
+        for (let i = q.at; i < to; i++) q.grid.append(tile(q.g.items[i], { onOpen: opts.onOpen, list }));
+        n += to - q.at; q.at = to;
+        if (q.at >= q.g.items.length) queue.shift();
+      }
+      if (queue.length) requestIdleCallbackish(pump);
+    };
     for (const g of groups) {
       const head = g.label ? h("div.ph-ghead",
         h("h3", g.label),
@@ -174,18 +192,14 @@ export function photoGrid(opts) {
           emit("selection");
         }, html: icon("select") })) : null;
       const grid = h("div.ph-grid" + (store.get("fit", false) ? ".fit" : ""));
-      const make = (from, to) => { for (let i = from; i < to; i++) grid.append(tile(g.items[i], { onOpen: opts.onOpen, list })); };
-      // big groups render in slices so the first screen appears at once
-      const first = Math.min(g.items.length, 240);
-      make(0, first);
-      if (g.items.length > first) {
-        let at = first;
-        // stops when the grid was rebuilt or left the page
-        const more = () => { if (my !== gen || (!root.isConnected && root.dataset.seen)) return; if (root.isConnected) root.dataset.seen = "1"; const to = Math.min(g.items.length, at + 400); make(at, to); at = to; if (at < g.items.length) requestIdleCallbackish(more); };
-        requestIdleCallbackish(more);
-      }
+      const first = Math.min(g.items.length, Math.max(0, budget));
+      for (let i = 0; i < first; i++) grid.append(tile(g.items[i], { onOpen: opts.onOpen, list }));
+      budget -= first;
+      // the rest is built in idle time (stops when the grid was rebuilt or left the page)
+      if (g.items.length > first) queue.push({ g, grid, at: first });
       root.append(h("section.ph-group", { dataset: { key: g.key, t: String(g.items[0] ? g.items[0].taken : 0) } }, head, grid));
     }
+    if (queue.length) requestIdleCallbackish(pump);
     markSel();
   };
   const markSel = () => {

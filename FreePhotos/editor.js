@@ -10,8 +10,9 @@
 import { h, icon, iconBtn, clear, toast, menu, confirmDialog, promptDialog, device, clamp, haptic, pickFiles, downloadBlob, fmt } from "../core/core.js";
 import { store, db } from "./store.js";
 import { getEdit, saveEdit, clearEdit, thumbFrom, lib } from "./library.js";
-import { loadBitmap, render, renderAsync, releaseCanvas, drawOverlays, hitOverlay, makeCanvas, FONTS, dropBitmaps } from "./render.js";
-import { cancelLane } from "./pixjob.js";
+import { loadBitmap, render, renderAsync, releaseCanvas, drawOverlays, hitOverlay, makeCanvas, FONTS, dropBitmaps, outputSize, cpuPreviewWork } from "./render.js";
+import { cancelLane, workersAvailable } from "./pixjob.js";
+import { makeProgressive, lowSize, sameShape } from "./progressive.js";
 import { announceOpen } from "./tabsync.js";
 import { defaultRecipe, normalizeRecipe, ADJUST, FILTERS, HSL_BANDS, ASPECTS, fitAspect, clampCrop, rotatedSize, pasteInto, autoEnhance, monotoneCurve, isIdentity, recipeSummary, LOCAL_ADJ, LOCAL_POSITIVE, makePreset, parsePreset, presetToCode, presetFromCode, levelsLUT, autoLevels, IDENTITY_LEVELS, copyForClipboard, pasteParts, croppedSize } from "./recipe.js";
 import { loadLuts, lutList, importCubeFile, deleteLutFile, downloadLook } from "./luts.js";
@@ -124,6 +125,31 @@ export async function openEditor(item, opts = {}) {
 
   /* ---------- rendering ---------- */
   const stageMax = () => { const rc = stage.getBoundingClientRect(); return Math.max(320, Math.round(Math.max(rc.width, rc.height) * Math.min(2, devicePixelRatio || 1))); };
+  // Progressive preview in the pixel worker (progressive.js): low-res first, then full.
+  const PROGRESSIVE_MIN = 360000; // smaller previews are quick enough on the main thread
+  const prog = makeProgressive({
+    low: async (job) => {
+      const L = lowSize(job.dims.w, job.dims.h);
+      const c = await renderAsync(draftSrc, job.recipe, { ...job.ropts, maxSide: Math.max(L.w, L.h), lane: "preview" });
+      if (!root.isConnected) { releaseCanvas(c); return null; }
+      const up = makeCanvas(job.dims.w, job.dims.h), x = up.getContext("2d");
+      x.imageSmoothingQuality = "high"; x.drawImage(c, 0, 0, up.width, up.height);
+      releaseCanvas(c);
+      return up;
+    },
+    full: (job) => renderAsync(proxy, job.recipe, { ...job.ropts, lane: "preview" }),
+    show: (c, job, stage) => {
+      if (!c) return;
+      if (!root.isConnected || job.key !== baseKey) { releaseCanvas(c); return; }
+      const old = base; base = c; if (old && old !== c) releaseCanvas(old);
+      previewStage = stage;
+      schedule(job.draft);
+    },
+    cancel: () => cancelLane("preview"),
+    drop: (c) => c && releaseCanvas(c),
+    onError: (e) => { console.warn("FreePhotos: preview worker failed", e); },
+  });
+  let previewStage = "";
   function schedule(isDraft = false) { draft = isDraft && live; if (!queued) { queued = true; requestAnimationFrame(paint); } }
   function paint() {
     queued = false;
@@ -136,9 +162,27 @@ export async function openEditor(item, opts = {}) {
     const geo = quadView ? { ...rr, warp: null } : rr;
     const key = JSON.stringify([{ ...geo, overlays: pixOv, crop: cropMode ? null : rr.crop }, cropMode, quadView, draft, comparing, stageMax(), useGL]);
     if (key !== baseKey || !base) {
-      try { base = render(src, { ...geo, overlays: pixOv }, { maxSide: stageMax(), uncropped: cropMode, noOverlays: true, gl: useGL }); }
-      catch (e) { if (!useGL) throw e; useGL = false; base = render(src, { ...geo, overlays: pixOv }, { maxSide: stageMax(), uncropped: cropMode, noOverlays: true }); }
-      baseKey = key;
+      const pr = { ...geo, overlays: pixOv };
+      const ropts = { maxSide: stageMax(), uncropped: cropMode, noOverlays: true };
+      const dims = outputSize(proxy, pr, ropts);
+      if (workersAvailable() && dims.w * dims.h > PROGRESSIVE_MIN && cpuPreviewWork(pr, useGL)) {
+        // Slow CPU stage (detail, effects, masks, retouching): render in the pixel worker,
+        // a quick low-resolution pass first, then the full preview. Meanwhile the last
+        // frame stays up (or the bare geometry, the first time / when the shape changed).
+        if (!base || !sameShape({ w: base.width, h: base.height }, dims) || base.width !== dims.w) {
+          const old = base;
+          base = render(proxy, pr, { ...ropts, noPixels: true });
+          releaseCanvas(old);
+          prog.forget();
+        }
+        baseKey = key;
+        prog.request({ key, lowKey: JSON.stringify([pr, cropMode, quadView, ropts.maxSide]), wantFull: !draft, recipe: pr, ropts, dims, draft });
+      } else {
+        try { base = render(src, { ...geo, overlays: pixOv }, { maxSide: stageMax(), uncropped: cropMode, noOverlays: true, gl: useGL }); }
+        catch (e) { if (!useGL) throw e; useGL = false; base = render(src, { ...geo, overlays: pixOv }, { maxSide: stageMax(), uncropped: cropMode, noOverlays: true }); }
+        baseKey = key; previewStage = "sync";
+        prog.forget();
+      }
     }
     if (view.width !== base.width || view.height !== base.height) { view.width = base.width; view.height = base.height; }
     const ctx = view.getContext("2d");
@@ -1137,6 +1181,7 @@ export async function openEditor(item, opts = {}) {
     sync.close();
     clearTimeout(detailTimer); clearTimeout(histTimer);
     cancelLane("detail");
+    prog.close();
     root.remove();
     // give the pixel memory back now (phones run out long before the garbage collector runs)
     for (const c of [base, orig, detail, view]) releaseCanvas(c);
@@ -1320,7 +1365,7 @@ export async function openEditor(item, opts = {}) {
   });
 
   const api = { close, save, undo, redo, setTool, toggleSplit, recipe: () => r, item, render: () => paint(), gpu: () => useGL,
-    cycleZoom, setZoom, zoom: () => zoom, toggleHisto, toggleClip, pasteSome, lens: () => { setTool("adjust"); requestAnimationFrame(() => { const g = panel.querySelector(".ed-lens"); g && g.scrollIntoView({ block: "start" }); }); },
+    cycleZoom, setZoom, zoom: () => zoom, previewState: () => (prog.busy() ? "rendering " + (prog.stage() || "queued") : previewStage || "sync"), toggleHisto, toggleClip, pasteSome, lens: () => { setTool("adjust"); requestAnimationFrame(() => { const g = panel.querySelector(".ed-lens"); g && g.scrollIntoView({ block: "start" }); }); },
     healBrush: () => { heal.mode = "brush"; setTool("heal"); }, colourRange: () => { setTool("masks"); addMask("colorrange"); } };
   modes.editor = api;
   histB.classList.toggle("on", histOn); histo.hidden = !histOn;

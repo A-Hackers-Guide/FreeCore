@@ -16,6 +16,7 @@ import { createWith } from "./create.js";
 import { pasteEditsTo, pasteSomeTo, applyFilterTo, applyPresetTo } from "./batch.js";
 import { ruleAlbums } from "./library.js";
 import { describeRules } from "./rules.js";
+import { quickChips, applyQuick, quickValue, memoryReelsSection, trashSummary, storageBreakdownCard, albumZipDialog, importFolderDialog } from "./libraryui.js";
 
 export const ctx = { albumId: null, trash: false };
 const open = (albumId) => (it, list) => openViewer(list, list.indexOf(it), { albumId });
@@ -28,8 +29,7 @@ export async function addPhotos() {
 }
 export async function addFolder() {
   if (canLinkFolder()) return linkFolder();
-  const f = await pickFiles({ directory: true });
-  if (f.length) importFolderFiles(f);
+  return importFolderDialog();
 }
 export function addMenu(e) {
   menu(e, [
@@ -37,7 +37,7 @@ export function addMenu(e) {
     { label: "Take a photo or video", icon: "camera", onclick: () => openCameraImport() },
     { label: "Scan a document", icon: "docScan", onclick: () => go("#/create/scan") },
     canLinkFolder() ? { label: "Link a folder (stays in place)…", icon: "folder", onclick: () => linkFolder() } : null,
-    { label: canLinkFolder() ? "Copy a folder into FreePhotos…" : "Add a folder…", icon: "folder", onclick: async () => { const f = await pickFiles({ directory: true }); if (f.length) importFolderFiles(f); } },
+    { label: canLinkFolder() ? "Copy a folder into FreePhotos (skips duplicates)…" : "Add a folder (skips duplicates)…", icon: "folder", onclick: () => importFolderDialog() },
     "-",
     { label: "Tip: drag & drop or paste (Ctrl+V) photos anywhere", icon: "info", onclick: () => {} },
   ]);
@@ -71,11 +71,16 @@ export function photosPage() {
       iconBtn("select", "Select", () => { const l = grid ? grid.items() : []; if (l.length) setSelection([l[0].id], l[0].id); toast("Tap photos to select them. Shift-click selects a range.", { ms: 2500 }); }),
       h("button.btn.primary.sm", { type: "button", onclick: addMenu }, h("span", { html: icon("add"), style: "display:contents" }), "Add")));
   const scrub = h("div.scrubber", { "aria-hidden": "true" });
-  const page = h("div.page.photos-page", head, banners, memBox, body, scrub);
+  const quickBox = h("div.quick-box");
+  const page = h("div.page.photos-page", head, quickBox, banners, memBox, body, scrub);
 
   const render = () => {
-    const items = allItems();
-    count.textContent = items.length ? fmt.num(items.length) + " items" : "";
+    const everything = allItems();
+    const items = applyQuick(everything);
+    const q = quickValue();
+    count.textContent = everything.length ? (q !== "all" ? `${fmt.num(items.length)} of ${fmt.num(everything.length)} items` : fmt.num(everything.length) + " items") : "";
+    clear(quickBox);
+    if (everything.length) quickBox.append(quickChips(everything, () => render()));
     clear(banners);
     if (lib.needsPermission.length) banners.append(h("div.note", h("span", { html: icon("folder"), style: "display:contents" }),
       h("div.grow", `FreePhotos needs your OK to read ${lib.needsPermission.map((d) => `"${d.name}"`).join(", ")} again.`),
@@ -83,18 +88,19 @@ export function photosPage() {
     const missing = items.filter((i) => i.missing).length;
     if (missing) banners.append(h("div.note", h("span", { html: icon("warning"), style: "display:contents" }), h("div.grow", `${missing} item${missing === 1 ? "" : "s"} came from a backup without the files. Add the same files again to bring them back with their albums, favourites and edits.`)));
     clear(memBox);
-    const mem = onThisDay(items, { spread: 1 });
+    const mem = q === "all" ? onThisDay(items, { spread: 1 }) : [];
     if (mem.length) {
       memBox.append(h("div.section", h("h2", "Memories"), h("a.small", { href: "#/memories" }, "See all")),
         h("div.mem-shelf", mem.map((m) => h("button.mem-card", { type: "button", onclick: () => startSlideshow(m.items, 0, { transition: "kenburns", music: store.get("memMusic", true) ? "generated" : undefined }) }, thumbImg(m.items[0]), h("span.mem-label", m.label), h("span.mem-sub", plural(m.items.length, "item"))))));
     }
-    if (!items.length) { clear(body); body.append(firstRun()); grid = null; gridKey = ""; return; }
+    if (!everything.length) { clear(body); body.append(firstRun()); grid = null; gridKey = ""; return; }
+    if (!items.length) { clear(body); body.append(emptyState("filter", "No photos match", "Nothing in your library has this rating or flag yet.", h("button.btn.primary", { type: "button", onclick: () => { store.set("quick", "all"); render(); } }, "Show all"))); grid = null; gridKey = ""; return; }
     const sort = store.get("sort", "taken-desc");
     const dated = isDateSort(sort);
     groupChips.hidden = !dated;
     // Same layout as before (a favourite or rating changed, a photo was added): update the
     // existing grid in place instead of rebuilding thousands of tiles.
-    const key = [sort, level(), store.get("fit", false)].join("|");
+    const key = [sort, level(), store.get("fit", false), q].join("|");
     if (grid && key === gridKey && grid.isConnected) { grid.refresh(sortItems(items, sort)); buildScrubber(dated && level() !== "all"); return; }
     gridKey = key;
     clear(body);
@@ -253,6 +259,7 @@ export function albumPage({ id }) {
       ruleMenu,
       a.items.length ? iconBtn("slideshow", "Slideshow", () => startSlideshow(grid.items(), 0)) : null,
       a.items.length ? iconBtn("share", "Share all", () => shareItems(a.items)) : null,
+      a.items.length ? iconBtn("archive", "Export album as ZIP", () => albumZipDialog(a.items, a.name)) : null,
       a.manual ? iconBtn("add", "Add photos", async () => { const got = await pickPhotos({ title: "Add to " + a.name, kind: null, max: 500 }); if (got.length) { const n = await addToAlbum(id, got.map((i) => i.id)); toast(`Added ${n}.`); } }) : null,
       a.manual ? iconBtn("more", "Album options", (e) => menu(e, [
         { label: "Rename", icon: "edit", onclick: async () => { const n = await promptDialog("Rename album", { value: a.name }); if (n) updateAlbum(id, { name: n }); } },
@@ -286,7 +293,8 @@ export function memoriesPage() {
       h("a.btn.ghost.sm", { href: "#/create/year" }, "Year in review"),chipRow([[0, "This day"], [1, "± 1 day"], [3, "± 3 days"], [7, "This week"]], spread, (v) => { store.set("memSpread", +v); go("#/memories?s=" + v); }), h("span.muted.small", new Date().toLocaleDateString(undefined, { day: "numeric", month: "long" })))),
     ...(mem.length ? mem.map((m) => h("section.mem-year",
       h("div.section", h("h2", m.label), h("span.muted.small", String(m.year)), h("button.btn.ghost.sm", { type: "button", onclick: () => startSlideshow(m.items, 0, { transition: "kenburns", music: store.get("memMusic", true) ? "generated" : undefined }) }, h("span", { html: icon("slideshow"), style: "display:contents" }), "Play")),
-      photoGrid({ items: m.items, group: "none", onOpen: open(null) }))) : [emptyState("sparkle", "No memories today", "Photos taken on this day in earlier years show up here. The more years in your library, the more memories.")]));
+      photoGrid({ items: m.items, group: "none", onOpen: open(null) }))) : [emptyState("sparkle", "No memories today", "Photos taken on this day in earlier years show up here. The more years in your library, the more memories.")]),
+    memoryReelsSection());
   return page;
 }
 
@@ -331,6 +339,7 @@ export function trashPage() {
           btn("restore", "Restore all", async () => { const n = await restore(items.map((i) => i.id)); toast(`Restored ${n}.`); }, "ghost sm"),
           btn("delete", "Empty trash", async () => { if (await confirmDialog("Empty the trash?", `${plural(items.length, "item")} will be removed from FreePhotos for good. This can't be undone. Files in linked folders stay on your disk.`, "Delete forever", true)) { const n = await emptyTrash(); toast(`Deleted ${n} for good.`); } }, "danger sm")) : null),
       h("p.muted.small", `Items stay here for ${store.get("trashDays", 30)} days, then are removed for good. Select some to restore or delete them now.`),
+      trashSummary(items),
       items.length ? photoGrid({ items, group: "none", keepOrder: true, onOpen: open(null) }) : emptyState("delete", "Trash is empty", "Deleted photos wait here for a while before they're gone."));
   };
   render();
@@ -358,6 +367,7 @@ export function libraryPage() {
           info.persisted ? h("span.badge", "Protected from clean-up") : h("button.btn.sm.primary", { type: "button", onclick: async () => { const ok = await persistStorage(); toast(ok ? "Your photos are now protected from automatic clean-up." : "The browser didn't allow it. Installing FreePhotos as an app usually helps."); render(); } }, "Keep my photos safe"),
           h("button.btn.sm.ghost", { type: "button", onclick: async () => { const n = await markMissing(); toast(n ? `Updated ${n} items.` : "Every item has its file."); } }, "Check for missing files")),
         h("p.small.muted", "Your photos never leave this device unless you share or download them. Backups (Settings → Backup & move) include albums, favourites, tags and edits, but not the photo files themselves.")),
+      storageBreakdownCard(),
       storageManager(),
       h("div.section", h("h2", "Linked folders")),
       canLinkFolder() ? null : h("p.muted.small", "This browser can't link folders. Use Add → Add a folder to copy photos in instead."),
@@ -384,10 +394,11 @@ function storageManager() {
   const vids = copied.filter((i) => i.kind === "video"), shots = copied.filter((i) => i.screenshot);
   const sum = (l) => l.reduce((s, i) => s + (i.size || 0), 0);
   const tip = (ic, label, list, href) => list.length ? h("a.item", { href }, h("span.thumb", { html: icon(ic) }), h("span.meta", h("span.title", label), h("span.sub", `${list.length} · ${fmt.bytes(sum(list))}`))) : null;
+  const assistant = h("a.item.primary-item", { href: "#/cleanup" }, h("span.thumb", { html: icon("storage") }), h("span.meta", h("span.title", "Free up space assistant"), h("span.sub", "Large videos, screenshots and blurry photos, with the space each would free")));
   const dupesHint = h("a.item", { href: "#/smart?t=dupes" }, h("span.thumb", { html: icon("dupe") }), h("span.meta", h("span.title", "Duplicates & similar shots"), h("span.sub", "Review and keep the best one")));
   return h("div.stack",
     h("div.section", h("h2", "Free up space")),
-    h("div.list", dupesHint,
+    h("div.list", assistant, dupesHint,
       tip("blurOn", "Blurry photos", all.filter((i) => i.kind === "image" && i.an && i.an.d > 0.004 && i.an.s < 14), "#/smart?t=blurry"),
       tip("phone", "Screenshots", shots, "#/smart?t=shots"),
       tip("movie", "Videos (largest files)", vids, "#/album/smart%3Avideos"),
@@ -477,6 +488,7 @@ export function buildActionBar() {
       { label: "Remove favourite", icon: "heartOutline", onclick: () => setFav(items.map((i) => i.id), false) },
       ctx.albumId ? { label: "Remove from this album", icon: "remove", onclick: async () => { await removeFromAlbum(ctx.albumId, items.map((i) => i.id)); clearSelection(); } } : null,
       { label: "Download originals", icon: "file", onclick: () => downloadItems(items, { original: true }) },
+      { label: "Export originals as ZIP (remove location)…", icon: "archive", onclick: () => albumZipDialog(items, "FreePhotos selection") },
       { label: "Batch export to ZIP…", icon: "archive", onclick: () => { const imgs = items.filter((i) => i.kind === "image"); if (!imgs.length) { toast("Batch export works on photos."); return; } createWith("batch", imgs); clearSelection(); } },
       { label: "Shift date & time…", icon: "history", onclick: () => import("./insights.js").then((m) => m.shiftDatesDialog(items)) },
       { label: "List as spreadsheet (CSV)…", icon: "file", onclick: () => import("./toolsui.js").then((m) => m.exportCatalog(items)) },
@@ -525,4 +537,4 @@ export async function trashSelected() {
   clearSelection();
   toast(`Moved ${ids.length} to trash`, { action: "Undo", onAction: () => restore(ids), ms: 6000 });
 }
-void selecting; void thumbURL; void hiddenItems;
+void selecting; void thumbURL; void hiddenItems; void importFolderFiles;

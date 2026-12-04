@@ -30,22 +30,34 @@ export const files = guard(openDB("freephotos-files", ["blobs", "thumbs", "handl
 
 /* ---------------------------------------------------------------- events */
 const bus = new EventTarget();
-export const emit = (type, detail) => bus.dispatchEvent(new CustomEvent(type, { detail }));
+export const emit = (type, detail) => { const r = bus.dispatchEvent(new CustomEvent(type, { detail })); if (watched.size) sweep(); return r; };
 export function on(type, fn) {
   const f = (e) => fn(e.detail);
   bus.addEventListener(type, f);
   return () => bus.removeEventListener(type, f);
 }
 // Listener that unsubscribes itself once `node` has left the document.
-export function onWhile(node, type, fn) {
-  let seen = false;
-  const off = on(type, (d) => {
-    if (node.isConnected) { seen = true; fn(d); }
-    else if (seen) off();
-  });
-  setTimeout(() => { if (!seen && !node.isConnected) off(); }, 30000);
-  return off;
+// Every such listener is kept in one list that is swept after each page change and
+// on every event: a page that was shown and is gone (or never showed up within 30 s)
+// lets go of its listener at once, so long sessions don't keep old grids of
+// thousands of tiles alive.
+const watched = new Set();
+function sweep() {
+  const now = Date.now();
+  for (const w of watched) {
+    if (w.node.isConnected) w.seen = true;
+    else if (w.seen || now - w.t > 30000) w.off();
+  }
 }
+export function onWhile(node, type, fn) {
+  const w = { node, seen: false, t: Date.now(), off: null };
+  const offBus = on(type, (d) => { if (node.isConnected) { w.seen = true; fn(d); } else if (w.seen) w.off(); });
+  w.off = () => { offBus(); watched.delete(w); };
+  watched.add(w);
+  return w.off;
+}
+if (typeof addEventListener === "function") addEventListener("hashchange", () => { setTimeout(sweep, 50); setTimeout(sweep, 1500); });
+export { sweep as sweepListeners };
 
 /* ------------------------------------------------------------ preferences */
 export const prefs = {

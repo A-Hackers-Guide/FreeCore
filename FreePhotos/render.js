@@ -202,17 +202,24 @@ function frameDraw(ctx, src, r, crop, outW, outH, fw, fh) {
   ctx.restore();
 }
 // Geometry + crop into an output canvas of the right size.
-function geometryStage(src, recipe, opts) {
+// Output size of render(src, recipe, opts) without rendering anything.
+export function outputSize(src, recipe, opts = {}) {
   const r = normalizeRecipe(recipe);
   const { w: fw, h: fh } = rotatedSize(src.width, src.height, r.rotate);
   const crop = opts.uncropped || !r.crop ? { x: 0, y: 0, w: 1, h: 1 } : r.crop;
   const cw = fw * crop.w, ch = fh * crop.h;
-  let outW, outH;
-  if (opts.outW && opts.outH) { outW = opts.outW; outH = opts.outH; }
-  else {
-    const k = opts.maxSide ? Math.min(1, opts.maxSide / Math.max(cw, ch)) : 1;
-    outW = Math.max(1, Math.round(cw * k)); outH = Math.max(1, Math.round(ch * k));
-  }
+  if (opts.outW && opts.outH) return { w: opts.outW, h: opts.outH, r, fw, fh, crop, cw, ch };
+  const k = opts.maxSide ? Math.min(1, opts.maxSide / Math.max(cw, ch)) : 1;
+  return { w: Math.max(1, Math.round(cw * k)), h: Math.max(1, Math.round(ch * k)), r, fw, fh, crop, cw, ch };
+}
+// Would render() run the slow per-pixel stage on the CPU (main thread) for this recipe?
+// With the GPU preview only colour runs on the GPU; detail, effects, masks and retouching don't.
+export const cpuPreviewWork = (recipe, gl = false) => {
+  const r = normalizeRecipe(recipe);
+  return needsPre(r) || (hasPixelOps(r) && (!gl || needsCpuAfterColor(r)));
+};
+function geometryStage(src, recipe, opts) {
+  const { w: outW, h: outH, r, fw, fh, crop, cw, ch } = outputSize(src, recipe, opts);
   const out = makeCanvas(outW, outH);
   const ctx = out.getContext("2d", { willReadFrequently: true });
   ctx.imageSmoothingQuality = "high";

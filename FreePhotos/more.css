@@ -50,3 +50,45 @@
 /* ---------- TV / remote ---------- */
 :root[data-form="tv"] .rule-row .input, :root[data-form="tv"] .jump-list .chip { min-height: 48px; }
 :root[data-form="tv"] .keys-table { font-size: 1.05rem; }
+
+/* ---------- round 7: quick filters, similar, look back, storage, clean-up ---------- */
+.quick-box:empty { display: none; }
+.quick-box { margin: -4px 0 10px; }
+.quick-chips { flex-wrap: wrap; }
+:root[data-form="phone"] .quick-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+:root[data-form="phone"] .quick-chips .chip { flex: none; }
+button.back-link { border: 0; background: none; cursor: pointer; }
+.sim-target { display: flex; gap: 14px; align-items: center; margin: 0 0 14px; }
+.sim-thumb { width: 96px; height: 96px; flex: none; border-radius: var(--radius); overflow: hidden; padding: 0; background: var(--panel-2); border: 0; }
+.sim-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.mem-reels { margin-top: 18px; }
+.mem-reels .section { flex-wrap: wrap; gap: 8px; }
+.reel-shelf { grid-auto-columns: 150px; }
+.storage-breakdown { margin-top: 14px; }
+.sb-rows { display: grid; gap: 4px; }
+.sb-row { display: grid; grid-template-columns: minmax(90px, 180px) 1fr auto; grid-template-areas: "l b v" "l s s"; gap: 2px 12px; align-items: center; padding: 6px 8px; border-radius: 10px; color: inherit; text-decoration: none; }
+a.sb-row:hover, a.sb-row:focus-visible { background: var(--panel-2); }
+.sb-label { grid-area: l; font-weight: 600; min-width: 0; }
+.sb-bar { grid-area: b; height: 8px; border-radius: 99px; background: var(--panel-2); overflow: hidden; }
+.sb-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.sb-val { grid-area: v; font-variant-numeric: tabular-nums; font-size: .92rem; text-align: right; }
+.sb-sub { grid-area: s; }
+@media (max-width: 520px) {
+  .sb-row { grid-template-columns: 1fr auto; grid-template-areas: "l v" "b b" "s s"; }
+}
+.list .item.primary-item .thumb { background: var(--accent-soft); }
+.list .item.primary-item .thumb svg { fill: var(--accent); }
+.clean-tabs { margin: 0 0 8px; }
+.clean-tabs .chip svg { width: 18px; height: 18px; fill: currentColor; margin-right: 4px; vertical-align: -3px; }
+.clean-actions { align-items: center; margin: 4px 0 12px; }
+.clean-actions .btn svg { width: 18px; height: 18px; fill: currentColor; }
+:root[data-form="phone"] .clean-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+:root[data-form="phone"] .clean-tabs .chip { flex: none; }
+:root[data-form="phone"] .clean-actions .small { flex-basis: 100%; }
+.trash-left { margin-top: 4px; }
+/* TV / remote: bigger targets and a clear focus ring on the new screens */
+:root[data-form="tv"] .quick-chips .chip, :root[data-form="tv"] .clean-tabs .chip, :root[data-form="tv"] .storage-breakdown .chip { min-height: 48px; padding-inline: 18px; }
+:root[data-form="tv"] .sb-row { padding: 10px 12px; }
+:root[data-form="tv"] .sb-row:focus-visible, :root[data-form="tv"] .reel-card:focus-visible, :root[data-form="tv"] .sim-thumb:focus-visible { outline: 4px solid var(--accent); outline-offset: 3px; }
+:root[data-form="tv"] .reel-shelf { grid-auto-columns: 200px; }
+:root[data-form="tv"] .sim-thumb { width: 140px; height: 140px; }

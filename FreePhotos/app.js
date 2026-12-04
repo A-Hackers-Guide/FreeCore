@@ -2,7 +2,7 @@
 // Entry point: shell, routes, commands, shortcuts, OS integrations (file
 // handlers, share target, drag & drop, paste), device adaptations and settings.
 import "./icons.js";
-import { h, shell, makeRouter, boot, shortcut, extraSettings, toast, iconBtn, menu, device, gamepadMap, registerCommand, storageInfo, fmt, confirmDialog, notify, onboarding, debounce, shuffleArray, plural } from "../core/core.js";
+import { h, shell, makeRouter, boot, shortcut, extraSettings, toast, iconBtn, menu, device, gamepadMap, registerCommand, storageInfo, fmt, confirmDialog, notify, onboarding, resetOnboarding, debounce, shuffleArray, plural } from "../core/core.js";
 import { store, prefs, on } from "./store.js";
 import { lib, loadLibrary, importFiles, filesFromDrop, linkDroppedFolder, allItems, setFav, byTaken, setRating, setFlag, analyzeLibrary } from "./library.js";
 import { yearPicks } from "./create.js";
@@ -24,7 +24,9 @@ import { LABELS, nextLabel } from "./cullmath.js";
 import { setLabel, analysisState } from "./library.js";
 import { eventsPage, jumpToDate } from "./eventsview.js";
 import { initTabSync } from "./tabsync.js";
-import { applyRemoteEdit } from "./library.js";
+import { applyRemoteEdit, purgeOldTrash } from "./library.js";
+import { similarPage, cleanupPage, playLatestReel, albumZipDialog, importFolderDialog } from "./libraryui.js";
+import { QUICK } from "./librarytools.js";
 
 // Edits saved in another FreePhotos tab on this device refresh this one (tabsync.js).
 initTabSync({ onSaved: applyRemoteEdit });
@@ -51,6 +53,7 @@ const { main } = shell({
     { href: "#/album/smart%3Arecent", label: "Recently added", icon: "history" },
     { href: "#/hidden", label: "Hidden", icon: "lock" },
     { href: "#/trash", label: "Trash", icon: "delete" },
+    { href: "#/cleanup", label: "Free up space", icon: "storage" },
     { href: "#/library", label: "Folders & storage", icon: "folder" },
   ],
   topActions: [
@@ -70,6 +73,7 @@ const { main } = shell({
       { label: "Hidden", icon: "lock", onclick: () => go("#/hidden") },
       { label: "Videos", icon: "movie", onclick: () => go("#/album/smart%3Avideos") },
       { label: "Trash", icon: "delete", onclick: () => go("#/trash") },
+      { label: "Free up space", icon: "storage", onclick: () => go("#/cleanup") },
       { label: "Folders & storage", icon: "folder", onclick: () => go("#/library") },
       { label: "Shortcuts & gestures", icon: "keyboard", onclick: () => import("./toolsui.js").then((m) => m.shortcutsSheet()) },
     ]), "top-more"),
@@ -101,21 +105,62 @@ router
   .add("/insights", whenLoaded(() => insightsPage()))
   .add("/faces", whenLoaded((p, q) => facesPage(q)))
   .add("/cull", whenLoaded((p, q) => cullPage(q)))
+  .add("/similar", whenLoaded((p, q) => similarPage(q)))
+  .add("/cleanup", whenLoaded((p, q) => cleanupPage(q)))
   .add("/create", () => createHub())
   .add("/create/:id", whenLoaded((p) => createPage(p.id) || notFound()));
 router.onChange((path) => { document.documentElement.dataset.route = path.split("/")[1] || "home"; });
 router.render();
 loadLibrary().then(() => { router.render(); handleShareTarget(); setTimeout(firstTour, 1200); });
-// A short first-run tour (shown once; Esc skips it).
+
+// modes.editor is set by the photo, video and camera editors: turn it into an event
+// (and <html data-editing>) so other parts can step aside while an editor is open.
+{
+  let cur = modes.editor;
+  Object.defineProperty(modes, "editor", { configurable: true, enumerable: true, get: () => cur, set: (v) => {
+    const was = !!cur; cur = v;
+    if (was !== !!v) { document.documentElement.toggleAttribute("data-editing", !!v); dispatchEvent(new CustomEvent("photos:editor", { detail: !!v })); }
+  } });
+}
+
+// A short first-run tour (shown once; Esc skips it). Never over an editor: not
+// started while the photo / video editor, the viewer, a slideshow, a dialog or a
+// full-screen create tool (#/create/...) is open; if one opens mid-tour the tour
+// is put away unseen and offered again once the user is back in the library.
+const TOUR_ID = "photos";
+let touring = false, tourWanted = false, tourRetry = 0, tourTries = 0;
+const editorRoute = () => /^#\/create\/./.test(location.hash || "");
+const tourBlocked = () => !!(document.querySelector(".backdrop, .editor") || modes.viewer || modes.slideshow || modes.editor || editorRoute());
+const tourSeen = () => { try { return !!localStorage.getItem("freecore.tour." + TOUR_ID); } catch { return true; } };
 function firstTour() {
-  if (device.form === "tv" || document.querySelector(".backdrop") || modes.viewer || modes.slideshow || modes.editor) return;
-  onboarding("photos", [
+  clearTimeout(tourRetry);
+  if (touring || device.form === "tv" || tourSeen()) { tourWanted = false; return; }
+  if (tourBlocked()) {
+    tourWanted = true;
+    if (++tourTries < 60) tourRetry = setTimeout(firstTour, 4000); // back in the library later
+    return;
+  }
+  tourWanted = false; touring = true;
+  onboarding(TOUR_ID, [
     { target: ".top-add", title: "Add your photos", text: "Pick photos, link a folder, or just drag them onto this window. They stay on this device." },
     { target: 'a[href="#/search"]', title: "Search everything", text: "Dates, places, cameras, colours, tags and ratings, like \"beach 2023\" or \"4 stars\"." },
     { target: 'a[href="#/albums"]', title: "Albums that fill themselves", text: "Make normal albums, or smart albums from rules such as \"rated 4+ this year\"." },
     { title: "Every action at your fingertips", text: "Press Ctrl+K (Cmd+K on a Mac) for the command palette, or ? for the shortcuts of the screen you're on." },
-  ]).catch(() => {});
+  ]).catch(() => {}).finally(() => { touring = false; });
 }
+// Put a running tour away without counting it as seen (its own Skip button, so no
+// key event reaches the editor), and offer it again later.
+function deferTour() {
+  const layer = document.querySelector(".fc-tour-layer");
+  if (!touring || !layer) return;
+  const skip = [...layer.querySelectorAll("button")].find((b) => b.textContent.trim() === "Skip");
+  if (skip) skip.click(); else layer.remove();
+  resetOnboarding(TOUR_ID);
+  touring = false; tourWanted = true; tourTries = 0;
+  clearTimeout(tourRetry); tourRetry = setTimeout(firstTour, 4000);
+}
+addEventListener("photos:editor", (e) => { if (e.detail) deferTour(); else if (tourWanted) { clearTimeout(tourRetry); tourRetry = setTimeout(firstTour, 1500); } });
+addEventListener("hashchange", () => { if (editorRoute()) deferTour(); });
 
 /* --------------------------------------------------------------- commands */
 const cmd = (id, label, icon, run, extra = {}) => registerCommand({ id: "photos:" + id, label, icon, run, ...extra });
@@ -204,6 +249,20 @@ for (const l of LABELS) cmd("label-" + l.id, "Colour label: " + l.name.toLowerCa
 cmd("edit", "Edit this photo or video", "edit", () => { const v = modes.viewer; const it = v ? v.current() : selectedItems()[0]; if (it) (v ? v.edit() : editAny(it)); else toast("Open or select a photo first."); }, { key: "E" });
 for (const [v, l] of [["day", "days"], ["month", "months"], ["year", "years"], ["all", "one grid"]]) cmd("group-" + v, "Group photos by " + l, "grid", () => { store.set("group", v); go("#/"); router.render(); });
 
+// Round 7: similar photos, memories by month / year, quick filters, clean-up, ZIP, folder import.
+const currentPhoto = () => { const v = modes.viewer; return v ? v.current() : selectedItems()[0]; };
+cmd("similar", "Similar photos (to the open or selected photo)", "dupe", () => { const it = currentPhoto(); if (!it || it.kind !== "image") return toast("Open or select a photo first."); if (modes.viewer) modes.viewer.back(); go("#/similar?id=" + encodeURIComponent(it.id)); }, { keywords: ["more like this", "look alike", "same scene", "perceptual"] });
+cmd("cleanup", "Free up space assistant", "storage", () => go("#/cleanup"), { keywords: ["clean up", "storage", "space", "disk full", "large videos", "screenshots", "blurry"] });
+for (const [t, l] of [["videos", "Free up space: large videos"], ["screenshots", "Free up space: screenshots"], ["blurry", "Free up space: blurry photos"]]) cmd("cleanup-" + t, l, "storage", () => go("#/cleanup?t=" + t), { searchOnly: true, keywords: ["clean up", "delete", t] });
+cmd("memories-month", "Play memories: latest month", "slideshow", () => playLatestReel("month"), { keywords: ["look back", "month", "highlights", "auto slideshow"] });
+cmd("memories-year", "Play memories: latest year", "slideshow", () => playLatestReel("year"), { keywords: ["look back", "year", "highlights", "recap", "auto slideshow"] });
+for (const [k, l] of QUICK) cmd("quick-" + k, k === "all" ? "Photos: show all (clear quick filter)" : "Photos: show only " + l.toLowerCase(), k === "fav" ? "heart" : k === "pick" ? "flag" : "star", () => { store.set("quick", k); if ((location.hash || "#/") === "#/") router.render(); else go("#/"); }, { searchOnly: k !== "fav", keywords: ["filter", "rating", "stars", "favourites", "favorites", "quick filter"] });
+cmd("zip", "Export album or selection as ZIP (originals)", "archive", () => { const l = selectedItems(); if (l.length) return albumZipDialog(l, "FreePhotos selection"); const m = /^#\/album\/([^?]+)/.exec(location.hash); if (m) { import("./library.js").then(({ albumById }) => { const a = albumById(decodeURIComponent(m[1])); if (a && a.items.length) albumZipDialog(a.items, a.name); else toast("This album is empty."); }); return; } toast("Open an album or select photos first."); }, { keywords: ["zip", "download album", "archive", "strip exif", "remove gps", "location"] });
+cmd("import-folder", "Import a folder (skip duplicates)", "folder", () => importFolderDialog(), { keywords: ["import", "copy folder", "duplicates", "directory"] });
+cmd("storage-breakdown", "Storage by year or album", "storage", () => go("#/library"), { keywords: ["space", "usage", "breakdown", "how much"] });
+// Trash empties itself after the chosen number of days, also in long sessions (photo frame, TV).
+setInterval(() => { if (lib.loaded) purgeOldTrash().catch(() => {}); }, 3600000);
+
 /* -------------------------------------------------------------- shortcuts */
 const V = () => (modes.editor || modes.slideshow ? null : modes.viewer);
 const free = () => !modes.viewer && !modes.editor && !modes.slideshow;
@@ -233,7 +292,7 @@ shortcut(" ", "Play video / start slideshow", () => V().playPause(), { when: () 
 shortcut("s", "Slideshow", () => { if (V()) { V().playPause(); return; } const p = main.querySelector(".photos-page"); const l = p && p.items ? p.items() : byTaken(allItems()); if (l.length) startSlideshow(l, 0); }, { when: () => V() || free() });
 shortcut("r", "Rotate photo", () => V().rotate(), { when: V });
 shortcut("escape", "Close / clear selection", () => { if (V()) V().back(); else clearSelection(); }, { when: () => V() || (free() && selecting()) });
-shortcut("ctrl+a", "Select all", () => setSelection(sel.order, null), { when: () => free() && sel.order.length > 0 && !document.querySelector(".backdrop") && /^#\/(|albums?\/.*|search.*|trash|memories)$/.test(location.hash || "#/") });
+shortcut("ctrl+a", "Select all", () => setSelection(sel.order, null), { when: () => free() && sel.order.length > 0 && !document.querySelector(".backdrop") && /^#\/(|albums?\/.*|search.*|trash|memories|cleanup.*|similar.*)$/.test(location.hash || "#/") });
 shortcut("a", "Add to album", async () => { const ids = [...sel.ids]; const a = await pickAlbum(); if (a) { const { addToAlbum } = await import("./library.js"); await addToAlbum(a, ids); clearSelection(); toast("Added."); } }, { when: () => free() && selecting() });
 shortcut("/", "Search", () => { go("#/search"); setTimeout(() => { const i = document.getElementById("search-input"); i && i.focus(); }, 60); }, { when: free });
 shortcut("n", "Add photos", () => addPhotos(), { when: free });

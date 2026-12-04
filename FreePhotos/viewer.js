@@ -275,6 +275,7 @@ export function openViewer(list, index = 0, opts = {}) {
       { label: it.gps ? "Change location…" : "Set location…", icon: "place", onclick: () => import("./insights.js").then((m) => m.locationDialog([it])) },
       { label: "Shift date & time…", icon: "history", onclick: () => import("./insights.js").then((m) => m.shiftDatesDialog([it])) },
       it.kind === "image" ? { label: "Print (ID photo, prints)…", icon: "print", onclick: () => { close(); setTimeout(() => import("./create.js").then((m) => m.createWith("print", [it])), 150); } } : null,
+      it.kind === "image" && !it.hidden ? { label: "Similar photos", icon: "dupe", onclick: () => { close(); setTimeout(() => { location.hash = "#/similar?id=" + encodeURIComponent(it.id); }, 150); } } : null,
       it.hidden ? { label: "Unhide", icon: "eye", onclick: async () => { await setHidden([it.id], false); toast("Back in your library."); } } : { label: "Hide (locked album)", icon: "visibilityOff", onclick: () => hide() },
       { label: showOriginal ? "Show edited" : "Show original", icon: "compare", onclick: () => { showOriginal = !showOriginal; const keep = showOriginal; show(idx, 0).then(() => { showOriginal = keep; }); } },
       { label: "Full screen", icon: "fullscreen", onclick: () => (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen().catch(() => {})) },
