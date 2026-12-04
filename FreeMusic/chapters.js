@@ -6,6 +6,7 @@ import { h, dialog, fmt, fetchJSON } from "../core/core.js";
 import * as P from "./player.js";
 import { on, isSpoken } from "./store.js";
 import { bookmarks } from "./books.js";
+import { parseChaptersJSON } from "./chapterparse.js";
 
 const jsonCache = new Map();
 async function chaptersFor(t) {
@@ -16,7 +17,7 @@ async function chaptersFor(t) {
       try {
         if (!jsonCache.has(t.chaptersUrl)) jsonCache.set(t.chaptersUrl, fetchJSON(t.chaptersUrl, { timeout: 10000, retries: 0 }));
         const j = await jsonCache.get(t.chaptersUrl);
-        list = (j.chapters || []).filter((c) => c.toc !== false && c.title).map((c) => ({ t: +c.startTime || 0, title: String(c.title).slice(0, 120) }));
+        list = parseChaptersJSON(j);
       } catch { jsonCache.delete(t.chaptersUrl); /* many hosts don't allow CORS: no chapters then */ }
     }
   }

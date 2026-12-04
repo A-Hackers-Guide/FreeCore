@@ -27,14 +27,15 @@ const INSTRUMENTS = {
 const noteMidi = (n) => { const m = /^([A-G])(♯|#)?(-?\d)$/.exec(n); return m ? 12 * (+m[3] + 1) + NOTES.indexOf(m[1] + (m[2] ? "♯" : "")) : 0; };
 
 export function toolsPage(query = {}) {
-  const tab = ["tuner", "metronome", "bpm"].includes(query.tab) ? query.tab : "tuner";
+  const tab = ["tuner", "metronome", "bpm", "key"].includes(query.tab) ? query.tab : "tuner";
   const body = h("div");
   const page = h("div.page.tools-page",
     pageHead("Musician tools"),
-    h("div.chips.tabs", { role: "tablist" }, [["tuner", "Tuner"], ["metronome", "Metronome"], ["bpm", "Song BPM"]].map(([k, l]) =>
+    h("div.chips.tabs", { role: "tablist" }, [["tuner", "Tuner"], ["metronome", "Metronome"], ["bpm", "Song BPM"], ["key", "Key & chords"]].map(([k, l]) =>
       h("a.chip" + (k === tab ? ".on" : ""), { href: "#/tools?tab=" + k, role: "tab", "aria-selected": String(k === tab) }, l))),
     body);
-  body.append(tab === "metronome" ? metronomeView(page) : tab === "bpm" ? bpmView(page) : tunerView(page));
+  if (tab === "key") import("./practice.js").then((m) => body.append(m.keyView(page)));
+  else body.append(tab === "metronome" ? metronomeView(page) : tab === "bpm" ? bpmView(page) : tunerView(page));
   return page;
 }
 // Calls fn once `node` has left the page (route change).
@@ -200,6 +201,12 @@ export function metronomeStart() {
   met.timer = setInterval(schedule, 25);
   schedule();
 }
+// Practice mode: set the tempo (and restart on the beat when running).
+export function metronomeSet({ bpm, restart } = {}) {
+  if (bpm) { met.bpm = Math.max(30, Math.min(300, Math.round(bpm))); store.set("metBpm", met.bpm); }
+  if (restart && met.running) { metronomeStop(); metronomeStart(); }
+}
+export const metronomeState = () => ({ bpm: met.bpm, running: met.running });
 export function metronomeStop() { met.running = false; clearInterval(met.timer); met.queue = []; }
 export const metronomeToggle = () => (met.running ? metronomeStop() : metronomeStart());
 const taps = [];
@@ -261,7 +268,7 @@ function metronomeView(page) {
 }
 
 /* ==================================================================== BPM */
-async function audioBuffer(t) {
+export async function audioBuffer(t) {
   let blob;
   if (t.kind === "local") blob = await localFile(t, true);
   else if (isDownloaded(t.id)) blob = await (await fetch(await offlineURL(t.id))).blob();

@@ -9,7 +9,7 @@
 import { toast } from "../core/core.js";
 import * as P from "./player.js";
 import { filesDb, store, emit, isStream } from "./store.js";
-import { localFile, libraryTracks } from "./library.js";
+import { localFile, libraryTracks, loadLibrary } from "./library.js";
 import { isDownloaded, offlineURL } from "./offline.js";
 import { loudness, peakOf, peaksOf, trackGain } from "./audiomath.js";
 
@@ -98,7 +98,19 @@ async function pump() {
 }
 
 // The player asks for a song's gain when it starts.
+// ReplayGain tags in your own files win when present (no analysis needed).
+// Their reference is -18 LUFS; FreeMusic plays at -14 LUFS, hence +4 dB.
+export async function tagGain(t) {
+  if (!t || t.kind !== "local" || !store.get("rgTags", true)) return null;
+  const rec = (await loadLibrary()).get(t.fileId || t.id);
+  if (!rec) return null;
+  const album = store.get("rgMode", "track") === "album";
+  const g = album && rec.rgAlbum != null ? rec.rgAlbum : rec.rgTrack != null ? rec.rgTrack : rec.rgAlbum;
+  return g == null ? null : Math.round(Math.max(-15, Math.min(9, g + 4)) * 100) / 100;
+}
 P.setGainProvider(async (t) => {
+  const tg = await tagGain(t).catch(() => null);
+  if (tg != null) return tg;
   const a = await cachedAnalysis(t);
   if (a) return a.gain;
   if (!canAnalyze(t)) return null;

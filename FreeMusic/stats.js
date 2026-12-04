@@ -82,7 +82,7 @@ export function statsPage(query) {
     const year = query.year === "all" ? "all" : +query.year || years[0] || new Date().getFullYear();
     const list = year === "all" ? all : all.filter((p) => new Date(p.at).getFullYear() === year);
     clear(page);
-    page.append(h("div.page-head", h("h1", year === "all" ? "Your listening" : `${year} in review`), h("a.btn.ghost.sm", { href: "#/history" }, h("span", { html: icon("history"), style: "display:contents" }), "Play history")),
+    page.append(h("div.page-head", h("h1", year === "all" ? "Your listening" : `${year} in review`), h("div.row", h("a.btn.sm", { href: "#/recap" + (year === "all" ? "?p=all" : "?p=" + year) }, h("span", { html: icon("star"), style: "display:contents" }), "Recap & share"), h("a.btn.ghost.sm", { href: "#/history" }, h("span", { html: icon("history"), style: "display:contents" }), "Play history"))),
       h("div.chips.tabs", { role: "tablist" }, [...years.map((y) => [String(y), String(y)]), ["all", "All time"]].map(([k, l]) =>
         h("a.chip" + (String(year) === k ? ".on" : ""), { href: "#/stats?year=" + k, role: "tab", "aria-selected": String(String(year) === k) }, l))));
     if (!list.length) {

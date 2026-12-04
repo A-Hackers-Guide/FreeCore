@@ -289,6 +289,7 @@ export function stationPage({ id }) {
             btn("play", "Listen", () => P.setQueue([t], 0, { keepOrder: true }), "primary"),
             likeButton(t),
             btn("radio", "Station radio", () => startRadio(t), "ghost"),
+            btn("record", "Record", () => import("./radiorec.js").then((m) => m.recordStation(t)), "ghost"),
             iconBtn("share", "Share station", () => shareOrCopy({ title: s.name, text: `${s.name} (live radio)`, url: location.origin + location.pathname + "#/radio/station/" + encodeURIComponent(s.stationuuid) })),
             s.homepage ? h("a.btn.ghost", { href: s.homepage, target: "_blank", rel: "noopener noreferrer" }, h("span", { html: icon("link"), style: "display:contents" }), "Website") : null),
           isInsecure(s) ? h("p.note.small", h("span", { html: icon("warning") }), "Streams over plain HTTP only; it may be blocked on secure pages.") : null)),

@@ -341,6 +341,7 @@ export function playlistPage({ id }) {
       { label: "Export as XSPF", icon: "download", onclick: () => exportPlaylist(p.name, p.tracks, "xspf") },
       { label: "Share as a link", icon: "share", onclick: () => import("./share.js").then((m) => m.sharePlaylist(p.name, p.tracks)) },
       { label: "Playback settings…", icon: "tune", onclick: () => playlistSettings(p) },
+      { label: p.coverId ? "Change cover…" : "Make a cover…", icon: "photo", onclick: () => import("./cards.js").then((m) => m.coverMaker(p)) },
       { label: "Send list in FreeMessenger", icon: "chat", onclick: () => sendToMessenger({ text: `${p.name}:\n` + p.tracks.slice(0, 40).map((t) => `${t.title} · ${t.artist || ""}`).join("\n") }) },
       p.tracks.some(canDownload) ? { label: "Download for offline", icon: "download", onclick: () => download(p.tracks) } : null,
       "-",

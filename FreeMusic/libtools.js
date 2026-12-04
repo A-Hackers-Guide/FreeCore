@@ -5,7 +5,8 @@
 import { h, icon, clear, toast, dialog, confirmDialog, fmt, debounce, shortcut, menu, sendToMessenger } from "../core/core.js";
 import * as P from "./player.js";
 import { store, db, emit, onWhile, norm, collator, plural, liked } from "./store.js";
-import { loadLibrary, libraryTracks, folders, rescanFolder, ensurePermission, removeTracks, byDiscTrack } from "./library.js";
+import { loadLibrary, libraryTracks, folders, rescanFolder, ensurePermission, removeTracks, byDiscTrack, localFile } from "./library.js";
+import { retagMP3, isMP3Name } from "./id3write.js";
 import { trackList, emptyState, btn, artBox, addToPlaylist, pageHead, totalTime } from "./ui.js";
 import { playCounts } from "./stats.js";
 import { coverForAlbum } from "./info.js";
@@ -107,6 +108,8 @@ export async function editTags(tracks) {
   const L = await loadLibrary();
   const recs = tracks.map((t) => L.get(t.id)).filter(Boolean);
   const many = recs.length > 1;
+  const mp3s = recs.filter((r) => isMP3Name(r.name || r.path, r.type) && r.start == null);
+  const writeBox = h("input", { type: "checkbox", checked: store.get("writeID3", false), "aria-label": "Write tags into the MP3 file", onchange: () => store.set("writeID3", writeBox.checked) });
   const same = (k) => recs.every((r) => String(r[k] ?? "") === String(recs[0][k] ?? ""));
   const inputs = {};
   const body = h("form.stack.tag-editor", { onsubmit: (e) => e.preventDefault() },
@@ -118,7 +121,10 @@ export async function editTags(tracks) {
       return h("label.field", h("span", label), i);
     })),
     !many ? h("label.field", h("span", "Lyrics"), (inputs.lyrics = { i: Object.assign(h("textarea.input", { rows: 5, "aria-label": "Lyrics" }), { value: recs[0].lyrics || "" }), orig: recs[0].lyrics || "" }).i) : null,
-    h("p.muted.tiny", "Changes are saved in FreeMusic on this device (your files aren't rewritten) and survive folder re-scans."));
+    h("p.muted.tiny", "Changes are saved in FreeMusic on this device and survive folder re-scans."),
+    mp3s.length ? h("label.setting", h("div.grow", h("div", mp3s.length === recs.length ? "Also write the tags into the MP3 file" + (many ? "s" : "") : `Also write the tags into the ${plural(mp3s.length, "MP3 file")}`),
+      h("div.muted.small", "Writes standard ID3v2.3 tags other apps can read. Songs copied into FreeMusic are updated in place; for linked folders the browser asks for permission to save, otherwise you get a tagged copy to download.")),
+      h("span.switch", writeBox, h("i"))) : null);
   const ok = await dialog({ title: many ? "Edit songs" : "Edit song", body, wide: true, actions: [{ label: "Cancel", value: false }, { label: "Save", value: true, primary: true }] });
   if (!ok) return;
   const patch = {};
@@ -127,17 +133,62 @@ export async function editTags(tracks) {
     if (mixed ? v === "" : v === orig) continue;
     patch[k] = k === "track" || k === "disc" ? (parseInt(v, 10) || null) : v;
   }
-  if (!Object.keys(patch).length) return;
+  const writeFiles = mp3s.length && writeBox.checked;
+  if (!Object.keys(patch).length && !writeFiles) return;
+  const updated = [];
   for (const r of recs) {
-    const nr = { ...r, ...patch, tagEdits: { ...(r.tagEdits || {}), ...patch } };
+    const nr = Object.keys(patch).length ? { ...r, ...patch, tagEdits: { ...(r.tagEdits || {}), ...patch } } : r;
     L.set(r.id, nr);
-    await db.put("tracks", r.id, nr);
+    if (nr !== r) await db.put("tracks", r.id, nr);
+    updated.push(nr);
+  }
+  if (writeFiles) {
+    const ids = new Set(mp3s.map((r) => r.id));
+    const res = { inPlace: 0, copies: 0, failed: 0 };
+    for (const r of updated.filter((x) => ids.has(x.id))) { const how = await writeTagsToFile(r).catch(() => "failed"); res[how === "copy" ? "copies" : how === "failed" ? "failed" : "inPlace"]++; }
+    toast([res.inPlace && `Tags written into ${plural(res.inPlace, "file")}.`, res.copies && `${plural(res.copies, "tagged copy", "tagged copies")} downloaded.`, res.failed && `${plural(res.failed, "file")} couldn't be written.`].filter(Boolean).join(" "), { ms: 6000 });
   }
   // Liked songs / playlists keep snapshots; refresh the liked copies too.
   const ids = new Set(recs.map((r) => r.id));
   if (liked.all().some((t) => ids.has(t.id))) liked.set(liked.all().map((t) => (ids.has(t.id) ? { ...t, ...patch } : t)));
   emit("library");
   toast(many ? `Updated ${plural(recs.length, "song")}.` : "Song updated.");
+}
+
+// Writes a library record's tags into its MP3: in place for copies stored in
+// FreeMusic and for linked files we may write; otherwise downloads a copy.
+// Returns "inplace" | "copy".
+export async function writeTagsToFile(rec) {
+  const file = await localFile(rec, true);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const out = retagMP3(bytes, { title: rec.title, artist: rec.artist, album: rec.album, albumArtist: rec.albumArtist, genre: rec.genre, year: rec.year,
+    track: rec.track || "", disc: rec.disc || "", lyrics: rec.lyrics || "" });
+  const blob = new Blob([out], { type: "audio/mpeg" });
+  const f = await db.get("files", rec.id);
+  if (f && f.blob) {
+    await db.put("files", rec.id, { ...f, blob });
+    const L = await loadLibrary(), nr = { ...L.get(rec.id), size: blob.size };
+    L.set(rec.id, nr); await db.put("tracks", rec.id, nr);
+    return "inplace";
+  }
+  if (f && f.handle && f.handle.createWritable) {
+    try {
+      const o = { mode: "readwrite" };
+      const ok = (await f.handle.queryPermission(o)) === "granted" || (await f.handle.requestPermission(o)) === "granted";
+      if (ok) {
+        const w = await f.handle.createWritable();
+        await w.write(blob); await w.close();
+        const L = await loadLibrary(), nr = { ...L.get(rec.id), size: blob.size, mtime: Date.now() };
+        L.set(rec.id, nr); await db.put("tracks", rec.id, nr);
+        return "inplace";
+      }
+    } catch { /* fall through to a download */ }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = rec.name || (rec.title + ".mp3");
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  return "copy";
 }
 
 /* ------------------------------------------------------------- selection */

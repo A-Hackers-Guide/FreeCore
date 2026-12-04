@@ -37,6 +37,9 @@ import { partyPage } from "./party.js";
 import { studioPage } from "./studio.js";
 import { storagePage, clearLyricsCache } from "./storage.js";
 import { analyzeLibrary, analysisCount } from "./analysis.js";
+import { recapPage, recapReminder } from "./wrapped.js";
+import { recordingsPage } from "./radiorec.js";
+import "./peq.js";
 import "./chapters.js";
 import "./commands.js";
 
@@ -57,6 +60,8 @@ const MORE = [
   { href: "#/downloads", label: "Downloads", icon: "download" },
   { href: "#/history", label: "Play history", icon: "history" },
   { href: "#/stats", label: "Stats & year in review", icon: "equalizer" },
+  { href: "#/recap", label: "Your recap", icon: "star" },
+  { href: "#/recordings", label: "Radio recordings", icon: "record" },
   { href: "#/car", label: "Car mode", icon: "car" },
   { href: "#/alarm", label: "Alarm clock", icon: "timer" },
   { href: "#/heard", label: "Heard on the radio", icon: "radio" },
@@ -92,6 +97,8 @@ const { main, dock } = shell({
     { href: "#/downloads", label: "Downloads", icon: "download" },
     { href: "#/history", label: "History", icon: "history" },
     { href: "#/stats", label: "Stats", icon: "equalizer" },
+    { href: "#/recap", label: "Your recap", icon: "star" },
+    { href: "#/recordings", label: "Recordings", icon: "record" },
     "-",
     { href: "#/now", label: "Now playing", icon: "music" },
     { href: "#/car", label: "Car mode", icon: "car" },
@@ -151,7 +158,9 @@ router
   .add("/shared", (p, q) => sharedPage(q))
   .add("/party", () => partyPage())
   .add("/studio", (p, q) => studioPage(q))
-  .add("/storage", () => storagePage());
+  .add("/storage", () => storagePage())
+  .add("/recap", (p, q) => recapPage(q))
+  .add("/recordings", () => recordingsPage());
 router.onChange((path) => { document.documentElement.dataset.route = path.split("/")[1] || "home"; });
 
 // Window title follows what's playing.
@@ -196,6 +205,7 @@ addEventListener("keydown", (e) => {
 armAlarm();
 updateBadge();
 setTimeout(() => refreshSubs(), 6000); // check subscriptions for new episodes
+setTimeout(() => recapReminder().catch(() => {}), 9000); // "your November recap is ready" (once a month)
 
 /* -------------------------------------------------- OS integrations */
 // Files opened with FreeMusic (file_handlers in the manifest): audio files play
@@ -300,6 +310,8 @@ extraSettings.music = () => {
     h("div.setting", h("div.grow", h("div", "Audio effects"), h("div.muted.small", fxSummary() || "Off · vocal remover, 8D, bass boost, reverb, key shift, mono, balance")), btn("tune", "Open", () => openEffects(), "ghost sm")),
     toggle("normalize", false, "Volume normalisation", "Evens out loud and quiet songs (free music, your library, downloads).", (on) => P.setNormalize(on)),
     toggle("replayGain", false, "Loudness matching (ReplayGain)", "Measures each song on this device (−14 LUFS) and plays them all at the same loudness. Works for your library and downloads.", (on) => P.setReplayGain(on)),
+    toggle("rgTags", true, "Use ReplayGain tags from my files", "Songs tagged by foobar2000, mp3gain, beets and others use their stored loudness instead of being measured."),
+    select("rgMode", "track", "ReplayGain mode", [["track", "Track (every song equally loud)"], ["album", "Album (keeps an album's quiet and loud songs)"]]),
     toggle("analyzeStreams", false, "Waveforms for streamed songs", "Also measure free Internet Archive songs (downloads each one a second time)."),
     toggle("waveSeek", true, "Waveform seek bar", "Show the song's shape behind the seek bar in Now playing."),
     toggle("smartSpeed", false, "Smart speed for spoken audio", "Shortens silences in audiobooks and downloaded podcast episodes.", (on) => P.setSmartSpeed(on)),

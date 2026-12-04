@@ -6,6 +6,7 @@ import { db, filesDb, plural } from "./store.js";
 import { clearLibrary } from "./library.js";
 import { clearAnalysis } from "./analysis.js";
 import { studioSize, clearStudio } from "./studio.js";
+import { recordingsSize, clearRecordings } from "./radiorec.js";
 import { pageHead, btn, go, skeletonRows } from "./ui.js";
 
 const sizeOf = (v) => {
@@ -34,13 +35,13 @@ export function storagePage() {
   const body = h("div.stack", skeletonRows(6));
   const page = h("div.page.storage-page", pageHead("Storage"), body);
   const draw = async () => {
-    const [info, files, tracks, art, dl, lyrics, analysis, studio] = await Promise.all([
-      storageInfo(), measure(db, "files"), measure(db, "tracks"), measure(db, "art"), measure(db, "dl"), measure(db, "lyrics"), measure(filesDb, "analysis"), studioSize(),
+    const [info, files, tracks, art, dl, lyrics, analysis, studio, recs] = await Promise.all([
+      storageInfo(), measure(db, "files"), measure(db, "tracks"), measure(db, "art"), measure(db, "dl"), measure(db, "lyrics"), measure(filesDb, "analysis"), studioSize(), recordingsSize(),
     ]);
     const own = lyrics.vals.filter((v) => v && v.own).length;
     const row = (title, sub, bytes, ...actions) => h("div.setting.storage-row",
       h("div.grow", h("div", title), h("div.muted.small", sub)), h("strong.storage-size", fmt.bytes(bytes)), ...actions);
-    const total = files.bytes + art.bytes + dl.bytes + lyrics.bytes + analysis.bytes + studio + tracks.bytes;
+    const total = files.bytes + art.bytes + dl.bytes + lyrics.bytes + analysis.bytes + studio + tracks.bytes + recs.bytes;
     const meter = info.quota ? h("div.storage-meter", { role: "img", "aria-label": `${fmt.bytes(info.used)} of ${fmt.bytes(info.quota)} used` },
       h("i", { style: { width: Math.min(100, (info.used / info.quota) * 100).toFixed(1) + "%" } })) : null;
     clear(body).append(
@@ -62,6 +63,9 @@ export function storagePage() {
           lyrics.n - own ? btn("delete", "Clear cache", async () => { const n = await clearLyricsCache(); toast(`Cleared ${plural(n, "lyric")}.`); draw(); }, "ghost sm") : null),
         row("Waveforms & loudness", `${plural(analysis.n, "song")} analysed (rebuilt when needed)`, analysis.bytes,
           analysis.n ? btn("delete", "Clear", async () => { await clearAnalysis(); toast("Analysis cleared."); draw(); }, "ghost sm") : null),
+        row("Radio recordings", `${plural(recs.n, "recording")} of live radio (personal use)`, recs.bytes,
+          btn("record", "Open", () => go("#/recordings"), "ghost sm"),
+          recs.n ? btn("delete", "Delete all", async () => { if (await confirmDialog("Delete all radio recordings?", "Every recording is removed from this device. This can't be undone.", "Delete", true)) { await clearRecordings(); draw(); } }, "danger sm") : null),
         row("Studio project", "Recorder tracks", studio,
           btn("record", "Open", () => go("#/studio"), "ghost sm"),
           studio ? btn("delete", "Delete", async () => { if (await confirmDialog("Delete the studio project?", "All recorder tracks will be deleted. This can't be undone.", "Delete", true)) { await clearStudio(); draw(); } }, "danger sm") : null)),

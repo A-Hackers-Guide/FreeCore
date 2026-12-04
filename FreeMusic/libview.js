@@ -10,7 +10,7 @@ import { selection, selectionBar, editTags, rescanAll, sortTracks } from "./libt
 import { artistInfo, coverForAlbum, findMissingCovers } from "./info.js";
 import { rating } from "./ratings.js";
 
-const TABS = [["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["files", "Files"], ["folders", "Folders"]];
+const TABS = [["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["genres", "Genres"], ["decades", "Decades"], ["files", "Files"], ["folders", "Folders"]];
 const ACCEPT = "audio/*,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.wav,.webm";
 
 export const importButtons = (compact) => h("div.row.wrap",
@@ -81,6 +81,7 @@ export function libraryPage(params) {
     if (tab === "folders") return clear(body).append(await foldersView());
     if (tab === "files" && tracks.length) return clear(body).append((await import("./filebrowser.js")).filesView(tracks, (params.q || {}).path || ""));
     if (!tracks.length) return clear(body).append(emptyLibrary());
+    if (tab === "genres" || tab === "decades") { const m = await import("./browse.js"); return clear(body).append(tab === "genres" ? m.genresView(tracks) : m.decadesView(tracks)); }
     clear(body).append(tab === "albums" ? albumsView(tracks) : tab === "artists" ? artistsView(tracks) : songsView(tracks));
   };
   body.append(tab === "albums" ? skeletonTiles(12) : skeletonRows(10));
@@ -181,7 +182,8 @@ function albumsView(tracks) {
     clear(grid).append(list.length ? h("div.grid", list.map((a) => tile({ href: "#/local-album/" + a.key, title: a.title, sub: a.artist + (a.year ? " · " + a.year : ""), artId: a.artId,
       onPlay: () => P.setQueue(a.tracks, 0, { shuffle: false }) }))) : emptyState("search", "No albums match", "Try a different filter."));
   };
-  out.append(c.el, h("p.muted.small", plural(albums.length, "album")), grid);
+  out.append(c.el, h("div.row.wrap", h("p.muted.small.grow", plural(albums.length, "album")),
+    btn("album", "Album shuffle", () => import("./browse.js").then((m) => m.playAlbumShuffle(tracks)), "ghost sm")), grid);
   draw();
   return out;
 }

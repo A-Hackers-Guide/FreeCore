@@ -79,6 +79,11 @@ const SCREENS = [
   ["drums", "Studio: drum machine", "#/studio?tab=drums", "record", ["beat", "sequencer", "808", "drum"]],
   ["synth", "Studio: synth keyboard", "#/studio?tab=synth", "keyboard", ["piano", "synthesizer", "midi", "keys"]],
   ["storage", "Storage manager", "#/storage", "folder", ["space", "disk", "clear", "cache", "persist"]],
+  ["recap", "Your recap (month / year in music)", "#/recap", "star", ["wrapped", "year in review", "top artists", "listening clock", "replay"]],
+  ["recordings", "Radio recordings", "#/recordings", "record", ["record", "recorder", "tape", "saved radio"]],
+  ["genres-lib", "Your library: genres", "#/library/genres", "album", ["genre", "browse"]],
+  ["decades", "Your library: decades", "#/library/decades", "album", ["years", "80s", "90s", "era", "browse"]],
+  ["keychords", "Key & chords of this song", "#/tools?tab=key", "tune", ["key", "chords", "camelot", "harmonic", "detect"]],
 ];
 for (const [id, label, href, icon, keywords] of SCREENS) add({ id: "go:" + id, label, icon, hint: "Go to", keywords: ["open", ...keywords], run: () => go(href) });
 
@@ -204,5 +209,13 @@ add({ id: "ringtone", label: "Make a ringtone from this song", icon: "timer", ke
   if (!(t.kind === "local" || (t.kind === "archive" && t.src))) return toast("Ringtones can be made from your library and free music.");
   import("./ringtone.js").then((m) => m.ringtoneFor(t));
 }) });
+
+/* ---------------------------------------------------------- round 5 */
+add({ id: "peq", label: "Parametric EQ & headphone correction", icon: "tune", keywords: ["autoeq", "equalizer apo", "parametric", "headphones", "stereo width", "widener", "eq profile"], run: () => import("./peq.js").then((m) => m.openPEQ()) });
+add({ id: "peq:toggle", label: "Parametric EQ on / off", icon: "tune", keywords: ["autoeq", "headphone correction"], run: () => import("./peq.js").then((m) => { const on = !m.peqEnabled(); m.setPeq({ enabled: on }); toast(on ? "Parametric EQ on." : "Parametric EQ off."); }) });
+add({ id: "practice", label: "Practice mode (speed, A-B loop, key, click)", icon: "speed", keywords: ["slow down", "loop", "transcribe", "learn", "trainer", "tempo", "pitch"], run: need(() => import("./practice.js").then((m) => m.openPractice())) });
+add({ id: "record", label: "Record this radio station", icon: "record", keywords: ["record", "tape", "save radio"], run: need(() => import("./radiorec.js").then((m) => m.recording() ? m.stopRecording() : m.recordStation(P.player.current))) });
+add({ id: "songofday", label: "Song of the day card", icon: "share", keywords: ["share", "image", "card", "story"], run: need(() => import("./cards.js").then((m) => m.songOfTheDay(P.player.current))) });
+add({ id: "albumshuffle", label: "Album shuffle my library", icon: "album", keywords: ["shuffle albums", "random album"], run: async () => { const [{ libraryTracks }, m] = await Promise.all([import("./library.js"), import("./browse.js")]); const ts = await libraryTracks(); if (!ts.length) return toast("Your library is empty."); m.playAlbumShuffle(ts); } });
 
 export const musicCommands = () => cmds.slice();

@@ -451,7 +451,7 @@ function onTime() {
   if (el._end != null && el.currentTime >= el._end - 0.05 && !el._cueEnd) { el._cueEnd = true; onEnded(); return; }
   const end = el._end != null ? el._end : el.duration, d = end - off0(t), rem = end - el.currentTime;
   // A-B repeat: jump back to A whenever B is reached.
-  if (ab && ab.b != null && el.currentTime >= ab.b) { try { el.currentTime = ab.a; } catch {} return; }
+  if (ab && ab.b != null && el.currentTime >= ab.b) { try { el.currentTime = ab.a; } catch {} emit("abloop", abInfo()); return; }
   if (isSpoken(t)) {
     savePos();
     // Skip the outro: treat the episode as finished that many seconds early.
@@ -823,6 +823,16 @@ export function cycleAB() {
 }
 export const abInfo = () => (ab ? { ...ab } : null);
 export function clearAB() { ab = null; emit("ab", null); }
+// Exact loop points (practice mode). b == null leaves only A set.
+export function setAB(a, b = null) {
+  const t = current();
+  if (!t || isStream(t) || !cur || !isFinite(+a)) return null;
+  a = Math.max(0, +a);
+  ab = { a, b: b != null && isFinite(+b) && +b > a + 0.2 ? +b : null };
+  if (ab.b != null && (cur.currentTime < ab.a || cur.currentTime >= ab.b)) { try { cur.currentTime = ab.a; } catch {} }
+  emit("ab", abInfo());
+  return abInfo();
+}
 
 /* --------------------------------------------------- queue undo / history */
 // Every queue change can be undone (Ctrl+Z on the queue, or the toast).

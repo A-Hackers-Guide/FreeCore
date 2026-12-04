@@ -36,6 +36,10 @@ export function playerMenu(e) {
     { label: "Alarm clock…", icon: "timer", onclick: () => go("#/alarm") },
     { label: "Equalizer…", icon: "tune", onclick: () => openEQ() },
     { label: "Audio effects…", icon: "tune", onclick: () => openEffects() },
+    { label: "Parametric EQ…", icon: "tune", onclick: () => import("./peq.js").then((m) => m.openPEQ()) },
+    !isStream(t) && !isSpoken(t) ? { label: "Practice (speed, loop, key)…", icon: "speed", onclick: () => import("./practice.js").then((m) => m.openPractice()) } : null,
+    t.kind === "radio" ? { label: "Record this station…", icon: "record", onclick: () => import("./radiorec.js").then((m) => m.recordStation(t)) } : null,
+    !isSpoken(t) && t.kind !== "radio" ? { label: "Song of the day card…", icon: "share", onclick: () => import("./cards.js").then((m) => m.songOfTheDay(t)) } : null,
     isSpoken(t) ? { label: P.getChapters().length ? `Chapters (${P.getChapters().length})` : "Chapters", icon: "listView", onclick: () => chaptersSheet() } : null,
     isSpoken(t) && t.transcript ? { label: "Transcript", icon: "subtitles", onclick: () => import("./transcripts.js").then((m) => m.transcriptSheet(t)) } : null,
     isSpoken(t) ? { label: P.smartSpeedInfo().on ? "Smart speed: on" : "Smart speed: off", icon: "speed", onclick: () => { const on = !P.smartSpeedInfo().on; P.setSmartSpeed(on); toast(on ? "Smart speed on: silences are skipped (works for audiobooks and downloaded episodes)." : "Smart speed off."); } } : null,
@@ -648,7 +652,7 @@ export function openEQ() {
     h("label.row.setting", h("div.grow", h("div", "Volume normalisation"), h("div.muted.small", "Evens out loud and quiet songs (Internet Archive, your library, downloads).")),
       h("span.switch", h("input", { type: "checkbox", checked: P.player.normalize, onchange: (e) => P.setNormalize(e.target.checked), "aria-label": "Volume normalisation" }), h("i"))),
     h("div.eq-bands", { role: "group", "aria-label": "Equalizer bands" }, sliders.map((s) => s.el)),
-    h("div.row.wrap", btn("history", "Reset to flat", () => { P.setEQ({ preset: "flat" }); preset.value = "flat"; syncSliders(); }, "ghost sm"), btn("tune", "Audio effects…", () => { eqClose && eqClose(); setTimeout(openEffects, 50); }, "ghost sm"), h("span.grow"), h("span.muted.small", "Saved automatically")),
+    h("div.row.wrap", btn("history", "Reset to flat", () => { P.setEQ({ preset: "flat" }); preset.value = "flat"; syncSliders(); }, "ghost sm"), btn("tune", "Audio effects…", () => { eqClose && eqClose(); setTimeout(openEffects, 50); }, "ghost sm"), btn("tune", "Parametric & headphone EQ…", () => { eqClose && eqClose(); setTimeout(() => import("./peq.js").then((m) => m.openPEQ()), 50); }, "ghost sm"), h("span.grow"), h("span.muted.small", "Saved automatically")),
     t && isStream(t) ? h("p.note.small", h("span", { html: icon("info") }), "The equalizer works on your own music and Internet Archive songs. Radio stations don't allow browsers to process their audio, so it doesn't apply to them.") : null,
     !(window.AudioContext || window.webkitAudioContext) ? h("p.note.small", "This browser doesn't support Web Audio, so the equalizer isn't available.") : null);
   let eqClose;

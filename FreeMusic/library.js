@@ -101,6 +101,7 @@ async function buildRecord(file, { id, path, dirId, source }) {
     year: tags.year || "", track: toInt(tags.track || guess.track), disc: toInt(tags.disc),
     duration: tags.duration || 0, lyrics: tags.lyrics ? tags.lyrics.slice(0, 20000) : "", artId: art,
     size: file.size, mtime: file.lastModified || 0, type: file.type || "", added: Date.now(),
+    ...(tags.rgTrack != null ? { rgTrack: tags.rgTrack } : {}), ...(tags.rgAlbum != null ? { rgAlbum: tags.rgAlbum } : {}),
   };
 }
 

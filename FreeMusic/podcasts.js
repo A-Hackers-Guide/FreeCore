@@ -7,6 +7,7 @@
 import { h, icon, iconBtn, clear, debounce, menu, dialog, toast, fmt, fetchJSON, cached, shareOrCopy, promptDialog, setBadge, downloadBlob, pickFiles, confirmDialog } from "../core/core.js";
 import * as P from "./player.js";
 import { store, emit, onWhile, hashStr, plural, positions, podPrefs, history as hist } from "./store.js";
+import { chaptersFromNotes, findTimestamps } from "./chapterparse.js";
 import { nearCountry } from "./sources.js";
 import { tile, emptyState, errorState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, friendly, go, trackMenu } from "./ui.js";
 import { download, isDownloaded, isQueued, downloadProgress, removeDownloads } from "./offline.js";
@@ -60,6 +61,20 @@ export async function episodes(pod, { force } = {}) {
 }
 const strip = (s) => String(s || "").replace(/<br\s*\/?>|<\/p>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<")
   .replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/\n{3,}/g, "\n\n").trim();
+// Show-notes timelines ("00:00 Intro, 12:30 Interview") become chapters.
+const notesChapters = (raw) => { const c = chaptersFromNotes(strip(raw)); return c.length ? c.slice(0, 100) : undefined; };
+// Show notes with every timestamp as a button that plays the episode from there.
+function notesNode(text, onSeek) {
+  const p = h("p.pre");
+  let at = 0;
+  for (const ts of findTimestamps(text, { max: 200 })) {
+    if (ts.index > at) p.append(text.slice(at, ts.index));
+    p.append(h("button.linkish.ts-link", { type: "button", title: "Play from " + ts.text, onclick: (e) => { e.preventDefault(); onSeek(ts.sec); } }, ts.text));
+    at = ts.index + ts.length;
+  }
+  if (at < text.length) p.append(text.slice(at));
+  return p;
+}
 const parseDur = (v) => { v = String(v || "").trim(); if (!v) return 0; if (v.includes(":")) return v.split(":").reduce((a, x) => a * 60 + (+x || 0), 0); return +v || 0; };
 async function feedEpisodes(pod) {
   const ctl = new AbortController();
@@ -97,7 +112,7 @@ async function feedEpisodes(pod) {
     const tr = trs.sort((a, b) => rank(a) - rank(b))[0];
     out.push({
       transcript: tr || undefined,
-      chapters: psc.length ? psc : undefined, chaptersUrl: pc ? pc.getAttribute("url") || undefined : undefined,
+      chapters: psc.length ? psc : !pc ? notesChapters(tx(it, "itunes:summary") || tx(it, "description") || tx(it, "content:encoded")) : undefined, chaptersUrl: pc ? pc.getAttribute("url") || undefined : undefined,
       guid: tx(it, "guid") || src, title: tx(it, "title") || "Episode", src, pubDate: Date.parse(tx(it, "pubDate")) || 0,
       duration: parseDur(tx(it, "itunes:duration")), desc: strip(tx(it, "itunes:summary") || tx(it, "description") || tx(it, "content:encoded")).slice(0, 2000),
       art: im ? im.getAttribute("href") : "",
@@ -304,7 +319,7 @@ function episodeRow(t, { pod, desc, onPlay } = {}) {
       h("button.ep-title", { type: "button", onclick: play, title: "Play " + t.title }, t.title),
       h("div.sub", t._new ? h("span.badge.new-badge", "New") : null, sub),
       left && pos.d ? h("div.mini-progress.ep-progress", h("i", { style: { width: Math.min(100, (pos.p / pos.d) * 100) + "%" } })) : null,
-      desc ? h("details.ep-desc", h("summary", "Show notes"), h("p.pre", desc)) : null),
+      desc ? h("details.ep-desc", h("summary", "Show notes"), notesNode(desc, (sec) => { const c = P.player.current; if (c && c.id === t.id) P.seek(sec); else P.setQueue([t], 0, { keepOrder: true, at: sec }); })) : null),
     iconBtn("play", "Play " + t.title, (e) => { e.stopPropagation(); play(); }, "ep-play"),
     dlBtn,
     iconBtn("more", "More options for " + t.title, (e) => { e.stopPropagation(); trackMenu(e, t, { extra: [

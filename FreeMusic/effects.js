@@ -25,7 +25,13 @@ let fx = { ...DEF, ...store.get("fx", {}) };
 const heavyAllowed = () => !device.lowEnd || fx.lowEndOk;
 export const getFx = () => ({ ...fx });
 const voiceNow = () => fx.voice && isSpoken(P.player.current);
-export const fxActive = () => voiceNow() || fx.vocal || fx.mono || fx.bass > 0 || fx.balance !== 0 || (heavyAllowed() && (fx.eightD || fx.reverb > 0 || fx.pitch !== 0));
+// Other modules (parametric EQ) add their own stages to the end of the chain:
+// { active: () => bool, build: (ctx, inputNode, keep) => outputNode }.
+const stages = [];
+export function addStage(stage) { stages.push(stage); if (stage.active()) P.ensureGraph(); rebuild(); }
+export function rebuildFx() { if (fxActive()) P.ensureGraph(); rebuild(); }
+const stagesActive = () => stages.some((s) => { try { return s.active(); } catch { return false; } });
+export const fxActive = () => stagesActive() || voiceNow() || fx.vocal || fx.mono || fx.bass > 0 || fx.balance !== 0 || (heavyAllowed() && (fx.eightD || fx.reverb > 0 || fx.pitch !== 0));
 export const fxSummary = () => [fx.voice && "Voice boost", fx.vocal && "Vocal remover", fx.eightD && heavyAllowed() && "8D", fx.bass > 0 && `Bass +${fx.bass} dB`, fx.reverb > 0 && heavyAllowed() && "Reverb",
   fx.pitch && heavyAllowed() && `Key ${fx.pitch > 0 ? "+" : ""}${fx.pitch}`, fx.vinyl && "Vinyl speed", fx.mono && "Mono", fx.balance && `Balance ${fx.balance > 0 ? "R" : "L"}${Math.round(Math.abs(fx.balance) * 100)}`].filter(Boolean).join(" · ");
 
@@ -81,6 +87,9 @@ function rebuild() {
     at.connect(dry); dry.connect(mix);
     at.connect(conv); conv.connect(wet); wet.connect(mix);
     at = mix;
+  }
+  for (const s of stages) {
+    try { if (s.active()) at = s.build(ctx, at, keep) || at; } catch (e) { console.warn("FreeMusic: effect stage failed", e); }
   }
   at.connect(fxOut);
 }

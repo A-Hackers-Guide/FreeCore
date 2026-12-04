@@ -179,6 +179,7 @@ export async function addToPlaylist(tracks) {
   dialog({ title: "Add to playlist", body, onOpen: (_, c) => { close = c; } });
 }
 export function playlistArt(p, cls = "thumb") {
+  if (p.coverId) return artBox({ title: p.name, artId: p.coverId }, cls);
   const withArt = p.tracks.filter((t) => t.art || t.artId);
   const uniq = [];
   for (const t of withArt) { const k = t.art || t.artId; if (!uniq.some((u) => (u.art || u.artId) === k)) uniq.push(t); if (uniq.length === 4) break; }

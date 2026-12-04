@@ -9,7 +9,7 @@ export const store = makeStore("freemusic");
 export const db = openDB("freemusic", ["tracks", "files", "art", "dirs", "playlists", "lyrics", "dl", "plays"], 2);
 // Big or rebuildable data that backups leave out: analysis (waveform peaks +
 // loudness per track, recomputable) and studio (recorded / imported clips and projects).
-export const filesDb = openDB("freemusic-files", ["analysis", "studio"], 1);
+export const filesDb = openDB("freemusic-files", ["analysis", "studio", "recordings"], 2);
 
 /* ---------------------------------------------------------------- events */
 const bus = new EventTarget();
