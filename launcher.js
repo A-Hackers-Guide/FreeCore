@@ -62,16 +62,19 @@
     { id: "tools", name: "FreeTools", path: "/FreeCore/FreeTools/", color: "#5b6b7f", icon: "build", desc: "Calculator, converters and more." },
   ];
 
+  // Pages with a Content-Security-Policy forbid eval, so use the built-in list there.
+  const evalOK = !document.querySelector('meta[http-equiv="Content-Security-Policy" i]');
+  const dynImport = (u) => (evalOK ? new Function("u", "return import(u)")(u) : Promise.reject(new Error("csp")));
   let apps = null;
   const loadApps = async () => {
     if (apps) return apps;
-    try { apps = (await new Function("u", "return import(u)")(new URL("core/apps.js", BASE).href)).APPS; } catch (e) { apps = FALLBACK; }
+    try { apps = (await dynImport(new URL("core/apps.js", BASE).href)).APPS; } catch (e) { apps = FALLBACK; }
     return apps;
   };
   let links = null;
   const loadLinks = async () => {
     if (links) return links;
-    try { links = (await new Function("u", "return import(u)")(new URL("core/links.js", BASE).href)).LINKS || []; } catch (e) { links = []; }
+    try { links = (await dynImport(new URL("core/links.js", BASE).href)).LINKS || []; } catch (e) { links = []; }
     return links;
   };
   const RECENT = "freecore.recentApps";
