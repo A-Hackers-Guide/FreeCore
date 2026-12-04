@@ -24,6 +24,10 @@ import { yearPage, riverPage } from "./history-ui.js";
 import { sunPage } from "./sun-ui.js";
 import { rulesPage, checkRules, ruleDialog } from "./rules-ui.js";
 import { tripsPage, tripDialog } from "./trips-ui.js";
+import { bodyPage } from "./body-ui.js";
+import { mountainPage } from "./mountain-ui.js";
+import { energyPage } from "./energy-ui.js";
+import { windPage } from "./wind-ui.js";
 
 const MORE = [
   { href: "#/maps", label: "Weather maps", icon: "layers" },
@@ -37,6 +41,10 @@ const MORE = [
   { href: "#/models", label: "Models & confidence", icon: "listView" },
   { href: "#/trips", label: "Trips & packing", icon: "route" },
   { href: "#/uv", label: "Sun & skin", icon: "sun" },
+  { href: "#/health", label: "Health & body", icon: "heart" },
+  { href: "#/energy", label: "Solar & energy", icon: "sun" },
+  { href: "#/mountain", label: "Mountain forecast", icon: "straighten" },
+  { href: "#/wind", label: "Wind: ride & sail", icon: "navigation" },
   { href: "#/year", label: "This year so far", icon: "history" },
   { href: "#/river", label: "River levels", icon: "straighten" },
   { href: "#/marine", label: "Marine & surf", icon: "straighten" },
@@ -76,10 +84,14 @@ const { main } = shell({
     { href: "#/astro", label: "Night sky", icon: "moon" },
     { href: "#/garden", label: "Garden", icon: "sun" },
     { href: "#/uv", label: "Sun & skin", icon: "sun" },
+    { href: "#/health", label: "Health & body", icon: "heart" },
+    { href: "#/wind", label: "Wind: ride & sail", icon: "navigation" },
+    { href: "#/mountain", label: "Mountain forecast", icon: "straighten" },
     { href: "#/marine", label: "Marine & surf", icon: "straighten" },
     { href: "#/river", label: "River levels", icon: "straighten" },
     { href: "#/ski", label: "Ski & snow", icon: "cloud" },
     { href: "#/storms", label: "Tropical storms", icon: "warning" },
+    { href: "#/energy", label: "Solar & energy", icon: "sun" },
     "-",
     { href: "#/glance", label: "Glance", icon: "grid" },
     { href: "#/ambient", label: "Ambient clock", icon: "sleep" },
@@ -91,7 +103,7 @@ const { main } = shell({
 boot("weather");
 
 /* --------------------------------------------------------------- data */
-const DATA_ROUTES = new Set(["home", "full", "day", "charts", "air", "ski", "activities", "alerts", "tv", "car", "compact", "glance", "ambient", "astro", "uv", "rules"]);
+const DATA_ROUTES = new Set(["home", "full", "day", "charts", "air", "ski", "activities", "alerts", "tv", "car", "compact", "glance", "ambient", "astro", "uv", "rules", "health", "wind", "energy"]);
 let refreshing = null;
 function refresh(force = false) {
   const p = places.current();
@@ -120,7 +132,7 @@ data.onData(async (p, s, kind) => {
   try { checkRules(p, s); } catch {}
   const r = route();
   if (!DATA_ROUTES.has(r)) return;
-  if (kind === "extra" && !["home", "full", "air", "activities", "alerts", "tv", "glance", "rules"].includes(r)) return;
+  if (kind === "extra" && !["home", "full", "air", "activities", "alerts", "tv", "glance", "rules", "health"].includes(r)) return;
   if (r === "ambient" && kind === "extra") return; // keep the clock steady
   const y = main.scrollTop;
   await router.render();
@@ -188,7 +200,13 @@ router
   .add("/river", needPlace(riverPage))
   .add("/uv", needPlace(sunPage))
   .add("/rules", needPlace(rulesPage))
-  .add("/trips", () => tripsPage());
+  .add("/trips", () => tripsPage())
+  .add("/health", needPlace(bodyPage))
+  .add("/mountain", needPlace((p) => mountainPage(p)))
+  .add("/summit", needPlace((p) => mountainPage(p)))
+  .add("/energy", needPlace(energyPage))
+  .add("/solar", needPlace(energyPage))
+  .add("/wind", needPlace(windPage));
 router.onChange((path) => {
   const r = path.split("/")[1] || "home", root = document.documentElement;
   root.dataset.route = r;
@@ -251,6 +269,11 @@ const SCREENS = [
   ["uv", "Sun & skin: burn time, UV, vitamin D", "#/uv", "sun", ["sunburn", "skin type", "spf", "sunscreen", "vitamin d", "uv index"]],
   ["rules", "My alerts (custom rules)", "#/rules", "flag", ["rule", "notify", "frost tonight", "rain next hour", "threshold", "custom alert"]],
   ["trips", "Trips & packing list", "#/trips", "route", ["travel", "holiday", "vacation", "packing", "planner", "itinerary"]],
+  ["health", "Health & body: heat stress, WBGT, wind chill, migraine, arthritis, asthma", "#/health", "heart", ["wbgt", "heat index", "wind chill", "frostbite", "migraine", "pressure", "arthritis", "joint", "asthma", "breathing", "exercise", "running"]],
+  ["mountain", "Mountain forecast: summit temperature, wind, freezing level", "#/mountain", "straighten", ["summit", "peak", "hiking", "climbing", "elevation", "altitude", "freezing level", "mountain-forecast"]],
+  ["energy", "Solar & energy: solar panel output, heating & cooling", "#/energy", "sun", ["solar panels", "pv", "kwh", "photovoltaic", "heating", "cooling", "degree days", "energy bill"]],
+  ["wind", "Wind: cycling headwind, sailing & boating warnings", "#/wind", "navigation", ["cycling", "bike", "headwind", "tailwind", "sailing", "boat", "kayak", "paddle", "small craft", "gale"]],
+  ["surf", "Surf forecast", "#/marine", "straighten", ["surf", "surfline", "swell", "offshore", "waves"]],
   ["glance", "Glance (widget board)", "#/glance", "grid", ["widget", "summary"]], ["ambient", "Ambient clock (lock screen)", "#/ambient", "sleep", ["clock", "screensaver", "always on", "tv"]],
 ];
 for (const [id, label, href, ic, kw] of SCREENS) registerCommand({ id: "wx:" + id, label, icon: ic, keywords: kw, run: () => go(href) });
@@ -276,6 +299,8 @@ registerCommand({ id: "wx:goto", input: true, icon: "search", label: (q) => `Wea
 registerCommand({ id: "wx:newrule", label: "New weather alert rule", icon: "flag", keywords: ["notify me", "frost", "custom alert"], run: () => ruleDialog().then((ok) => { if (ok) go("#/rules"); }) });
 registerCommand({ id: "wx:newtrip", label: "Plan a trip", icon: "route", keywords: ["travel", "packing", "holiday"], run: () => tripDialog().then((ok) => { if (ok) go("#/trips"); }) });
 registerCommand({ id: "wx:csv", label: "Export forecast as CSV", icon: "download", keywords: ["spreadsheet", "excel", "data", "download"], run: () => { const p = places.current(), s = p && data.get(p); if (s) import("./export.js").then((m) => m.exportCSV(p, s)); } });
+registerCommand({ id: "wx:wallpaper", label: "Make a weather wallpaper", icon: "photo", keywords: ["lock screen", "background", "desktop", "image", "picture"], run: openWallpaper });
+registerCommand({ id: "wx:nudgebuzz", label: "Vibrate for rain-soon nudges on/off", icon: "timer", keywords: ["haptic", "vibration", "buzz", "deaf", "accessibility"], run: () => { const on = !store.get("nudgeHaptic", true); store.set("nudgeHaptic", on); toast(on ? "Rain nudges will vibrate (phones, while open)." : "Rain nudges won't vibrate."); } });
 registerCommand({ id: "wx:story", label: "Read the day ahead aloud", icon: "volume", keywords: ["story", "summary", "narrative"], run: () => { const p = places.current(), s = p && data.get(p); if (s) Promise.all([import("./story.js"), import("./a11y.js"), import("./ui.js")]).then(([st, a, u]) => { const f = u.wxFmt(s.fc.timezone), w = st.weatherStory(s.fc, f); a.speak(w.periods.map((x) => x.name + ": " + x.text).join(" ") + " " + st.weekAhead(s.fc, f).text); }); } });
 registerCommand({ id: "wx:radarspeed", label: "Radar: change playback speed", icon: "speed", when: () => route() === "radar", run: () => radarDo((r) => r.cycleSpeed()) });
 registerCommand({ id: "wx:trip", input: true, icon: "route", label: (q) => `Plan a trip to "${q}"`, run: async (q) => { try { const { searchPlaces } = await import("./api.js"); const r = await searchPlaces(q); if (!r[0]) { toast(`No place called "${q}".`); return; } const p = r[0], d = (n) => new Date(Date.now() + n * 86400e3).toISOString().slice(0, 10); const all = (await import("./trips-ui.js")).allTrips(); store.set("trips", [...all, { id: "t" + Date.now().toString(36), name: "", place: { name: p.name, admin: p.admin, country: p.country, lat: p.lat, lon: p.lon }, start: d(7), end: d(11), packed: {} }]); go("#/trips"); toast(`Trip to ${p.name} added; tap the pencil to set the dates.`); } catch { toast("Search isn't available offline."); } } });
@@ -293,6 +318,7 @@ function toggleTemp() {
   toast(u.temp === "f" ? "Showing °F" : "Showing °C");
   router.render();
 }
+function openWallpaper() { const p = places.current(), s = p && data.get(p); if (s) import("./wallpaper.js").then((m) => m.wallpaperDialog(p, s)); else toast("Pick a place first."); }
 function shareCurrent() { const p = places.current(), s = p && data.get(p); if (s) share(p, s); }
 function messengerCurrent() { const p = places.current(), s = p && data.get(p); if (s) sendToMessenger({ text: shareText(p, s.fc), url: placeUrl(p) }); }
 const radarDo = (f) => { const r = main.querySelector(".radar"); if (r) f(r); };
@@ -319,6 +345,11 @@ shortcut("y", "This year so far", () => go("#/year"));
 shortcut("v", "Sun & skin (UV)", () => go("#/uv"));
 shortcut("p", "Trips & packing", () => go("#/trips"));
 shortcut("l", "My alerts", () => go("#/rules"));
+shortcut("k", "Health & body", () => go("#/health"));
+shortcut("e", "Solar & energy", () => go("#/energy"));
+shortcut("i", "Wind: ride & sail", () => go("#/wind"));
+shortcut("shift+m", "Mountain forecast", () => go("#/mountain"));
+shortcut("shift+w", "Make a weather wallpaper", openWallpaper);
 shortcut("shift+e", "Export forecast as CSV", () => { const p = places.current(), s = p && data.get(p); if (s) import("./export.js").then((m) => m.exportCSV(p, s)); });
 shortcut(">", "Radar: faster", () => radarDo((r) => r.faster()), { when: () => route() === "radar" });
 shortcut("<", "Radar: slower", () => radarDo((r) => r.slower()), { when: () => route() === "radar" });

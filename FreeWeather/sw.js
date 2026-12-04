@@ -4,12 +4,13 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freeweather",
-  version: 3,
+  version: 4,
   shell: ["./", "index.html", "style.css", "app.js", "wx.js", "api.js", "places.js", "data.js", "model.js", "alerts.js", "activities.js",
     "scene.js", "charts.js", "radar.js", "ui.js", "home.js", "pages.js", "modes.js", "astro.js", "insights.js", "cards.js", "settings-ui.js",
     "nudges.js", "a11y.js", "sharecard.js", "ambient.js", "extra.js", "maps.js",
     "story.js", "models.js", "history.js", "health.js", "rules.js", "trips.js", "csv.js", "story-ui.js", "models-ui.js", "history-ui.js", "sun-ui.js",
-    "rules-ui.js", "trips-ui.js", "export.js", "manifest.webmanifest", "icon.svg",
+    "rules-ui.js", "trips-ui.js", "export.js",
+    "wellness.js", "mountain.js", "sky.js", "energy.js", "surf.js", "body-ui.js", "mountain-ui.js", "sky-ui.js", "energy-ui.js", "wind-ui.js", "wallpaper.js", "manifest.webmanifest", "icon.svg",
     "icons/today.svg", "icons/radar.svg", "icons/air.svg", "icons/places.svg", "icons/tv.svg"],
   runtime: [/^https:\/\/tile\.openstreetmap\.org\//, /^https:\/\/tilecache\.rainviewer\.com\//, /^https:\/\/gibs\.earthdata\.nasa\.gov\//],
   runtimeMax: 400,

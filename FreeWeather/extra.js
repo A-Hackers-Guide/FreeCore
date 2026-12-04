@@ -13,6 +13,7 @@ import { frostDates, growingDegreeDays, recordCompare, monthlyClimate } from "./
 import { scoreColor, scoreWord } from "./activities.js";
 import { tile, empty, loading, pageHead, placeLine, seg, wxIcon } from "./ui.js";
 import { store } from "./wx.js";
+import { skyTable } from "./sky-ui.js";
 
 const fmtMD = (d) => d.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 
@@ -38,6 +39,7 @@ export function astroPage(place, s) {
       h("span.small.muted", n.cloud == null ? "" : `${n.cloud}% cloud`, h("br"), n.best ? "at " + tTime(n.best, tz) : ""), h("span", { html: moonSVG(moon(n.t + 6 * 3600).phase, 22) }),
       ))),
     h("p.small.muted", "The best two dark hours of each night, scored from cloud cover, moonlight (phase and height), haze, humidity and rain. 100 is a perfect dark, clear night.")));
+  page.append(skyTable(place, fc));
   // Meteor showers.
   const sh = upcomingShowers(4);
   page.append(h("section.card.wx-card", h("h2", "Meteor showers"), h("div.list", sh.map((x) => {

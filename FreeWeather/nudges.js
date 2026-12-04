@@ -2,7 +2,7 @@
 // selected place, and a daily morning summary at the chosen time. Uses the
 // Notification API when allowed, otherwise an in-app toast. Nothing is sent
 // anywhere; there's no push server, so a closed app can't be woken.
-import { toast } from "../core/core.js";
+import { toast, devicePrefs } from "../core/core.js";
 import { store } from "./wx.js";
 import { nowcast, shareText } from "./model.js";
 import { voiceLine } from "./insights.js";
@@ -14,9 +14,13 @@ export async function askNotify() {
   if (p !== "granted") toast("Notifications weren't allowed; FreeWeather will use in-app messages instead.");
   return p === "granted";
 }
-function notify(title, body, tag, hash = "#/") {
+// A distinct buzz for "rain soon" (phones; off with freeweather.nudgeHaptic = false
+// or the suite haptics setting).
+const RAIN_BUZZ = [120, 80, 120, 80, 320];
+function notify(title, body, tag, hash = "#/", buzz = false) {
+  if (buzz && store.get("nudgeHaptic", true)) { try { if (devicePrefs().haptics !== false && navigator.vibrate && document.visibilityState === "visible") navigator.vibrate(RAIN_BUZZ); } catch {} }
   if ("Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
-    try { const n = new Notification(title, { body, icon: "icon-192.png", badge: "icon-192.png", tag }); n.onclick = () => { window.focus(); location.hash = hash; n.close(); }; return; } catch {}
+    try { const n = new Notification(title, { body, icon: "icon-192.png", badge: "icon-192.png", tag, ...(buzz && store.get("nudgeHaptic", true) ? { vibrate: RAIN_BUZZ } : {}) }); n.onclick = () => { window.focus(); location.hash = hash; n.close(); }; return; } catch {}
   }
   toast(`${title}: ${body}`, { ms: 9000, action: "Open", onAction: () => { location.hash = hash; } });
 }
@@ -37,7 +41,7 @@ export function startNudges(getState) {
         const last = store.get("nudged", {});
         const key = place.id;
         if (!last[key] || Date.now() - last[key] > 2 * 3600e3) {
-          notify(`${place.name}`, nc, "wx-rain-" + key, "#/radar");
+          notify(`${place.name}`, nc, "wx-rain-" + key, "#/radar", true);
           last[key] = Date.now(); store.set("nudged", last);
         }
       }

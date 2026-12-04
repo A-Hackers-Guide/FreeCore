@@ -6,6 +6,7 @@
 //   Nominatim reverse geocoding for "my location" names (OSM, ODbL)
 // Responses are kept in IndexedDB so the last forecast works offline.
 import { fetchJSON, openDB } from "../core/core.js";
+import { levelKeys } from "./mountain.js";
 
 // Forecast + 30-year history caches are rebuildable, so they live in
 // "freeweather-offline", which suite backups skip. Saved places and settings
@@ -97,7 +98,7 @@ export function marine(place, opts) {
   return load("marine", place, 60 * 60e3, () => fetchJSON("https://marine-api.open-meteo.com/v1/marine?" + qs({
     ...ll(place),
     current: ["wave_height", "wave_direction", "wave_period", "swell_wave_height", "swell_wave_direction", "swell_wave_period", "sea_surface_temperature", "ocean_current_velocity", "ocean_current_direction"],
-    hourly: ["wave_height", "wave_direction", "wave_period", "swell_wave_height", "swell_wave_period", "wind_wave_height", "sea_surface_temperature", "sea_level_height_msl"],
+    hourly: ["wave_height", "wave_direction", "wave_period", "swell_wave_height", "swell_wave_period", "swell_wave_direction", "wind_wave_height", "sea_surface_temperature", "sea_level_height_msl"],
     daily: ["wave_height_max", "wave_direction_dominant", "wave_period_max", "swell_wave_height_max"],
     forecast_days: 7, timezone: "auto", timeformat: "unixtime", cell_selection: "sea",
   })), opts);
@@ -319,6 +320,36 @@ export function flood(place, opts) {
 export function tripForecast(place, opts) {
   return load("trip", place, 3 * 3600e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
     ...ll(place), daily: ["weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_max", "uv_index_max", "wind_gusts_10m_max", "snowfall_sum"],
+    forecast_days: 16, timezone: "auto", timeformat: "unixtime",
+  }), { timeout: 20000 }), opts);
+}
+
+/* ------------------------------------------------- mountain (pressure levels) */
+// Temperature, height, humidity and wind on eight pressure levels (1000–300
+// hPa) for the mountain forecast. 3 days, cached 2 h: it's a big response.
+export function upper(place, opts) {
+  return load("upper", place, 2 * 3600e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
+    ...ll(place), hourly: ["temperature_2m", "dew_point_2m", "wind_speed_10m", "wind_direction_10m", "wind_gusts_10m", "freezing_level_height", ...levelKeys()],
+    forecast_days: 3, timezone: "auto", timeformat: "unixtime",
+  }), { timeout: 25000 }), opts);
+}
+
+/* ------------------------------------------------------- stargazing layers */
+// Low / mid / high cloud layers and the jet-stream wind (seeing), 4 days.
+export function skyLayers(place, opts) {
+  return load("sky", place, 60 * 60e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
+    ...ll(place), hourly: ["cloud_cover", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "wind_speed_250hPa", "wind_speed_10m", "wind_gusts_10m", "relative_humidity_2m", "visibility", "precipitation"],
+    forecast_days: 4, timezone: "auto", timeformat: "unixtime",
+  }), { timeout: 20000 }), opts);
+}
+
+/* ------------------------------------------------------------ solar panels */
+// Irradiance on the panel's plane (tilt from horizontal, Open-Meteo azimuth:
+// 0 south, −90 east, 90 west) and air temperature for 16 days.
+export function solarPlane(place, tilt, azimuth, opts) {
+  const kind = `pv${Math.round(tilt)}_${Math.round(azimuth)}`;
+  return load(kind, place, 60 * 60e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
+    ...ll(place), hourly: ["global_tilted_irradiance", "temperature_2m", "shortwave_radiation"], tilt: Math.round(tilt), azimuth: Math.round(azimuth),
     forecast_days: 16, timezone: "auto", timeformat: "unixtime",
   }), { timeout: 20000 }), opts);
 }

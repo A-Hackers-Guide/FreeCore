@@ -566,3 +566,37 @@ ul.pack input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--
 .wx-rules .chips .chip { display: inline-flex; align-items: center; gap: 4px; }
 .skin-pick { max-width: 560px; }
 .wx-rules .chips { flex-wrap: wrap; }
+
+/* round 4: health & body, mountain, solar & energy, wind, stargazing hours, wallpaper */
+.wx-r4 { display: grid; gap: 14px; align-content: start; }
+.wx-r4 .page-head { margin-bottom: 0; }
+.wx-r4 .place-line { margin: -8px 0 0; }
+.wx-meter { height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; margin: 4px 0; }
+.wx-meter i { display: block; height: 100%; border-radius: 4px; }
+.wx-flag { display: inline-block; width: 14px; height: 10px; border-radius: 2px; border: 1px solid var(--line); vertical-align: middle; margin-right: 6px; }
+.wx-flagline { margin: 0; }
+.wx-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; flex: none; }
+.big .wx-dot { width: 14px; height: 14px; }
+table.mt-table th, table.sky-table th, table.boat-table th { white-space: nowrap; }
+table.mt-table tbody th, table.sky-table tbody th, table.boat-table tbody th { position: sticky; left: 0; background: var(--panel); z-index: 1; font-size: 12px; color: var(--muted); }
+table.mt-table thead th, table.sky-table thead th, table.boat-table thead th { font-weight: 500; font-size: 11px; text-align: center; }
+th.mt-day span { font-weight: 700; color: var(--text); }
+td.mt-cell { position: relative; text-align: center; color: #111; padding: 4px 6px; min-width: 44px; border-bottom: 1px solid rgba(255,255,255,.4); }
+td.mt-cell strong { display: block; font-size: 13px; }
+td.mt-cell .mt-w { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; opacity: .85; }
+td.mt-cell .warrow svg { width: 11px; height: 11px; }
+i.mt-cloud { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
+tr.mt-top th { color: var(--text) !important; font-weight: 700; }
+tr.mt-fz td { text-align: center; font-size: 12px; color: var(--muted); }
+table.sky-table td { text-align: center; padding: 3px 4px; min-width: 34px; font-size: 12px; }
+td.sk-score { color: #fff; font-weight: 700; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+td.sk-st { font-size: 9px; letter-spacing: -1px; color: #e6b800; }
+td.sk-d.dark { color: var(--text); } td.sk-d.astro { color: var(--muted); } td.sk-d.nautical, td.sk-d.civil { color: var(--muted); opacity: .6; }
+table.boat-table td { text-align: center; font-size: 12px; }
+td.boat-w { font-size: 11px; }
+.wx-dd { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin: 10px 0 4px; }
+.wx-ddd { display: grid; justify-items: center; gap: 2px; text-align: center; padding: 6px 2px; border-radius: 10px; background: var(--panel-2); }
+.wallpaper-prev { display: grid; place-items: center; min-height: 220px; background: var(--panel-2); border-radius: 12px; padding: 8px; }
+.wallpaper-canvas { max-width: 100%; max-height: 52vh; width: auto; height: auto; border-radius: 10px; box-shadow: 0 4px 18px rgba(0,0,0,.25); }
+@media (max-width: 520px) { .wx-dd { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+:root[data-form="tv"] table.mt-table td, :root[data-form="tv"] table.sky-table td { font-size: 15px; }

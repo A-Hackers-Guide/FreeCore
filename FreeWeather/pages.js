@@ -12,6 +12,7 @@ import { wxIcon, tile, compass, empty, loading, pageHead, placeLine, seg, go, wi
 import * as places from "./places.js";
 import { store } from "./wx.js";
 import { ruleAlerts, allRules } from "./rules-ui.js";
+import { surfCard } from "./wind-ui.js";
 
 /* ---------------------------------------------------------------- places */
 export function placesPage({ focusSearch = false } = {}) {
@@ -202,17 +203,12 @@ export async function marinePage(place, s) {
     page.append(empty("info", "No sea here", `${place.name} is too far from the sea for a wave forecast. Pick a coastal place to see waves, swell, sea temperature and tides.`, h("a.btn.primary", { href: "#/places" }, "Choose a place")));
     return page;
   }
-  const wind = s?.fc?.current;
-  // Simple surf rating: swell size + period, minus onshore-ish strong wind.
-  const sw = c.swell_wave_height ?? c.wave_height ?? 0, per = c.swell_wave_period ?? c.wave_period ?? 0;
-  let rate = (sw >= 0.6 && sw <= 3 ? 40 : sw > 3 ? 25 : sw * 50) + Math.min(40, Math.max(0, per - 5) * 6) - (wind ? Math.max(0, wind.wind_speed_10m - 15) * 1.5 : 0);
-  rate = Math.max(0, Math.min(100, Math.round(rate)));
   page.append(h("div.tiles",
     tile("Waves", "straighten", h("p.big", WAVE(c.wave_height)), h("p.small.muted", `Period ${c.wave_period?.toFixed(1) ?? "–"} s · from ${dirName(c.wave_direction)}`)),
     tile("Swell", "straighten", h("p.big", WAVE(c.swell_wave_height)), h("p.small.muted", `Period ${c.swell_wave_period?.toFixed(1) ?? "–"} s · from ${dirName(c.swell_wave_direction)}`)),
     tile("Sea temperature", "globe", h("p.big", T(c.sea_surface_temperature)), h("p.small.muted", c.sea_surface_temperature == null ? "" : c.sea_surface_temperature < 15 ? "Wetsuit weather" : c.sea_surface_temperature < 20 ? "Refreshing" : c.sea_surface_temperature < 25 ? "Pleasant" : "Warm")),
-    tile("Surf rating", "star", h("p.big", scoreWord(rate)), h("div.scale.score", h("b", { style: { left: rate + "%" } })), h("p.small.muted", "From swell size and period and local wind. A rough guide only.")),
     c.ocean_current_velocity != null ? tile("Current", "navigation", h("p.big", W.W(c.ocean_current_velocity)), h("p.small.muted", "Towards " + dirName(c.ocean_current_direction))) : null));
+  page.append(surfCard(place, s, m));
   const i0 = Math.max(0, m.hourly.time.findIndex((t) => t >= Date.now() / 1000 - 3600)), N = 120;
   const times = m.hourly.time.slice(i0, i0 + N), sl = (k) => (m.hourly[k] || []).slice(i0, i0 + N);
   const wf = (x) => (W.units().dist === "mi" ? (x * 3.28084).toFixed(1) + " ft" : x.toFixed(1) + " m");
