@@ -283,6 +283,7 @@ function addPhotoLayers(d, srcs, near = null) {
 async function importDesign(open) {
   const [f] = await pickFiles({ accept: ".json,.fpdesign,application/json", multiple: false });
   if (!f) return;
+  if (f.size > DM.MAX_DESIGN_BYTES) { toast("This design file is too big."); return; } // checked before reading it
   try {
     const d = DM.parseDesignFile(await f.text());
     for (const L of d.layers) if (L.type === "image" && L.src && L.src.kind === "item" && !lib.items.has(L.src.id)) L.src = null;

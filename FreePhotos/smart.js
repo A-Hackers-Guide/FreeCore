@@ -10,7 +10,7 @@ import { lib, allItems, hiddenItems, trash, restore, setHidden, byColour, analyz
 import { groupSimilar, bestOf, isBlurry, COLOURS, similarColours } from "./analyze.js";
 import { photoGrid, emptyState, btn, chipRow, thumbImg, setSelection, go } from "./ui.js";
 import { openViewer, startSlideshow } from "./viewer.js";
-import { vaultOn, vaultUnlocked, unlockVault, enableVaultDialog, changePassphraseDialog, turnOffVault, resetVault, lockVault, encryptedItems, encryptPending } from "./vault.js";
+import { vaultOn, vaultUnlocked, unlockVault, unlockFailMessage, enableVaultDialog, changePassphraseDialog, turnOffVault, resetVault, lockVault, encryptedItems, encryptPending } from "./vault.js";
 
 const open = (it, list) => openViewer(list, list.indexOf(it));
 
@@ -215,7 +215,7 @@ export function hiddenPage() {
       let tries = 0;
       const unlock = async () => {
         if (await unlockVault(pass.value)) render();
-        else { tries++; pass.value = ""; toast("Wrong passphrase."); if (tries >= 3) forgot.hidden = false; }
+        else { tries++; pass.value = ""; toast(unlockFailMessage()); if (tries >= 3) forgot.hidden = false; }
       };
       pass.addEventListener("keydown", (e) => { if (e.key === "Enter") unlock(); });
       const forgot = h("div.row.wrap", { hidden: true }, h("span.small.muted.grow", "Forgot it? The encrypted photos can't be recovered, but you can reset."),
@@ -266,6 +266,7 @@ export function hiddenPage() {
   };
   render();
   onWhile(page, "library", debounce(() => { if (isUnlocked()) render(); }, 300));
+  onWhile(page, "vaultlock", () => render()); // locked (idle, hidden, Lock now): back to the lock screen, decrypted thumbnails gone
   return page;
 }
 

@@ -60,6 +60,8 @@ export function openViewer(list, index = 0, opts = {}) {
   addEventListener("fc:back", onBack);
   const offLib = on("library", () => { if (!root.isConnected) return; const it = cur(); if (!lib.items.has(it.id) || it.trashed) { list.splice(idx, 1); if (!list.length) close(); else show(Math.min(idx, list.length - 1), 0); } else { updateChrome(); if (infoOpen) renderInfo(); } });
   const offItem = on("item", (id) => { if (root.isConnected && cur().id === id) show(idx, 0); });
+  // The Hidden vault locked (idle, page hidden, "Lock now"): decrypted photos leave the screen.
+  const offLock = on("vaultlock", () => { if (list.some((x) => x && x.enc)) close(); });
 
   const cur = () => list[idx];
   function updateChrome() {
@@ -315,9 +317,9 @@ export function openViewer(list, index = 0, opts = {}) {
     if (it.gps) {
       const { lat, lon } = it.gps;
       rows.push(row("place", `${lat.toFixed(5)}, ${lon.toFixed(5)}`, it.gps.alt != null ? `Altitude ${Math.round(it.gps.alt)} m` : "",
-        h("a.icon-btn.sm", { href: mapsLink(lat, lon, it.name), target: "_blank", rel: "noopener", title: "Open in FreeMaps", "aria-label": "Open in FreeMaps", html: icon("map") })));
+        h("a.icon-btn.sm", { href: mapsLink(lat, lon), target: "_blank", rel: "noopener", title: "Open in FreeMaps", "aria-label": "Open in FreeMaps", html: icon("map") })));
       rows.push(prefs.mapPreviews ? staticMap(lat, lon) : h("button.btn.ghost.sm", { type: "button", onclick: (ev) => ev.currentTarget.replaceWith(staticMap(lat, lon)) }, "Show map"));
-      rows.push(h("div.row.wrap", h("a.btn.ghost.sm", { href: mapsLink(lat, lon, it.name), target: "_blank", rel: "noopener" }, "Open in FreeMaps"), h("a.btn.ghost.sm", { href: "#/album/" + encodeURIComponent("smart:place:" + placeKey(it.gps)) , onclick: () => close(true) }, "Photos nearby")));
+      rows.push(h("div.row.wrap", h("a.btn.ghost.sm", { href: mapsLink(lat, lon), target: "_blank", rel: "noopener" }, "Open in FreeMaps"), h("a.btn.ghost.sm", { href: "#/album/" + encodeURIComponent("smart:place:" + placeKey(it.gps)) , onclick: () => close(true) }, "Photos nearby")));
     }
     if (it.src === "fs" && it.path) rows.push(row("folder", it.path, (lib.dirs.find((d) => d.id === it.folder) || {}).name || "Linked folder"));
     const albums = albumsOf(it.id);
@@ -340,7 +342,7 @@ export function openViewer(list, index = 0, opts = {}) {
     if (media && media.tagName === "VIDEO") media.pause();
     removeEventListener("popstate", onPop);
     removeEventListener("fc:back", onBack);
-    offLib(); offItem();
+    offLib(); offItem(); offLock();
     if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {});
     root.remove();
     if (!fromPop && history.state && history.state.fpViewer) history.back();
@@ -361,8 +363,9 @@ export function openViewer(list, index = 0, opts = {}) {
   return api;
 }
 
-export function mapsLink(lat, lon, name = "Photo") {
-  return `/FreeCore/FreeMaps/#/@${(+lat).toFixed(6)},${(+lon).toFixed(6)},16z?q=${encodeURIComponent(name)}`;
+export function mapsLink(lat, lon) {
+  // Coordinates only, in the #fragment (never sent to a server); no file name in the URL or history.
+  return `/FreeCore/FreeMaps/#/@${(+lat).toFixed(6)},${(+lon).toFixed(6)},16z?q=Photo%20location`;
 }
 
 // A small static map from OpenStreetMap tiles with a pin. Only loads when shown.
@@ -565,6 +568,7 @@ export async function startSlideshow(list, index = 0, opts = {}) {
   document.addEventListener("fullscreenchange", onFs);
   const onBack = (e) => { if (modes.slideshow === api) { e.preventDefault(); stop(); } };
   addEventListener("fc:back", onBack);
+  const offLock = on("vaultlock", () => { if (items.some((x) => x && x.enc)) stop(); });
 
   function stop() {
     if (modes.slideshow !== api) return;
@@ -573,6 +577,7 @@ export async function startSlideshow(list, index = 0, opts = {}) {
     document.removeEventListener("keydown", onKey, true);
     document.removeEventListener("fullscreenchange", onFs);
     removeEventListener("fc:back", onBack);
+    offLock();
     keepAwake(false, "slideshow");
     audio.pause();
     stopSynth();

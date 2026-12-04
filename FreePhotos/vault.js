@@ -4,33 +4,77 @@
 // needed); seeing, editing or unhiding needs the passphrase. Photos from linked
 // folders stay where they are on disk, so they can only be hidden, not encrypted.
 // File names, dates, places and edits stay readable in FreePhotos' index.
+//
+// Round 8 (security audit):
+//  - the vault locks itself: 5 minutes without opening a hidden photo, 30 s
+//    with the page hidden (checked again on return, because timers sleep in
+//    background tabs) and at once on pagehide. Locking drops the private key,
+//    every unwrapped photo key, every decrypted object URL (thumbnails here,
+//    full-size originals in library.js) and decoded bitmaps (render.js), and
+//    tells the viewer, slideshow, editor and Hidden page ("vaultlock") to let go
+//    of what they show;
+//  - unlocking an older vault re-encrypts its private key at 600 000 PBKDF2
+//    iterations (vaultcrypto.openAndUpgrade; same key pair, old photos open);
+//  - wrong passphrases slow down after a few tries (vaultcrypto.unlockDelay);
+//  - plaintext copies left behind by an interrupted encryption are removed
+//    (scrubPlain), and log lines never carry photo names.
 import { h, toast, dialog, confirmDialog } from "../core/core.js";
 import { files, store, emit } from "./store.js";
 import { lib, setVaultHooks, updateItems, hiddenItems, dropURL, deleteForever } from "./library.js";
 import * as vc from "./vaultcrypto.js";
 
-let priv = null, pubKey = null, unlockedUntil = 0;
+let priv = null, pubKey = null;
 const itemKeys = new Map();
 const urls = new Map();
 const LOCK_MS = 5 * 60000;
+const HIDDEN_MS = 30000;
+let failures = 0, nextTry = 0;
 
 export const vaultRecord = () => store.get("vault", null);
 export const vaultOn = () => !!vaultRecord();
-export const vaultUnlocked = () => !!priv && Date.now() < unlockedUntil;
 export const encryptedItems = () => [...lib.items.values()].filter((i) => i.enc);
-export const touchVault = () => { if (priv) unlockedUntil = Date.now() + LOCK_MS; };
-export function lockVault() {
-  priv = null; unlockedUntil = 0; itemKeys.clear();
+const auto = vc.makeAutoLock({ idleMs: LOCK_MS, hiddenMs: HIDDEN_MS, onLock: (why) => lockVault(why) });
+export const vaultUnlocked = () => {
+  if (priv && auto.expired()) { priv = null; queueMicrotask(() => lockVault("idle")); }
+  return !!priv;
+};
+export const touchVault = () => { if (priv) auto.touch(); };
+export function lockVault(why = "manual") {
+  const was = !!priv;
+  priv = null; auto.stop(); itemKeys.clear();
   for (const u of urls.values()) URL.revokeObjectURL(u);
   urls.clear();
+  // full-size originals the library keeps as object URLs (small LRU)
+  for (const it of lib.items.values()) if (it.enc) dropURL(it.id);
+  emit("vaultlock", { why, was });
 }
+// Milliseconds before another unlock attempt is allowed (after several wrong passphrases).
+export const unlockWait = () => Math.max(0, nextTry - Date.now());
 export async function unlockVault(pass) {
   const rec = vaultRecord();
-  if (!rec) return false;
-  const k = await vc.openVault(rec, pass);
-  if (!k) return false;
-  priv = k; unlockedUntil = Date.now() + LOCK_MS;
+  if (!rec || unlockWait() > 0) return false;
+  const got = await vc.openAndUpgrade(rec, pass);
+  if (!got) {
+    failures++;
+    nextTry = Date.now() + vc.unlockDelay(failures);
+    return false;
+  }
+  failures = 0; nextTry = 0;
+  if (got.upgraded) { try { store.set("vault", got.upgraded); } catch { /* the old record keeps working */ } }
+  priv = got.priv; auto.start();
+  scrubAll().catch(() => {});
   return true;
+}
+// What to tell someone whose unlock didn't work.
+export const unlockFailMessage = () => { const w = unlockWait(); return w > 0 ? `Too many tries. Wait ${Math.ceil(w / 1000)} s and try again.` : "Wrong passphrase."; };
+
+if (typeof document !== "undefined" && typeof addEventListener === "function") {
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") auto.hidden(); else auto.visible(); });
+  addEventListener("pagehide", () => auto.pagehide());
+  // "Idle" means nobody touched the app: any tap or key while unlocked keeps it open.
+  const active = () => { if (priv) auto.touch(); };
+  for (const ev of ["pointerdown", "keydown", "wheel"]) addEventListener(ev, active, { capture: true, passive: true });
+  setInterval(() => auto.tick(), 5000);
 }
 const pub = async () => pubKey || (pubKey = await vc.importPub(vaultRecord()));
 async function keyFor(it) {
@@ -71,6 +115,7 @@ export async function decryptItem(it) {
   if (!it.enc) return true;
   const key = await keyFor(it);
   if (!key) return false;
+  touchVault();
   const ct = await files.get("blobs", "vx:" + it.id).catch(() => null);
   if (!ct) return false;
   const bytes = await vc.aesDecrypt(key, await bytesOf(ct));
@@ -87,6 +132,29 @@ export async function decryptItem(it) {
   dropThumb(it.id); itemKeys.delete(it.id);
   return true;
 }
+// An encrypted item must have no plaintext copy. If encryption was interrupted after the
+// item was marked encrypted but before the plain copies were deleted (tab closed, crash),
+// they're removed here - only when the encrypted copy is really there. A plain thumbnail
+// without an encrypted twin is sealed when the vault is unlocked.
+async function scrubPlain(it) {
+  if (!it.enc) return 0;
+  let n = 0;
+  const has = async (store, k) => !!(await files.get(store, k).catch(() => null));
+  if ((await has("blobs", it.id)) && (await has("blobs", "vx:" + it.id))) { await files.del("blobs", it.id); n++; }
+  for (const k of [it.id, "e:" + it.id]) {
+    const plain = await files.get("thumbs", k).catch(() => null);
+    if (!plain) continue;
+    if (await has("thumbs", "vx:" + k)) { await files.del("thumbs", k); n++; }
+    else if (vaultUnlocked()) { await putThumb(it, k, plain); n++; }
+  }
+  if (n) dropURL(it.id);
+  return n;
+}
+async function scrubAll() {
+  let n = 0;
+  for (const it of encryptedItems()) { try { n += await scrubPlain(it); } catch { /* try again next time */ } }
+  return n;
+}
 let queue = Promise.resolve();
 // Encrypts every hidden item that isn't yet (runs in the background, one at a time).
 export function encryptPending({ quiet = false } = {}) {
@@ -96,7 +164,7 @@ export function encryptPending({ quiet = false } = {}) {
     if (!todo.length) return 0;
     const t = quiet || todo.length < 3 ? null : toast(`Encrypting ${todo.length} hidden photos…`, { ms: 600000 });
     let n = 0;
-    for (const it of todo) { try { if (await encryptItem(it)) n++; } catch (e) { console.warn("FreePhotos vault:", it.name, e); } }
+    for (const it of todo) { try { if (await encryptItem(it)) n++; } catch (e) { console.warn("FreePhotos vault: couldn't encrypt a photo", e && e.name); } }
     t && t.remove();
     if (n) emit("library");
     return n;
@@ -115,6 +183,8 @@ async function thumb(it) {
   const ct = await files.get("thumbs", "vx:" + pref).catch(() => null);
   if (!ct) return null;
   const u = URL.createObjectURL(new Blob([await vc.aesDecrypt(key, await bytesOf(ct))], { type: "image/jpeg" }));
+  if (!vaultUnlocked()) { URL.revokeObjectURL(u); return null; } // locked while decrypting
+  touchVault();
   urls.set(pref, u);
   return u;
 }
@@ -139,7 +209,7 @@ async function beforeUnhide(list) {
   if (!vaultUnlocked() && !(await askPassphrase("Unhiding decrypts these photos."))) return false;
   const t = encs.length > 2 ? toast(`Decrypting ${encs.length}…`, { ms: 600000 }) : null;
   let ok = true;
-  for (const it of encs) { try { if (!(await decryptItem(it))) ok = false; } catch (e) { ok = false; console.warn("FreePhotos vault:", e); } }
+  for (const it of encs) { try { if (!(await decryptItem(it))) ok = false; } catch (e) { ok = false; console.warn("FreePhotos vault: couldn't decrypt a photo", e && e.name); } }
   t && t.remove();
   if (!ok) toast("Some photos couldn't be decrypted, so they stay hidden.");
   return ok;
@@ -158,7 +228,7 @@ export async function askPassphrase(why = "") {
   const res = await dialog({ title: "Unlock Hidden", body: h("div.stack", why ? h("p.small.muted", why) : null, p), actions: [{ label: "Cancel", value: false }, { label: "Unlock", primary: true, value: true }],
     onOpen: () => { setTimeout(() => p.focus(), 50); p.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); p.closest(".dialog").querySelector(".btn.primary").click(); } }); } });
   if (res) ok = await unlockVault(p.value);
-  if (res && !ok) toast("Wrong passphrase.");
+  if (res && !ok) toast(unlockFailMessage());
   return ok;
 }
 export async function enableVaultDialog() {
@@ -178,7 +248,7 @@ export async function enableVaultDialog() {
   try {
     const v = await vc.createVault(a.value);
     store.set("vault", v.record);
-    pubKey = v.pub; priv = v.priv; unlockedUntil = Date.now() + LOCK_MS;
+    pubKey = v.pub; priv = v.priv; auto.start();
     store.remove("lock"); // the passphrase replaces the PIN
   } finally { t.remove(); }
   const n = await encryptPending();
@@ -190,8 +260,10 @@ export async function changePassphraseDialog() {
   const res = await dialog({ title: "Change passphrase", body: h("div.stack", o, a, b), actions: [{ label: "Cancel", value: false }, { label: "Change", primary: true, value: true }], onOpen: () => setTimeout(() => o.focus(), 50) });
   if (!res) return;
   if (!vc.passphraseOK(a.value) || a.value !== b.value) { toast(a.value !== b.value ? "The new passphrases don't match." : "Use at least 8 characters."); return; }
+  if (unlockWait() > 0) { toast(unlockFailMessage()); return; }
   const rec = await vc.changePassphrase(vaultRecord(), o.value, a.value);
-  if (!rec) { toast("The current passphrase is wrong."); return; }
+  if (!rec) { failures++; nextTry = Date.now() + vc.unlockDelay(failures); toast(unlockWait() > 0 ? unlockFailMessage() : "The current passphrase is wrong."); return; }
+  failures = 0; nextTry = 0;
   store.set("vault", rec);
   toast("Passphrase changed.");
 }
@@ -220,4 +292,4 @@ export async function resetVault() {
   return true;
 }
 // Encrypt anything hidden while the app was closed / before the vault existed.
-if (vaultOn()) setTimeout(() => { if (lib.loaded) encryptPending({ quiet: true }); }, 6000);
+if (vaultOn()) setTimeout(() => { if (lib.loaded) { encryptPending({ quiet: true }); scrubAll().catch(() => {}); } }, 6000);

@@ -9,8 +9,9 @@ import { device } from "../core/core.js";
 import { warpMap, perspectiveFn, lensFn } from "./geometry.js";
 import { liquifyField, liquifyMapper } from "./liquify.js";
 import { glColorPass } from "./glpipe.js";
-import { exifSegment, insertExifSegment, setOrientation, stripGps, stripJpegMetadata, stripPngMetadata, sniff, parseMeta, orientationSegment } from "./exif.js";
-import { decodeBitmap, getFile, canvasToBlob } from "./library.js";
+import { exifSegment, insertExifSegment, setOrientation, stripGps, stripPngMetadata, sniff, jpegWithoutGps, jpegStripAll, scrubMoov } from "./exif.js";
+import { decodeBitmap, getFile, canvasToBlob, lib } from "./library.js";
+import { on } from "./store.js";
 import { stickerPaths } from "./stickers.js";
 
 export const FONTS = [
@@ -93,6 +94,10 @@ export async function loadBitmap(item, { maxSide = 0 } = {}) {
 export function dropBitmaps(id) {
   for (const k of [...bitmapCache.keys()]) if (k.startsWith(id + "|")) bitmapCache.delete(k);
 }
+// The Hidden vault locked: forget decoded pixels of encrypted photos.
+on("vaultlock", () => {
+  for (const k of [...bitmapCache.keys()]) { const it = lib.items.get(k.slice(0, k.lastIndexOf("|"))); if (it && it.enc) bitmapCache.delete(k); }
+});
 
 /* -------------------------------------------------------------- geometry */
 
@@ -596,30 +601,51 @@ export async function encodeCanvas(canvas, opts = {}) {
   return blob;
 }
 
-// The original file, optionally without metadata (JPEG/PNG losslessly, other images re-encoded).
+// The original file, optionally without metadata (JPEG/PNG losslessly, videos in place,
+// other images re-encoded). Round 8: never falls back to the untouched file when info
+// should be removed - it throws instead (videos used to leave with their location, a
+// JPEG the segment walker couldn't follow kept everything, and a photo this browser
+// can't decode, e.g. HEIC, was shared as is).
+export const NOT_CLEANED = "Couldn't remove the location and camera info from this file in this browser, so it was left out.";
 export async function originalForSharing(item, metadata = "strip") {
   const f = await getFile(item, { ask: true });
   if (!f) return null;
-  if (metadata === "keep" || item.kind === "video") return f;
+  if (metadata === "keep") return f;
+  if (item.kind === "video") return scrubVideo(f, metadata);
   const head = new Uint8Array(await f.slice(0, 16).arrayBuffer());
   const kind = sniff(head);
   if (kind === "jpeg") {
     const bytes = new Uint8Array(await f.arrayBuffer());
-    if (metadata === "nogps") {
-      const seg = exifSegment(bytes);
-      return new Blob([seg ? insertExifSegment(stripJpegMetadata(bytes), stripGps(seg)) : bytes], { type: "image/jpeg" });
-    }
-    const orient = (parseMeta(bytes.subarray(0, 262144)) || {}).orientation || 1;
-    const clean = stripJpegMetadata(bytes);
-    return new Blob([orient > 1 ? insertExifSegment(clean, orientationSegment(orient)) : clean], { type: "image/jpeg" });
+    const out = metadata === "nogps" ? jpegWithoutGps(bytes) : jpegStripAll(bytes);
+    if (out) return new Blob([out], { type: "image/jpeg" });
+    // couldn't be cleaned losslessly: re-encode below
+  } else if (kind === "png") return new Blob([stripPngMetadata(new Uint8Array(await f.arrayBuffer()))], { type: "image/png" });
+  else if (kind === "gif") return f;
+  // WebP/HEIC/AVIF/TIFF (or an odd JPEG): re-encode (drops metadata) as high-quality JPEG
+  let bmp;
+  try { bmp = await decodeBitmap(f); } catch { throw new Error(NOT_CLEANED); }
+  const c = makeCanvas(bmp.width, bmp.height);
+  c.getContext("2d").drawImage(bmp, 0, 0);
+  return encodeCanvas(c, { format: "image/jpeg", quality: 95 });
+}
+// MP4 / MOV: location (and for "strip" camera) atoms in the "moov" box are blanked in
+// place (same size, so the file stays valid); the rest of the file is passed through.
+const MAX_MOOV = 64 * 1048576;
+async function scrubVideo(f, metadata) {
+  let off = 0, moov = null;
+  for (let n = 0; n < 64 && off + 8 <= f.size; n++) {
+    const h = new Uint8Array(await f.slice(off, off + 16).arrayBuffer());
+    if (h.length < 8) break;
+    let size = ((h[0] << 24) >>> 0) + ((h[1] << 16) | (h[2] << 8) | h[3]);
+    const type = String.fromCharCode(h[4], h[5], h[6], h[7]);
+    if (size === 1) size = (((h[8] << 24) >>> 0) + ((h[9] << 16) | (h[10] << 8) | h[11])) * 4294967296 + (((h[12] << 24) >>> 0) + ((h[13] << 16) | (h[14] << 8) | h[15]));
+    else if (size === 0) size = f.size - off;
+    if (size < 8) break;
+    if (type === "moov") { moov = { start: off, end: Math.min(f.size, off + size) }; break; }
+    off += size;
   }
-  if (kind === "png") return new Blob([stripPngMetadata(new Uint8Array(await f.arrayBuffer()))], { type: "image/png" });
-  if (kind === "gif") return f;
-  // WebP/HEIC/AVIF/TIFF: re-encode (drops metadata) as high-quality JPEG
-  try {
-    const bmp = await decodeBitmap(f);
-    const c = makeCanvas(bmp.width, bmp.height);
-    c.getContext("2d").drawImage(bmp, 0, 0);
-    return encodeCanvas(c, { format: "image/jpeg", quality: 95 });
-  } catch { return f; }
+  if (!moov) return f; // not an MP4 / MOV (WebM, ...): no location atoms we know of
+  if (moov.end - moov.start > MAX_MOOV) throw new Error(NOT_CLEANED);
+  const { bytes } = scrubMoov(new Uint8Array(await f.slice(moov.start, moov.end).arrayBuffer()), { camera: metadata === "strip" });
+  return new Blob([f.slice(0, moov.start), bytes, f.slice(moov.end)], { type: f.type });
 }

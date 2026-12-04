@@ -10,9 +10,19 @@
 //   cubeFromImage(img, n)    → .cube text
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+// Round 8 (security audit): a .cube is untrusted text. The file size and the number of
+// entries are capped (the biggest real LUT, 129³, is ~6.4 M numbers), DOMAIN lines need
+// three finite numbers, and LUTs read back from storage (or a restored backup) are
+// validated before the pixel pipeline uses them.
+export const MAX_CUBE_BYTES = 96 * 1048576;
+const MAX_3D = 129, MAX_1D = 65536;
+const MAX_VALUES = MAX_3D ** 3 * 3;
+const triple = (a) => (a.length === 3 && a.every((v) => Number.isFinite(v)) ? a : null);
 
 export function parseCube(text) {
-  const lines = String(text || "").split(/\r?\n/);
+  const str = String(text || "");
+  if (str.length > MAX_CUBE_BYTES) throw new Error("This .cube file is too big.");
+  const lines = str.split(/\r?\n/);
   let title = "", size = 0, kind = "", min = [0, 0, 0], max = [1, 1, 1];
   const vals = [];
   for (let raw of lines) {
@@ -22,22 +32,30 @@ export function parseCube(text) {
     if ((first >= 48 && first <= 57) || first === 45 || first === 46 || first === 43) {
       const p = line.split(/\s+/);
       if (p.length < 3) throw new Error("Bad colour line in the .cube file.");
+      if (vals.length >= MAX_VALUES) throw new Error("This .cube file has too many entries.");
       vals.push(+p[0], +p[1], +p[2]);
       continue;
     }
     const [key, ...rest] = line.split(/\s+/);
     const K = key.toUpperCase();
-    if (K === "TITLE") title = line.slice(5).trim().replace(/^"|"$/g, "");
+    if (K === "TITLE") title = line.slice(5).trim().replace(/^"|"$/g, "").slice(0, 200);
     else if (K === "LUT_3D_SIZE") { size = parseInt(rest[0], 10); kind = "3d"; }
     else if (K === "LUT_1D_SIZE") { size = parseInt(rest[0], 10); kind = "1d"; }
-    else if (K === "DOMAIN_MIN") min = rest.slice(0, 3).map(Number);
-    else if (K === "DOMAIN_MAX") max = rest.slice(0, 3).map(Number);
+    else if (K === "DOMAIN_MIN" || K === "DOMAIN_MAX") {
+      const t = triple(rest.map(Number));
+      if (!t) throw new Error("Bad DOMAIN_MIN / DOMAIN_MAX.");
+      if (K === "DOMAIN_MIN") min = t; else max = t;
+    }
     // LUT_1D_INPUT_RANGE / LUT_3D_INPUT_RANGE (Resolve)
-    else if (K === "LUT_3D_INPUT_RANGE" || K === "LUT_1D_INPUT_RANGE") { const a = +rest[0], b = +rest[1]; min = [a, a, a]; max = [b, b, b]; }
+    else if (K === "LUT_3D_INPUT_RANGE" || K === "LUT_1D_INPUT_RANGE") {
+      const a = +rest[0], b = +rest[1];
+      if (rest.length !== 2 || !Number.isFinite(a) || !Number.isFinite(b)) throw new Error("Bad input range in the .cube file.");
+      min = [a, a, a]; max = [b, b, b];
+    }
   }
   if (!kind) throw new Error("Not a .cube LUT (no LUT_3D_SIZE).");
-  if (kind === "3d" && !(size >= 2 && size <= 129)) throw new Error("Unsupported LUT size.");
-  if (kind === "1d" && !(size >= 2 && size <= 65536)) throw new Error("Unsupported LUT size.");
+  if (kind === "3d" && !(size >= 2 && size <= MAX_3D)) throw new Error("Unsupported LUT size.");
+  if (kind === "1d" && !(size >= 2 && size <= MAX_1D)) throw new Error("Unsupported LUT size.");
   const need = (kind === "3d" ? size ** 3 : size) * 3;
   if (vals.length < need) throw new Error(`The LUT is incomplete (${vals.length / 3} of ${need / 3} entries).`);
   if (min.some((v) => !isFinite(v)) || max.some((v, i) => !isFinite(v) || v <= min[i])) throw new Error("Bad DOMAIN_MIN / DOMAIN_MAX.");
@@ -95,13 +113,20 @@ export function packLut(lut) {
   return { v: 1, kind: lut.kind, size: lut.size, min: lut.min, max: lut.max, title: lut.title || "", b64: btoa(bin) };
 }
 export function unpackLut(p) {
-  if (!p || !p.b64 || !(p.size >= 2)) return null;
-  const bin = atob(p.b64);
-  const data = new Float32Array(bin.length);
-  for (let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i) / 255;
-  const need = (p.kind === "1d" ? p.size : p.size ** 3) * 3;
-  if (data.length !== need) return null;
-  return { kind: p.kind === "1d" ? "1d" : "3d", size: p.size, data, min: p.min || [0, 0, 0], max: p.max || [1, 1, 1], title: p.title || "" };
+  if (!p || typeof p !== "object" || typeof p.b64 !== "string") return null;
+  const kind = p.kind === "1d" ? "1d" : p.kind === "3d" || p.kind == null ? "3d" : null;
+  if (!kind || !Number.isInteger(p.size) || p.size < 2 || p.size > (kind === "1d" ? MAX_1D : MAX_3D)) return null;
+  const min = p.min == null ? [0, 0, 0] : Array.isArray(p.min) ? triple(p.min) : null;
+  const max = p.max == null ? [1, 1, 1] : Array.isArray(p.max) ? triple(p.max) : null;
+  if (!min || !max || max.some((v, i) => v <= min[i])) return null;
+  const need = (kind === "1d" ? p.size : p.size ** 3) * 3;
+  if (p.b64.length > Math.ceil(need / 3) * 4 + 4) return null;
+  let bin;
+  try { bin = atob(p.b64); } catch { return null; }
+  if (bin.length !== need) return null;
+  const data = new Float32Array(need);
+  for (let i = 0; i < need; i++) data[i] = bin.charCodeAt(i) / 255;
+  return { kind, size: p.size, data, min, max, title: typeof p.title === "string" ? p.title.slice(0, 200) : "" };
 }
 
 /* ---------------------------------------------------------------- export */

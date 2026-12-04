@@ -199,7 +199,7 @@ test("insights: counts, cameras, focal buckets, calendar grid, heat, date shift,
 
 /* ------------------------------------------------------------- vault crypto */
 test("vault: encrypt with the public key, decrypt only with the passphrase, change passphrase", async () => {
-  const { record, pub } = await createVault("correct horse", 2000);
+  const { record, pub } = await createVault("correct horse", 100000);
   assert.ok(record.salt && record.pub && record.priv);
   const data = new TextEncoder().encode("photo bytes ".repeat(100));
   const { key, wrapped } = await newItemKey(await importPub(record));
@@ -210,8 +210,8 @@ test("vault: encrypt with the public key, decrypt only with the passphrase, chan
   assert.ok(priv);
   const k2 = await unwrapItemKey(priv, wrapped);
   assert.deepEqual(await aesDecrypt(k2, ct), data);
-  const rec2 = await changePassphrase(record, "correct horse", "battery staple", 2000);
-  assert.equal(await changePassphrase(record, "nope", "x", 2000), null);
+  const rec2 = await changePassphrase(record, "correct horse", "battery staple", 100000);
+  assert.equal(await changePassphrase(record, "nope", "x", 100000), null);
   assert.equal(await openVault(rec2, "correct horse"), null);
   const priv2 = await openVault(rec2, "battery staple");
   assert.deepEqual(await aesDecrypt(await unwrapItemKey(priv2, wrapped), ct), data, "same key pair after the change");

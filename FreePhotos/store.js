@@ -65,7 +65,8 @@ export const prefs = {
   get group() { return store.get("group", "day"); },
   get exportFormat() { return store.get("exportFormat", "image/jpeg"); },
   get exportQuality() { return store.get("exportQuality", 90); },
-  get metadata() { return store.get("metadata", "strip"); },        // strip | nogps | keep
+  get metadata() { return store.get("metadata", "strip"); },        // strip | nogps | keep (downloads / exports)
+  get shareMetadata() { return store.get("shareMetadata", "strip"); }, // same, for the share sheet and FreeMessenger
   get slideDelay() { return store.get("slideDelay", 5); },
   get slideTransition() { return store.get("slideTransition", "kenburns"); },
   get mapPreviews() { return store.get("mapPreviews", true); },

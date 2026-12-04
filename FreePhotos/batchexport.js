@@ -10,7 +10,7 @@ import { loadBitmap, render, encodeCanvas, originalForSharing, FORMATS, canEncod
 import { normalizeRecipe, rotatedSize, resizeTo } from "./recipe.js";
 import { renderName } from "./organize.js";
 import { chipRow, slider, pickPhotos, thumbImg, btn, emptyState } from "./ui.js";
-import { zipParts, uniqueNames } from "./zip.js";
+import { zipParts, uniqueNames, ZIP_MAX_ENTRIES } from "./zip.js";
 import { watermarkRect } from "./printmath.js";
 import { loadLuts } from "./luts.js";
 
@@ -157,10 +157,10 @@ export function batchExportPage(initial = []) {
           } else {
             entries.push({ name: names[i], data: new Uint8Array(await blob.arrayBuffer()), date: it.taken });
             bytes += blob.size;
-            if (bytes > PART_LIMIT) await flush(false);
+            if (bytes > PART_LIMIT || entries.length >= ZIP_MAX_ENTRIES) await flush(false);
           }
           done++;
-        } catch (e) { failed++; console.warn("FreePhotos batch export:", it.name, e); }
+        } catch (e) { failed++; console.warn("FreePhotos batch export: a photo failed", e && e.name); }
         await new Promise((r) => setTimeout(r)); // keep the page responsive
       }
       if (!dir) await flush(true);

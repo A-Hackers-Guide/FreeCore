@@ -5,6 +5,16 @@
 import { normalizeFx } from "./fx.js";
 import { normalizeLiquify } from "./liquify.js";
 import { normalizeOptics } from "./optics.js";
+import { parseJSONSafe } from "./safety.js";
+
+// Round 8 (security audit): recipes also arrive from preset files, preset codes and
+// restored backups, so every array is checked before it is walked (a number where a
+// point was expected used to throw), values must be finite, and the sizes are capped:
+// 64 points per curve, 200 000 brush points per mask, 500 overlays, 1 MB per preset file.
+export const MAX_PRESET_BYTES = 1048576;
+const MAX_CODE = 65536, MAX_CURVE_POINTS = 64, MAX_BRUSH_POINTS = 200000, MAX_OVERLAYS = 500, MAX_PRESETS = 200;
+const fin = (v) => typeof v === "number" ? Number.isFinite(v) : v != null && v !== "" && Number.isFinite(+v);
+const isPt = (p) => Array.isArray(p) && p.length >= 2 && fin(p[0]) && fin(p[1]);
 
 export const VERSION = 1;
 
@@ -102,7 +112,7 @@ export function normalizeRecipe(r) {
   out.filter = r.filter && r.filter.id && r.filter.id !== "none" && FILTER_MAP[r.filter.id] ? { id: r.filter.id, amount: clampN(r.filter.amount == null ? 100 : +r.filter.amount, 0, 100) } : null;
   out.curves = normalizeCurves(r.curves);
   out.hsl = normalizeHsl(r.hsl);
-  out.overlays = Array.isArray(r.overlays) ? r.overlays.filter((o) => o && o.type) : [];
+  out.overlays = Array.isArray(r.overlays) ? r.overlays.filter((o) => o && typeof o === "object" && typeof o.type === "string").slice(0, MAX_OVERLAYS) : [];
   out.split = normalizeSplit(r.split);
   out.local = Array.isArray(r.local) ? r.local.map(normalizeLocal).filter(Boolean) : [];
   out.warp = normalizeQuad(r.warp);
@@ -188,7 +198,22 @@ function normalizeLocal(L) {
   if (range) out.range = range;
   if (L.kind === "radial") Object.assign(out, { cx: num(L.cx, 0.5), cy: num(L.cy, 0.5), rx: clampN(num(L.rx, 0.25), 0.005, 2), ry: clampN(num(L.ry, 0.25), 0.005, 2), rot: num(L.rot, 0) });
   else if (L.kind === "linear") Object.assign(out, { x1: num(L.x1, 0.5), y1: num(L.y1, 0.2), x2: num(L.x2, 0.5), y2: num(L.y2, 0.6) });
-  else if (L.kind === "brush") out.strokes = (Array.isArray(L.strokes) ? L.strokes : []).filter((s) => s && Array.isArray(s.points) && s.points.length).map((s) => ({ size: clampN(+s.size || 0.05, 0.002, 1), erase: !!s.erase, flow: clampN(s.flow == null ? 1 : +s.flow, 0.05, 1), points: s.points.map((p) => [+p[0], +p[1], p[2] == null ? 1 : clampN(+p[2], 0.05, 1)]) }));
+  else if (L.kind === "brush") {
+    let left = MAX_BRUSH_POINTS;
+    out.strokes = [];
+    for (const s of Array.isArray(L.strokes) ? L.strokes : []) {
+      if (left <= 0) break;
+      if (!s || typeof s !== "object" || !Array.isArray(s.points)) continue;
+      const points = [];
+      for (const p of s.points) {
+        if (points.length >= left) break;
+        if (isPt(p)) points.push([+p[0], +p[1], p[2] == null || !fin(p[2]) ? 1 : clampN(+p[2], 0.05, 1)]);
+      }
+      if (!points.length) continue;
+      left -= points.length;
+      out.strokes.push({ size: clampN(fin(s.size) && +s.size ? +s.size : 0.05, 0.002, 1), erase: !!s.erase, flow: clampN(s.flow == null || !fin(s.flow) ? 1 : +s.flow, 0.05, 1), points });
+    }
+  }
   return out;
 }
 // Range refinement of a mask: keep only some brightnesses ("lum", 0..100) or one colour ("color", hue ± width degrees).
@@ -204,17 +229,18 @@ export function normalizeRange(g) {
   return null;
 }
 function normalizeQuad(q) {
-  if (!Array.isArray(q) || q.length !== 4) return null;
+  if (!Array.isArray(q) || q.length !== 4 || !q.every(Array.isArray)) return null;
   const pts = q.map((p) => [clampN(+p[0] || 0, -0.5, 1.5), clampN(+p[1] || 0, -0.5, 1.5)]);
   const id = [[0, 0], [1, 0], [1, 1], [0, 1]];
   return pts.every(([x, y], i) => Math.abs(x - id[i][0]) < 1e-4 && Math.abs(y - id[i][1]) < 1e-4) ? null : pts;
 }
 function normalizeCurves(c) {
-  if (!c) return null;
+  if (!c || typeof c !== "object") return null;
   const out = {};
   let any = false;
   for (const k of ["rgb", "r", "g", "b"]) {
-    const pts = Array.isArray(c[k]) ? c[k].map(([x, y]) => [clampN(+x, 0, 1), clampN(+y, 0, 1)]).sort((a, b) => a[0] - b[0]) : IDENTITY_CURVE();
+    let pts = Array.isArray(c[k]) ? c[k].filter(isPt).map(([x, y]) => [clampN(+x, 0, 1), clampN(+y, 0, 1)]).sort((a, b) => a[0] - b[0]) : IDENTITY_CURVE();
+    if (pts.length > MAX_CURVE_POINTS) { const src = pts; pts = Array.from({ length: MAX_CURVE_POINTS }, (_, i) => src[Math.round(i * (src.length - 1) / (MAX_CURVE_POINTS - 1))]); }
     out[k] = pts.length >= 2 ? pts : IDENTITY_CURVE();
     if (!isIdentityCurve(out[k])) any = true;
   }
@@ -330,13 +356,15 @@ export function makePreset(name, recipe) {
 }
 export function parsePreset(text) {
   let o;
-  try { o = typeof text === "string" ? JSON.parse(text) : text; } catch { return null; }
+  try { o = typeof text === "string" ? parseJSONSafe(text, MAX_PRESET_BYTES) : text; } catch { return null; }
   const list = Array.isArray(o) ? o : o && Array.isArray(o.presets) ? o.presets : [o];
   const out = [];
-  for (const p of list) {
+  for (const p of list.slice(0, MAX_PRESETS)) {
     if (!p || p.type !== "freephotos-preset" || !p.look || typeof p.look !== "object") continue;
-    const look = pickCopyable(p.look);
-    out.push({ type: "freephotos-preset", v: 1, id: String(p.id || "u" + Math.random().toString(36).slice(2, 9)).slice(0, 40), name: String(p.name || "Preset").slice(0, 60), look });
+    try {
+      const look = pickCopyable(p.look);
+      out.push({ type: "freephotos-preset", v: 1, id: String(p.id || "u" + Math.random().toString(36).slice(2, 9)).slice(0, 40), name: String(p.name || "Preset").slice(0, 60), look });
+    } catch { /* a malformed preset is skipped, the rest still import */ }
   }
   return out.length ? out : null;
 }
@@ -351,10 +379,12 @@ export function presetToCode(p) {
   return "FP1." + b64url(JSON.stringify([String(p.name || "Preset").slice(0, 60), look]));
 }
 export function presetFromCode(code) {
-  const m = /FP1\.([A-Za-z0-9_-]+)/.exec(String(code || ""));
-  if (!m) return null;
+  const m = /FP1\.([A-Za-z0-9_-]+)/.exec(String(code || "").slice(0, MAX_CODE + 64));
+  if (!m || m[1].length > MAX_CODE) return null;
   try {
-    const [name, look] = JSON.parse(unb64url(m[1]));
+    const arr = parseJSONSafe(unb64url(m[1]), MAX_CODE);
+    if (!Array.isArray(arr)) return null;
+    const [name, look] = arr;
     if (!look || typeof look !== "object") return null;
     return { type: "freephotos-preset", v: 1, id: "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: String(name || "Preset").slice(0, 60), look: pickCopyable(look) };
   } catch { return null; }

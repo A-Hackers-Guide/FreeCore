@@ -10,7 +10,7 @@ import { render } from "./render.js";
 import { pickPhotos, chipRow, slider, btn, emptyState } from "./ui.js";
 import { shareBlob } from "./share.js";
 import { SOCIAL_SIZES, saliencyMap, bestCrop, inkFor, clampCropRect } from "./socialmath.js";
-import { zipParts, uniqueNames } from "./zip.js";
+import { zipParts, uniqueNames, ZIP_MAX_ENTRIES } from "./zip.js";
 import { store } from "./store.js";
 
 const FITS = [["smart", "Smart crop"], ["centre", "Centre crop"], ["blur", "Fit, blurred edges"], ["colour", "Fit, colour edges"]];
@@ -190,7 +190,7 @@ export function socialPage(items = []) {
           if (outs.length === 1) { downloadBlob(outs[0].blob, outs[0].name); return; }
           const names = uniqueNames(outs.map((o) => o.name));
           const entries = await Promise.all(outs.map(async (o, i) => ({ name: names[i], data: new Uint8Array(await o.blob.arrayBuffer()), date: o.taken })));
-          const zip = new Blob(zipParts(entries), { type: "application/zip" });
+          const zip = new Blob(zipParts(entries.slice(0, ZIP_MAX_ENTRIES)), { type: "application/zip" }); // can't reach the limit in practice (photos × sizes)
           downloadBlob(zip, "freephotos-social-" + new Date().toISOString().slice(0, 10) + ".zip");
           toast(`Saved ${plural(outs.length, "image")} in a ZIP (${fmt.bytes(zip.size)}).`);
         }) }, n > 1 ? `Download ${n} (ZIP)` : "Download"),

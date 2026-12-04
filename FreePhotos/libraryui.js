@@ -9,7 +9,7 @@ import { lib, allItems, trash, restore, importFolderFiles, analyzeLibrary, analy
 import { photoGrid, emptyState, chipRow, go, setSelection, thumbImg, sel } from "./ui.js";
 import { openViewer, startSlideshow } from "./viewer.js";
 import { similarTo, memoryReels, quickFilter, quickCounts, QUICK, storageBreakdown, cleanupBuckets, sharpLabel, trashDaysLeft } from "./librarytools.js";
-import { zipParts, uniqueNames } from "./zip.js";
+import { zipParts, uniqueNames, ZIP_MAX_ENTRIES } from "./zip.js";
 
 const ic = (name) => h("span", { html: icon(name), style: "display:contents" });
 const open = (it, list) => openViewer(list, list.indexOf(it));
@@ -204,7 +204,7 @@ export async function exportZip(list, title, meta = "nogps") {
       let name = names[i];
       if (meta !== "keep" && it.kind === "image" && blob.type === "image/jpeg" && !/\.jpe?g$/i.test(name)) name = name.replace(/\.[^.]+$/, "") + ".jpg";
       const data = new Uint8Array(await blob.arrayBuffer());
-      if (size + data.length > ZIP_PART && entries.length) flush(false);
+      if ((size + data.length > ZIP_PART || entries.length >= ZIP_MAX_ENTRIES) && entries.length) flush(false);
       entries.push({ name, data, date: it.taken }); size += data.length; files++;
       done = i + 1;
       if (span) span.textContent = `Preparing ZIP… ${done} of ${list.length}`;

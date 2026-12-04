@@ -4,7 +4,7 @@
 // look as a .cube" for other apps. Nothing is uploaded.
 import { downloadBlob, toast } from "../core/core.js";
 import { db } from "./store.js";
-import { parseCube, packLut, unpackLut, setLut, dropLut, identityImage, cubeFromImage } from "./lut.js";
+import { parseCube, packLut, unpackLut, setLut, dropLut, identityImage, cubeFromImage, MAX_CUBE_BYTES } from "./lut.js";
 import { colorPass, lutPass } from "./pixels.js";
 import { normalizeRecipe } from "./recipe.js";
 
@@ -22,10 +22,11 @@ export function loadLuts() {
 }
 export async function importCubeFile(file) {
   await loadLuts();
+  if (file.size > MAX_CUBE_BYTES) throw new Error("This .cube file is too big."); // checked before reading it into memory
   const text = await file.text();
   const lut = parseCube(text); // throws with a readable message
   const id = "l" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-  const name = (lut.title || file.name.replace(/\.cube$/i, "")).slice(0, 60) || "LUT";
+  const name = (lut.title || String(file.name || "").replace(/\.cube$/i, "")).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 60).trim() || "LUT";
   const packed = packLut(lut);
   await db.put("meta", "lut:" + id, packed);
   setLut(id, unpackLut(packed)); // same 8-bit data as after a reload, so previews never shift

@@ -20,14 +20,23 @@ export function dosDateTime(ms = Date.now()) {
   const y = Math.max(1980, Math.min(2107, d.getFullYear()));
   return { time: (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), date: ((y - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate() };
 }
+// Round 8 (security audit): the classic ZIP format can't describe more than 65 535
+// entries, names over 65 535 bytes or offsets past 4 GB; those used to be written as a
+// silently broken archive, now they throw (the exporters split before ZIP_MAX_ENTRIES).
+export const ZIP_MAX_ENTRIES = 65535;
+
 // Makes names unique inside the archive: "a.jpg", "a (2).jpg"… and strips path tricks.
+// The next number to try is remembered per name, so thousands of duplicates stay fast.
 export function uniqueNames(names) {
-  const seen = new Set(), out = [];
+  const seen = new Set(), next = new Map(), out = [];
   for (let n of names) {
     n = String(n || "file").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/^\.+/, "_").slice(0, 180) || "file";
-    let cand = n, k = 2;
+    let cand = n;
+    const key = n.toLowerCase();
     const dot = n.lastIndexOf("."), stem = dot > 0 ? n.slice(0, dot) : n, ext = dot > 0 ? n.slice(dot) : "";
+    let k = next.get(key) || 2;
     while (seen.has(cand.toLowerCase())) cand = `${stem} (${k++})${ext}`;
+    next.set(key, k);
     seen.add(cand.toLowerCase()); out.push(cand);
   }
   return out;
@@ -35,11 +44,14 @@ export function uniqueNames(names) {
 
 // entries: [{ name, data: Uint8Array, date?: ms }] → array of Uint8Array parts (a valid .zip when concatenated).
 export function zipParts(entries) {
+  if (entries.length > ZIP_MAX_ENTRIES) throw new Error("Too many files for one ZIP (65 535 at most). Export fewer at a time.");
   const enc = new TextEncoder();
   const parts = [], central = [];
   let offset = 0;
   for (const e of entries) {
-    const name = enc.encode(e.name), data = e.data, crc = crc32(data), { time, date } = dosDateTime(e.date);
+    const name = enc.encode(String(e.name));
+    if (name.length > 0xffff) throw new Error("A file name is too long for a ZIP.");
+    const data = e.data, crc = crc32(data), { time, date } = dosDateTime(e.date);
     if (offset + data.length > 0xfffffff0) throw new Error("The ZIP would be over 4 GB. Export fewer photos at a time.");
     const lh = new Uint8Array(30 + name.length), v = new DataView(lh.buffer);
     v.setUint32(0, 0x04034b50, true); v.setUint16(4, 20, true); v.setUint16(6, 0x0800, true); v.setUint16(8, 0, true);
@@ -56,6 +68,7 @@ export function zipParts(entries) {
     offset += lh.length + data.length;
   }
   const cdSize = central.reduce((a, c) => a + c.length, 0);
+  if (offset + cdSize > 0xffffffff) throw new Error("The ZIP would be over 4 GB. Export fewer photos at a time.");
   const end = new Uint8Array(22), x = new DataView(end.buffer);
   x.setUint32(0, 0x06054b50, true); x.setUint16(8, entries.length, true); x.setUint16(10, entries.length, true);
   x.setUint32(12, cdSize, true); x.setUint32(16, offset, true);

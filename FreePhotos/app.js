@@ -257,7 +257,7 @@ for (const [t, l] of [["videos", "Free up space: large videos"], ["screenshots",
 cmd("memories-month", "Play memories: latest month", "slideshow", () => playLatestReel("month"), { keywords: ["look back", "month", "highlights", "auto slideshow"] });
 cmd("memories-year", "Play memories: latest year", "slideshow", () => playLatestReel("year"), { keywords: ["look back", "year", "highlights", "recap", "auto slideshow"] });
 for (const [k, l] of QUICK) cmd("quick-" + k, k === "all" ? "Photos: show all (clear quick filter)" : "Photos: show only " + l.toLowerCase(), k === "fav" ? "heart" : k === "pick" ? "flag" : "star", () => { store.set("quick", k); if ((location.hash || "#/") === "#/") router.render(); else go("#/"); }, { searchOnly: k !== "fav", keywords: ["filter", "rating", "stars", "favourites", "favorites", "quick filter"] });
-cmd("zip", "Export album or selection as ZIP (originals)", "archive", () => { const l = selectedItems(); if (l.length) return albumZipDialog(l, "FreePhotos selection"); const m = /^#\/album\/([^?]+)/.exec(location.hash); if (m) { import("./library.js").then(({ albumById }) => { const a = albumById(decodeURIComponent(m[1])); if (a && a.items.length) albumZipDialog(a.items, a.name); else toast("This album is empty."); }); return; } toast("Open an album or select photos first."); }, { keywords: ["zip", "download album", "archive", "strip exif", "remove gps", "location"] });
+cmd("zip", "Export album or selection as ZIP (originals)", "archive", () => { const l = selectedItems(); if (l.length) return albumZipDialog(l, "FreePhotos selection"); const m = /^#\/album\/([^?]+)/.exec(location.hash); if (m) { import("./library.js").then(({ albumById }) => { let id = ""; try { id = decodeURIComponent(m[1]); } catch { /* malformed link */ } const a = albumById(id); if (a && a.items.length) albumZipDialog(a.items, a.name); else toast("This album is empty."); }); return; } toast("Open an album or select photos first."); }, { keywords: ["zip", "download album", "archive", "strip exif", "remove gps", "location"] });
 cmd("import-folder", "Import a folder (skip duplicates)", "folder", () => importFolderDialog(), { keywords: ["import", "copy folder", "duplicates", "directory"] });
 cmd("storage-breakdown", "Storage by year or album", "storage", () => go("#/library"), { keywords: ["space", "usage", "breakdown", "how much"] });
 // Trash empties itself after the chosen number of days, also in long sessions (photo frame, TV).
@@ -373,7 +373,8 @@ async function handleShareTarget() {
         const res = await c.match(k);
         if (!res) continue;
         const blob = await res.blob();
-        const name = decodeURIComponent(res.headers.get("x-name") || "shared");
+        let name = "shared";
+        try { name = decodeURIComponent(res.headers.get("x-name") || "shared"); } catch { /* malformed name from the share target: keep "shared" */ }
         got.push(new File([blob], name, { type: blob.type, lastModified: +(res.headers.get("x-modified") || Date.now()) }));
         await c.delete(k);
       }

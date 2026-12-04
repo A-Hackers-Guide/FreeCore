@@ -8,13 +8,13 @@
 // rendered from the full-resolution original in a worker, a live histogram with
 // clipping warnings, side-by-side compare, "paste some edits", two-tab safety.
 import { h, icon, iconBtn, clear, toast, menu, confirmDialog, promptDialog, device, clamp, haptic, pickFiles, downloadBlob, fmt } from "../core/core.js";
-import { store, db } from "./store.js";
+import { store, db, on } from "./store.js";
 import { getEdit, saveEdit, clearEdit, thumbFrom, lib } from "./library.js";
 import { loadBitmap, render, renderAsync, releaseCanvas, drawOverlays, hitOverlay, makeCanvas, FONTS, dropBitmaps, outputSize, cpuPreviewWork } from "./render.js";
 import { cancelLane, workersAvailable } from "./pixjob.js";
 import { makeProgressive, lowSize, sameShape } from "./progressive.js";
 import { announceOpen } from "./tabsync.js";
-import { defaultRecipe, normalizeRecipe, ADJUST, FILTERS, HSL_BANDS, ASPECTS, fitAspect, clampCrop, rotatedSize, pasteInto, autoEnhance, monotoneCurve, isIdentity, recipeSummary, LOCAL_ADJ, LOCAL_POSITIVE, makePreset, parsePreset, presetToCode, presetFromCode, levelsLUT, autoLevels, IDENTITY_LEVELS, copyForClipboard, pasteParts, croppedSize } from "./recipe.js";
+import { defaultRecipe, normalizeRecipe, ADJUST, FILTERS, HSL_BANDS, ASPECTS, fitAspect, clampCrop, rotatedSize, pasteInto, autoEnhance, monotoneCurve, isIdentity, recipeSummary, LOCAL_ADJ, LOCAL_POSITIVE, makePreset, parsePreset, presetToCode, presetFromCode, MAX_PRESET_BYTES, levelsLUT, autoLevels, IDENTITY_LEVELS, copyForClipboard, pasteParts, croppedSize } from "./recipe.js";
 import { loadLuts, lutList, importCubeFile, deleteLutFile, downloadLook } from "./luts.js";
 import { histogram, maskWeights, autoHealSource, autoStrokeSource, clipStats, rgbToHsl } from "./pixels.js";
 import { estimateHorizon } from "./analyze.js";
@@ -693,7 +693,7 @@ export async function openEditor(item, opts = {}) {
           h("button.preset-x", { type: "button", "aria-label": "Delete preset " + p.name, onclick: async () => { if (await confirmDialog(`Delete "${p.name}"?`, "Photos that used it keep their edits.", "Delete")) { store.set("presets", presets().filter((x) => x.id !== p.id)); draw(); } } }, "×")))) : h("p.small.muted", "Save the current look (adjustments, filter, curves, colour, split toning) to reuse it on other photos."),
         h("div.row.wrap",
           h("button.btn.ghost.sm", { type: "button", onclick: async () => { const n = await promptDialog("Name this preset", { value: "My look", okLabel: "Save" }); if (n) { store.set("presets", [...presets(), makePreset(n, r)]); draw(); toast("Preset saved."); } } }, "Save current look"),
-          h("button.btn.ghost.sm", { type: "button", onclick: async () => { const [f] = await pickFiles({ accept: ".json,.fpreset,application/json", multiple: false }); if (!f) return; const got = parsePreset(await f.text()); if (!got) { toast("That isn't a FreePhotos preset file."); return; } const have = new Set(presets().map((p) => p.id)); store.set("presets", [...presets(), ...got.filter((p) => !have.has(p.id))]); draw(); toast(`Added ${got.length} preset${got.length === 1 ? "" : "s"}.`); } }, "Import…"),
+          h("button.btn.ghost.sm", { type: "button", onclick: async () => { const [f] = await pickFiles({ accept: ".json,.fpreset,application/json", multiple: false }); if (!f) return; if (f.size > MAX_PRESET_BYTES) { toast("That preset file is too big."); return; } const got = parsePreset(await f.text()); if (!got) { toast("That isn't a FreePhotos preset file."); return; } const have = new Set(presets().map((p) => p.id)); store.set("presets", [...presets(), ...got.filter((p) => !have.has(p.id))]); draw(); toast(`Added ${got.length} preset${got.length === 1 ? "" : "s"}.`); } }, "Import…"),
           h("button.btn.ghost.sm", { type: "button", title: "Add a preset someone sent you as a FP1 code", onclick: async () => { const c = await promptDialog("Paste a preset code", { placeholder: "FP1.…", okLabel: "Add" }); if (!c) return; const p = presetFromCode(c); if (!p) { toast("That isn't a FreePhotos preset code."); return; } store.set("presets", [...presets(), p]); set(() => { r = pasteInto(r, p.look); }); draw(); buildPanel(); toast(`Added and applied "${p.name}".`); } }, "Paste code…"),
           list.length ? h("button.btn.ghost.sm", { type: "button", title: "Copy a preset as a short text code to send in a chat", onclick: (e) => menu(e, list.map((p) => ({ label: p.name, icon: "copy", onclick: async () => { const code = presetToCode(p); try { await navigator.clipboard.writeText(code); toast(`Copied the code for "${p.name}". Paste it in FreeMessenger or anywhere.`, { ms: 3000 }); } catch { promptDialog("Preset code", { value: code, okLabel: "Done" }); } } }))) }, "Copy as code") : null,
           list.length ? h("button.btn.ghost.sm", { type: "button", onclick: () => { downloadBlob(new Blob([JSON.stringify({ type: "freephotos-presets", presets: list }, null, 1)], { type: "application/json" }), "freephotos-presets.fpreset.json"); } }, "Share / export") : null));
@@ -1178,6 +1178,7 @@ export async function openEditor(item, opts = {}) {
     removeEventListener("resize", onResize);
     removeEventListener("popstate", onPop);
     removeEventListener("fc:back", onBack);
+    offLock();
     sync.close();
     clearTimeout(detailTimer); clearTimeout(histTimer);
     cancelLane("detail");
@@ -1355,6 +1356,14 @@ export async function openEditor(item, opts = {}) {
     ctx.putImageData(img, 0, 0);
   }
 
+  // The Hidden vault locked while an encrypted photo is open: keep the edit (the recipe, as
+  // for every hidden photo; no thumbnail without the key) and let go of the decrypted pixels.
+  const offLock = item.enc ? on("vaultlock", () => {
+    if (modes.editor !== api) return;
+    if (JSON.stringify(r) !== initial) saveEdit(item.id, r).catch(() => {});
+    close(true);
+    toast("Hidden locked. Your edits were kept.");
+  }) : () => {};
   // Another tab: warn when the same photo is open there, offer its newer save.
   const sync = announceOpen(item.id, {
     onBusy: () => toast("This photo is also open in the editor in another tab. Whichever tab saves last wins.", { ms: 6000 }),

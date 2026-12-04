@@ -15,6 +15,7 @@ import { renderName, clampRating } from "./organize.js";
 import { normalizeRules, filterByRules, orientationOf } from "./rules.js";
 import { parseEventKey, eventTitle, daysSpanned } from "./events.js";
 import { announceSaved } from "./tabsync.js";
+import { safeObjectURL, revokeSafeURL } from "./safety.js";
 
 export const lib = { items: new Map(), albums: new Map(), edits: new Map(), dirs: [], loaded: false, needsPermission: [] };
 
@@ -252,7 +253,7 @@ export async function importFiles(list, opts = {}) {
       dropURL(id);
       await saveItem(it);
       added.push(it);
-    } catch (e) { failed++; console.warn("FreePhotos: couldn't add", file.name, e); }
+    } catch (e) { failed++; console.warn("FreePhotos: couldn't add a file", e && e.name); }
     finally { i++; progress && progress(i); opts.onProgress && opts.onProgress(i, media.length); }
   };
   // a few at a time: decoding is the slow part
@@ -302,7 +303,7 @@ const urls = new Map();         // thumb object URLs
 const fullUrls = new Map();     // original object URLs (small LRU)
 function dropURL(id) {
   for (const k of [id, "e:" + id]) { const u = urls.get(k); if (u) { URL.revokeObjectURL(u); urls.delete(k); } }
-  const f = fullUrls.get(id); if (f) { URL.revokeObjectURL(f); fullUrls.delete(id); }
+  const f = fullUrls.get(id); if (f) { revokeSafeURL(f); fullUrls.delete(id); }
 }
 export { dropURL };
 
@@ -343,9 +344,10 @@ export async function fullURL(it) {
   if (fullUrls.has(it.id)) { const u = fullUrls.get(it.id); fullUrls.delete(it.id); fullUrls.set(it.id, u); return u; }
   const f = await getFile(it, { ask: true });
   if (!f) return null;
-  const u = URL.createObjectURL(f);
+  // Never a same-origin blob: URL for SVG / unknown types (a new tab would run their scripts as FreePhotos).
+  const u = await safeObjectURL(f);
   fullUrls.set(it.id, u);
-  while (fullUrls.size > 8) { const [k, v] = fullUrls.entries().next().value; URL.revokeObjectURL(v); fullUrls.delete(k); }
+  while (fullUrls.size > 8) { const [k, v] = fullUrls.entries().next().value; revokeSafeURL(v); fullUrls.delete(k); }
   return u;
 }
 

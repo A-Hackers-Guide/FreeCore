@@ -7,6 +7,12 @@
 //    TIFF) and uncompressed DNGs: linear RGB or a Bayer mosaic (half-size
 //    demosaic with black / white level and as-shot white balance).
 // Pure: works on ArrayBuffer / Uint8Array, returns { width, height, data } or JPEG bytes.
+//
+// Round 8 (security audit): hostile files can't hang or exhaust memory. SubIFD
+// lists and the IFD walk are capped (400 000 SubIFD pointers used to hang the
+// tab), decompression stops at the size the image needs (an LZW strip could
+// inflate to gigabytes), the last-resort JPEG scan has a work budget (nested
+// SOI markers made it quadratic), and decodeTiff never throws.
 
 export const RAW_EXT = /\.(dng|cr2|cr3|crw|nef|nrw|arw|srf|sr2|orf|rw2|raf|pef|srw|3fr|erf|kdc|dcr|mrw|iiq|rwl|x3f)$/i;
 export const isRawName = (name) => RAW_EXT.test(String(name || ""));
@@ -36,7 +42,8 @@ export function readIfds(bytes, base = 0) {
   const { dv, b, le } = H;
   const ifds = [], seen = new Set();
   const queue = [[H.first, "main"]];
-  while (queue.length && ifds.length < 64) {
+  let visits = 0;
+  while (queue.length && ifds.length < 64 && visits++ < 512) {
     const [off, kind] = queue.shift();
     const at = base + off;
     if (!off || seen.has(off) || at + 2 > b.length) continue;
@@ -56,7 +63,7 @@ export function readIfds(bytes, base = 0) {
     if (kind === "main") { const next = dv.getUint32(at + 2 + n * 12, le); if (next) queue.push([next, "main"]); }
     for (const t of [330, 34665]) {
       const e = tags.get(t);
-      if (e) for (const v of values(H, e)) queue.push([v, t === 330 ? "sub" : "exif"]);
+      if (e) for (const v of values(H, e, 32)) if (queue.length < 256) queue.push([v, t === 330 ? "sub" : "exif"]);
     }
   }
   return { ifds, le, H };
@@ -92,12 +99,14 @@ const one = (H, ifd, tag, def = 0) => { const v = values(H, ifd.tags.get(tag), 1
 /* ------------------------------------------------------------------ JPEG */
 
 // Walks a JPEG stream at `off`: { end, width, height } or null if it isn't a complete JPEG.
-export function jpegExtent(bytes, off = 0, limit = 0) {
+// `budget` ({ left }) is shared work across calls: each step costs 1, null once it runs out.
+export function jpegExtent(bytes, off = 0, limit = 0, budget = null) {
   const b = u8(bytes);
   const stop = limit ? Math.min(b.length, off + limit) : b.length;
   if (b[off] !== 0xff || b[off + 1] !== 0xd8) return null;
   let i = off + 2, width = 0, height = 0;
   while (i + 2 <= stop) {
+    if (budget && --budget.left < 0) return null;
     if (b[i] !== 0xff) return null;
     const m = b[i + 1];
     if (m === 0xff) { i++; continue; }
@@ -111,6 +120,7 @@ export function jpegExtent(bytes, off = 0, limit = 0) {
     if (m === 0xda) {
       // entropy-coded data: runs until a marker that isn't a stuffed byte or a restart
       while (i + 1 < stop) {
+        if (budget && --budget.left < 0) return null;
         if (b[i] === 0xff) { const n = b[i + 1]; if (n === 0 || (n >= 0xd0 && n <= 0xd7) || n === 0xff) { i += n === 0xff ? 1 : 2; continue; } break; }
         i++;
       }
@@ -146,10 +156,12 @@ export function findPreviews(bytes) {
     }
   }
   if (!out.length) {
-    // last resort (CR3, unknown makers): scan for whole JPEG streams
-    for (let i = 0; i + 3 < b.length && out.length < 12; i++) {
+    // last resort (CR3, unknown makers): scan for whole JPEG streams, with a work budget of a
+    // few passes over the file (nested SOI markers would otherwise make this quadratic)
+    const budget = { left: 4 * b.length + 65536 };
+    for (let i = 0; i + 3 < b.length && out.length < 12 && budget.left > 0; i++) {
       if (b[i] === 0xff && b[i + 1] === 0xd8 && b[i + 2] === 0xff && (b[i + 3] === 0xdb || b[i + 3] === 0xe0 || b[i + 3] === 0xe1 || b[i + 3] === 0xc4 || b[i + 3] === 0xc0)) {
-        const x = jpegExtent(b, i);
+        const x = jpegExtent(b, i, 0, budget);
         if (x && x.width && x.height) { out.push({ offset: i, length: x.end - i, width: x.width, height: x.height, from: "scan" }); i = x.end - 1; }
       }
     }
@@ -175,7 +187,7 @@ export function lzwDecode(src, expected = 0) {
   // prefix / suffix tables (4096 codes), output grown as needed
   const prefix = new Int16Array(4096), suffix = new Uint8Array(4096), first = new Uint8Array(4096), len = new Uint16Array(4096);
   for (let i = 0; i < 256; i++) { prefix[i] = -1; suffix[i] = i; first[i] = i; len[i] = 1; }
-  let out = new Uint8Array(expected || Math.max(1024, src.length * 3)), op = 0;
+  let out = new Uint8Array(expected ? expected + 4096 : Math.max(1024, src.length * 3)), op = 0;
   let bitPos = 0, codeLen = 9, next = 258, prev = -1;
   const total = src.length * 8;
   const ensure = (n) => { if (op + n > out.length) { const nb = new Uint8Array(Math.max(out.length * 2, op + n)); nb.set(out); out = nb; } };
@@ -201,14 +213,16 @@ export function lzwDecode(src, expected = 0) {
   return out.subarray(0, op);
 }
 
+// `expected` > 0 caps the output (the strip's size): no runaway expansion.
 export function packBitsDecode(src, expected = 0) {
-  const out = [];
-  for (let i = 0; i < src.length && (!expected || out.length < expected);) {
+  let out = new Uint8Array(expected || Math.max(1024, src.length * 2)), op = 0;
+  const room = (n) => { if (op + n > out.length) { if (expected) return false; const nb = new Uint8Array(Math.max(out.length * 2, op + n)); nb.set(out); out = nb; } return true; };
+  for (let i = 0; i < src.length && (!expected || op < expected);) {
     const n = (src[i] << 24) >> 24; i++;
-    if (n >= 0) { for (let k = 0; k <= n && i < src.length; k++) out.push(src[i++]); }
-    else if (n !== -128) { const v = src[i++]; for (let k = 0; k < 1 - n; k++) out.push(v); }
+    if (n >= 0) { const c = Math.min(n + 1, src.length - i); if (!room(c)) break; out.set(src.subarray(i, i + c), op); op += c; i += c; }
+    else if (n !== -128) { if (i >= src.length) break; const c = 1 - n; if (!room(c)) break; out.fill(src[i++], op, op + c); op += c; }
   }
-  return Uint8Array.from(out);
+  return out.subarray(0, op);
 }
 
 /* -------------------------------------------------------------- decode */
@@ -237,11 +251,13 @@ function stripBytes(H, ifd, expected) {
   if (!so.length || so.length !== sc.length) return null;
   const parts = [];
   let total = 0;
-  for (let i = 0; i < so.length; i++) {
+  for (let i = 0; i < so.length && total < expected; i++) {
     if (so[i] + sc[i] > H.b.length) return null;
     let chunk = H.b.subarray(so[i], so[i] + sc[i]);
-    if (comp === 5) chunk = lzwDecode(chunk);
-    else if (comp === 32773) chunk = packBitsDecode(chunk);
+    // never decompress more than the image still needs
+    if (comp === 5) chunk = lzwDecode(chunk, expected - total);
+    else if (comp === 32773) chunk = packBitsDecode(chunk, expected - total);
+    if (chunk.length > expected - total) chunk = chunk.subarray(0, expected - total);
     parts.push(chunk); total += chunk.length;
   }
   const out = new Uint8Array(Math.max(total, 0));
@@ -251,14 +267,17 @@ function stripBytes(H, ifd, expected) {
 
 // Decodes an uncompressed (or LZW / PackBits) TIFF or uncompressed DNG.
 // Returns { width, height, data: Uint8ClampedArray RGBA, orientation } or null.
-export function decodeTiff(bytes, { maxSide = 0 } = {}) {
+export function decodeTiff(bytes, opts = {}) {
+  try { return decodeTiffInner(bytes, opts); } catch { return null; }
+}
+function decodeTiffInner(bytes, { maxSide = 0 } = {}) {
   const { ifds, H } = readIfds(bytes);
   if (!H) return null;
   const ifd = mainImage(ifds, H);
   if (!ifd) return null;
   const W = one(H, ifd, 256), Ht = one(H, ifd, 257);
   const photo = one(H, ifd, 262, 2), spp = one(H, ifd, 277, 1), bits = one(H, ifd, 258, 8), planar = one(H, ifd, 284, 1), pred = one(H, ifd, 317, 1);
-  if (planar !== 1 || (bits !== 8 && bits !== 16) || W * Ht > 100e6) return null;
+  if (planar !== 1 || (bits !== 8 && bits !== 16) || !Number.isInteger(W) || !Number.isInteger(Ht) || W < 1 || Ht < 1 || W * Ht > 100e6 || !(spp >= 1 && spp <= 4)) return null;
   const bpp = bits / 8;
   const raw = stripBytes(H, ifd, W * Ht * spp * bpp);
   if (!raw) return null;

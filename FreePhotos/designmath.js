@@ -380,9 +380,14 @@ export function designForFile(d) {
   for (const L of o.layers) if (L.type === "image" && L.src && L.src.kind === "asset") { L.name = L.name || L.src.name || "Photo from device"; L.src = null; }
   return { format: "freephotos-design", ...o };
 }
+// Round 8 (security audit): design files are untrusted. Oversize files are refused before
+// parsing and "__proto__" / "constructor" keys are dropped while parsing.
+export const MAX_DESIGN_BYTES = 4 * 1048576;
+const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 export function parseDesignFile(text) {
+  if (typeof text === "string" && text.length > MAX_DESIGN_BYTES) throw new Error("This design file is too big.");
   let obj;
-  try { obj = typeof text === "string" ? JSON.parse(text) : text; } catch { throw new Error("This file isn't a FreePhotos design."); }
+  try { obj = typeof text === "string" ? JSON.parse(text, (k, v) => (BAD_KEYS.has(k) ? undefined : v)) : text; } catch { throw new Error("This file isn't a FreePhotos design."); }
   if (!obj || obj.format !== "freephotos-design") throw new Error("This file isn't a FreePhotos design.");
   const d = normalizeDesign(obj);
   d.id = newId(); d.created = d.updated = Date.now();

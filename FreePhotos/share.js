@@ -27,14 +27,25 @@ async function fileFor(item, { metadata = prefs.metadata } = {}) {
   return new File([blob], name, { type: blob.type || item.type });
 }
 
+// Files for a list of items; items whose info can't be removed are left out (and counted).
+async function filesFor(items, opts) {
+  const list = []; let left = 0;
+  for (const it of items) { try { const f = await fileFor(it, opts); if (f) list.push(f); } catch { left++; } }
+  if (left) toast(`${left} file${left === 1 ? "" : "s"} left out: the location and camera info couldn't be removed in this browser.`, { ms: 6000 });
+  return list;
+}
+
 export async function shareItems(items) {
   if (!items.length) return;
   const t = toast(items.length > 1 ? `Preparing ${items.length} files…` : "Preparing…", { ms: 60000 });
   let list = [];
+  // The "…and when sharing" setting (Settings → FreePhotos), "Remove all" unless changed.
+  const metadata = prefs.shareMetadata;
   try {
-    for (const it of items) { const f = await fileFor(it); if (f) list.push(f); }
+    list = await filesFor(items, { metadata: prefs.shareMetadata });
   } finally { t.remove(); }
   if (!list.length) { toast("The files aren't available on this device."); return; }
+  if (metadata === "keep" && items.some((i) => i.gps)) toast("Sharing with location included (Settings → FreePhotos → when sharing).", { ms: 5000 });
   if (navigator.canShare && navigator.canShare({ files: list })) {
     try { await navigator.share({ files: list, title: list.length === 1 ? list[0].name : `${list.length} photos` }); return; }
     catch (e) { if (e.name === "AbortError") return; }
@@ -57,7 +68,7 @@ export async function downloadItems(items, { original = false } = {}) {
   try {
     for (const it of items) {
       if (original) { const f = await getFile(it, { ask: true }); if (f) list.push(new File([f], it.name, { type: f.type })); }
-      else { const f = await fileFor(it); if (f) list.push(f); }
+      else { try { const f = await fileFor(it); if (f) list.push(f); } catch (e) { toast(e.message, { ms: 6000 }); } }
     }
   } finally { t && t.remove(); }
   if (!list.length) { toast("The files aren't available on this device."); return; }
@@ -66,9 +77,11 @@ export async function downloadItems(items, { original = false } = {}) {
 
 export async function messengerItem(item) {
   // FreeMessenger links carry text only: save the photo, then open a chat ready to attach it.
-  const f = await fileFor(item);
+  let f = null;
+  try { f = await fileFor(item, { metadata: prefs.shareMetadata }); } catch (e) { toast(e.message, { ms: 6000 }); return; }
   if (f) downloadBlob(f, f.name);
-  sendToMessenger({ text: `Photo: ${f ? f.name : item.name} (saved on my device, attaching it here)` });
+  // The link carries text only and no file name (it's a URL: it can end up in history and server logs).
+  sendToMessenger({ text: "A photo (saved on my device, attaching it here)" });
   toast("Photo saved. Attach it in FreeMessenger.", { ms: 6000 });
 }
 
