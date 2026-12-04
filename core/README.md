@@ -335,54 +335,52 @@ file, an imported file, a shared link. Core treats all of it as untrusted.
 - QR: input over 7,089 characters is refused before encoding; `toSVG` only
   accepts plain colours and a numeric border.
 
-**Content Security Policy (recommended, not yet added)**
+**Content Security Policy**
 
-No app (and not the hub) has a CSP today, so the checks above are the only line
-of defence. GitHub Pages can't send headers, so it would be a
-`<meta http-equiv="Content-Security-Policy">` as the first thing in each
+GitHub Pages can't send headers, so each app's policy is a
+`<meta http-equiv="Content-Security-Policy">` as the first element of its
 `index.html` (`frame-ancestors`, `report-uri` and `sandbox` don't work in a meta
-tag). Suggested suite-wide base:
+tag). Apps without one still rely on the checks above alone. Suite-wide base:
 
 ```
-default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline';
-img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data: blob:;
-connect-src 'self' <per app>; frame-src 'self' blob:; object-src 'none'; base-uri 'self';
+default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob: <per app>; media-src <per app>; font-src 'self';
+connect-src 'self' <per app>; frame-src 'none'; object-src 'none'; base-uri 'self';
 form-action 'self'; manifest-src 'self'
 ```
 
 - `style-src 'unsafe-inline'` is needed because apps set `style="..."` strings
   (through `h()` and in markup). It allows CSS, not script.
-- `img-src https:`: artwork, covers and map tiles come from many hosts.
-- No app needs `'unsafe-eval'` or inline scripts today (checked: no `eval`,
-  `new Function` or inline `<script>` in any app; `launcher.js` uses
-  `new Function` but runs on other sites, not under these pages).
-- Per app:
-  - **Hub**: `connect-src 'self'` (only `changelog.json`); the strictest.
-  - **FreeMusic**: `connect-src https:` (any podcast feed, radio directory,
-    lyrics, art); `media-src https: blob:` for streams (plain-http stations are
-    already blocked as mixed content).
-  - **FreeVideo**: `connect-src https:` (and the user's own media server, which
-    may be `http://` on a LAN: add those origins or accept they won't work);
-    `media-src https: blob:`.
-  - **FreeBooks**: `connect-src https:` (catalogues, OPDS); `frame-src blob:` for
-    the PDF viewer; `font-src blob:` for EPUB fonts.
-  - **FreeWeather / FreeMaps**: `connect-src` can list the hosts (open-meteo,
-    rainviewer, nominatim, photon, overpass, routing, GBFS feeds, NOAA, ...) but
-    GBFS feeds are many; `https:` is the practical choice.
-  - **FreeNotes**: `connect-src 'self'` plus `https:` only if notes import from
-    URLs. Its **code runner** (`runner.js`) puts an inline `<script>` in an
-    iframe `srcdoc`, and a `srcdoc` frame *inherits the page's CSP*, so
-    `script-src 'self'` would stop it. Before adding a CSP, move the runner into
-    a static same-origin `runner.html` (loaded with `src=` and
-    `sandbox="allow-scripts"`, code sent with `postMessage`, run in its blob
-    worker) with its own `script-src 'self' blob:` policy.
-  - **FreeTools**: the code playground (`tools/code.js`) has the same `srcdoc`
-    problem (user HTML with inline scripts): give it a static `play.html` with a
-    relaxed policy of its own inside the sandbox. The document preview/print
-    frames have no scripts and are fine. `connect-src https:` for the converters
-    that fetch rates/data.
-  - **FreeGames / FreeArithmetic / FreePhotos**: `connect-src 'self'` (FreePhotos
-    map tiles are images); `worker-src blob:` for FreeGames' blob worker.
+- No app needs `'unsafe-eval'`, `'wasm-unsafe-eval'` or inline scripts (checked:
+  no `eval`, `new Function`, wasm or inline `<script>` / `on*=` handlers in any
+  app; `launcher.js` uses `new Function` but runs on other sites, not under these
+  pages, and the hub doesn't load it). Workers are same-origin module workers,
+  so `worker-src 'self'` (no `blob:`) is enough where there's no blob worker.
+- An `about:blank` frame or window an app writes into (FreeMaps' print frame,
+  FreePhotos' printable shortcuts sheet) inherits the policy; they only hold
+  markup and inline styles, so `frame-src 'none'` doesn't affect them.
+- Changing a policy means bumping that app's `sw.js` version so the new
+  `index.html` is fetched.
+
+| App | CSP | `connect-src` | `img-src` extra | `media-src` | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Hub | yes | `'self'` (only `changelog.json`) | none | `'none'` | the strictest |
+| FreeMusic | yes | `'self' https: blob:` | `https:` | `'self' blob: https:` | user-chosen podcast feeds, radio directory mirrors, lyrics, art; `blob:` because song BPM/key and offline copies `fetch()` blob URLs. Plain-`http://` stations already only play on an `http://` page (mixed content), and are now refused there too |
+| FreeMaps | yes | `'self' https:` | `https:` | `'none'` | tiles, geocoders and routing are a fixed list, but GBFS bike-share feeds come from a directory of many hosts, so `https:` |
+| FreePhotos | yes | `'self'` | `https://tile.openstreetmap.org` | `'self' blob:` | nothing is fetched; places-map tiles are the only remote images; pixel and merge workers are same-origin |
+| FreeGames | yes | `'self'` | none | `'none'` | all sound is Web Audio; AI and chess workers are same-origin module workers |
+| FreeNotes | yes | `'self' https:` | `https:` | `'self' data: blob: https:` | code runner is a static sandboxed `runner.html` with its own strict policy |
+| FreeVideo | yes | `'self' https: http:` | `https: http:` | `'self' data: blob: https: http:` | `http:` only for the user's own media server (Jellyfin/Emby) and pasted stream links, which may be plain `http://` on a LAN: a CSP can't say "LAN only", so it's all `http:` or none. Over HTTPS browsers block those as mixed content anyway (except `http://localhost`); it matters when FreeVideo itself is opened over `http://`. The trade-off (no CSP limit on plain-http hosts) is noted in `index.html`. `worker-src 'self' blob:` for hls.js's blob worker; `frame-src 'none'` |
+| FreeBooks | yes | `'self' https:` | `https:` | `'self' data: blob: https:` | catalogues/OPDS servers are user-chosen hosts; `frame-src blob:` only, for the PDF viewer (the browser's viewer in a blob iframe works under `object-src 'none'`); EPUBs are sanitized into the page, no frames; `font-src 'self' data: blob:` for EPUB fonts; no workers (`worker-src 'self'` for the service worker) |
+| FreeTools | yes | `'self' https://open.er-api.com https://api.frankfurter.dev` | `https:` | `'self' data: blob:` | only the currency rates are fetched; `img-src https:` for remote images in the Markdown preview. `worker-src 'self' blob:` (the regex explainer's blob worker; `lib/offthread-worker.js` is same-origin). The HTML playground is a static `playground.html` (`frame-src 'self'`) in `sandbox="allow-scripts allow-modals"` (no `allow-same-origin`) with its own policy: inline script and eval allowed (the user's code), no network (`connect-src 'none'`, images/media only `data:`/`blob:`); code arrives by `postMessage`, loops are guarded, and code from a shared link waits for Run. The document preview/print `srcdoc` frames keep their own CSP and inherit the page's |
+| FreeWeather | no | | | | see below |
+| FreeArithmetic | no | | | | see below |
+
+Notes for the apps that don't ship one yet (or where it's still being added):
+
+  - **FreeWeather**: `connect-src` can list the hosts (open-meteo, rainviewer,
+    NOAA, ...) but `https:` is the practical choice.
+  - **FreeArithmetic**: `connect-src 'self'`.
 - Roll out with each app's tests plus a click-through in a browser with the
   console open: CSP violations show there.
 
