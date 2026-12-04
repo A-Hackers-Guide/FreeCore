@@ -2,7 +2,7 @@
   "id": "./",
   "name": "FreeCore",
   "short_name": "FreeCore",
-  "description": "A family of free, open-source apps: messaging, music and radio, maps and GPS, video.",
+  "description": "A family of free, open-source apps: messaging, music and radio, maps and GPS, video, weather, ebooks, notes, photos, games, learning and everyday tools. No ads, no accounts, no tracking.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -10,7 +10,9 @@
   "theme_color": "#2f6fed",
   "categories": [
     "utilities",
-    "productivity"
+    "productivity",
+    "entertainment",
+    "education"
   ],
   "icons": [
     {
@@ -80,6 +82,72 @@
       "icons": [
         {
           "src": "FreeVideo/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "FreeWeather",
+      "url": "FreeWeather/",
+      "icons": [
+        {
+          "src": "FreeWeather/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "FreeBooks",
+      "url": "FreeBooks/",
+      "icons": [
+        {
+          "src": "FreeBooks/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "FreeNotes",
+      "url": "FreeNotes/",
+      "icons": [
+        {
+          "src": "FreeNotes/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "FreePhotos",
+      "url": "FreePhotos/",
+      "icons": [
+        {
+          "src": "FreePhotos/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "FreeGames",
+      "url": "FreeGames/",
+      "icons": [
+        {
+          "src": "FreeGames/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "FreeTools",
+      "url": "FreeTools/",
+      "icons": [
+        {
+          "src": "FreeTools/icon-192.png",
           "sizes": "192x192",
           "type": "image/png"
         }

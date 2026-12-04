@@ -56,6 +56,22 @@ Run `node tools/make-icons.mjs` to generate its PNG icons.
 | `registerCommand({ id, label, icon?, hint?, keywords?, key?, run })` → `off()` | Adds an action to the **command palette** (Ctrl/Cmd+K, also in Settings). Core registers app switching, themes, settings, backup, install, share, fullscreen; apps should register their main actions (screens, play/pause, "directions home", "new collection"...). `openPalette()` opens it. Add `input: true` (and optionally `label: q => ...`) for a command that takes what the user typed, e.g. `{ id: "music:search", input: true, label: (q) => "Search music for " + q, run: (q) => search(q) }`; it shows for any typed text, ranked after real matches. Add `when: () => bool` to show a command only in some states. |
 | `backupDialog()`, `makeBackup()`, `restoreBackup(data, { replace })` | One-file backup of every Free app's data on this device (localStorage `freecore.*` and `free<app>.*` + IndexedDB `free<app>` for music, maps, video, weather, books, notes, photos, games and tools; Blobs/file handles skipped). Put big or rebuildable data in a separate `free<app>-files` / `free<app>-offline` database, which backups leave out (e.g. `freephotos-files`, `freeweather-offline`). New apps must be added to `LS_PREFIX` and `DBS` in `suite.js`. and restore (merge or replace). In Settings as "Backup & move". |
 | `sendToMessenger({ text, url })`, `messengerLink(...)` | Opens FreeMessenger (`/FreeMessenger/?share=…`) with the message ready to send to a chat. `shareOrCopy` offers it after copying a link. |
+| `toast(msg, { action, onAction, ms, id })` queueing | Same message twice at once restarts its timer instead of stacking; at most 3 toasts on screen (oldest plain ones go first); `id` replaces the earlier toast with that id; hover/focus pauses the timer. Still returns the toast element. |
+| `plural(n, one, other?, { num, locale })` | Intl.PluralRules + locale number format: `plural(12500, "song")` → "12,500 songs"; `{ num: false }` returns just the word. |
+| `formatList(items, { type, style })` | Intl.ListFormat: `formatList(["Radio","Podcasts","Books"])` → "Radio, Podcasts, and Books"; `type: "disjunction"` for "or", `"unit"` for plain commas. |
+| `notify(title, { body, tag, icon, url, ask, why, onclick, fallback })` → Promise<bool> | System notification (through the service worker when there is one, needed on Android). `ask: true` runs `askNotify()` first; falls back to a toast when not allowed. |
+| `askNotify({ why, force })`, `notifyPermission()` | Explains in our own dialog first, then shows the browser prompt only on "Allow"; "Not now" is remembered for 30 days per app. Permission: `granted/denied/default/unsupported`. |
+| `confetti({ colors, count, origin, duration })`, `celebrate(message, opts)` | Confetti burst on a throwaway canvas; skipped with reduced motion (returns false), trimmed on low-end devices. `celebrate` adds a toast and a short vibration. |
+| `onboarding(id, steps, { force })` → Promise<"done"\|"skipped"\|"seen"> | First-run tour. Steps `{ target: selector\|Element (optional), title, text }`; shown once per id (`freecore.tour.<id>`), missing/hidden targets skipped, Enter/→ next, ← back, Esc skip. `resetOnboarding(id)`. |
+| `readShareTarget({ clean, params })`, `canShareFiles(files)` | For a manifest `share_target` (GET, params title/text/url): returns `{ title, text, url }` or null (pulls a link out of `text`), and removes the query so a reload doesn't share again. |
+| `storageByApp(APPS)` | Per-app storage estimate: localStorage bytes by prefix (`free<id>`, folder name, `freecore` for the hub), IndexedDB sizes (only databases the browser already lists; never creates one), offline-cache entry counts. |
+| `peekDB(name, store, key?, { entries })` | Read-only peek into another app's existing database without creating it (all values if no key; `[key, value]` pairs with `entries`). |
+| `recentApps()` | Recently used Free app ids, newest first (`freecore.recentApps`; `boot()` records each app). Shared with the hub and the launcher. |
+| `LINKS`, `STORAGE_LINKS` (core/links.js) | Static deep links to every app's main screens (`[appId, hash, label, keywords]`). `boot()` registers the other apps' links as `searchOnly` palette commands, so typing "radar" or "calendar" in any app's Ctrl+K jumps there. `STORAGE_LINKS[app]` = each app's storage screen. Keep hashes in sync with app routers. |
+
+Command palette: a command with `searchOnly: true` is left out of the empty-query list but still matches typed text. Ctrl/Cmd+K now also opens the palette while a one-line `<input>` has focus (textareas and rich editors keep Ctrl+K).
+
+New icons: `pin`, `today`, `shield`, `accessibility`, `storage`, `wifi`, `task`, `fire`. Backups now include FreeArithmetic's `freemath.*` localStorage keys.
 
 Settings also has theme **High contrast** (`data-theme="contrast"`), a suite-wide **colour** override (`--accent`) and **font** (`data-font="readable"|"mono"`).
 
@@ -96,3 +112,19 @@ site (Alt+Shift+F brings it back).
 ```
 
 Adding an app to `core/apps.js` updates the launcher on every site at once.
+It has a search box (filters apps and jumps to app screens from `core/links.js`),
+arrow-key / Home / End navigation, Enter to open, and lists recently used apps
+first (`freecore.recentApps`, shared with the hub). On phones it focuses the first
+app instead of the search box so the on-screen keyboard doesn't pop up.
+
+## The hub
+
+`index.html` + `hub.js` + `hub.css`: a **Today** view that only *reads* what the apps
+already saved on this device (continue watching / listening / reading, today's tasks,
+cached weather for the saved place, game / learning / review streaks; task names are
+hidden when FreeNotes' app lock is on), app search + "jump to" screens, pinning and
+arranging apps (`freecore.hub.pinned`, `freecore.hub.order`), recently used apps,
+"What's new" with *New* badges (`freecore.hub.newsSeen`), an online/offline pill, and
+pages at `#/storage` (per-app usage, protect from clean-up), `#/privacy`,
+`#/accessibility`, `#/shortcuts` and `#/news`. Hide Today with `freecore.hub.today = false`
+(the Hide button). Every reader is defensive: missing data is skipped silently.

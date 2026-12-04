@@ -11,7 +11,7 @@
 function freecoreSW({ name, version = 1, shell = [], core = true, runtime = [], runtimeMax = 600 }) {
   const CACHE = `${name}-v${version}`;
   const RUNTIME = `${name}-runtime`;
-  const CORE = core ? ["../core/core.js", "../core/core.css", "../core/icons.js", "../core/apps.js", "../core/device.js", "../core/install.js", "../core/spatial.js", "../core/suite.js"] : [];
+  const CORE = core ? ["../core/core.js", "../core/core.css", "../core/icons.js", "../core/apps.js", "../core/device.js", "../core/install.js", "../core/spatial.js", "../core/suite.js", "../core/extras.js", "../core/links.js"] : [];
 
   self.addEventListener("install", (e) => {
     e.waitUntil(caches.open(CACHE).then((c) => c.addAll(shell.concat(CORE))).catch(() => {}).then(() => self.skipWaiting()));

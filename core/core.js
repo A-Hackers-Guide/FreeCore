@@ -294,13 +294,41 @@ settings.on("accent", applyTheme);
 /* --------------------------------------------------------------- overlays */
 
 let toastBox;
+// toast(msg, { action, onAction, ms, id })
+// Toasts queue politely: the same message isn't shown twice at once (its timer
+// restarts instead), at most 3 are on screen (oldest plain ones leave first),
+// an `id` replaces the earlier toast with that id, and hovering or focusing a
+// toast pauses its timer so it can be read or its button reached.
+const TOAST_MAX = 3;
 export function toast(msg, opts = {}) {
   if (!toastBox) toastBox = h("div.toasts", { role: "status", "aria-live": "polite" });
   if (toastBox.parentNode !== overlayRoot()) overlayRoot().append(toastBox);
+  const live = Array.from(toastBox.children);
+  if (typeof msg === "string" && !opts.action) {
+    const same = live.find((x) => x._fcMsg === msg && !x._fcAction);
+    if (same) { same._fcArm(opts.ms || 3200); return same; }
+  }
+  if (opts.id) live.filter((x) => x._fcId === opts.id).forEach((x) => x._fcDrop());
   const t = h("div.toast", h("span", msg));
-  if (opts.action) t.append(h("button", { type: "button", onclick: () => { opts.onAction && opts.onAction(); t.remove(); } }, opts.action));
+  t._fcMsg = typeof msg === "string" ? msg : null;
+  t._fcAction = !!opts.action;
+  t._fcId = opts.id || null;
+  let timer = 0, left = 0, until = 0;
+  t._fcDrop = () => { clearTimeout(timer); t.remove(); };
+  t._fcArm = (ms) => { clearTimeout(timer); left = ms; until = Date.now() + ms; timer = setTimeout(t._fcDrop, ms); };
+  const pause = () => { clearTimeout(timer); left = Math.max(1200, until - Date.now()); };
+  const resume = () => t._fcArm(left);
+  t.addEventListener("mouseenter", pause); t.addEventListener("mouseleave", resume);
+  t.addEventListener("focusin", pause); t.addEventListener("focusout", resume);
+  if (opts.action) t.append(h("button", { type: "button", onclick: () => { opts.onAction && opts.onAction(); t._fcDrop(); } }, opts.action));
   toastBox.append(t);
-  setTimeout(() => t.remove(), opts.ms || 3200);
+  const now = Array.from(toastBox.children);
+  if (now.length > TOAST_MAX) {
+    const extra = now.length - TOAST_MAX;
+    const order = now.filter((x) => x !== t && !x._fcAction).concat(now.filter((x) => x !== t && x._fcAction));
+    order.slice(0, extra).forEach((x) => x._fcDrop());
+  }
+  t._fcArm(opts.ms || 3200);
   return t;
 }
 
@@ -439,6 +467,20 @@ export { device, devicePrefs, setDevicePref, haptic, setBadge, persistStorage, s
 export const canInstall = () => canPrompt();
 import { initSuite, registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink } from "./suite.js";
 export { registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink };
+import { initExtras, plural, formatList, notify, notifyPermission, askNotify, confetti, celebrate, onboarding, resetOnboarding, readShareTarget, canShareFiles, storageByApp, peekDB } from "./extras.js";
+export { plural, formatList, notify, notifyPermission, askNotify, confetti, celebrate, onboarding, resetOnboarding, readShareTarget, canShareFiles, storageByApp, peekDB };
+import { LINKS, STORAGE_LINKS } from "./links.js";
+export { LINKS, STORAGE_LINKS };
+
+// Recently used Free apps (newest first), shared by the hub and the launcher.
+const RECENT_KEY = "freecore.recentApps";
+export function recentApps() {
+  try { const v = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; }
+}
+function markRecent(id) {
+  if (!id || id === "hub") return;
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify([id, ...recentApps().filter((x) => x !== id)].slice(0, 8))); } catch {}
+}
 const ui = () => ({ dialog, h, toast, icon });
 const metaOf = (app) => ALL_APPS.find((a) => a.id === app) || ALL_APPS.find((a) => a.id === document.documentElement.dataset.app) || APPS[0];
 export async function install(app) { return installGuide(metaOf(app), ui()); }
@@ -471,7 +513,10 @@ export function shortcut(combo, desc, fn, opts = {}) {
 }
 addEventListener("keydown", (e) => {
   const t = e.target;
-  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) && e.key !== "Escape") return;
+  // Ctrl/Cmd+K still opens the palette from a one-line input (many apps autofocus their
+  // search box); textareas and rich editors keep Ctrl+K for themselves (e.g. "insert link").
+  const paletteKey = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k" && t && t.tagName === "INPUT" && !openDialogs.length;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) && e.key !== "Escape" && !paletteKey) return;
   if (openDialogs.length && e.key !== "Escape") return;
   const combo = (e.ctrlKey || e.metaKey ? "ctrl+" : "") + (e.altKey ? "alt+" : "") + (e.shiftKey && e.key.length > 1 ? "shift+" : "") + e.key.toLowerCase();
   const live = (x) => !x.when || x.when();
@@ -662,7 +707,18 @@ export function boot(app) {
   // Links like /FreeCore/FreeMusic/?install open the install guide (used by the hub).
   if (/[?&]install(=|&|$)/.test(location.search)) addEventListener("load", () => setTimeout(() => install(app), 600), { once: true });
   shortcut("?", "Show keyboard shortcuts", shortcutsHelp);
+  markRecent(app);
+  // Suite-wide palette: other apps' main screens, shown only when the user types
+  // (so they don't crowd the list), e.g. "radar" or "calendar" from any app.
+  for (const [id, hash, label, kw] of LINKS) {
+    if (id === app) continue;
+    const a = ALL_APPS.find((x) => x.id === id);
+    if (!a) continue;
+    registerCommand({ id: "link:" + id + ":" + hash, label: label + " (" + a.name + ")", hint: "Open in " + a.name, icon: a.icon, keywords: [a.name, kw || ""], searchOnly: true, run: () => { location.href = a.path + hash; } });
+  }
   addEventListener("offline", () => toast("You're offline. Saved things still work."));
   addEventListener("online", () => toast("Back online."));
   document.documentElement.dataset.app = app;
 }
+
+initExtras({ h, dialog, toast, icon });

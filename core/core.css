@@ -373,3 +373,11 @@ details.device-settings > .stack { padding-bottom: 12px; }
 .palette-list .item { min-height: 50px; }
 .palette-list .item.on { background: var(--accent-soft); }
 .palette-list .thumb { width: 34px; height: 34px; border-radius: 9px; }
+
+/* ---- onboarding() tour (core/extras.js) ---- */
+.fc-tour-layer { position: fixed; inset: 0; z-index: 1500; pointer-events: none; }
+.fc-tour-ring { position: fixed; border-radius: 14px; box-shadow: 0 0 0 3px var(--accent), 0 0 0 9999px rgba(0, 0, 0, .45); transition: all .2s ease; display: none; }
+.fc-tour { position: fixed; pointer-events: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); padding: 16px 18px; display: grid; gap: 8px; animation: pop .18s; }
+.fc-tour h3 { font-size: calc(17px * var(--text-scale)); }
+.fc-tour p { margin: 0; color: var(--muted); }
+.fc-tour .row { gap: 6px; align-items: center; }

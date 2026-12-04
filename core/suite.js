@@ -23,7 +23,8 @@ export function registerCommand(cmd) {
   commands.set(cmd.id, cmd);
   return () => commands.delete(cmd.id);
 }
-// A command may carry `when: () => boolean` to show only in some states (e.g. while a player is open).
+// A command may carry `when: () => boolean` to show only in some states (e.g. while a player is open),
+// and `searchOnly: true` to be left out of the empty-query list (it still matches typed text).
 export const listCommands = () => [...commands.values()].filter((c) => { try { return !c.when || c.when(); } catch { return false; } });
 
 const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -67,7 +68,7 @@ export function openPalette() {
     const all = listCommands();
     items = q
       ? all.map((c) => [c, scoreCommand(c, q)]).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1]).map(([c]) => c)
-      : [...recent.map((id) => all.find((c) => c.id === id)).filter((c) => c && !c.input), ...all.filter((c) => !c.input && !recent.includes(c.id))];
+      : [...recent.map((id) => all.find((c) => c.id === id)).filter((c) => c && !c.input), ...all.filter((c) => !c.input && !c.searchOnly && !recent.includes(c.id))];
     items = items.slice(0, 40);
     sel = Math.min(sel, Math.max(0, items.length - 1));
     list.replaceChildren(...(items.length ? items.map((c, i) => h("button.item" + (i === sel ? ".on" : ""), {
@@ -90,7 +91,8 @@ export function openPalette() {
 
 /* ------------------------------------------------------- backup & restore */
 
-const LS_PREFIX = /^(freecore|freemusic|freemaps|freevideo|freeweather|freebooks|freenotes|freephotos|freegames|freetools|freearithmetic)\b/;
+// "freemath" = FreeArithmetic's localStorage keys (its app id is "math").
+const LS_PREFIX = /^(freecore|freemusic|freemaps|freevideo|freeweather|freebooks|freenotes|freephotos|freegames|freetools|freearithmetic|freemath)\b/;
 // Each app keeps small data in IndexedDB "free<id>" (backed up) and big files in "free<id>-files" / "-offline" (skipped).
 const DBS = ["freemusic", "freemaps", "freevideo", "freeweather", "freebooks", "freenotes", "freephotos", "freegames", "freetools", "freearithmetic"];
 

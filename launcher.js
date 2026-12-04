@@ -11,6 +11,11 @@
  * Self-contained: Shadow DOM (no CSS leaks either way), no globals except
  * window.FreeCoreLauncher, nothing loaded until the panel is opened.
  * Hidden on a site with the panel's "Hide" link; Alt+Shift+F brings it back.
+ *
+ * Keyboard: Alt+Shift+F opens it; type to filter apps (and jump straight to an
+ * app's screens, e.g. "radar"); ↑/↓, Home/End move; Enter opens; Esc closes.
+ * Recently used apps (shared with the FreeCore hub, localStorage
+ * "freecore.recentApps") are listed first.
  */
 (() => {
   if (window.FreeCoreLauncher || window.top !== window) return;
@@ -48,13 +53,31 @@
     { id: "music", name: "FreeMusic", path: "/FreeCore/FreeMusic/", color: "#e0405e", icon: "music", desc: "Radio, free music, your library." },
     { id: "maps", name: "FreeMaps", path: "/FreeCore/FreeMaps/", color: "#1f9d6b", icon: "navigation", desc: "Maps and voice GPS." },
     { id: "video", name: "FreeVideo", path: "/FreeCore/FreeVideo/", color: "#7a4dff", icon: "movie", desc: "Films, NASA, your videos." },
+    { id: "weather", name: "FreeWeather", path: "/FreeCore/FreeWeather/", color: "#0b8fd6", icon: "cloud", desc: "Forecasts, radar and alerts." },
+    { id: "books", name: "FreeBooks", path: "/FreeCore/FreeBooks/", color: "#a4652a", icon: "book", desc: "Free ebooks and a great reader." },
+    { id: "notes", name: "FreeNotes", path: "/FreeCore/FreeNotes/", color: "#e08a00", icon: "note", desc: "Notes, to-dos and a calendar." },
+    { id: "photos", name: "FreePhotos", path: "/FreeCore/FreePhotos/", color: "#c026d3", icon: "photo", desc: "Your photos and a full editor." },
+    { id: "games", name: "FreeGames", path: "/FreeCore/FreeGames/", color: "#e5484d", icon: "gamepad", desc: "Original games for everyone." },
+    { id: "math", name: "FreeArithmetic", path: "/FreeCore/FreeArithmetic/", color: "#65a30d", icon: "calc", desc: "Every school subject, every grade." },
+    { id: "tools", name: "FreeTools", path: "/FreeCore/FreeTools/", color: "#5b6b7f", icon: "build", desc: "Calculator, converters and more." },
   ];
+
   let apps = null;
   const loadApps = async () => {
     if (apps) return apps;
     try { apps = (await new Function("u", "return import(u)")(new URL("core/apps.js", BASE).href)).APPS; } catch (e) { apps = FALLBACK; }
     return apps;
   };
+  let links = null;
+  const loadLinks = async () => {
+    if (links) return links;
+    try { links = (await new Function("u", "return import(u)")(new URL("core/links.js", BASE).href)).LINKS || []; } catch (e) { links = []; }
+    return links;
+  };
+  const RECENT = "freecore.recentApps";
+  const recent = () => { try { const v = JSON.parse(localStorage.getItem(RECENT) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
+  const markRecent = (id) => { if (!id || id === "hub") return; try { localStorage.setItem(RECENT, JSON.stringify([id].concat(recent().filter((x) => x !== id)).slice(0, 8))); } catch (e) {} };
+  const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
   const v = pos.split("-");
   const host = document.createElement("freecore-launcher");
@@ -82,6 +105,15 @@
     .ic { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: #fff; }
     .t { font-weight: 600; }
     .d { font-size: 12.5px; opacity: .68; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .q { width: 100%; margin: 0 0 6px; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(127,127,127,.35); background: transparent; color: inherit; font: inherit; outline: none; }
+    .q:focus { border-color: #2f6fed; box-shadow: 0 0 0 3px rgba(47,111,237,.25); }
+    .list { max-height: min(62vh, 560px); overflow: auto; overscroll-behavior: contain; }
+    .lbl { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; opacity: .6; padding: 8px 8px 2px; }
+    a.app.sm { padding: 6px 8px; }
+    a.app.sm .ic { width: 30px; height: 30px; border-radius: 9px; }
+    a.app.sm .ic svg { width: 18px; height: 18px; }
+    a.app.sel { background: rgba(127,127,127,.13); }
+    .none { padding: 12px 8px; opacity: .7; }
     .foot { display: flex; justify-content: space-between; gap: 8px; padding: 8px 8px 2px; font-size: 12px; opacity: .7; }
     .foot a, .foot button { color: inherit; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; text-decoration: underline; }
     @media (prefers-color-scheme: dark) { .panel { background: #1d2028; color: #eceef3; } }
@@ -89,23 +121,60 @@
     ${noButton ? ".fab { display: none; }" : ""}
     @media print { :host { display: none !important; } }
   </style>
-  <div class="panel" role="dialog" aria-label="Free apps"><div class="head">Free apps<button class="x" type="button" aria-label="Close">${svg("close")}</button></div><div class="list"></div>
+  <div class="panel" role="dialog" aria-label="Free apps"><div class="head">Free apps<button class="x" type="button" aria-label="Close">${svg("close")}</button></div><input class="q" type="search" placeholder="Search Free apps…" aria-label="Search Free apps and their screens" autocomplete="off" spellcheck="false"><div class="list" role="list"></div>
   <div class="foot"><a href="https://a-hackers-guide.github.io/" target="_top">More from A Hacker's Guide</a>${noButton ? "" : '<button type="button" class="hide" title="Alt+Shift+F shows it again">Hide button</button>'}</div></div>
   <button class="fab" type="button" aria-label="Free apps" title="Free apps" aria-expanded="false">${svg("apps")}</button>`;
 
-  const fab = root.querySelector(".fab"), panel = root.querySelector(".panel"), list = root.querySelector(".list");
+  const fab = root.querySelector(".fab"), panel = root.querySelector(".panel"), list = root.querySelector(".list"), q = root.querySelector(".q");
   const origin = location.hostname.endsWith("github.io") ? "" : "https://a-hackers-guide.github.io";
+  // On the suite's own origin, mark the app we're in even without data-here.
+  const hereId = (items) => here || (origin ? null : ((items.filter((a) => location.pathname.startsWith(a.path)).sort((x, y) => y.path.length - x.path.length)[0]) || {}).id);
+  const row = (a, cur, href, title, sub, small) => `<a class="app${a.id === cur ? " here" : ""}${small ? " sm" : ""}" role="listitem" href="${esc(href)}" target="_top" data-id="${esc(a.id)}"${a.id === cur ? ' aria-current="page"' : ""}>
+      <span class="ic" style="background:${esc(a.color)}">${svg(a.icon)}</span><span><div class="t">${esc(title)}</div>${sub ? `<div class="d">${esc(sub)}</div>` : ""}</span></a>`;
   const render = (items) => {
-    list.innerHTML = items.map((a) => `<a class="app${a.id === here ? " here" : ""}" href="${esc(origin + a.path)}" target="_top">
-      <span class="ic" style="background:${esc(a.color)}">${svg(a.icon)}</span><span><div class="t">${esc(a.name)}</div><div class="d">${esc(a.desc)}</div></span></a>`).join("");
+    const cur = hereId(items);
+    const text = norm(q.value.trim());
+    if (text) {
+      const words = text.split(/\s+/);
+      const hit = (hay) => words.every((w) => norm(hay).includes(w));
+      const appsHit = items.filter((a) => hit(a.name + " " + a.desc));
+      const byId = {}; items.forEach((a) => { byId[a.id] = a; });
+      const linkHit = (links || []).filter(([id, , label, kw]) => byId[id] && hit(label + " " + byId[id].name + " " + (kw || ""))).slice(0, 8);
+      list.innerHTML = (appsHit.map((a) => row(a, cur, origin + a.path, a.name, a.desc)).join("") +
+        (linkHit.length ? `<div class="lbl">Jump to</div>` + linkHit.map(([id, hash, label]) => row(byId[id], null, origin + byId[id].path + hash, label, "in " + byId[id].name, true)).join("") : "")) ||
+        `<div class="none">No Free app matches that.</div>`;
+    } else {
+      const rec = recent().filter((id) => id !== cur).map((id) => items.find((a) => a.id === id)).filter(Boolean).slice(0, 3);
+      list.innerHTML = (rec.length ? `<div class="lbl">Recent</div>` + rec.map((a) => row(a, cur, origin + a.path, a.name, "", true)).join("") + `<div class="lbl">All Free apps</div>` : "") +
+        items.map((a) => row(a, cur, origin + a.path, a.name, a.desc)).join("");
+    }
   };
+  const links_ = () => list.querySelectorAll("a.app");
   const open = async (on) => {
     if (on === undefined) on = !panel.classList.contains("open");
-    if (on) { render(await loadApps()); }
+    if (on) { q.value = ""; render(await loadApps()); }
     panel.classList.toggle("open", on);
     fab.setAttribute("aria-expanded", String(on));
-    if (on) (list.querySelector("a") || fab).focus({ preventScroll: true });
+    // Phones: don't pop up the on-screen keyboard; focus the first app instead.
+    const coarse = window.matchMedia && matchMedia("(pointer: coarse)").matches;
+    if (on) ((coarse ? list.querySelector("a") : q) || fab).focus({ preventScroll: true });
   };
+  q.addEventListener("input", async () => { const items = await loadApps(); if (q.value.trim()) await loadLinks(); render(items); });
+  list.addEventListener("click", (e) => { const a = e.target.closest && e.target.closest("a.app"); if (a) markRecent(a.dataset.id); });
+  // Arrow keys move through the list; Enter in the search box opens the first match.
+  root.addEventListener("keydown", (e) => {
+    const items = Array.from(links_());
+    if (!panel.classList.contains("open") || !items.length) return;
+    const at = items.indexOf(root.activeElement);
+    let to = -1;
+    if (e.key === "ArrowDown") to = at < 0 ? 0 : Math.min(items.length - 1, at + 1);
+    else if (e.key === "ArrowUp") { if (at <= 0) { e.preventDefault(); q.focus(); return; } to = at - 1; }
+    else if (e.key === "Home" && at >= 0) to = 0;
+    else if (e.key === "End" && at >= 0) to = items.length - 1;
+    else if (e.key === "Enter" && root.activeElement === q) { e.preventDefault(); markRecent(items[0].dataset.id); items[0].click(); return; }
+    else if (at >= 0 && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { q.focus(); return; } // typing on a row goes to the search box
+    if (to >= 0) { e.preventDefault(); items[to].focus(); }
+  });
   fab.addEventListener("click", () => open());
   root.querySelector(".x").addEventListener("click", () => { open(false); fab.focus(); });
   if (!noButton) root.querySelector(".hide").addEventListener("click", () => { store.set(true); open(false); host.remove(); });
