@@ -4,6 +4,9 @@ const MODS = {
   go: () => import("./go.js"),
   hexbridge: () => import("./hexbridge.js"),
   dockhand: () => import("./dockhand.js"),
+  fjord: () => import("./fjord.js"),
+  lantern: () => import("./lantern.js"),
+  logjam: () => import("./logjam.js"),
 };
 
 self.onmessage = async (e) => {

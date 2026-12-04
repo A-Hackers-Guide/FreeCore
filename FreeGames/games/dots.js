@@ -1,6 +1,7 @@
 // Dots & Boxes — vs computer or hot-seat, on a notebook page.
 import { newGame, clone, play, over, score, aiMove, boxesOf, sidesOf } from "../logic/dots.js";
 import { text, circle, rr, focusRing } from "../lib/draw.js";
+import { colourName } from "../lib/palette.js";
 
 const BASE = { 1: "#e5484d", 2: "#2f6fed" };
 const SIZE = 640, M = 64;
@@ -19,7 +20,9 @@ export default {
     const S = (SIZE - 2 * M) / n;
     const born = new Map(); // line/box → time drawn (for animation)
     let hover = -1, cursor = 0, cursorOn = false, thinking = false, ended = false, last = -1;
-    const name = (p) => (ai ? (p === 1 ? "You" : "Computer") : p === 1 ? "Red" : "Blue");
+    // colour words follow the inks actually drawn ("Magenta" in high contrast, never a wrong "Red")
+    const INK = { 1: colourName(COL[1]), 2: colourName(COL[2]) };
+    const name = (p) => (ai ? (p === 1 ? "You" : "Computer") : INK[p]);
     const human = () => !ai || s.turn === 1;
 
     // Geometry of line l: endpoints + half-grid coords for cursor navigation.
@@ -59,7 +62,7 @@ export default {
       ctx.later(() => {
         if (a === b) ctx.end({ title: "It's a tie", detail: `${a} – ${b}` });
         else if (ai) ctx.end({ won: a > b, title: a > b ? "You win!" : "The computer wins", detail: `${a} – ${b}` });
-        else ctx.end({ title: `${a > b ? "Red" : "Blue"} wins!`, detail: `${a} – ${b}` });
+        else ctx.end({ title: `${a > b ? INK[1] : INK[2]} wins!`, detail: `${a} – ${b}` });
       }, 1100);
     }
     function undo() {

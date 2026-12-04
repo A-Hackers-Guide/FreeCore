@@ -1,16 +1,22 @@
 // Checkers — compulsory captures, multi-jumps, kings. vs computer or hot-seat.
 import { newGame, play, status, bestMove, sameMove, owner, isKing } from "../logic/checkers.js";
 import { text, fillRR, circle, gridCursor, focusRing, TAU } from "../lib/draw.js";
+import { colourName } from "../lib/palette.js";
 
 const BASE = { 1: ["#e2483d", "#9e1f17", "#ff8a7f"], 2: ["#3a3a40", "#141418", "#77777f"] };
-const NAMES = { 1: "Red", 2: "Black" };
+
+// Piece colours per palette: the light side becomes orange (colour-blind safe) or white (high contrast).
+export const sideColours = (pid) => (pid === "safe" ? { 1: ["#e69f00", "#8f5f00", "#ffcf6a"], 2: BASE[2] } : pid === "contrast" ? { 1: ["#f4f4f4", "#9a9a9a", "#ffffff"], 2: BASE[2] } : BASE);
+// { 1: "Red" | "Orange" | "White", 2: "Black" }: named from the main colour of each side as drawn.
+export const sideNames = (col) => ({ 1: colourName(col[1][0]), 2: colourName(col[2][0]) });
 
 export default {
   size: (aspect) => (aspect >= 1.2 ? [940, 640] : [640, Math.round(Math.min(1000, Math.max(780, 640 / aspect)))]),
   touch: "none",
   create(ctx, saved) {
-    const pid = (ctx.pal && ctx.pal.id) || "standard"; // colour-blind palettes: light side becomes orange / white
-    const COL = pid === "safe" ? { 1: ["#e69f00", "#8f5f00", "#ffcf6a"], 2: BASE[2] } : pid === "contrast" ? { 1: ["#f4f4f4", "#9a9a9a", "#ffffff"], 2: BASE[2] } : BASE;
+    const COL = sideColours((ctx.pal && ctx.pal.id) || "standard");
+    // Side names follow the colours actually drawn ("Orange" / "White" with the colour-blind palettes, never "Red").
+    const NAMES = sideNames(COL);
     const W = ctx.W, H = ctx.H, wide = W > H;
     const Q = 72, BX = wide ? 32 : 32, BY = wide ? 32 : Math.round((H - Q * 8) / 2) + 10;
     const ai = ctx.mode === "ai";
@@ -25,7 +31,7 @@ export default {
     const scr = (sq) => [BX + (sq & 7) * Q, BY + (sq >> 3) * Q];
     const hit = (x, y) => { const c = Math.floor((x - BX) / Q), r = Math.floor((y - BY) / Q); return c < 0 || c > 7 || r < 0 || r > 7 ? -1 : r * 8 + c; };
 
-    function hud() { ctx.hud({ Turn: st.over ? "—" : thinking ? "Thinking…" : ai ? (g.turn === 1 ? "You" : "Computer") : NAMES[g.turn], Red: 12 - lost[1], Black: 12 - lost[2] }); }
+    function hud() { ctx.hud({ Turn: st.over ? "—" : thinking ? "Thinking…" : ai ? (g.turn === 1 ? "You" : "Computer") : NAMES[g.turn], [NAMES[1]]: 12 - lost[1], [NAMES[2]]: 12 - lost[2] }); }
     function recount() { lost = { 1: 12 - g.board.filter((v) => owner(v) === 1).length, 2: 12 - g.board.filter((v) => owner(v) === 2).length }; }
     function doMove(m, animate = true) {
       hist.push(g); moves.push(m);
@@ -160,18 +166,18 @@ export default {
       for (const sq of targets) { const [x, y] = scr(sq); circle(gc, x + Q / 2, y + Q / 2, Q * 0.14, "rgba(120,255,160,.75)"); }
       if (cur.visible) { const [x, y] = scr(cur.y * 8 + cur.x); focusRing(gc, x + 3, y + 3, Q - 6, Q - 6, "#5ec8ff", t, 6); }
       // side info
-      const info = st.over ? "Game over" : thinking ? "Computer is thinking…" : st.moves[0]?.caps.length && human() ? "Capture is compulsory" : ai ? (g.turn === 1 ? "Your move (Red)" : "") : `${NAMES[g.turn]} to move`;
+      const info = st.over ? "Game over" : thinking ? "Computer is thinking…" : st.moves[0]?.caps.length && human() ? "Capture is compulsory" : ai ? (g.turn === 1 ? `Your move (${NAMES[1]})` : "") : `${NAMES[g.turn]} to move`;
       const r = btnRect();
       if (wide) {
         const px = BX + Q * 8 + 30, pw = W - px - 30;
-        text(gc, ai ? "Computer · " + ctx.diffName : "Black", px, BY + 16, { size: 18, color: "#f3e5d3", align: "left" });
+        text(gc, ai ? "Computer · " + ctx.diffName : NAMES[2], px, BY + 16, { size: 18, color: "#f3e5d3", align: "left" });
         for (let i = 0; i < lost[1]; i++) piece(gc, 1, px + 20 + (i % 6) * 34, BY + 60 + Math.floor(i / 6) * 34, 1);
-        text(gc, ai ? "You" : "Red", px, BY + Q * 8 - 150, { size: 18, color: "#f3e5d3", align: "left" });
+        text(gc, ai ? "You" : NAMES[1], px, BY + Q * 8 - 150, { size: 18, color: "#f3e5d3", align: "left" });
         for (let i = 0; i < lost[2]; i++) piece(gc, 2, px + 20 + (i % 6) * 34, BY + Q * 8 - 110 + Math.floor(i / 6) * 34, 1);
         text(gc, info, px + pw / 2, BY + Q * 4, { size: 18, color: "#ffd66b" });
       } else {
         text(gc, info, BX, BY - 42, { size: 18, color: "#ffd66b", align: "left" });
-        text(gc, `Red ${12 - lost[1]}  ·  Black ${12 - lost[2]}`, W / 2, BY + Q * 8 + 44, { size: 18, color: "#f3e5d3" });
+        text(gc, `${NAMES[1]} ${12 - lost[1]}  ·  ${NAMES[2]} ${12 - lost[2]}`, W / 2, BY + Q * 8 + 44, { size: 18, color: "#f3e5d3" });
       }
       fillRR(gc, r.x, r.y, r.w, r.h, 10, hist.length ? "rgba(255,255,255,.14)" : "rgba(255,255,255,.05)");
       text(gc, "Undo (U)", r.x + r.w / 2, r.y + r.h / 2, { size: 16, color: hist.length ? "#f3e5d3" : "#7a6a5a" });

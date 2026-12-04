@@ -353,8 +353,9 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     // Confetti for a real win or a new best (core skips it with reduced motion / trims it on low-end devices).
     if ((r.won === true || (res.newBest && kind !== "none" && r.won !== false)) && !r.quiet) { try { celebrate(null, { colors: [meta.color, "#ffd43b", "#ffffff", "#4dabf7"], count: ctx.lowFx ? 40 : 90 }); } catch {} }
     if (res.levelUp) setTimeout(() => { toast("Level up! You're level " + res.level.level); sfx("power"); }, 700);
+    if (res.achievements?.length) setTimeout(() => { toast("Achievement: " + res.achievements.map((a) => a.label).join(", "), { action: "See all", onAction: () => { location.hash = "#/achievements"; } }); sfx("power"); }, res.levelUp ? 2200 : 900);
     const title = r.title || (r.won === true ? "You win!" : r.won === false || kind === "high" ? "Game over" : "Finished!");
-    setTimeout(() => announce([title, r.detail, kind !== "none" && r.score != null ? "Score " + r.score : null, res.newBest ? "New best" : null].filter(Boolean).join(". "), { assertive: true }), 50);
+    setTimeout(() => announce([title, r.detail, kind !== "none" && r.score != null ? "Score " + r.score : null, res.newBest ? "New best" : null, res.achievements?.length ? "Achievement unlocked: " + res.achievements.map((a) => a.label).join(", ") : null].filter(Boolean).join(". "), { assertive: true }), 50);
     const valueText = kind === "time" ? fmtTime(ctx.time) : r.score != null ? Number(r.score).toLocaleString() : null;
     const showScore = kind !== "none" && valueText && (kind === "high" || r.won !== false);
     const shareText = daily ? `${meta.name} daily ${todayKey()}: ${valueText || (r.won ? "solved" : "played")} on FreeGames` : showScore ? `I got ${valueText} in ${meta.name} on FreeGames. Can you beat it?` : `Play ${meta.name} with me on FreeGames`;
@@ -370,6 +371,7 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
       res.badges.length ? h("div.gs-badges", res.badges.map((b) => h("span.badge", { title: b.desc }, "★ " + b.label))) : null,
       daily ? h("p.small.muted", `Daily streak: ${data.dailyStreak()} day${data.dailyStreak() === 1 ? "" : "s"}`) : null,
       beat != null ? h("p.gs-beat" + (beaten ? ".won" : ""), beaten ? `You beat ${beatFrom || "the challenge"}'s ${fmtValue(meta, beat)}!` : `${beatFrom || "The challenge"}'s ${fmtValue(meta, beat)} still stands.`) : null,
+      res.achievements?.length ? h("p.small.gs-ach", h("a", { href: "#/achievements" }, "Achievement unlocked: " + res.achievements.map((a) => a.label).join(" · "))) : null,
       res.weekly?.length ? h("p.small.gs-weekly", res.weekly.map((w) => "Weekly goal done: " + w.label).join(" · ")) : null,
       h("div.gs-xp", h("span", `+${res.xp} XP`), h("span.gs-xpbar", h("i", { style: { width: Math.round(res.level.pct * 100) + "%" } })), h("b", res.levelUp ? `Level ${res.level.level}!` : `Lv ${res.level.level}`)),
       h("div.gs-menu",

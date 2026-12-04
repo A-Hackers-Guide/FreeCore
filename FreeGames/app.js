@@ -5,10 +5,11 @@ import { h, shell, makeRouter, boot, shortcut, extraSettings, toast, iconBtn, ic
 import { GAMES, CATS, byId, DAILY_GAMES } from "./games/index.js";
 import * as data from "./lib/data.js";
 import { gameScreen, stopGame, currentGame, helpBody, fmtTime, challengeLink } from "./lib/runner.js";
-import { todayKey, hashStr, addDays, dailySeed } from "./lib/rng.js";
+import { todayKey, addDays, dailySeed } from "./lib/rng.js";
 import { setVolume, sfx, music } from "./lib/audio.js";
 import { PALETTES } from "./lib/palette.js";
-import { levelCard, weeklyCard, achievementsPage, historyChart, leaderboard, gameSettingsCard, profilesDialog, partyPage, partyPlay } from "./pages.js";
+import { featuredDaily as pickDaily, msToNextDay, dailyHistory } from "./lib/progress.js";
+import { levelCard, weeklyCard, achievementsPage, historyChart, leaderboard, gameSettingsCard, profilesDialog, partyPage, partyPlay, personalBests, bestsPage } from "./pages.js";
 
 const { main } = shell({
   app: "games",
@@ -18,18 +19,21 @@ const { main } = shell({
     { href: "#/favourites", label: "Favourites", icon: "heart", tab: true },
     { href: "#/stats", label: "Stats & badges", short: "Stats", icon: "star", tab: true },
     { href: "#/achievements", label: "Achievements", icon: "flag" },
+    { href: "#/bests", label: "Personal bests", icon: "fire" },
     { href: "#/party", label: "Party mode", icon: "person" },
     "-",
     { label: "Categories" },
     ...CATS.map((c) => ({ href: "#/cat/" + c.id, label: c.label, icon: { arcade: "rocket", puzzle: "grid", board: "apps", cards: "layers", sim: "build" }[c.id] })),
     { href: "#/cat/words", label: "Word games", icon: "book" },
     { href: "#/cat/new", label: "New games", icon: "star" },
+    { href: "#/cat/kids", label: "For kids", icon: "heart" },
     { href: "#/cat/versus", label: "2 players", icon: "person" },
     { href: "#/cat/pass", label: "Pass & play", icon: "person" },
   ],
 });
 boot("games");
 await data.load();
+data.syncAchievements(); // earlier play counts towards the cross-game achievements (silently)
 const applyPrefs = () => {
   const r = document.documentElement;
   r.dataset.palette = data.mem.settings.palette || "standard";
@@ -41,7 +45,10 @@ applyPrefs();
 /* ------------------------------------------------------------ helpers */
 const art = (g, cls = "") => h("span.g-art" + cls, { html: g.art, style: { "--c": g.color } });
 const catLabel = (id) => (CATS.find((c) => c.id === id) || {}).label || "";
-const featuredDaily = (day = todayKey()) => DAILY_GAMES[hashStr("featured:" + day) % DAILY_GAMES.length];
+// Today's challenge: one seeded puzzle, worked out from the date on this device (lib/progress.js).
+const featuredDaily = (day = todayKey()) => pickDaily(day, GAMES) || DAILY_GAMES[0];
+const dailyHref = (g) => `#/play/${g.id}?daily=1${g.diffs ? "&diff=" + Math.min(1, g.diffs.length - 1) : ""}`;
+const featuredDone = (day = todayKey()) => data.mem.dailyLog?.[day]?.[featuredDaily(day)] || null;
 const tv = () => device.form === "tv" || device.tenFoot;
 
 function tile(g) {
@@ -53,7 +60,7 @@ function tile(g) {
     h("div.title", g.name),
     h("div.sub", st.best != null && g.score !== "none" ? `${g.genre} · best ${fmtBest(g, st.best)}` : g.genre));
 }
-const fmtBest = (g, v) => (g.score === "time" ? fmtTime(v) : g.score === "low" ? v + " moves" : Number(v).toLocaleString());
+const fmtBest = (g, v) => (g.score === "time" ? fmtTime(v) : g.score === "low" ? v + " " + (g.unit || "moves") : Number(v).toLocaleString());
 function matches(g, q) {
   q = q.trim().toLowerCase();
   return !q || [g.name, g.genre, g.desc, catLabel(g.cat)].join(" ").toLowerCase().includes(q);
@@ -65,10 +72,10 @@ function hubPage(filter = "all", query = {}) {
   const page = h("div.page.g-hub");
   const search = h("input.input.search", { type: "search", placeholder: "Search games", value: q, "aria-label": "Search games", id: "game-search",
     oninput: () => renderGrid() });
-  const chips = h("div.chips", [["all", "All"], ["new", "New"], ...CATS.map((c) => [c.id, c.label]), ["words", "Words"], ["versus", "2 players"], ["pass", "Pass & play"], ["favourites", "Favourites"], tv() ? ["tv", "Remote friendly"] : null].filter(Boolean).map(([id, label]) =>
+  const chips = h("div.chips", [["all", "All"], ["new", "New"], ...CATS.map((c) => [c.id, c.label]), ["words", "Words"], ["kids", "For kids"], ["versus", "2 players"], ["pass", "Pass & play"], ["favourites", "Favourites"], tv() ? ["tv", "Remote friendly"] : null].filter(Boolean).map(([id, label]) =>
     h("a.chip" + (filter === id ? ".on" : ""), { href: id === "all" ? "#/" : id === "favourites" ? "#/favourites" : "#/cat/" + id }, label)));
   const grid = h("div.grid.g-grid");
-  const pick = (g) => filter === "all" ? true : filter === "versus" ? g.versus || g.modes?.some((m) => m.players > 1) : filter === "favourites" ? data.isFav(g.id) : filter === "tv" ? g.tv : filter === "words" ? g.words : filter === "new" ? g.isNew : filter === "pass" ? g.pass : g.cat === filter;
+  const pick = (g) => filter === "all" ? true : filter === "versus" ? g.versus || g.modes?.some((m) => m.players > 1) : filter === "favourites" ? data.isFav(g.id) : filter === "tv" ? g.tv : filter === "words" ? g.words : filter === "new" ? g.isNew : filter === "kids" ? g.kids : filter === "pass" ? g.pass : g.cat === filter;
   function renderGrid() {
     const list = GAMES.filter((g) => pick(g) && matches(g, search.value));
     grid.replaceChildren(...list.map(tile));
@@ -80,7 +87,7 @@ function hubPage(filter = "all", query = {}) {
 
   const top = [];
   if (filter === "all" && !q) {
-    const fid = featuredDaily(), fg = byId[fid], doneToday = data.mem.daily[todayKey()];
+    const fid = featuredDaily(), fg = byId[fid], doneToday = featuredDone();
     top.push(h("a.card.g-daily", { href: "#/daily" },
       art(fg, ".big"),
       h("div.stack.g-daily-text",
@@ -99,7 +106,7 @@ function hubPage(filter = "all", query = {}) {
     if (favs.length) top.push(h("div.section", h("h2", "Favourites"), h("a.small", { href: "#/favourites" }, "See all")), h("div.shelf", favs.map(tile)));
     top.push(h("div.section", h("h2", "All games"), h("span.muted.small", GAMES.length + " games")));
   } else {
-    top.push(h("div.section", h("h2", filter === "all" ? "Search" : filter === "versus" ? "2-player games" : filter === "favourites" ? "Favourites" : filter === "tv" ? "Remote-friendly games" : filter === "words" ? "Word games" : filter === "new" ? "New games" : filter === "pass" ? "Pass-and-play games" : catLabel(filter) + " games")));
+    top.push(h("div.section", h("h2", filter === "all" ? "Search" : filter === "versus" ? "2-player games" : filter === "favourites" ? "Favourites" : filter === "tv" ? "Remote-friendly games" : filter === "words" ? "Word games" : filter === "new" ? "New games" : filter === "kids" ? "Games for kids" : filter === "pass" ? "Pass-and-play games" : catLabel(filter) + " games")));
   }
   page.append(h("div.page-head", h("h1", "FreeGames"), search), chips, ...top, grid,
     h("p.muted.small.g-foot", "Every game here is original, free and works offline. No ads, no accounts, no tracking. Scores stay on this device."));
@@ -123,8 +130,10 @@ function gamePage(id) {
   const modeBtns = (g.modes || [{ id: "solo", label: "Play" }]).map((m, i) => h("button.btn" + (i === 0 && !save ? ".primary" : ""), { type: "button", onclick: () => play(m.id, { daily: m.id === "daily" }) },
     h("span", { html: icon(m.players > 1 ? "person" : m.id === "daily" ? "timer" : "play"), style: "display:contents" }), g.modes ? m.label : "New game"));
   const scoresBox = h("div");
+  const pbBox = h("div");
   function renderScores() {
     scoresBox.replaceChildren(g.score === "none" ? h("p.muted.small", "This game records wins and losses (below).") : leaderboard(g, diff));
+    pbBox.replaceChildren(personalBests(g, diff) || "");
   }
   renderScores();
   const badges = data.gameBadges(g);
@@ -150,6 +159,7 @@ function gamePage(id) {
           g.score !== "none" ? stat("Best", st.best != null ? fmtBest(g, st.best) : "—") : stat("Win streak", st.bestStreak || 0),
           stat("Time played", fmtTime(st.time)), g.daily ? stat("Dailies", st.dailies || 0) : null)),
         h("section.card", h("h2", "Your progress"), historyChart(g)),
+        g.score && g.score !== "none" ? h("section.card", h("div.row", h("h2", "Personal best history"), h("a.small", { href: "#/bests" }, "All games")), pbBox) : null,
         gameSettingsCard(g),
         h("section.card", h("div.row", h("h2", "Badges"), h("a.small", { href: "#/achievements/" + id }, "Achievements")), h("div.g-badgelist", badges.map((b) => badgeEl(b)))))));
   return page;
@@ -178,8 +188,21 @@ async function playPage(id, q) {
 /* -------------------------------------------------------------- daily */
 function dailyPage() {
   const day = todayKey(), fid = featuredDaily(day), g = byId[fid];
-  const done = data.mem.daily[day];
+  const done = featuredDone(day);
   const days = Array.from({ length: 28 }, (_, i) => addDays(day, i - 27));
+  // Countdown to the next puzzle (local midnight); refreshes itself while the page is open.
+  const left = h("span.g-next");
+  const tick = () => {
+    if (!left.isConnected && left.dataset.started) return;
+    left.dataset.started = "1";
+    const ms = msToNextDay(), hh = Math.floor(ms / 3600000), mm = Math.floor((ms % 3600000) / 60000);
+    left.textContent = `Next puzzle in ${hh ? hh + " h " : ""}${mm} min`;
+    if (ms < 60000 && todayKey() !== day) { router.render(); return; }
+    setTimeout(tick, Math.min(60000, ms + 500));
+  };
+  tick();
+  const yesterday = addDays(day, -1), yid = featuredDaily(yesterday), yg = byId[yid];
+  const past = dailyHistory(data.mem.dailyLog, GAMES, 7, day).slice(0, -1).reverse();
   return h("div.page.g-dailypage",
     h("div.page-head", h("h1", "Daily challenge")),
     h("div.card.g-daily.big",
@@ -188,11 +211,17 @@ function dailyPage() {
         h("span.badge", new Date().toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" })),
         h("h2", "Today: " + g.name),
         h("p.muted", g.desc),
-        h("p.small", "Everyone gets the same puzzle today. Finish it to extend your streak."),
+        h("p.small", "One puzzle a day, the same for everyone. It's worked out from today's date right on this device: nothing is downloaded and your result stays here."),
+        done ? h("p.small.g-dailydone", { role: "status" }, h("b", done.won ? "Solved" : "Played"), done.v != null ? " · " + fmtBest(g, done.v) : "") : null,
         h("div.row.wrap",
-          h("a.btn.primary", { href: `#/play/${fid}?daily=1${g.diffs ? "&diff=" + Math.min(1, g.diffs.length - 1) : ""}` }, h("span", { html: icon("play"), style: "display:contents" }), done ? "Play again" : "Play today's challenge"),
-          done ? h("button.btn", { type: "button", onclick: () => { const t = `FreeGames daily ${day}: ${g.name}${done.v != null ? " — " + fmtBest(g, done.v) : ""}. Streak ${data.dailyStreak()}!`; shareOrCopy({ title: "FreeGames daily", text: t, url: location.origin + location.pathname + "#/daily" }); } }, h("span", { html: icon("share"), style: "display:contents" }), "Share result") : null))),
+          h("a.btn.primary", { href: dailyHref(g) }, h("span", { html: icon("play"), style: "display:contents" }), done ? "Play again" : "Play today's puzzle"),
+          done ? h("button.btn", { type: "button", onclick: () => { const t = `FreeGames daily ${day}: ${g.name}${done.v != null ? " — " + fmtBest(g, done.v) : ""}. Streak ${data.dailyStreak()}!`; shareOrCopy({ title: "FreeGames daily", text: t, url: location.origin + location.pathname + "#/daily" }); } }, h("span", { html: icon("share"), style: "display:contents" }), "Share result") : null),
+        left)),
     h("div.section", h("h2", "Streak"), h("span.g-streak", { html: icon("timer") + `<b>${data.dailyStreak()}</b> day${data.dailyStreak() === 1 ? "" : "s"}` })),
+    h("div.section", h("h2", "Past puzzles"), yg ? h("a.small", { href: `#/play/${yid}?seed=${dailySeed(yid, yesterday)}${yg.diffs ? "&diff=" + Math.min(1, yg.diffs.length - 1) : ""}` }, "Replay yesterday's for practice") : null),
+    h("div.list.g-pastdaily", past.map((p) => { const pg = byId[p.id]; if (!pg) return null; const r = p.result;
+      return h("div.item", h("span.thumb", art(pg, ".mini")), h("span.meta", h("span.title", pg.name), h("span.sub", new Date(p.day + "T12:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }))),
+        h("span.badge" + (r ? ".ok" : ""), r ? (r.won ? "Solved" : "Played") + (r.v != null ? " · " + fmtBest(pg, r.v) : "") : "Missed")); })),
     h("div.g-cal", days.map((d) => h("div.g-day" + (data.mem.daily[d] ? ".done" : "") + (d === day ? ".today" : ""), { title: d + (data.mem.daily[d] ? " — " + (byId[data.mem.daily[d].g]?.name || "") : "") }, String(Number(d.slice(8)))))),
     h("div.section", h("h2", "More daily puzzles"), h("span.muted.small", "Each of these has its own puzzle of the day")),
     h("div.grid.g-grid", GAMES.filter((x) => x.daily || x.modes?.some((m) => m.id === "daily")).map((x) => {
@@ -210,7 +239,7 @@ function statsPage() {
     h("div.page-head", h("h1", "Stats & badges"), h("button.btn", { type: "button", onclick: () => profilesDialog() }, h("span", { html: icon("person"), style: "display:contents" }), "Players")),
     levelCard(), weeklyCard(),
     h("div.card.g-statgrid.wide", stat("Games played", plays), stat("Wins", wins), stat("Time played", fmtTime(time)), stat("Daily streak", data.dailyStreak()), stat("Badges", `${got} / ${allBadges.length}`), stat("Games tried", all.filter((s) => s.plays).length + " / " + GAMES.length)),
-    h("div.section", h("h2", "Suite badges"), h("a.small", { href: "#/achievements" }, "All achievements")),
+    h("div.section", h("h2", "Suite badges"), h("span.row", h("a.small", { href: "#/bests" }, "Personal bests"), h("a.small", { href: "#/achievements" }, "All achievements"))),
     h("div.g-badgelist.wide", data.SUITE_BADGES.map(badgeEl)),
     h("div.section", h("h2", "By game")),
     h("div.list.g-bygame", GAMES.map((g) => {
@@ -237,6 +266,7 @@ router
   .add("/daily", () => dailyPage())
   .add("/achievements", () => achievementsPage())
   .add("/achievements/:id", (p) => achievementsPage(p.id))
+  .add("/bests", () => bestsPage())
   .add("/party", () => partyPage())
   .add("/party/play/:round/:turn", (p) => partyPlay(Number(p.round), Number(p.turn)))
   .add("/stats", () => statsPage());
@@ -280,7 +310,10 @@ for (const g of GAMES) {
   registerCommand({ id: "game:" + g.id, label: "Play " + g.name, hint: g.genre, icon: "gamepad", keywords: [g.cat, g.genre, "game"], run: () => { location.hash = "#/play/" + g.id; } });
   if (data.getSave(g.id)) registerCommand({ id: "continue:" + g.id, label: "Continue " + g.name, icon: "play", keywords: ["resume", "saved"], run: () => { location.hash = "#/play/" + g.id + "?resume=1"; } });
 }
-registerCommand({ id: "games:daily", label: "Today's daily challenge", icon: "timer", keywords: ["daily", "streak", "puzzle of the day"], run: () => { location.hash = "#/play/" + featuredDaily() + "?daily=1"; } });
+registerCommand({ id: "games:daily", label: "Today's daily challenge", icon: "timer", keywords: ["daily", "streak", "puzzle of the day"], run: () => { location.hash = dailyHref(byId[featuredDaily()]); } });
+registerCommand({ id: "games:dailypage", label: "Daily challenge: streak and past puzzles", icon: "today", keywords: ["daily", "calendar", "yesterday", "streak"], run: () => { location.hash = "#/daily"; } });
+registerCommand({ id: "games:bests", label: "Personal bests", icon: "fire", keywords: ["records", "high score", "history", "best"], run: () => { location.hash = "#/bests"; } });
+registerCommand({ id: "games:kids", label: "Games for kids", icon: "heart", keywords: ["children", "family", "young", "easy"], run: () => { location.hash = "#/cat/kids"; } });
 registerCommand({ id: "games:hub", label: "All games", icon: "gamepad", run: () => { location.hash = "#/"; } });
 registerCommand({ id: "games:stats", label: "Stats & badges", icon: "star", keywords: ["achievements", "scores"], run: () => { location.hash = "#/stats"; } });
 registerCommand({ id: "games:favs", label: "Favourite games", icon: "heart", run: () => { location.hash = "#/favourites"; } });

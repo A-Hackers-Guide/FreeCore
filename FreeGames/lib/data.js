@@ -1,15 +1,17 @@
 // FreeGames storage: IndexedDB "freegames" (included in the suite backup).
 // Everything is loaded into `mem` at start so the UI reads synchronously;
 // writes go straight back to IndexedDB.
-//   stores: meta (settings, recent, favs, daily, badges, profiles, xp, weekly), stats/scores/saves/hist (key = game id),
+//   stores: meta (settings, recent, favs, daily, dailyLog, badges, ach, profiles, xp, weekly), stats/scores/saves/hist (key = game id),
 //           ghosts (key = "<game>:<track>", best-run replays; loaded on demand)
 import { openDB } from "../../core/core.js";
-import { todayKey, streakOf, weekKey, mulberry32, hashStr } from "./rng.js";
+import { todayKey, streakOf, weekKey, mulberry32, hashStr, addDays } from "./rng.js";
+import { snapshot, newUnlocks } from "./progress.js";
+import { GAMES } from "../games/index.js";
 
 const STORES = ["meta", "stats", "scores", "saves", "hist", "ghosts"];
 const db = openDB("freegames", STORES, 2);
 const DEFAULT_SETTINGS = { sound: true, music: false, volume: 0.7, effects: "auto", touch: "auto", palette: "standard", lefty: false, bigUI: false, lastDiff: {}, lastMode: {}, opts: {} };
-const FRESH = () => ({ settings: { ...DEFAULT_SETTINGS }, recent: [], favs: [], daily: {}, badges: {}, stats: {}, scores: {}, saves: {}, hist: {}, profiles: [{ id: "p1", name: "Player 1", color: 0 }], profile: "p1", xp: 0, weekly: null });
+const FRESH = () => ({ settings: { ...DEFAULT_SETTINGS }, recent: [], favs: [], daily: {}, dailyLog: {}, badges: {}, ach: {}, stats: {}, scores: {}, saves: {}, hist: {}, profiles: [{ id: "p1", name: "Player 1", color: 0 }], profile: "p1", xp: 0, weekly: null });
 export const mem = FRESH();
 const subs = new Set();
 export const onChange = (f) => { subs.add(f); return () => subs.delete(f); };
@@ -190,14 +192,24 @@ export function recordResult(meta, r) {
     const day = todayKey();
     if (!mem.daily[day] || better(kind === "none" ? "high" : kind, value ?? 0, mem.daily[day].v)) mem.daily[day] = { g: meta.id, v: value ?? null, won: r.won !== false };
     put("meta", "daily", mem.daily);
+    // per-day, per-game log of daily results (the hub shows the featured puzzle's history); kept ~4 months
+    const log = { ...(mem.dailyLog || {}) }, prev = log[day]?.[meta.id];
+    const wonNow = r.won !== false; // a finish beats a loss; with the same outcome the better value stays
+    if (!prev || (wonNow && !prev.won) || (wonNow === !!prev.won && value != null && better(kind === "none" ? "high" : kind, value, prev.v))) log[day] = { ...(log[day] || {}), [meta.id]: { v: value ?? null, won: r.won !== false, t: Date.now() } };
+    const cutoff = addDays(day, -120);
+    for (const d of Object.keys(log)) if (d < cutoff) delete log[d];
+    mem.dailyLog = log;
+    put("meta", "dailyLog", log);
   }
   mem.stats[meta.id] = s;
   put("stats", meta.id, s);
-  if (value != null && kind !== "none") pushHist(meta.id, { v: value, t: Date.now(), d: r.diff ?? null, w: r.won ?? null, p: r.party || profileName() });
-  else pushHist(meta.id, { v: null, t: Date.now(), d: r.diff ?? null, w: r.won ?? null, p: r.party || profileName() });
+  const pl = r.players > 1 ? r.players : undefined; // players in this game (for "Game night")
+  if (value != null && kind !== "none") pushHist(meta.id, { v: value, t: Date.now(), d: r.diff ?? null, w: r.won ?? null, p: r.party || profileName(), pl });
+  else pushHist(meta.id, { v: null, t: Date.now(), d: r.diff ?? null, w: r.won ?? null, p: r.party || profileName(), pl });
   const badges = checkAutoBadges(meta, s, r);
   const res = { newBest, rank, badges, value, best: s.best };
   res.weekly = trackWeekly(meta, r, res);
+  res.achievements = checkAchievements();
   res.xp = xpFor(r, res) + 40 * res.weekly.length;
   res.levelUp = addXp(res.xp);
   res.level = levelInfo();
@@ -262,6 +274,23 @@ function checkAutoBadges(meta, s, r) {
   if (out.length) put("meta", "badges", mem.badges);
   return out;
 }
+
+/* ------------------------------------------------------------ achievements */
+// Cross-game achievements (lib/progress.js). Unlock dates live in meta "ach" on this device only.
+// Returns the newly reached tiers; syncAchievements() runs it silently at start-up so earlier
+// play counts too.
+export function checkAchievements() {
+  let fresh = [];
+  try { fresh = newUnlocks(snapshot(mem, GAMES), mem.ach || {}); } catch { return []; }
+  if (!fresh.length) return [];
+  const now = Date.now();
+  mem.ach = { ...(mem.ach || {}) };
+  for (const u of fresh) mem.ach[u.key] = now;
+  put("meta", "ach", mem.ach); changed("ach");
+  return fresh;
+}
+export const syncAchievements = () => checkAchievements();
+export const achievementSnapshot = () => snapshot(mem, GAMES);
 
 export async function resetAll() {
   for (const s of STORES) await db.clear(s).catch(() => {});

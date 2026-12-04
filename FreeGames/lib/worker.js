@@ -12,6 +12,9 @@ const MODS = {
   go: () => import("../logic/go.js"),
   hexbridge: () => import("../logic/hexbridge.js"),
   dockhand: () => import("../logic/dockhand.js"),
+  fjord: () => import("../logic/fjord.js"),
+  lantern: () => import("../logic/lantern.js"),
+  logjam: () => import("../logic/logjam.js"),
 };
 
 let worker = null, seq = 0, broken = typeof Worker === "undefined";

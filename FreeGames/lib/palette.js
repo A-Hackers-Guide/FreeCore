@@ -37,3 +37,25 @@ export function palette(id = "standard") {
   const p = PALETTES[id] || PALETTES.standard;
   return { id: PALETTES[id] ? id : "standard", ...p, players: p.players.slice(), series: p.series.slice() };
 }
+
+// Plain-English names for the colours players see, so text and announcements match the screen
+// ("Orange to move" when the colour-blind palette shows orange, never "Red").
+//   colourName("#e69f00") → "Orange" · playerName(ctx.pal, 0) → "Red" / "Orange" / "White"
+const NAMED = [
+  ["Red", "#e0453a"], ["Orange", "#e69f00"], ["Yellow", "#f5c400"], ["Green", "#2bb673"], ["Teal", "#1fb5a9"],
+  ["Cyan", "#00e5ff"], ["Blue", "#2f6fed"], ["Sky blue", "#56b4e9"], ["Purple", "#9b5cf0"], ["Pink", "#e070b0"], ["Magenta", "#c4007c"],
+  ["Brown", "#8a5a2b"], ["White", "#f4f4f4"], ["Grey", "#8c8c8c"], ["Black", "#26262a"],
+];
+const rgbOf = (hex) => { const n = parseInt(String(hex).replace("#", "").slice(0, 6), 16) || 0; return [n >> 16, (n >> 8) & 255, n & 255]; };
+export function colourName(hex) {
+  const [r, g, b] = rgbOf(hex);
+  let best = "Grey", bd = Infinity;
+  for (const [name, h] of NAMED) {
+    const [R, G, B] = rgbOf(h);
+    // weighted RGB distance (closer to how eyes rank differences than plain RGB)
+    const d = 2 * (r - R) ** 2 + 4 * (g - G) ** 2 + 3 * (b - B) ** 2;
+    if (d < bd) { bd = d; best = name; }
+  }
+  return best;
+}
+export const playerName = (pal, i) => colourName(((pal && pal.players) || PALETTES.standard.players)[i] || "#888888");

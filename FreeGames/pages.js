@@ -6,6 +6,7 @@ import { GAMES, byId } from "./games/index.js";
 import * as data from "./lib/data.js";
 import { gameScreen, fmtTime, fmtValue } from "./lib/runner.js";
 import { randomSeed, weekKey } from "./lib/rng.js";
+import { achievementProgress, bestHistory, TIER_NAMES } from "./lib/progress.js";
 
 const art = (g, cls = "") => h("span.g-art" + cls, { html: g.art, style: { "--c": g.color } });
 const ic = (n) => h("span", { html: icon(n), style: "display:contents" });
@@ -49,8 +50,13 @@ export function achievementsPage(filterId) {
     return h("div.g-badge" + (t ? ".got" : ""), { title: b.desc }, h("span.g-badge-ic", { html: icon("star") }),
       h("span", h("b", b.label), h("small", b.desc + (t ? " · " + new Date(t).toLocaleDateString() : ""))));
   };
+  const across = filterId ? null : achievementProgress(data.achievementSnapshot());
+  const tiersGot = across ? across.reduce((a, p) => a + p.tier, 0) : 0, tiersAll = across ? across.reduce((a, p) => a + p.tiers, 0) : 0;
   return h("div.page.g-achpage",
     h("div.page-head", h("h1", filterId && byId[filterId] ? byId[filterId].name + " achievements" : "Achievements"), filterId ? h("a.btn", { href: "#/achievements" }, "All games") : null),
+    across ? h("div.section", h("h2", "Across all games"), h("span.muted.small", `${tiersGot} / ${tiersAll} reached · kept on this device`)) : null,
+    across ? h("div.g-achgrid", across.map(achCard)) : null,
+    filterId ? null : h("div.section", h("h2", "Game badges")),
     h("div.card.g-achsum", h("b", `${got} / ${all.length}`), h("span.muted", " badges unlocked"), h("div.g-xpbar", h("i", { style: { width: Math.round((got / all.length) * 100) + "%" } }))),
     filterId ? null : h("div.section", h("h2", "Suite")),
     filterId ? null : h("div.g-badgelist.wide", data.SUITE_BADGES.map(badge)),
@@ -59,6 +65,54 @@ export function achievementsPage(filterId) {
       return h("section.g-achgame", h("div.section", h("a.row.g-achhead", { href: "#/game/" + g.id }, art(g, ".mini"), h("h2", g.name)), h("span.muted.small", `${n}/${bs.length}`)),
         h("div.g-badgelist.wide", bs.map(badge)));
     }));
+}
+
+// One cross-game achievement: tier pips (bronze / silver / gold), progress to the next tier, unlock date.
+function achCard(p) {
+  const when = p.tier ? data.mem.ach?.[p.id + ":" + p.tier] : null;
+  const pct = p.done ? 100 : Math.round(Math.min(1, p.value / Math.max(1, p.goal)) * 100);
+  const tierName = p.tiers > 1 && p.tier ? TIER_NAMES[p.tier - 1] : p.done ? "Done" : "";
+  const count = p.done ? "Complete" : `${Math.min(p.value, p.goal).toLocaleString()} / ${p.goal.toLocaleString()}`;
+  return h("div.g-ach" + (p.tier ? ".got" : "") + (p.done ? ".done" : ""), { role: "group", "aria-label": `${p.label}: ${p.desc}. ${count}${tierName ? ", " + tierName : ""}` },
+    h("div.g-ach-top", h("span.g-badge-ic", { html: icon(p.done ? "check" : "star") }), h("span.g-ach-main", h("b", p.label), h("small", p.desc)),
+      p.tiers > 1 ? h("span.g-pips", { "aria-hidden": "true" }, Array.from({ length: p.tiers }, (_, i) => h("i.t" + (i + 1) + (i < p.tier ? ".on" : ""), { title: TIER_NAMES[i] }))) : null),
+    h("div.g-xpbar.thin", h("i", { style: { width: pct + "%" } })),
+    h("div.g-ach-foot.small.muted", h("span", count), tierName ? h("span.badge", tierName) : null, when ? h("span", new Date(when).toLocaleDateString()) : null));
+}
+
+/* ----------------------------------------------------- personal-best history */
+// Every time the best result for a game improved (newest first), per difficulty when the game has them.
+export function personalBests(g, diff) {
+  if (!g.score || g.score === "none") return null;
+  const list = bestHistory(data.getHist(g.id), g.score, g.diffs ? { diff } : {}).reverse();
+  if (!list.length) return h("p.muted.small", "No personal best yet" + (g.diffs ? " on " + g.diffs[diff] : "") + ".");
+  const gain = (r) => (r.prev == null ? "first result" : fmtValue(g, Math.abs(r.v - r.prev)) + " better than before");
+  return h("ol.list.g-pbs", { "aria-label": "Personal best history" }, list.slice(0, 8).map((r, i) => h("li.item" + (i === 0 ? ".on" : ""),
+    h("span.meta", h("span.title", fmtValue(g, r.v)), h("span.sub", new Date(r.t).toLocaleDateString() + " · " + gain(r))),
+    i === 0 ? h("span.badge", "Current best") : null)));
+}
+
+// Personal bests across every game, newest first.
+export function bestsPage() {
+  const rows = [];
+  for (const g of GAMES) {
+    if (!g.score || g.score === "none") continue;
+    for (const r of bestHistory(data.getHist(g.id), g.score)) if (r.prev != null) rows.push({ g, ...r });
+  }
+  rows.sort((a, b) => b.t - a.t);
+  const perGame = GAMES.filter((g) => g.score && g.score !== "none" && data.getStats(g.id).best != null);
+  const count = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+  return h("div.page.g-bests",
+    h("div.page-head", h("h1", "Personal bests")),
+    h("p.muted", "Every time you beat your own best, it's written down here. It stays on this device."),
+    h("div.section", h("h2", "Latest records"), h("span.muted.small", count(rows.length, "record"))),
+    rows.length ? h("ol.list.g-pbs", rows.slice(0, 40).map((r) => h("li", h("a.item", { href: "#/game/" + r.g.id },
+      h("span.thumb", art(r.g, ".mini")),
+      h("span.meta", h("span.title", r.g.name + " · " + fmtValue(r.g, r.v)), h("span.sub", new Date(r.t).toLocaleDateString() + " · was " + fmtValue(r.g, r.prev) + (r.d != null && r.g.diffs ? " · " + r.g.diffs[r.d] : "")))))))
+      : h("div.empty", h("span", { html: icon("star") }), h("h3", "No records broken yet"), h("p", "Play a scored game twice and beat your first result.")),
+    perGame.length ? h("div.section", h("h2", "Best in every game")) : null,
+    perGame.length ? h("div.list.g-bygame", perGame.map((g) => h("a.item", { href: "#/game/" + g.id }, h("span.thumb", art(g, ".mini")),
+      h("span.meta", h("span.title", g.name), h("span.sub", "Best " + fmtValue(g, data.getStats(g.id).best) + " · " + count(bestHistory(data.getHist(g.id), g.score).length, "record")))))) : null);
 }
 
 /* ------------------------------------------------- personal-record graph */

@@ -265,3 +265,28 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 /* TV/narrow: keep the game bar title from colliding with the HUD */
 :root[data-form="tv"] .gs-title { max-width: 26vw; }
 @media (max-width: 700px) { :root[data-form="tv"] .gs-title span { display: none; } :root[data-form="tv"] .gs-stat b { font-size: 18px; } :root[data-form="tv"] .gs-title b { font-size: 17px; } }
+
+/* ---- round 5: cross-game achievements, personal bests, daily history ---- */
+.g-achgrid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin-bottom: 18px; }
+.g-ach { display: grid; gap: 8px; padding: 12px; border-radius: 14px; background: var(--panel-2); }
+.g-ach.got { background: var(--accent-soft); }
+.g-ach-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.g-ach-main { display: grid; min-width: 0; flex: 1; }
+.g-ach-main small { color: var(--muted); font-size: 12px; }
+.g-ach.done .g-badge-ic { background: #2bb673; } .g-ach.done .g-badge-ic svg { fill: #fff; }
+.g-ach.got:not(.done) .g-badge-ic { background: #ffd23f; } .g-ach.got:not(.done) .g-badge-ic svg { fill: #6b4b00; }
+.g-ach-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.g-pips { display: flex; gap: 4px; flex: none; }
+.g-pips i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); }
+.g-pips i.on.t1 { background: #c98a4a; border-color: #8a5a2a; }
+.g-pips i.on.t2 { background: #c9ced6; border-color: #8a9099; }
+.g-pips i.on.t3 { background: #ffd23f; border-color: #a07c00; }
+.g-pbs .item.on .title { color: var(--accent); }
+.g-pbs li > a.item { color: inherit; text-decoration: none; }
+.g-next { color: var(--muted); font-size: 13px; }
+.g-dailydone { margin: 0; }
+.g-pastdaily .badge.ok { background: var(--accent-soft); }
+.gs-ach a { color: inherit; font-weight: 600; }
+:root[data-reducemotion] .g-xpbar i { transition: none; }
+.g-pastdaily .meta, .g-pbs .meta { display: grid; min-width: 0; }
+.g-ach .g-xpbar { background: var(--line); }

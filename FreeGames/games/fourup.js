@@ -1,10 +1,11 @@
 // Four Up — connect-four-style game vs the computer or hot-seat.
 import { COLS, ROWS, newBoard, canDrop, drop, undrop, winner, bestMove } from "../logic/connect4.js";
 import { text, circle, rr, TAU, shade } from "../lib/draw.js";
+import { colourName } from "../lib/palette.js";
 
 const S = 72, TOP = 84, LEFT = 28;
 const COLORS = { 1: ["#9b5cf0", "#6a2fc4"], 2: ["#2fd3c4", "#14968a"] };
-const NAMES = { 1: "Violet", 2: "Teal" };
+const BASE_NAMES = { 1: "Violet", 2: "Teal" };
 
 export default {
   size: [LEFT * 2 + COLS * S, TOP + ROWS * S + 30],
@@ -14,6 +15,8 @@ export default {
     // Colour-blind / high-contrast palettes swap the token colours and add a shape to each side.
     const pal = ctx.pal || { id: "standard" };
     const COL = pal.id === "standard" ? COLORS : { 1: [pal.players[1], shade(pal.players[1], -0.3)], 2: [pal.players[2], shade(pal.players[2], -0.3)] } // players[0] is orange in the safe set, too close to the frame;
+    // Side names follow the colours drawn (e.g. "Blue" / "Pink" with the colour-blind set), never a stale "Violet".
+    const NAMES = pal.id === "standard" ? BASE_NAMES : { 1: colourName(COL[1][0]), 2: colourName(COL[2][0]) };
     const ai = ctx.mode === "ai";
     const depth = [2, 5, 7][ctx.diff];
     let board = newBoard(), moves = [], turn = 1, cursor = 3, hover = -1, result = null, thinking = false, anim = null;

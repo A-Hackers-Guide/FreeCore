@@ -9,12 +9,14 @@
 // pass (pass-and-play: several players take turns on one device; listed in Party mode),
 // tour (optional one-paragraph rules for the first-run tour; defaults to the first help lines).
 //
-// Round-3 games are registered in reg-*.js (one file per group) and merged in below.
+// Round-3 games are registered in reg-*.js (one file per group), round-5 games in reg-round5.js; all merged in below.
+// kids: true = good for young children (listed under "For kids").
 import ARCADE3 from "./reg-arcade3.js";
 import PUZZLE3 from "./reg-puzzle3.js";
 import WORDS3 from "./reg-words3.js";
 import BOARD3 from "./reg-board3.js";
 import SIM3 from "./reg-sim3.js";
+import ROUND5 from "./reg-round5.js";
 
 const svg = (c1, c2, body) => `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/>${body}</svg>`;
 const W = "#fff";
@@ -565,10 +567,12 @@ export const GAMES = [
   },
 ];
 
-// Round-3 games get a "New" flag on the hub until they've been played.
+// The newest round's games get a "New" flag on the hub until they've been played.
 const ROUND3 = [...ARCADE3, ...PUZZLE3, ...WORDS3, ...BOARD3, ...SIM3];
-for (const g of ROUND3) if (!GAMES.some((x) => x.id === g.id)) GAMES.push(g);
-const NEW = new Set(ROUND3.map((g) => g.id));
+for (const g of [...ROUND3, ...ROUND5]) if (!GAMES.some((x) => x.id === g.id)) GAMES.push(g);
+const NEW = new Set(ROUND5.map((g) => g.id));
+// Older games that also suit young children.
+const KIDS = new Set(["twinflip", "echo", "cove", ...ROUND5.filter((g) => g.kids).map((g) => g.id)]);
 const WORDY = new Set(["wordhunt", "letterlock", "pollen", "thaw", "inkwell", "thread", "typesprint", ...ROUND3.filter((g) => g.words).map((g) => g.id)]);
 // Keep the registry grouped by category (arcade, puzzle, board, cards).
 GAMES.sort((a, b) => CATS.findIndex((c) => c.id === a.cat) - CATS.findIndex((c) => c.id === b.cat));
@@ -576,6 +580,7 @@ for (const g of GAMES) {
   g.load = () => import(`./${g.id}.js`);
   if (NEW.has(g.id)) g.isNew = true;
   if (WORDY.has(g.id)) g.words = true;
+  if (KIDS.has(g.id)) g.kids = true;
   g.art = g.art.replace('id="g"', `id="gr-${g.id}"`).replace("url(#g)", `url(#gr-${g.id})`); // unique gradient ids per page
 }
 export const byId = Object.fromEntries(GAMES.map((g) => [g.id, g]));
