@@ -2,14 +2,31 @@
 //   localStorage  "freephotos.*"        small preferences (density, grouping, export options...)
 //   IndexedDB     "freephotos"          metadata: items, albums, edits (included in the suite backup)
 //   IndexedDB     "freephotos-files"    image/video Blobs, thumbnails, folder & file handles (not backed up)
-import { makeStore, openDB } from "../core/core.js";
+import { makeStore, openDB, toast } from "../core/core.js";
 
 export const store = makeStore("freephotos");
+
+/* ------------------------------------------------- storage full (quota) */
+// Every IndexedDB write goes through guard(): when the browser's storage quota
+// is used up, the write still fails (callers keep their own error handling) but
+// the person also gets one clear toast with a way to free space, instead of a
+// silent "couldn't be read" or a vague failure.
+export const isQuotaError = (e) => !!e && (e.name === "QuotaExceededError" || e.code === 22 || e.code === 1014 || e.name === "NS_ERROR_DOM_QUOTA_REACHED" || /quota/i.test(String(e.message || "")));
+let lastQuotaToast = 0;
+export function quotaToast() {
+  if (Date.now() - lastQuotaToast < 8000) return;
+  lastQuotaToast = Date.now();
+  toast("Storage is full: this browser won't let FreePhotos save more on this device. Empty the trash, remove copied-in videos, or link a folder instead of copying.", { ms: 9000, action: "Free up space", onAction: () => { location.hash = "#/library"; } });
+}
+function guard(dbh) {
+  const wrap = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { if (isQuotaError(e)) quotaToast(); throw e; } };
+  return { ...dbh, put: wrap(dbh.put), putMany: wrap(dbh.putMany) };
+}
 // items: one record per photo/video   albums: manual albums   edits: recipes by item id   meta: misc
-export const db = openDB("freephotos", ["items", "albums", "edits", "meta"]);
+export const db = guard(openDB("freephotos", ["items", "albums", "edits", "meta"]));
 // blobs: original files copied in    thumbs: grid thumbnails ("id" and "e:id" for edited)
 // handles: FileSystemFileHandle per item (folder sources)   dirs: linked folder handles
-export const files = openDB("freephotos-files", ["blobs", "thumbs", "handles", "dirs"]);
+export const files = guard(openDB("freephotos-files", ["blobs", "thumbs", "handles", "dirs"]));
 
 /* ---------------------------------------------------------------- events */
 const bus = new EventTarget();

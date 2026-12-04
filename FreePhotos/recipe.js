@@ -4,6 +4,7 @@
 
 import { normalizeFx } from "./fx.js";
 import { normalizeLiquify } from "./liquify.js";
+import { normalizeOptics } from "./optics.js";
 
 export const VERSION = 1;
 
@@ -77,11 +78,12 @@ export function defaultRecipe() {
     lut: null,               // 3D colour lookup table (.cube) { id, amount: 0..100 }, data kept by luts.js
     fx: null,                // darkroom effects (fx.js): denoise, B&W mixer, grading wheels, duotone, halation, leaks, vignette shape...
     liquify: null,           // liquify strokes (liquify.js) in frame coords
+    optics: null,            // lens corrections on pixels (optics.js): chromatic aberration, defringe, lens vignetting
   };
 }
 // Adjustments a selective mask can carry (all per-pixel tone/colour).
 // "bokeh" is a lens blur (0..100) for background blur / tilt-shift, the rest are -100..100.
-export const LOCAL_ADJ = ["exposure", "contrast", "highlights", "shadows", "saturation", "temperature", "tint", "dehaze", "bokeh", "smooth", "whiten"];
+export const LOCAL_ADJ = ["exposure", "contrast", "highlights", "shadows", "saturation", "hue", "temperature", "tint", "dehaze", "bokeh", "smooth", "whiten"];
 // Mask adjustments that only go up (0..100): lens blur, skin smoothing, teeth whitening.
 export const LOCAL_POSITIVE = new Set(["bokeh", "smooth", "whiten"]);
 
@@ -110,6 +112,7 @@ export function normalizeRecipe(r) {
   if (out.lut && !out.lut.amount) out.lut = null;
   out.fx = normalizeFx(r.fx);
   out.liquify = normalizeLiquify(r.liquify);
+  out.optics = normalizeOptics(r.optics);
   return out;
 }
 /* ---------------------------------------------------------------- levels */
@@ -176,15 +179,29 @@ function normalizeSplit(sp) {
 }
 const num = (v, d) => (v == null || v === "" || isNaN(+v) ? d : +v);
 function normalizeLocal(L) {
-  if (!L || !["radial", "linear", "brush"].includes(L.kind)) return null;
+  if (!L || !["radial", "linear", "brush", "full"].includes(L.kind)) return null;
   const adj = {};
   for (const k of LOCAL_ADJ) { const v = Math.round(+((L.adj || {})[k]) || 0); if (v) adj[k] = clampN(v, LOCAL_POSITIVE.has(k) ? 0 : -100, 100); }
   for (const k of LOCAL_POSITIVE) if (!adj[k]) delete adj[k];
   const out = { id: String(L.id || Math.random().toString(36).slice(2, 8)), kind: L.kind, adj, invert: !!L.invert, feather: clampN(num(L.feather, 50), 0, 100), name: L.name ? String(L.name).slice(0, 40) : "" };
+  const range = normalizeRange(L.range);
+  if (range) out.range = range;
   if (L.kind === "radial") Object.assign(out, { cx: num(L.cx, 0.5), cy: num(L.cy, 0.5), rx: clampN(num(L.rx, 0.25), 0.005, 2), ry: clampN(num(L.ry, 0.25), 0.005, 2), rot: num(L.rot, 0) });
   else if (L.kind === "linear") Object.assign(out, { x1: num(L.x1, 0.5), y1: num(L.y1, 0.2), x2: num(L.x2, 0.5), y2: num(L.y2, 0.6) });
-  else out.strokes = (Array.isArray(L.strokes) ? L.strokes : []).filter((s) => s && Array.isArray(s.points) && s.points.length).map((s) => ({ size: clampN(+s.size || 0.05, 0.002, 1), erase: !!s.erase, flow: clampN(s.flow == null ? 1 : +s.flow, 0.05, 1), points: s.points.map((p) => [+p[0], +p[1], p[2] == null ? 1 : clampN(+p[2], 0.05, 1)]) }));
+  else if (L.kind === "brush") out.strokes = (Array.isArray(L.strokes) ? L.strokes : []).filter((s) => s && Array.isArray(s.points) && s.points.length).map((s) => ({ size: clampN(+s.size || 0.05, 0.002, 1), erase: !!s.erase, flow: clampN(s.flow == null ? 1 : +s.flow, 0.05, 1), points: s.points.map((p) => [+p[0], +p[1], p[2] == null ? 1 : clampN(+p[2], 0.05, 1)]) }));
   return out;
+}
+// Range refinement of a mask: keep only some brightnesses ("lum", 0..100) or one colour ("color", hue ± width degrees).
+export function normalizeRange(g) {
+  if (!g || typeof g !== "object") return null;
+  const soft = clampN(Math.round(num(g.soft, 30)), 0, 100);
+  if (g.mode === "lum") {
+    let lo = clampN(Math.round(num(g.lo, 0)), 0, 100), hi = clampN(Math.round(num(g.hi, 100)), 0, 100);
+    if (hi < lo) [lo, hi] = [hi, lo];
+    return lo === 0 && hi === 100 ? null : { mode: "lum", lo, hi, soft };
+  }
+  if (g.mode === "color") return { mode: "color", hue: ((Math.round(num(g.hue, 0)) % 360) + 360) % 360, width: clampN(Math.round(num(g.width, 25)), 5, 90), soft };
+  return null;
 }
 function normalizeQuad(q) {
   if (!Array.isArray(q) || q.length !== 4) return null;
@@ -220,20 +237,89 @@ function normalizeHsl(hsl) {
 export function isIdentity(r) {
   const n = normalizeRecipe(r);
   return !n.rotate && !n.flipH && !n.flipV && !n.straighten && !n.perspective.h && !n.perspective.v && !n.crop &&
-    !Object.keys(n.adj).length && !n.filter && !n.curves && !n.hsl && !n.overlays.length && !n.split && !n.local.length && !n.warp && !n.lens && !n.levels && !n.lut && !n.fx && !n.liquify;
+    !Object.keys(n.adj).length && !n.filter && !n.curves && !n.hsl && !n.overlays.length && !n.split && !n.local.length && !n.warp && !n.lens && !n.levels && !n.lut && !n.fx && !n.liquify && !n.optics;
 }
 export const hasGeometry = (r) => !!(r && (r.rotate || r.flipH || r.flipV || r.straighten || r.crop || r.warp || r.lens || (r.perspective && (r.perspective.h || r.perspective.v)) || (r.liquify && r.liquify.length)));
-export const hasPixelOps = (r) => !!(r && (Object.keys(r.adj || {}).length || r.filter || r.curves || r.hsl || r.split || r.levels || r.lut || r.fx || (r.local && r.local.some((L) => Object.keys(L.adj || {}).length))));
+export const hasPixelOps = (r) => !!(r && (Object.keys(r.adj || {}).length || r.filter || r.curves || r.hsl || r.split || r.levels || r.lut || r.fx || r.optics || (r.local && r.local.some((L) => Object.keys(L.adj || {}).length))));
 
 // What "Copy edits" carries to other photos: the look, not the framing or the markup.
 export function pickCopyable(r) {
   const n = normalizeRecipe(r);
-  return { adj: { ...n.adj }, filter: n.filter ? { ...n.filter } : null, curves: n.curves ? JSON.parse(JSON.stringify(n.curves)) : null, hsl: n.hsl ? JSON.parse(JSON.stringify(n.hsl)) : null, split: n.split ? { ...n.split } : null, lens: n.lens || 0, levels: n.levels ? JSON.parse(JSON.stringify(n.levels)) : null, lut: n.lut ? { ...n.lut } : null, fx: n.fx ? JSON.parse(JSON.stringify(n.fx)) : null };
+  return { adj: { ...n.adj }, filter: n.filter ? { ...n.filter } : null, curves: n.curves ? JSON.parse(JSON.stringify(n.curves)) : null, hsl: n.hsl ? JSON.parse(JSON.stringify(n.hsl)) : null, split: n.split ? { ...n.split } : null, lens: n.lens || 0, levels: n.levels ? JSON.parse(JSON.stringify(n.levels)) : null, lut: n.lut ? { ...n.lut } : null, fx: n.fx ? JSON.parse(JSON.stringify(n.fx)) : null, optics: n.optics ? { ...n.optics } : null };
+}
+// The editor's clipboard: the look plus the masks ("Paste some edits" can bring them along; a plain paste doesn't).
+export function copyForClipboard(r) {
+  const n = normalizeRecipe(r);
+  const out = pickCopyable(n);
+  if (n.local.length) out.local = JSON.parse(JSON.stringify(n.local));
+  return out;
 }
 export function pasteInto(target, copied) {
   const n = normalizeRecipe(target);
   const c = copied || {};
-  return normalizeRecipe({ ...n, adj: { ...(c.adj || {}) }, filter: c.filter || null, curves: c.curves || null, hsl: c.hsl || null, split: c.split || null, lens: c.lens != null ? c.lens : n.lens, levels: c.levels || null, lut: c.lut || null, fx: c.fx || null });
+  return normalizeRecipe({ ...n, adj: { ...(c.adj || {}) }, filter: c.filter || null, curves: c.curves || null, hsl: c.hsl || null, split: c.split || null, lens: c.lens != null ? c.lens : n.lens, levels: c.levels || null, lut: c.lut || null, fx: c.fx || null, optics: c.optics !== undefined ? c.optics : n.optics });
+}
+
+/* ------------------------------------------------- paste only some parts */
+
+// "Paste some edits": the look split into parts the user can tick.
+const LIGHT_KEYS = ["exposure", "brightness", "contrast", "highlights", "shadows", "whites", "blacks"];
+const COLOUR_KEYS = ["saturation", "vibrance", "temperature", "tint"];
+const DETAIL_KEYS = ["sharpen", "clarity", "dehaze", "blur"];
+const EFFECT_KEYS = ["vignette", "grain", "fade"];
+const FX_DETAIL = ["denoise", "colorNoise", "sharpRadius", "sharpThreshold"];
+export const COPY_PARTS = [
+  { id: "light", label: "Light (exposure, contrast, highlights…)" },
+  { id: "colour", label: "Colour (white balance, saturation, colour mixer, split toning)" },
+  { id: "detail", label: "Detail (sharpening, clarity, dehaze, noise reduction)" },
+  { id: "effects", label: "Effects (vignette, grain, fade, grading, B&W…)" },
+  { id: "filter", label: "Filter" },
+  { id: "curves", label: "Curves & levels" },
+  { id: "lut", label: "LUT" },
+  { id: "lens", label: "Lens corrections" },
+  { id: "masks", label: "Masks (selective adjustments)" },
+];
+// What a copy holds, for showing only the parts that would change something.
+export function partsIn(copied) {
+  const c = copied || {}, a = c.adj || {}, fx = c.fx || {};
+  const has = (keys) => keys.some((k) => a[k]);
+  const out = [];
+  if (has(LIGHT_KEYS)) out.push("light");
+  if (has(COLOUR_KEYS) || c.hsl || c.split) out.push("colour");
+  if (has(DETAIL_KEYS) || FX_DETAIL.some((k) => fx[k] != null)) out.push("detail");
+  if (has(EFFECT_KEYS) || Object.keys(fx).some((k) => !FX_DETAIL.includes(k))) out.push("effects");
+  if (c.filter) out.push("filter");
+  if (c.curves || c.levels) out.push("curves");
+  if (c.lut) out.push("lut");
+  if (c.lens || c.optics) out.push("lens");
+  if (c.local && c.local.length) out.push("masks");
+  return out;
+}
+// Pastes only the chosen parts of a copy (others keep the target's own values).
+export function pasteParts(target, copied, parts) {
+  const n = normalizeRecipe(target);
+  const c = copied || {};
+  const P = new Set(parts || []);
+  const adj = { ...n.adj };
+  const take = (keys) => { for (const k of keys) { const v = (c.adj || {})[k]; if (v) adj[k] = v; else delete adj[k]; } };
+  if (P.has("light")) take(LIGHT_KEYS);
+  if (P.has("colour")) take(COLOUR_KEYS);
+  if (P.has("detail")) take(DETAIL_KEYS);
+  if (P.has("effects")) take(EFFECT_KEYS);
+  const fx = n.fx ? { ...n.fx } : {};
+  const cfx = c.fx || {};
+  for (const k of new Set([...Object.keys(fx), ...Object.keys(cfx)])) {
+    if (!P.has(FX_DETAIL.includes(k) ? "detail" : "effects")) continue;
+    if (cfx[k] != null) fx[k] = JSON.parse(JSON.stringify(cfx[k])); else delete fx[k];
+  }
+  const out = { ...n, adj, fx: Object.keys(fx).length ? fx : null };
+  if (P.has("colour")) { out.hsl = c.hsl || null; out.split = c.split || null; }
+  if (P.has("filter")) out.filter = c.filter || null;
+  if (P.has("curves")) { out.curves = c.curves || null; out.levels = c.levels || null; }
+  if (P.has("lut")) out.lut = c.lut || null;
+  if (P.has("lens")) { out.lens = c.lens || 0; out.optics = c.optics || null; }
+  if (P.has("masks")) out.local = JSON.parse(JSON.stringify(c.local || []));
+  return normalizeRecipe(out);
 }
 
 /* --------------------------------------------------------------- presets */
@@ -290,7 +376,7 @@ export function recipeSummary(r) {
   if (n.split) out.push("Split toning");
   if (n.local.length) out.push(n.local.length === 1 ? "1 mask" : n.local.length + " masks");
   if (n.warp) out.push("Perspective");
-  if (n.lens) out.push("Lens correction");
+  if (n.lens || n.optics) out.push("Lens correction");
   if (n.fx) out.push("Effects");
   if (n.liquify) out.push("Liquify");
   const ov = n.overlays.length;

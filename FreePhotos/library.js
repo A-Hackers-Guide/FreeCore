@@ -12,6 +12,7 @@ import { analyzeImage, ANALYSIS_VERSION, isBlurry, colourScore, COLOURS } from "
 import { renderName, clampRating } from "./organize.js";
 import { normalizeRules, filterByRules, orientationOf } from "./rules.js";
 import { parseEventKey, eventTitle, daysSpanned } from "./events.js";
+import { announceSaved } from "./tabsync.js";
 
 export const lib = { items: new Map(), albums: new Map(), edits: new Map(), dirs: [], loaded: false, needsPermission: [] };
 
@@ -245,6 +246,8 @@ export async function importFiles(list, opts = {}) {
     if (added.length) parts.push(`Added ${added.length} ${added.length === 1 ? (added[0].kind === "video" ? "video" : "photo") : "items"}`);
     if (dup) parts.push(`${dup} already in your library`);
     if (failed) parts.push(`${failed} couldn't be read`);
+    const unshown = added.filter((it) => it.broken);
+    if (unshown.length) parts.push(unshown.some((it) => /\.(heic|heif)$/i.test(it.name)) ? `${unshown.length} HEIC photo${unshown.length === 1 ? "" : "s"} this browser can't show (kept, they'll open in a browser that can)` : `${unshown.length} this browser can't show`);
     if (parts.length) toast(parts.join(" · ") + ".");
   }
   emit("library");
@@ -632,6 +635,7 @@ export async function saveEdit(id, recipe, thumbBlob) {
   if (hooks.dropThumb) hooks.dropThumb(id);
   it.edited = Date.now();
   await saveItem(it);
+  announceSaved(id, r);
   emit("library"); emit("item", id);
 }
 export async function clearEdit(id) {
@@ -642,6 +646,17 @@ export async function clearEdit(id) {
   dropURL(id);
   if (hooks.dropThumb) hooks.dropThumb(id);
   if (it) { it.edited = 0; await saveItem(it); }
+  announceSaved(id, null);
+  emit("library"); emit("item", id);
+}
+// Another tab saved (recipe) or reverted (null) this photo's edit: it already
+// wrote IndexedDB, so only this tab's in-memory copy and cached thumbnail change.
+export function applyRemoteEdit(id, recipe) {
+  const it = lib.items.get(id);
+  if (recipe) lib.edits.set(id, normalizeRecipe(recipe)); else lib.edits.delete(id);
+  dropURL(id);
+  if (hooks.dropThumb) hooks.dropThumb(id);
+  if (it) it.edited = recipe ? Date.now() : 0;
   emit("library"); emit("item", id);
 }
 

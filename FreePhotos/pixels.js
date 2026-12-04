@@ -330,6 +330,7 @@ export function lutPass(img, recipe) {
 // `crop` maps the output onto that frame.
 export function localMask(L, w, h, crop = { x: 0, y: 0, w: 1, h: 1 }) {
   const m = new Float32Array(w * h);
+  if (L.kind === "full") m.fill(1); // whole photo: a range (brightness / colour) does the selecting
   const FW = w / crop.w, FH = h / crop.h, ox = crop.x * FW, oy = crop.y * FH;
   const fe = clampN((L.feather == null ? 50 : L.feather) / 100, 0, 1);
   if (L.kind === "radial") {
@@ -380,19 +381,62 @@ export function localMask(L, w, h, crop = { x: 0, y: 0, w: 1, h: 1 }) {
   if (L.invert) for (let i = 0; i < m.length; i++) m[i] = 1 - m[i];
   return m;
 }
+// Range refinement (recipe.js normalizeRange): how much a pixel belongs to the
+// chosen brightness band or colour, 0..1. Greys never belong to a colour.
+export function rangeWeight(r, g, b, range) {
+  if (!range) return 1;
+  const soft = range.soft == null ? 30 : range.soft;
+  if (range.mode === "lum") {
+    const L = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 2.55;
+    const s = Math.max(0.5, (soft / 100) * 25);
+    return (range.lo <= 0 ? 1 : smooth(range.lo - s, range.lo, L)) * (range.hi >= 100 ? 1 : 1 - smooth(range.hi, range.hi + s, L));
+  }
+  if (range.mode === "color") {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), c = mx - mn;
+    if (c < 6) return 0;
+    let hue;
+    if (mx === r) hue = ((g - b) / c) * 60; else if (mx === g) hue = ((b - r) / c + 2) * 60; else hue = ((r - g) / c + 4) * 60;
+    if (hue < 0) hue += 360;
+    let dd = Math.abs(hue - range.hue); if (dd > 180) dd = 360 - dd;
+    const edge = range.width + 1 + (soft / 100) * 40;
+    return (1 - smooth(range.width, edge, dd)) * smooth(6, 30, c);
+  }
+  return 1;
+}
+// A mask's final weights on this image: its shape, then its range refinement.
+export function maskWeights(L, img, crop) {
+  const m = localMask(L, img.width, img.height, crop);
+  if (!L.range) return m;
+  const d = img.data;
+  for (let j = 0, i = 0; j < m.length; j++, i += 4) if (m[j] > 0.002) m[j] *= rangeWeight(d[i], d[i + 1], d[i + 2], L.range);
+  return m;
+}
+// Hue rotation (degrees) for the "Hue" mask slider, on RGBA bytes.
+export function shiftHue(img, deg) {
+  if (!deg) return img;
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const [h, s, l] = rgbToHsl(d[i] / 255, d[i + 1] / 255, d[i + 2] / 255);
+    if (s < 0.02) continue;
+    const [R, G, B] = hslToRgb(h + deg, s, l);
+    d[i] = R * 255; d[i + 1] = G * 255; d[i + 2] = B * 255;
+  }
+  return img;
+}
 export const bokehRadius = (amount, w, h) => Math.max(1, Math.round((amount / 100) * Math.max(w, h) * 0.012));
 export function localPass(img, recipe, { crop, A = 0.9, scale = 1 } = {}) {
   const list = (recipe.local || []).filter((L) => L.adj && Object.keys(L.adj).length);
   if (!list.length) return img;
   const { width: w, height: h, data: d } = img;
   for (const L of list) {
-    const m = localMask(L, w, h, crop);
-    const { bokeh = 0, smooth: skin = 0, whiten = 0, ...rest } = L.adj;
+    const m = maskWeights(L, img, crop);
+    const { bokeh = 0, smooth: skin = 0, whiten = 0, hue = 0, ...rest } = L.adj;
     // Lens blur: three box passes ≈ Gaussian, radius relative to the image so previews match exports.
     const copy = { data: bokeh ? boxBlur(d, w, h, bokehRadius(bokeh, w, h), 3) : new Uint8ClampedArray(d), width: w, height: h };
     if (skin) smoothSkin(copy, skin / 100);
     if (whiten) whitenTeeth(copy, whiten / 100);
     if (Object.keys(rest).length) colorPass(copy, { adj: rest }, { A });
+    if (hue) shiftHue(copy, hue * 1.8);
     void scale;
     const c = copy.data;
     for (let i = 0, j = 0; j < m.length; i += 4, j++) {
@@ -481,18 +525,122 @@ export function autoHealSource(img, cx, cy, R) {
   }
   return best || [clampN(cx + R * 2.5, R, w - R), cy];
 }
-// Heal / clone overlays (frame coords) onto the output image.
+// Healing brush: copies a painted stroke from (dx, dy) away, then corrects the
+// copy's colour with the difference along the stroke's border, spread smoothly
+// inwards (normalised convolution, a cheap membrane fill), so the patch takes
+// the light and colour of where it lands. pts: [[x, y], ...] in pixels.
+export function healStroke(img, snap, pts, R, dx, dy) {
+  const { width: w, height: h, data: d } = img;
+  if (!pts.length) return null;
+  const m = Math.ceil(R * 1.6 + 2);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  x0 = Math.max(0, Math.floor(x0 - R - m)); y0 = Math.max(0, Math.floor(y0 - R - m)); x1 = Math.min(w - 1, Math.ceil(x1 + R + m)); y1 = Math.min(h - 1, Math.ceil(y1 + R + m));
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  if (bw < 1 || bh < 1) return null;
+  // coverage of the stroke, soft edge
+  const cov = new Float32Array(bw * bh);
+  const stamp = (cx, cy) => {
+    const a0 = Math.max(x0, Math.floor(cx - R)), a1 = Math.min(x1, Math.ceil(cx + R)), b0 = Math.max(y0, Math.floor(cy - R)), b1 = Math.min(y1, Math.ceil(cy + R));
+    for (let y = b0; y <= b1; y++) for (let x = a0; x <= a1; x++) {
+      const dd = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+      if (dd > R) continue;
+      const v = 1 - smooth(R * 0.6, R, dd), j = (y - y0) * bw + (x - x0);
+      if (v > cov[j]) cov[j] = v;
+    }
+  };
+  for (let i = 0; i < pts.length; i++) {
+    const [x, y] = pts[i];
+    if (i) { const [qx, qy] = pts[i - 1]; const n = Math.floor(Math.hypot(x - qx, y - qy) / Math.max(1, R * 0.35)); for (let k = 1; k < n; k++) { const t = k / n; stamp(qx + (x - qx) * t, qy + (y - qy) * t); } }
+    stamp(x, y);
+  }
+  // border differences (dest - source) where the stroke isn't, spread inwards
+  const N = bw * bh, W = new Float32Array(N), D = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
+  const src = (x, y, c) => snap[(clampN(Math.round(y + dy), 0, h - 1) * w + clampN(Math.round(x + dx), 0, w - 1)) * 4 + c];
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const j = (y - y0) * bw + (x - x0);
+    if (cov[j] > 0.01) continue;
+    W[j] = 1;
+    const i = (y * w + x) * 4;
+    for (let c = 0; c < 3; c++) D[c][j] = snap[i + c] - src(x, y, c);
+  }
+  const r = Math.max(1, Math.round(R * 0.9));
+  const blur2 = (a) => boxBlurF(boxBlurF(a, bw, bh, r), bw, bh, r);
+  const Wb = blur2(W), Db = D.map(blur2);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const j = (y - y0) * bw + (x - x0), a = cov[j];
+    if (a <= 0.002) continue;
+    const i = (y * w + x) * 4, ww = Wb[j] > 1e-4 ? Wb[j] : 0;
+    for (let c = 0; c < 3; c++) {
+      const off = ww ? Db[c][j] / ww : 0;
+      d[i + c] += (src(x, y, c) + off - d[i + c]) * a;
+    }
+  }
+  return [x0, y0, x1, y1];
+}
+// Picks where a healing-brush stroke copies from: the offset whose surroundings
+// look most like the stroke's own surroundings, never overlapping the stroke.
+export function autoStrokeSource(img, pts, R) {
+  const { width: w, height: h, data: d } = img;
+  if (!pts.length) return [R * 3, 0];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const span = Math.max(x1 - x0, y1 - y0);
+  // sample points along the stroke, and a ring of probes around each
+  const probes = [];
+  const step = Math.max(1, Math.floor(pts.length / 12));
+  for (let i = 0; i < pts.length; i += step) for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2; probes.push([pts[i][0] + Math.cos(a) * R * 1.7, pts[i][1] + Math.sin(a) * R * 1.7]); }
+  const at = (x, y) => { const X = Math.round(x), Y = Math.round(y); if (X < 0 || Y < 0 || X >= w || Y >= h) return null; const i = (Y * w + X) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  const target = probes.map(([x, y]) => at(x, y));
+  let best = null, bestS = Infinity;
+  for (const f of [2.4, 3.4, 5]) for (let k = 0; k < 12; k++) {
+    const a = (k / 12) * Math.PI * 2;
+    const dist = R * f;
+    // long strokes copy from beside them: shift past the stroke's own extent along the offset direction
+    let ox = Math.cos(a) * dist, oy = Math.sin(a) * dist;
+    const along = Math.abs(Math.cos(a)) * (x1 - x0) + Math.abs(Math.sin(a)) * (y1 - y0);
+    if (along > span * 0.5) { const e = along + R * 2.2; ox = Math.cos(a) * Math.max(dist, e); oy = Math.sin(a) * Math.max(dist, e); }
+    if (x0 + ox - R < 0 || y0 + oy - R < 0 || x1 + ox + R >= w || y1 + oy + R >= h) continue;
+    let sc = Math.hypot(ox, oy) * 2, n = 0;
+    for (let p = 0; p < probes.length; p++) {
+      const t = target[p], s = at(probes[p][0] + ox, probes[p][1] + oy);
+      if (!t || !s) continue;
+      sc += (t[0] - s[0]) ** 2 + (t[1] - s[1]) ** 2 + (t[2] - s[2]) ** 2; n++;
+    }
+    if (!n) continue;
+    sc /= n;
+    if (sc < bestS) { bestS = sc; best = [ox, oy]; }
+  }
+  return best || [R * 3, 0];
+}
+// Heal / clone overlays (frame coords) onto the output image. One snapshot for
+// all of them, refreshed only where each retouch changed pixels: 30 spots on a
+// 24 MP photo no longer copy 96 MB thirty times.
 export function healPass(img, overlays, crop = { x: 0, y: 0, w: 1, h: 1 }) {
   const list = overlays.filter((o) => o.type === "heal" || o.type === "clone");
   if (!list.length) return img;
   const { width: w, height: h } = img;
   const FW = w / crop.w, FH = h / crop.h, M = Math.min(FW, FH);
   const px = (fx, fy) => [(fx - crop.x) * FW, (fy - crop.y) * FH];
+  const snap = new Uint8ClampedArray(img.data);
+  const refresh = (a0, b0, a1, b1) => {
+    a0 = Math.max(0, Math.floor(a0)); b0 = Math.max(0, Math.floor(b0)); a1 = Math.min(w - 1, Math.ceil(a1)); b1 = Math.min(h - 1, Math.ceil(b1));
+    if (a1 < a0 || b1 < b0) return;
+    for (let y = b0; y <= b1; y++) { const s = (y * w + a0) * 4, e = (y * w + a1 + 1) * 4; snap.set(img.data.subarray(s, e), s); }
+  };
   for (const o of list) {
-    const snap = new Uint8ClampedArray(img.data);
+    if (o.type === "clone" && o.heal) {
+      const R = Math.max(1, (o.width * M) / 2);
+      const pts = (o.points || []).map((p) => px(p[0], p[1]));
+      const box = healStroke(img, snap, pts, R, o.dx * FW, o.dy * FH);
+      if (box) refresh(...box);
+      continue;
+    }
     if (o.type === "heal") {
       const [cx, cy] = px(o.x, o.y), [sx, sy] = px(o.sx, o.sy);
-      healSpot(img, snap, cx, cy, Math.max(1, o.r * M), sx, sy, o.mode || "heal");
+      const R = Math.max(1, o.r * M);
+      healSpot(img, snap, cx, cy, R, sx, sy, o.mode || "heal");
+      refresh(cx - R - 1, cy - R - 1, cx + R + 1, cy + R + 1);
     } else {
       const R = Math.max(1, (o.width * M) / 2), dx = o.dx * FW, dy = o.dy * FH;
       const pts = o.points || [];
@@ -505,6 +653,12 @@ export function healPass(img, overlays, crop = { x: 0, y: 0, w: 1, h: 1 }) {
         }
         healSpot(img, snap, x, y, R, x + dx, y + dy, "clone");
       }
+      if (pts.length) {
+        let a0 = Infinity, b0 = Infinity, a1 = -Infinity, b1 = -Infinity;
+        for (const p of pts) { const [x, y] = px(p[0], p[1]); a0 = Math.min(a0, x); b0 = Math.min(b0, y); a1 = Math.max(a1, x); b1 = Math.max(b1, y); }
+        refresh(a0 - R - 1, b0 - R - 1, a1 + R + 1, b1 + R + 1);
+      }
+      continue;
     }
   }
   return img;
@@ -533,6 +687,17 @@ export function fixRedEye(img, cx, cy, radius) {
   return n;
 }
 
+// Share of pixels clipped to pure white (any channel at 254+) and pure black (all channels at 1 or less).
+export function clipStats(data, step = 1) {
+  let hi = 0, lo = 0, n = 0;
+  for (let i = 0; i < data.length; i += 4 * step) {
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    if (r >= 254 || g >= 254 || b >= 254) hi++;
+    else if (r <= 1 && g <= 1 && b <= 1) lo++;
+    n++;
+  }
+  return { hi: n ? hi / n : 0, lo: n ? lo / n : 0 };
+}
 export function histogram(data, step = 1) {
   const r = new Uint32Array(256), g = new Uint32Array(256), b = new Uint32Array(256), l = new Uint32Array(256);
   for (let i = 0; i < data.length; i += 4 * step) {

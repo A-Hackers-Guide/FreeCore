@@ -130,27 +130,44 @@ export async function exportDialog(item, recipe, { action = "download" } = {}) {
     resize = v === "original" ? { mode: "original" } : v === "exact" ? { mode: "exact", w: +wIn.value || full.w } : v === "long" ? { mode: "long", long: +longIn.value } : { mode: "long", long: +v };
     updSize();
   }, "wrap");
-  const fmtRow = chipRow(formats.map((f) => [f.type, f.label]), format, (v) => { format = v; showQ(); });
+  const fmtRow = chipRow(formats.map((f) => [f.type, f.label]), format, (v) => { format = v; showQ(); showT(); });
+  // Output sharpening for the final size, and an optional file-size limit (lossy formats).
+  let outSharpen = store.get("outSharpen", "off"), target = store.get("exportTarget", 0);
+  const sharpRow = chipRow([["off", "Off"], ["low", "Low"], ["std", "Standard"], ["high", "High"]], outSharpen, (v) => { outSharpen = v; });
+  const tIn = h("input.input", { type: "number", min: "20", max: "50000", step: "10", value: String(target > 0 && ![200, 500, 1000, 2000, 5000].includes(target) ? target : 300), "aria-label": "Maximum file size in KB", oninput: () => { target = Math.max(20, +tIn.value || 0); } });
+  const tCustom = h("div.row", tIn, h("span.muted.small", "KB at most"));
+  tCustom.hidden = !(target > 0 && ![200, 500, 1000, 2000, 5000].includes(target));
+  const tRow = chipRow([["0", "No limit"], ["200", "200 KB"], ["500", "500 KB"], ["1000", "1 MB"], ["2000", "2 MB"], ["5000", "5 MB"], ["custom", "Other…"]], tCustom.hidden ? String(target) : "custom", (v) => { tCustom.hidden = v !== "custom"; target = v === "custom" ? Math.max(20, +tIn.value || 300) : +v; });
+  const tWrap = h("label.field", h("span", "File size"), tRow, tCustom, h("span.small.muted", "Picks the best quality that still fits, for sites and forms with an upload limit."));
+  const showT = () => { tWrap.hidden = !(FORMATS.find((f) => f.type === format) || {}).lossy; };
+  showT();
   const metaSel = h("select.input", { onchange: () => { metadata = metaSel.value; } }, META_OPTS.map(([v, l]) => h("option", { value: v, selected: v === metadata }, l)));
   showQ(); updSize();
   const body = h("div.stack",
     h("label.field", h("span", "Format"), fmtRow),
     qWrap,
     h("label.field", h("span", "Size"), sizes, longRow, custom, sizeInfo),
+    tWrap,
+    h("label.field", h("span", "Output sharpening"), sharpRow, h("span.small.muted", "A little crispness back after making the photo smaller.")),
     h("label.field", h("span", "Location & camera details"), metaSel),
     item.gps ? h("p.small.muted", "This photo has a location. \"Remove all\" keeps where it was taken private.") : null,
     h("p.small.muted", "Your original stays untouched. The new file is made on this device."));
   const how = await dialog({ title: "Export", body, actions: [{ label: "Cancel", value: null }, { label: "Save as copy in library", value: "library" }, { label: action === "share" ? "Share" : "Download", primary: true, value: action }] });
   if (!how) return;
-  store.set("exportFormat", format); store.set("exportQuality", quality);
+  store.set("exportFormat", format); store.set("exportQuality", quality); store.set("outSharpen", outSharpen); store.set("exportTarget", target);
   if (how === "share") store.set("shareMetadata", metadata); else store.set("metadata", metadata);
   const t = toast("Exporting…", { ms: 120000 });
   try {
-    const blob = await exportItem(item, r, { format, quality, resize, metadata });
+    let note = "";
+    const lossy = (FORMATS.find((f) => f.type === format) || {}).lossy;
+    const blob = await exportItem(item, r, { format, quality, resize, metadata, outSharpen,
+      targetBytes: lossy && target > 0 ? target * 1000 : 0,
+      onTarget: (g) => { note = g.fits ? ` at quality ${g.quality}` : `: even at the lowest quality it's bigger than ${fmt.bytes(target * 1000)}, try a smaller size`; },
+      onLimit: (w, h2) => toast(`This device can't make an image that big: exporting at ${w} × ${h2}.`, { ms: 4000 }) });
     const name = baseName(item.name) + "-edited." + extFor(blob.type);
     if (how === "library") { await addGenerated(blob, name, { taken: item.taken, copyOf: item.id }); toast("Saved a copy in your library."); }
     else if (how === "share") await shareBlob(blob, name);
-    else { downloadBlob(blob, name); toast(`Saved ${name} (${fmt.bytes(blob.size)}).`); }
+    else { downloadBlob(blob, name); toast(`Saved ${name} (${fmt.bytes(blob.size)})${note}.`, { ms: note ? 5000 : 3000 }); }
   } catch (e) { toast(e.message || "Export failed."); }
   finally { t.remove(); }
 }

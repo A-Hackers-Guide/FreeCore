@@ -4,7 +4,7 @@ import { h, toast, dialog } from "../core/core.js";
 import { store } from "./store.js";
 import { getEdit, saveEdit, thumbFrom } from "./library.js";
 import { loadBitmap, render } from "./render.js";
-import { normalizeRecipe, pasteInto, FILTERS } from "./recipe.js";
+import { normalizeRecipe, pasteInto, pasteParts, partsIn, COPY_PARTS, FILTERS } from "./recipe.js";
 
 export async function renderThumbFor(item, recipe) {
   try {
@@ -36,6 +36,30 @@ export function pasteEditsTo(items) {
   const c = store.get("clipboard", null);
   if (!c) { toast("Copy edits from a photo first (Editor → Copy edits)."); return; }
   return applyEach(items, (r) => pasteInto(r, c), "Pasting edits");
+}
+
+// Tick list of the parts a copy holds (editor and grid "Paste some edits…"). Resolves to part ids or null.
+export async function choosePartsDialog(copied, title = "Paste some edits") {
+  const have = partsIn(copied);
+  if (!have.length) { toast("The copied edits don't change anything."); return null; }
+  const last = new Set(store.get("pasteParts", have));
+  const boxes = COPY_PARTS.filter((p) => have.includes(p.id)).map((p) => {
+    const cb = h("input", { type: "checkbox", checked: last.has(p.id), value: p.id });
+    return { cb, row: h("label.row.paste-part", cb, h("span", p.label)) };
+  });
+  const ok = await dialog({ title, body: h("div.stack", h("p.small.muted", "Choose what to bring over. Everything else on the photo stays as it is."), ...boxes.map((b) => b.row)), actions: [{ label: "Cancel", value: false }, { label: "Paste", primary: true, value: true }] });
+  if (!ok) return null;
+  const parts = boxes.filter((b) => b.cb.checked).map((b) => b.cb.value);
+  if (!parts.length) { toast("Nothing chosen."); return null; }
+  store.set("pasteParts", parts);
+  return parts;
+}
+export async function pasteSomeTo(items) {
+  const c = store.get("clipboard", null);
+  if (!c) { toast("Copy edits from a photo first (Editor → Copy edits)."); return; }
+  const parts = await choosePartsDialog(c, `Paste some edits on ${items.length} photo${items.length === 1 ? "" : "s"}`);
+  if (!parts) return;
+  return applyEach(items, (r) => pasteParts(r, c, parts), "Pasting edits");
 }
 
 export async function applyFilterTo(items) {

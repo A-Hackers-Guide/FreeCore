@@ -3,19 +3,26 @@
 // Tools: auto-enhance, crop / straighten / rotate / flip / perspective,
 // adjustments, filters, curves, colour mixer (HSL), markup, text, stickers,
 // privacy blur / pixelate, red-eye. Undo / redo, before / after, copy / paste edits.
+// Round 6: lens corrections (chromatic aberration, defringe, lens vignetting),
+// brightness / colour range masks with hue shift, a healing brush, zoom to 100 %
+// rendered from the full-resolution original in a worker, a live histogram with
+// clipping warnings, side-by-side compare, "paste some edits", two-tab safety.
 import { h, icon, iconBtn, clear, toast, menu, confirmDialog, promptDialog, device, clamp, haptic, pickFiles, downloadBlob, fmt } from "../core/core.js";
 import { store, db } from "./store.js";
 import { getEdit, saveEdit, clearEdit, thumbFrom, lib } from "./library.js";
-import { loadBitmap, render, drawOverlays, hitOverlay, makeCanvas, FONTS, dropBitmaps } from "./render.js";
-import { defaultRecipe, normalizeRecipe, ADJUST, FILTERS, HSL_BANDS, ASPECTS, fitAspect, clampCrop, rotatedSize, pickCopyable, pasteInto, autoEnhance, monotoneCurve, isIdentity, recipeSummary, LOCAL_ADJ, LOCAL_POSITIVE, makePreset, parsePreset, presetToCode, presetFromCode, levelsLUT, autoLevels, IDENTITY_LEVELS } from "./recipe.js";
+import { loadBitmap, render, renderAsync, releaseCanvas, drawOverlays, hitOverlay, makeCanvas, FONTS, dropBitmaps } from "./render.js";
+import { cancelLane } from "./pixjob.js";
+import { announceOpen } from "./tabsync.js";
+import { defaultRecipe, normalizeRecipe, ADJUST, FILTERS, HSL_BANDS, ASPECTS, fitAspect, clampCrop, rotatedSize, pasteInto, autoEnhance, monotoneCurve, isIdentity, recipeSummary, LOCAL_ADJ, LOCAL_POSITIVE, makePreset, parsePreset, presetToCode, presetFromCode, levelsLUT, autoLevels, IDENTITY_LEVELS, copyForClipboard, pasteParts, croppedSize } from "./recipe.js";
 import { loadLuts, lutList, importCubeFile, deleteLutFile, downloadLook } from "./luts.js";
-import { histogram, localMask, autoHealSource } from "./pixels.js";
+import { histogram, maskWeights, autoHealSource, autoStrokeSource, clipStats, rgbToHsl } from "./pixels.js";
 import { estimateHorizon } from "./analyze.js";
 import { STICKERS, stickerSVG } from "./stickers.js";
 import { glAvailable } from "./glpipe.js";
 import { slider, chipRow, swatches } from "./ui.js";
 import { modes } from "./viewer.js";
 import { exportDialog } from "./share.js";
+import { choosePartsDialog } from "./batch.js";
 import { fxState, fxPanel, fxPick, liquifyPanel, liquifyPointer, paintLiquify } from "./editorfx.js";
 
 const EMOJI = "😀 😂 🥰 😍 😎 🤩 🥳 😜 🤔 😴 😱 🤯 👍 👏 🙌 💪 🙏 👀 ❤️ 🧡 💛 💚 💙 💜 🖤 💯 ✨ ⭐ 🌟 🔥 💥 🎉 🎂 🎁 🎈 🌈 ☀️ 🌙 ⛄ 🌸 🌻 🍀 🍁 🌊 🐶 🐱 🦄 🐻 🐼 🦋 🍕 🍔 🍦 ☕ 🍾 ⚽ 🏀 🎮 🎵 📸 ✈️ 🚗 🏖️ 🏔️ 🗽 🕶️ 👑 💎 💋 👻 💀 🤖 👽 💬 ❗ ❓ ✅ ❌ ➡️ ⬆️".split(" ");
@@ -38,8 +45,10 @@ const TOOLS = [
   { id: "layers", label: "Layers", icon: "layers" },
   { id: "history", label: "History", icon: "history" },
 ];
+const OPTICS = [["ca", "Chromatic aberration: red / cyan", -100, 100], ["cab", "Chromatic aberration: blue / yellow", -100, 100], ["defringe", "Defringe (purple / green edges)", 0, 100], ["vig", "Lens vignetting", 0, 100]];
+const PASSIVE_TOOLS = new Set(["adjust", "filters", "curves", "color", "fx", "history", "layers", "heal"]);
 const BLENDS = [["normal", "Normal"], ["multiply", "Multiply"], ["screen", "Screen"], ["overlay", "Overlay"], ["soft-light", "Soft light"], ["hard-light", "Hard light"], ["darken", "Darken"], ["lighten", "Lighten"], ["color-dodge", "Colour dodge"], ["difference", "Difference"], ["luminosity", "Luminosity"]];
-const LOCAL_LABEL = { exposure: "Exposure", contrast: "Contrast", highlights: "Highlights", shadows: "Shadows", saturation: "Saturation", temperature: "Warmth", tint: "Tint", dehaze: "Dehaze", bokeh: "Lens blur", smooth: "Smooth skin", whiten: "Whiten teeth" };
+const LOCAL_LABEL = { exposure: "Exposure", contrast: "Contrast", highlights: "Highlights", shadows: "Shadows", saturation: "Saturation", hue: "Hue", temperature: "Warmth", tint: "Tint", dehaze: "Dehaze", bokeh: "Lens blur", smooth: "Smooth skin", whiten: "Whiten teeth" };
 export const editorOpen = () => !!modes.editor;
 
 export async function openEditor(item, opts = {}) {
@@ -66,7 +75,13 @@ export async function openEditor(item, opts = {}) {
   let base = null, baseKey = "";
   const live = !device.lowEnd; // low-end: render when a slider is released
   let useGL = store.get("gpu", true) && glAvailable();
-  let splitView = false, splitX = 0.5, orig = null, origKey = "";
+  let splitMode = 0, splitX = 0.5, orig = null, origKey = ""; // 0 off, 1 split, 2 side by side
+  // zoom: 0 = fit, 1 = 100 %, 2 = 200 %; zc = centre (output 0..1); detail = full-resolution render
+  let zoom = 0, zc = [0.5, 0.5], detail = null, detailKey = "", detailBusy = false, detailTimer = 0;
+  const DETAIL_MAX = device.lowEnd ? 3000 : 6000;
+  let histOn = store.get("histo", device.form !== "phone"), clipOn = false, histTimer = 0;
+  let remoteRecipe = undefined; // set when another tab saves this photo while it's open here
+  let picking = null;           // "range": the next tap picks a colour / brightness for the mask range
   let quadMode = false;
   let maskSel = null, maskShow = store.get("maskShow", true);
   const brush = { size: store.get("maskBrush", 8), flow: 1, erase: false, feather: 60 };
@@ -90,7 +105,15 @@ export async function openEditor(item, opts = {}) {
     saveB);
   const view = h("canvas.ed-canvas");
   const ol = h("div.ed-ol");
-  const stage = h("div.ed-stage", { "data-nav": "off" }, view, ol);
+  const histoCv = h("canvas.ed-histo-cv", { width: 256, height: 64, "aria-hidden": "true" });
+  const histoTxt = h("span.ed-histo-txt");
+  const histo = h("div.ed-histo", { hidden: true, title: "Histogram. ▲ highlights and ▼ shadows clipped." }, histoCv, histoTxt);
+  const zoomB = iconBtn("zoomIn", "Zoom to 100 % (Z)", () => cycleZoom());
+  const histB = iconBtn("equalizer", "Histogram (I)", () => toggleHisto());
+  const clipB = iconBtn("contrast", "Clipping warnings (J)", () => toggleClip());
+  const zoomLab = h("span.ed-zoomlab", { "aria-live": "polite" });
+  const floatBar = h("div.ed-float", zoomLab, clipB, histB, zoomB);
+  const stage = h("div.ed-stage", { "data-nav": "off" }, view, ol, histo, floatBar);
   const tabs = h("div.ed-tabs", { role: "tablist" }, TOOLS.map((t) => h("button.ed-tab", { type: "button", role: "tab", dataset: { t: t.id }, onclick: () => setTool(t.id) }, h("span", { html: icon(t.icon), style: "display:contents" }), h("span", t.label))));
   const panel = h("div.ed-panel");
   const side = h("div.ed-side", tabs, panel);
@@ -120,12 +143,21 @@ export async function openEditor(item, opts = {}) {
     if (view.width !== base.width || view.height !== base.height) { view.width = base.width; view.height = base.height; }
     const ctx = view.getContext("2d");
     ctx.clearRect(0, 0, view.width, view.height);
-    ctx.drawImage(base, 0, 0);
-    if (splitView && !cropMode && !comparing) paintSplit(ctx, src, rr);
-    if (!cropMode && !comparing) drawOverlays(view, rr.overlays.filter((o) => o.type !== "redeye" && o.type !== "heal" && o.type !== "clone"), { selected });
-    if (!cropMode && !comparing && tool === "masks") paintMasks(ctx);
-    if (!cropMode && !comparing && tool === "heal") paintHeals(ctx);
-    if (!cropMode && !comparing && tool === "liquify") paintLiquify(E, ctx);
+    const zoomed = zoom && !cropMode;
+    const sbs = splitMode === 2 && !cropMode && !comparing && !zoomed;
+    if (zoomed) paintZoom(ctx);
+    else if (sbs) paintSideBySide(ctx, src, rr);
+    else ctx.drawImage(base, 0, 0);
+    if (clipOn && !cropMode && !comparing) paintClipping(ctx);
+    const plain = !cropMode && !comparing && !zoomed && !sbs; // tool overlays only make sense on the plain, fitted view
+    if (splitMode === 1 && plain) paintSplit(ctx, src, rr);
+    if (plain) drawOverlays(view, rr.overlays.filter((o) => o.type !== "redeye" && o.type !== "heal" && o.type !== "clone"), { selected });
+    if (plain && tool === "masks") paintMasks(ctx);
+    if (plain && tool === "heal") paintHeals(ctx);
+    if (plain && tool === "liquify") paintLiquify(E, ctx);
+    root.classList.toggle("zoomed", !!zoomed);
+    if (!draft) { if (histOn) { clearTimeout(histTimer); histTimer = setTimeout(updateHisto, 60); } if (zoomed) requestDetail(); }
+    updZoomLabel();
     if (!comparing && tool === "redeye") for (const o of redeyes) { ctx.save(); ctx.strokeStyle = "rgba(255,255,255,.8)"; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.arc(o.x * view.width, o.y * view.height, o.r * Math.min(view.width, view.height), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
     root.classList.toggle("comparing", comparing);
     if (cropMode) (quadMode ? placeQuad() : placeCrop()); else ol.replaceChildren();
@@ -262,7 +294,16 @@ export async function openEditor(item, opts = {}) {
         label: a.label, min: a.min, max: a.max, value: r.adj[a.key] || 0,
         onInput: (v) => { if (v) r.adj[a.key] = v; else delete r.adj[a.key]; schedule(true); },
         onChange: () => { commit(); schedule(); },
-      })))));
+      })))),
+      lensGroup());
+  }
+  // Lens corrections on pixels (optics.js). Best judged zoomed in: Z.
+  function lensGroup() {
+    return h("div.ed-group.ed-lens", h("h4", "Lens corrections"),
+      OPTICS.map(([k, label, min, max]) => slider({ label, min, max, value: (r.optics && r.optics[k]) || 0, format: min < 0 ? undefined : String,
+        onInput: (v) => { r.optics = { ...(r.optics || {}), [k]: v }; schedule(true); },
+        onChange: () => { r = normalizeRecipe(r); commit(); schedule(); } })),
+      h("p.small.muted", "Colour edges along high-contrast lines, mostly in the corners: zoom to 100 % (Z) to see them while you fix them."));
   }
   function autoFix() {
     const g = render(draftSrc, { ...r, adj: {}, filter: null, curves: null, hsl: null, overlays: [] }, { maxSide: 500, noPixels: true, noOverlays: true });
@@ -523,11 +564,30 @@ export async function openEditor(item, opts = {}) {
   const frameScale = () => { const c = cropOf(); return { FW: view.width / c.w, FH: view.height / c.h }; };
 
   /* ---------- before / after split ---------- */
-  function toggleSplit(v) { splitView = v == null ? !splitView : v; splitB.classList.toggle("on", splitView); root.classList.toggle("splitting", splitView); schedule(); }
-  function paintSplit(ctx, src, rr) {
+  function toggleSplit(v) {
+    splitMode = v == null ? (splitMode + 1) % 3 : typeof v === "number" ? v : v ? 1 : 0;
+    splitB.classList.toggle("on", !!splitMode); root.classList.toggle("splitting", splitMode === 1); root.classList.toggle("sidebyside", splitMode === 2);
+    if (v == null) toast(["Before / after off", "Before / after: drag the line", "Before / after: side by side"][splitMode], { ms: 1300 });
+    schedule();
+  }
+  function origCanvas(src, rr) {
     const g = { rotate: rr.rotate, flipH: rr.flipH, flipV: rr.flipV, straighten: rr.straighten, perspective: rr.perspective, warp: rr.warp, lens: rr.lens, crop: rr.crop };
     const k = JSON.stringify([g, src === draftSrc, stageMax()]);
-    if (k !== origKey || !orig) { orig = render(src, g, { maxSide: stageMax(), noPixels: true, noOverlays: true }); origKey = k; }
+    if (k !== origKey || !orig) { releaseCanvas(orig); orig = render(src, g, { maxSide: stageMax(), noPixels: true, noOverlays: true }); origKey = k; }
+    return orig;
+  }
+  function paintSideBySide(ctx, src, rr) {
+    const o = origCanvas(src, rr), W = view.width, H = view.height, gap = Math.max(4, Math.round(W * 0.01));
+    const half = (W - gap) / 2, k = Math.min(half / base.width, H / base.height);
+    const w = base.width * k, hh = base.height * k, y = (H - hh) / 2;
+    ctx.fillStyle = "#111215"; ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(o, (half - w) / 2, y, w, hh);
+    ctx.drawImage(base, half + gap + (half - w) / 2, y, w, hh);
+    const lab = (t, x) => { ctx.font = "600 13px system-ui"; ctx.textAlign = "left"; ctx.textBaseline = "middle"; const tw = ctx.measureText(t).width + 14; ctx.fillStyle = "rgba(0,0,0,.6)"; ctx.fillRect(x, y + 8, tw, 22); ctx.fillStyle = "#fff"; ctx.fillText(t, x + 7, y + 19); };
+    lab("Before", (half - w) / 2 + 8); lab("After", half + gap + (half - w) / 2 + 8);
+  }
+  function paintSplit(ctx, src, rr) {
+    origCanvas(src, rr);
     const X = Math.round(view.width * splitX);
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, X, view.height); ctx.clip(); ctx.drawImage(orig, 0, 0, view.width, view.height); ctx.restore();
     ctx.fillStyle = "#fff"; ctx.fillRect(X - 1, 0, 2, view.height);
@@ -612,14 +672,18 @@ export async function openEditor(item, opts = {}) {
       : kind === "skin" ? { id: newId(), kind: "brush", strokes: [], feather: 80, adj: { smooth: 65 }, invert: false }
       : kind === "teeth" ? { id: newId(), kind: "brush", strokes: [], feather: 60, adj: { whiten: 60 }, invert: false }
       : kind === "eyes" ? { id: newId(), kind: "brush", strokes: [], feather: 70, adj: { exposure: 22, contrast: 15, saturation: 10 }, invert: false }
+      : kind === "colorrange" ? { id: newId(), kind: "full", feather: 0, adj: { saturation: 30 }, invert: false, range: { mode: "color", hue: 210, width: 25, soft: 40 } }
+      : kind === "lumrange" ? { id: newId(), kind: "full", feather: 0, adj: { exposure: 20 }, invert: false, range: { mode: "lum", lo: 0, hi: 30, soft: 40 } }
       : { id: newId(), kind: "brush", strokes: [], feather: brush.feather, adj: { exposure: 30 }, invert: false };
-    L.name = { radial: "Radial", linear: "Gradient", brush: "Brush", bgblur: "Background blur", tiltshift: "Tilt-shift", skin: "Smooth skin", teeth: "Whiten teeth", eyes: "Brighten eyes" }[kind] + " " + (r.local.length + 1);
+    L.name = { radial: "Radial", linear: "Gradient", brush: "Brush", bgblur: "Background blur", tiltshift: "Tilt-shift", skin: "Smooth skin", teeth: "Whiten teeth", eyes: "Brighten eyes", colorrange: "Colour range", lumrange: "Brightness range" }[kind] + " " + (r.local.length + 1);
     set(() => { r.local.push(L); maskSel = L.id; });
     buildPanel();
     if (kind === "brush") toast("Paint over the area to adjust. A stylus paints lighter with less pressure.", { ms: 2600 });
     if (kind === "skin" || kind === "teeth" || kind === "eyes") { maskShow = true; brush.erase = false; brush.size = kind === "skin" ? 10 : 3; toast(kind === "skin" ? "Paint over skin (avoid eyes, lips and hair). Fine texture is kept." : kind === "teeth" ? "Zoom in and paint over the teeth." : "Paint over the irises and the whites of the eyes.", { ms: 3200 }); }
     if (kind === "bgblur") { maskShow = true; brush.erase = false; toast("Paint over your subject to keep it sharp. Everything else is blurred. Use Erase to fix edges.", { ms: 3600 }); }
     if (kind === "tiltshift") toast("Drag to move the sharp band, drag its edge to widen it, change the angle below.", { ms: 3000 });
+    if (kind === "colorrange") { maskShow = true; picking = "range"; buildPanel(); toast("Tap the colour you want to change.", { ms: 2600 }); }
+    if (kind === "lumrange") { maskShow = true; toast("Set which brightnesses to change, or tap a spot to pick them.", { ms: 2600 }); }
   }
   function masksPanel() {
     const L = curMask();
@@ -629,7 +693,9 @@ export async function openEditor(item, opts = {}) {
       h("button.btn.ghost.sm", { type: "button", onclick: () => addMask("linear") }, h("span", { html: icon("line"), style: "display:contents" }), "Gradient"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => addMask("brush") }, h("span", { html: icon("brush"), style: "display:contents" }), "Brush"),
       h("button.btn.ghost.sm", { type: "button", title: "Paint over your subject; everything else gets a soft lens blur", onclick: () => addMask("bgblur") }, h("span", { html: icon("blurOn"), style: "display:contents" }), "Blur background"),
-      h("button.btn.ghost.sm", { type: "button", title: "Miniature look: a sharp band, blurred above and below", onclick: () => addMask("tiltshift") }, h("span", { html: icon("blurOn"), style: "display:contents" }), "Tilt-shift"));
+      h("button.btn.ghost.sm", { type: "button", title: "Miniature look: a sharp band, blurred above and below", onclick: () => addMask("tiltshift") }, h("span", { html: icon("blurOn"), style: "display:contents" }), "Tilt-shift"),
+      h("button.btn.ghost.sm", { type: "button", title: "Change one colour anywhere in the photo (selective colour)", onclick: () => addMask("colorrange") }, h("span", { html: icon("palette"), style: "display:contents" }), "Colour range"),
+      h("button.btn.ghost.sm", { type: "button", title: "Change only the darkest or brightest parts", onclick: () => addMask("lumrange") }, h("span", { html: icon("contrast"), style: "display:contents" }), "Brightness range"));
     const retouch = h("div.row.wrap.ed-retouch", h("span.small.muted", "Retouch:"),
       h("button.btn.ghost.sm", { type: "button", title: "Frequency-separation skin smoothing that keeps pores", onclick: () => addMask("skin") }, h("span", { html: icon("face"), style: "display:contents" }), "Smooth skin"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => addMask("teeth") }, h("span", { html: icon("sparkle"), style: "display:contents" }), "Whiten teeth"),
@@ -648,16 +714,57 @@ export async function openEditor(item, opts = {}) {
         slider({ label: "Flow", min: 5, max: 100, value: Math.round(brush.flow * 100), format: (v) => v + "%", reset: 100, onInput: (v) => { brush.flow = v / 100; } })) : null,
       slider({ label: "Feather", min: 0, max: 100, value: L.feather, format: String, reset: 50, onInput: (v) => upd(() => { curMask().feather = v; }, true), onChange: () => upd(() => {}) }),
       L.kind === "radial" ? slider({ label: "Angle", min: -90, max: 90, value: Math.round(L.rot || 0), format: (v) => v + "°", onInput: (v) => upd(() => { curMask().rot = v; }, true), onChange: () => upd(() => {}) }) : null,
+      rangeBox(L, upd),
       h("div.ed-group", h("h4", "Adjust inside the mask"), LOCAL_ADJ.map((k) => slider({ label: LOCAL_LABEL[k], value: L.adj[k] || 0, ...(LOCAL_POSITIVE.has(k) ? { min: 0, max: 100, format: String } : {}),
         onInput: (v) => { const m = curMask(); if (v) m.adj[k] = v; else delete m.adj[k]; schedule(true); }, onChange: () => upd(() => {}) }))),
-      h("p.small.muted", L.kind === "radial" ? "Drag inside to move, drag the edge to resize." : L.kind === "linear" ? "Drag the ends: full effect at the first line, none past the second." : "Paint on the photo. [ and ] change the brush size."));
+      h("p.small.muted", L.kind === "radial" ? "Drag inside to move, drag the edge to resize." : L.kind === "linear" ? "Drag the ends: full effect at the first line, none past the second." : L.kind === "full" ? "The whole photo, narrowed down by the range below." : "Paint on the photo. [ and ] change the brush size."));
+  }
+  // Range refinement: keep the mask only on some brightnesses or one colour.
+  function rangeBox(L, upd) {
+    const g = L.range || null;
+    const mode = g ? g.mode : "none";
+    const put = (patch, d = false) => upd(() => { const m = curMask(); m.range = { ...(m.range || {}), ...patch }; }, d);
+    const pickB = h("button.btn.sm" + (picking === "range" ? ".primary" : ".ghost"), { type: "button", onclick: () => { picking = picking === "range" ? null : "range"; buildPanel(); } }, h("span", { html: icon("eyedrop"), style: "display:contents" }), picking === "range" ? "Tap the photo…" : "Pick from photo");
+    const box = h("div.ed-group.ed-range", h("h4", "Refine by range"),
+      chipRow([["none", L.kind === "full" ? "Off" : "Everything"], ["lum", "Brightness"], ["color", "Colour"]], mode, (v) => {
+        upd(() => { const m = curMask(); m.range = v === "none" ? null : v === "lum" ? { mode: "lum", lo: 0, hi: 50, soft: 30 } : { mode: "color", hue: 210, width: 25, soft: 40 }; });
+        buildPanel();
+      }));
+    if (g && g.mode === "lum") box.append(
+      slider({ label: "From (darkest kept)", min: 0, max: 100, value: g.lo, format: String, reset: 0, onInput: (v) => put({ lo: v }, true), onChange: () => put({}) }),
+      slider({ label: "To (brightest kept)", min: 0, max: 100, value: g.hi, format: String, reset: 100, onInput: (v) => put({ hi: v }, true), onChange: () => put({}) }));
+    if (g && g.mode === "color") {
+      const hueS = slider({ label: "Colour", min: 0, max: 359, value: g.hue, format: (v) => v + "°", reset: 210, onInput: (v) => put({ hue: v }, true), onChange: () => put({}) });
+      hueS.input.style.background = "linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)"; hueS.classList.add("hue-sl");
+      box.append(hueS, slider({ label: "Range", min: 5, max: 90, value: g.width, format: (v) => "±" + v + "°", reset: 25, onInput: (v) => put({ width: v }, true), onChange: () => put({}) }));
+    }
+    if (g) box.append(slider({ label: "Softness", min: 0, max: 100, value: g.soft == null ? 30 : g.soft, format: String, reset: 30, onInput: (v) => put({ soft: v }, true), onChange: () => put({}) }), h("div.row.wrap", pickB));
+    return box;
+  }
+  // Sets the current mask's range from the pixel under (x, y) (view coords 0..1).
+  function pickRange(x, y) {
+    const L = curMask();
+    picking = null;
+    if (!L || !base) { buildPanel(); return; }
+    const px = base.getContext("2d").getImageData(clamp(Math.floor(x * base.width), 0, base.width - 1), clamp(Math.floor(y * base.height), 0, base.height - 1), 1, 1).data;
+    const g = L.range && L.range.mode === "lum" ? "lum" : "color";
+    const [hh, s, l] = rgbToHsl(px[0] / 255, px[1] / 255, px[2] / 255);
+    if (g === "color" && s < 0.08) toast("That spot is almost grey: picked its brightness instead.", { ms: 2200 });
+    set(() => {
+      if (g === "color" && s >= 0.08) L.range = { mode: "color", hue: Math.round(hh), width: (L.range && L.range.width) || 25, soft: L.range && L.range.soft != null ? L.range.soft : 40 };
+      else { const Lm = Math.round((0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2]) / 2.55); L.range = { mode: "lum", lo: clamp(Lm - 15, 0, 100), hi: clamp(Lm + 15, 0, 100), soft: 30 }; }
+      r = normalizeRecipe(r);
+    });
+    void l;
+    buildPanel();
+    haptic("select");
   }
   function paintMasks(ctx) {
     const L = curMask();
     if (!L) return;
     const W = view.width, H = view.height;
     if (maskShow || L.kind === "brush") {
-      const m = localMask({ ...L, invert: L.invert }, W, H, cropOf());
+      const m = maskWeights(L, base.getContext("2d").getImageData(0, 0, W, H), cropOf());
       const t = makeCanvas(W, H), tx = t.getContext("2d");
       const id = tx.createImageData(W, H);
       for (let i = 0, j = 0; j < m.length; i += 4, j++) { id.data[i] = 255; id.data[i + 1] = 40; id.data[i + 2] = 80; id.data[i + 3] = m[j] * 110; }
@@ -684,6 +791,8 @@ export async function openEditor(item, opts = {}) {
   function maskPointer(e, x, y) {
     const L = curMask();
     if (!L) { toast("Add a radial, gradient or brush mask first."); return; }
+    if (picking === "range") { pickRange(x, y); return; }
+    if (L.kind === "full") { toast("This mask covers the whole photo: narrow it with the range, or tap Pick from photo.", { ms: 2400 }); return; }
     const { FW, FH } = frameScale();
     const [fx, fy] = toFrame(x, y);
     const pressure = (ev) => (ev.pointerType === "pen" && ev.pressure > 0 ? ev.pressure : 1);
@@ -718,13 +827,13 @@ export async function openEditor(item, opts = {}) {
   function healPanel() {
     const n = r.overlays.filter((o) => o.type === "heal" || o.type === "clone").length;
     return h("div.stack",
-      chipRow([["spot", "Spot heal"], ["clone", "Clone stamp"]], heal.mode, (v) => { heal.mode = v; buildPanel(); schedule(); }),
+      chipRow([["spot", "Spot heal"], ["brush", "Healing brush"], ["clone", "Clone stamp"]], heal.mode, (v) => { heal.mode = v; buildPanel(); schedule(); }),
       slider({ label: "Brush size", min: 0.5, max: 15, step: 0.25, value: heal.size, format: String, reset: 3, onInput: (v) => { heal.size = v; store.set("healSize", v); schedule(); } }),
       heal.mode === "clone" ? h("div.row.wrap", h("button.btn.sm" + (settingSrc ? ".primary" : ".ghost"), { type: "button", onclick: () => { settingSrc = !settingSrc; buildPanel(); } }, settingSrc ? "Tap the source…" : "Set source"), cloneSrc ? h("span.small.muted", "Source set") : null) : null,
       n ? h("div.row.wrap",
         h("button.btn.ghost.sm", { type: "button", onclick: () => set(() => { const i = r.overlays.map((o) => o.type).lastIndexOf(r.overlays.filter((o) => o.type === "heal" || o.type === "clone").pop().type); r.overlays.splice(i, 1); buildPanel(); }) }, "Undo last"),
         h("button.btn.ghost.sm", { type: "button", onclick: () => set(() => { r.overlays = r.overlays.filter((o) => o.type !== "heal" && o.type !== "clone"); buildPanel(); }) }, `Remove all (${n})`)) : null,
-      h("p.small.muted", heal.mode === "spot" ? "Tap a spot, blemish or speck of dust: it's replaced with a matching patch nearby. Drag the solid circle to pick a different source." : "Set the source (or Alt+click), then paint to copy it. [ and ] change the size."));
+      h("p.small.muted", heal.mode === "spot" ? "Tap a spot, blemish or speck of dust: it's replaced with a matching patch nearby. Drag the solid circle to pick a different source." : heal.mode === "brush" ? "Paint over a wire, scratch or stray hair: it's filled from a matching area nearby and blended into its surroundings. Drag the solid outline to pick a different source." : "Set the source (or Alt+click), then paint to copy it. [ and ] change the size."));
   }
   function paintHeals(ctx) {
     const { FW, FH } = frameScale(), c = cropOf(), M = Math.min(FW, FH);
@@ -737,6 +846,18 @@ export async function openEditor(item, opts = {}) {
       ctx.setLineDash([]); ctx.beginPath(); ctx.arc(sx, sy, R, 0, 7); ctx.stroke();
       ctx.globalAlpha = 0.6; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(sx, sy); ctx.stroke(); ctx.globalAlpha = 1;
     }
+    for (const o of r.overlays) {
+      if (o.type !== "clone" || !o.heal || !o.points || !o.points.length) continue;
+      const R = (o.width * M) / 2;
+      ctx.lineWidth = Math.max(1.5, R * 2); ctx.lineCap = "round"; ctx.lineJoin = "round";
+      for (const [dash, ox, oy, col] of [[false, o.dx, o.dy, "rgba(255,255,255,.35)"], [true, 0, 0, "rgba(255,255,255,.18)"]]) {
+        ctx.setLineDash(dash ? [6, 6] : []); ctx.strokeStyle = col; ctx.beginPath();
+        o.points.forEach(([fx, fy], i) => { const [x, y] = P(fx + ox, fy + oy); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+        if (o.points.length === 1) { const [x, y] = P(o.points[0][0] + ox, o.points[0][1] + oy); ctx.lineTo(x + 0.1, y); }
+        ctx.stroke();
+      }
+      ctx.setLineDash([]); ctx.lineWidth = 1.5; ctx.strokeStyle = "#fff";
+    }
     if (heal.mode === "clone" && cloneSrc) { const [x, y] = P(cloneSrc[0], cloneSrc[1]); ctx.beginPath(); ctx.moveTo(x - 9, y); ctx.lineTo(x + 9, y); ctx.moveTo(x, y - 9); ctx.lineTo(x, y + 9); ctx.stroke(); }
     ctx.restore();
   }
@@ -744,6 +865,33 @@ export async function openEditor(item, opts = {}) {
     const { FW, FH } = frameScale(), M = Math.min(FW, FH);
     const [fx, fy] = toFrame(x, y);
     const Rv = (heal.size / 100) * Math.min(view.width, view.height);
+    // drag an existing healing-brush source?
+    for (const o of r.overlays) {
+      if (o.type !== "clone" || !o.heal) continue;
+      const R = (o.width * M) / 2;
+      if (o.points.some(([px, py]) => Math.hypot((fx - px - o.dx) * FW, (fy - py - o.dy) * FH) < Math.max(R, 6))) {
+        const s0 = { dx: o.dx, dy: o.dy };
+        trackPointer(e, (nx, ny) => { const [a, b] = toFrame(nx, ny); o.dx = s0.dx + (a - fx); o.dy = s0.dy + (b - fy); schedule(true); }, () => { commit(); schedule(); });
+        return;
+      }
+    }
+    if (heal.mode === "brush") {
+      const o = { type: "clone", heal: true, width: +((Rv * 2) / M).toFixed(5), dx: 0, dy: 0, points: [[+fx.toFixed(5), +fy.toFixed(5)]] };
+      o.pending = true; // no source yet: shown as painted, healed on release
+      r.overlays.push(o);
+      trackPointer(e, (nx, ny) => { const [a, b] = toFrame(nx, ny); const l = o.points[o.points.length - 1]; if (Math.hypot((a - l[0]) * FW, (b - l[1]) * FH) > Rv * 0.3) { o.points.push([+a.toFixed(5), +b.toFixed(5)]); schedule(true); } }, () => {
+        delete o.pending;
+        try {
+          const c = cropOf(), bw = base.width / c.w, bh = base.height / c.h;
+          const img = base.getContext("2d").getImageData(0, 0, base.width, base.height);
+          const pts = o.points.map(([px, py]) => [(px - c.x) * bw, (py - c.y) * bh]);
+          const [ox, oy] = autoStrokeSource(img, pts, Rv * (base.width / view.width));
+          o.dx = +(ox / bw).toFixed(5); o.dy = +(oy / bh).toFixed(5);
+        } catch { o.dx = +((Rv * 3) / FW).toFixed(5); }
+        commit(); schedule(); buildPanel(); haptic("tap");
+      });
+      return;
+    }
     if (heal.mode === "spot") {
       // drag an existing source circle?
       for (const o of r.overlays) {
@@ -835,8 +983,10 @@ export async function openEditor(item, opts = {}) {
   stage.addEventListener("pointerdown", (e) => {
     if (comparing) return;
     if (tool === "crop") { if (quadMode ? quadDrag(e) : cropDrag(e)) e.preventDefault(); return; }
+    if (zoom) { stage.setPointerCapture(e.pointerId); panZoom(e); return; }
+    if (splitMode === 2) return;
     const [x, y] = norm(e);
-    if (splitView) {
+    if (splitMode === 1) {
       stage.setPointerCapture(e.pointerId);
       trackPointer(e, (nx) => { splitX = nx; schedule(); }, () => {});
       splitX = clamp(x, 0, 1); schedule();
@@ -905,8 +1055,18 @@ export async function openEditor(item, opts = {}) {
       schedule(true);
     }, () => { commit(); schedule(); });
   }
-  // wheel over the stage resizes the selected text / sticker
+  // double-click / double-tap: zoom to 100 % there, or back to fit
+  stage.addEventListener("dblclick", (e) => {
+    if (tool === "crop" || comparing || splitMode === 2) return;
+    if (zoom) { setZoom(0); return; }
+    if (!PASSIVE_TOOLS.has(tool)) return;
+    const [x, y] = norm(e);
+    if (x < 0 || y < 0 || x > 1 || y > 1) return;
+    zc = [x, y]; setZoom(1);
+  });
+  // wheel over the stage resizes the selected text / sticker (pans when zoomed)
   stage.addEventListener("wheel", (e) => {
+    if (zoom && tool !== "crop") { e.preventDefault(); const D = detailDims(), k = view.width / view.getBoundingClientRect().width; zc = [clamp(zc[0] + (e.shiftKey ? e.deltaY : e.deltaX) * k / (zoom * D.w), 0, 1), clamp(zc[1] + (e.shiftKey ? 0 : e.deltaY) * k / (zoom * D.h), 0, 1)]; schedule(); return; }
     if (!selected || !("size" in selected)) return;
     e.preventDefault();
     selected.size = clamp(selected.size * Math.exp(-e.deltaY * 0.0015), 0.01, 0.9);
@@ -917,8 +1077,9 @@ export async function openEditor(item, opts = {}) {
   /* ---------- menu, save, close ---------- */
   function more(e) {
     menu(e, [
-      { label: "Copy edits", icon: "copy", onclick: () => { store.set("clipboard", pickCopyable(r)); toast("Edits copied. Paste them on other photos (also in bulk from the grid)."); } },
+      { label: "Copy edits", icon: "copy", onclick: () => { store.set("clipboard", copyForClipboard(r)); toast("Edits copied. Paste them on other photos (also in bulk from the grid)."); } },
       store.get("clipboard", null) ? { label: "Paste edits", icon: "paste", onclick: () => { set(() => { r = pasteInto(r, store.get("clipboard")); }); buildPanel(); } } : null,
+      store.get("clipboard", null) ? { label: "Paste some edits…", icon: "paste", onclick: () => pasteSome() } : null,
       "-",
       { label: "Save as a copy", icon: "add", onclick: () => saveCopy() },
       { label: "Export (format, size, privacy)…", icon: "download", onclick: () => exportDialog(item, r) },
@@ -926,8 +1087,20 @@ export async function openEditor(item, opts = {}) {
       { label: "Reset all edits", icon: "history", onclick: () => { set(() => { r = defaultRecipe(); selected = null; }); buildPanel(); } },
     ]);
   }
+  async function pasteSome() {
+    const c = store.get("clipboard", null);
+    if (!c) { toast("Copy edits from a photo first."); return; }
+    const parts = await choosePartsDialog(c);
+    if (!parts) return;
+    set(() => { r = pasteParts(r, c, parts); }); buildPanel();
+    toast(`Pasted ${parts.length} part${parts.length === 1 ? "" : "s"}.`, { ms: 1400 });
+  }
   async function makeThumb() { const c = render(proxy, r, { maxSide: 700 }); return thumbFrom(c, c.width, c.height); }
   async function save() {
+    if (remoteRecipe !== undefined && JSON.stringify(normalizeRecipe(remoteRecipe || defaultRecipe())) !== JSON.stringify(normalizeRecipe(r))) {
+      const ok = await confirmDialog("Replace the newer edits?", "This photo was saved in another tab after you opened it here. Saving replaces those edits with yours.", "Save mine");
+      if (!ok) return;
+    }
     saveB.disabled = true;
     try {
       if (isIdentity(r)) await clearEdit(item.id);
@@ -961,7 +1134,14 @@ export async function openEditor(item, opts = {}) {
     removeEventListener("resize", onResize);
     removeEventListener("popstate", onPop);
     removeEventListener("fc:back", onBack);
+    sync.close();
+    clearTimeout(detailTimer); clearTimeout(histTimer);
+    cancelLane("detail");
     root.remove();
+    // give the pixel memory back now (phones run out long before the garbage collector runs)
+    for (const c of [base, orig, detail, view]) releaseCanvas(c);
+    if (draftSrc !== proxy) releaseCanvas(draftSrc);
+    base = orig = detail = null;
     if (!fromPop && history.state && history.state.fpEditor) history.back();
     if (proxy !== draftSrc) dropBitmaps(item.id);
   }
@@ -973,13 +1153,18 @@ export async function openEditor(item, opts = {}) {
     if (document.querySelector(".backdrop")) return;
     const t = e.target, typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
-    if (k === "escape") { e.preventDefault(); e.stopPropagation(); if (document.querySelector(".menu")) return; if (selected) { selected = null; buildPanel(); schedule(); } else close(); return; }
+    if (k === "escape") { e.preventDefault(); e.stopPropagation(); if (document.querySelector(".menu")) return; if (picking) { picking = null; buildPanel(); } else if (zoom) setZoom(0); else if (selected) { selected = null; buildPanel(); schedule(); } else close(); return; }
     if (typing) return;
     if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
     else if ((mod && k === "z" && e.shiftKey) || (mod && k === "y")) { e.preventDefault(); redo(); }
     else if (mod && k === "s") { e.preventDefault(); save(); }
-    else if (mod && k === "c") { e.preventDefault(); store.set("clipboard", pickCopyable(r)); toast("Edits copied."); }
+    else if (mod && k === "c") { e.preventDefault(); store.set("clipboard", copyForClipboard(r)); toast("Edits copied."); }
+    else if (mod && k === "v" && e.shiftKey) { e.preventDefault(); pasteSome(); }
     else if (mod && k === "v") { e.preventDefault(); const c = store.get("clipboard", null); if (c) { set(() => { r = pasteInto(r, c); }); buildPanel(); } }
+    else if (k === "z" && !mod) { e.preventDefault(); cycleZoom(); }
+    else if (k === "i" && !mod) { e.preventDefault(); toggleHisto(); }
+    else if (k === "j" && !mod) { e.preventDefault(); toggleClip(); }
+    else if (zoom && k.startsWith("arrow") && !selected) { e.preventDefault(); const D = detailDims(), st = (e.shiftKey ? 200 : 60) / zoom; if (k === "arrowleft") zc[0] -= st / D.w; if (k === "arrowright") zc[0] += st / D.w; if (k === "arrowup") zc[1] -= st / D.h; if (k === "arrowdown") zc[1] += st / D.h; zc = [clamp(zc[0], 0, 1), clamp(zc[1], 0, 1)]; schedule(); }
     else if (k === "\\") { e.preventDefault(); if (!comparing) cmpOn(); }
     else if (k === "y" && !mod) { e.preventDefault(); toggleSplit(); }
     else if (k === "r" && !mod) { e.preventDefault(); setTool("crop"); }
@@ -1013,8 +1198,132 @@ export async function openEditor(item, opts = {}) {
     get r() { return r; }, set r(v) { r = v; },
     set, schedule, commit, buildPanel, trackPointer, toFrame, frameScale, view, draftSrc, icon, state: fxs,
   };
-  const api = { close, save, undo, redo, setTool, toggleSplit, recipe: () => r, item, render: () => paint(), gpu: () => useGL };
+  /* ---------- zoom to 100 % (full-resolution detail, rendered in a worker) ---------- */
+  // Size of the full-resolution render of the current framing (capped for memory).
+  function detailDims() {
+    const fw = item.w || proxy.width, fh = item.h || proxy.height;
+    const c = croppedSize(fw, fh, r);
+    const k = Math.min(1, DETAIL_MAX / Math.max(c.w, c.h));
+    return { w: Math.max(1, Math.round(c.w * k)), h: Math.max(1, Math.round(c.h * k)), full: c };
+  }
+  function setZoom(z) {
+    zoom = z;
+    zoomB.classList.toggle("on", !!zoom);
+    zoomB.innerHTML = icon(zoom === 2 ? "zoomOut" : "zoomIn");
+    zoomB.setAttribute("aria-label", zoom === 0 ? "Zoom to 100 % (Z)" : zoom === 1 ? "Zoom to 200 % (Z)" : "Fit to screen (Z)");
+    if (!zoom) { clearTimeout(detailTimer); cancelLane("detail"); detailBusy = false; detailWant = ""; }
+    schedule();
+  }
+  function cycleZoom() {
+    if (tool === "crop") { toast("Finish cropping first."); return; }
+    if (!zoom) zc = [0.5, 0.5];
+    setZoom((zoom + 1) % 3);
+  }
+  function paintZoom(ctx) {
+    const D = detailDims(), W = view.width, H = view.height;
+    const ready = detail && detailKey === JSON.stringify(r);
+    const S = ready ? detail : base;
+    const fwN = Math.min(1, W / (zoom * D.w)), fhN = Math.min(1, H / (zoom * D.h));
+    const x0 = clamp(zc[0] - fwN / 2, 0, 1 - fwN), y0 = clamp(zc[1] - fhN / 2, 0, 1 - fhN);
+    zc = [x0 + fwN / 2, y0 + fhN / 2];
+    const dw = fwN * D.w * zoom, dh = fhN * D.h * zoom;
+    ctx.fillStyle = "#111215"; ctx.fillRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = !(ready && zoom >= 2);
+    ctx.drawImage(S, x0 * S.width, y0 * S.height, fwN * S.width, fhN * S.height, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    ctx.imageSmoothingEnabled = true;
+  }
+  let detailWant = ""; // the recipe the worker is rendering right now (repaints must not restart it)
+  function requestDetail() {
+    const key = JSON.stringify(r);
+    if (detail && detailKey === key) { detailBusy = false; return; }
+    if (detailWant === key) return;
+    clearTimeout(detailTimer);
+    detailTimer = setTimeout(async () => {
+      if (!zoom || !root.isConnected) return;
+      const k2 = JSON.stringify(r);
+      if (detailWant === k2) return;
+      cancelLane("detail");
+      detailWant = k2; detailBusy = true; updZoomLabel();
+      try {
+        const full = await loadBitmap(item, { maxSide: Math.max(DETAIL_MAX, Math.max(proxy.width, proxy.height)) });
+        const c = await renderAsync(full, JSON.parse(k2), { maxSide: DETAIL_MAX, noOverlays: true, lane: "detail" });
+        if (detailWant === k2) detailWant = "";
+        if (!root.isConnected || k2 !== JSON.stringify(r)) { releaseCanvas(c); if (root.isConnected && zoom) requestDetail(); return; } // edited meanwhile
+        releaseCanvas(detail); detail = c; detailKey = k2; detailBusy = false;
+        schedule();
+      } catch (e) {
+        if (detailWant === k2) detailWant = "";
+        detailBusy = false;
+        if (!(e && e.cancelled)) { toast(e.message || "Couldn't render full detail.", { ms: 3000 }); }
+        updZoomLabel();
+      }
+    }, 280);
+  }
+  function updZoomLabel() {
+    if (!zoom || tool === "crop") { zoomLab.textContent = ""; zoomLab.hidden = true; return; }
+    const D = detailDims(), pct = Math.round(zoom * 100 * D.w / D.full.w);
+    zoomLab.hidden = false;
+    zoomLab.textContent = (detailBusy || !(detail && detailKey === JSON.stringify(r)) ? "Rendering full detail… " : "") + pct + " %";
+  }
+  function panZoom(e) {
+    const D = detailDims(), k = view.width / view.getBoundingClientRect().width;
+    let lx = e.clientX, ly = e.clientY;
+    const mv = (ev) => { zc = [clamp(zc[0] - (ev.clientX - lx) * k / (zoom * D.w), 0, 1), clamp(zc[1] - (ev.clientY - ly) * k / (zoom * D.h), 0, 1)]; lx = ev.clientX; ly = ev.clientY; schedule(); };
+    const up = () => { stage.removeEventListener("pointermove", mv); stage.removeEventListener("pointerup", up); stage.removeEventListener("pointercancel", up); };
+    stage.addEventListener("pointermove", mv); stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
+  }
+
+  /* ---------- histogram and clipping warnings ---------- */
+  function toggleHisto(v) { histOn = v == null ? !histOn : !!v; store.set("histo", histOn); histB.classList.toggle("on", histOn); histo.hidden = !histOn; if (histOn) updateHisto(); }
+  function toggleClip(v) { clipOn = v == null ? !clipOn : !!v; clipB.classList.toggle("on", clipOn); if (v == null) toast(clipOn ? "Clipping warnings on: red = pure white, blue = pure black." : "Clipping warnings off.", { ms: 1600 }); schedule(); }
+  function updateHisto() {
+    if (!histOn || !base || !root.isConnected) return;
+    let d;
+    try { d = base.getContext("2d").getImageData(0, 0, base.width, base.height).data; } catch { return; }
+    const step = Math.max(1, Math.floor(d.length / 4 / 250000));
+    const hs = histogram(d, step), cs = clipStats(d, step);
+    const x = histoCv.getContext("2d"), W = histoCv.width, H = histoCv.height;
+    x.clearRect(0, 0, W, H);
+    // square-root scale: one huge spike (a white sky) no longer flattens everything else
+    const max = Math.sqrt(Math.max(1, ...[hs.r, hs.g, hs.b].map((a) => Math.max(...a.slice(1, 255)))));
+    x.globalCompositeOperation = "lighter";
+    for (const [arr, col] of [[hs.r, "rgba(255,70,70,.75)"], [hs.g, "rgba(70,220,100,.75)"], [hs.b, "rgba(80,140,255,.75)"]]) {
+      x.fillStyle = col; x.beginPath(); x.moveTo(0, H);
+      for (let i = 0; i < 256; i++) x.lineTo(i * W / 255, H - Math.min(1, Math.sqrt(arr[i]) / max) * (H - 2));
+      x.lineTo(W, H); x.closePath(); x.fill();
+    }
+    x.globalCompositeOperation = "source-over";
+    const pc = (v) => (v >= 0.1 ? v.toFixed(1) : v > 0 ? "<0.1" : "0") + "%";
+    histoTxt.textContent = `▼ ${pc(cs.lo * 100)}   ▲ ${pc(cs.hi * 100)}`;
+    histo.classList.toggle("warn", cs.hi > 0.005 || cs.lo > 0.005);
+  }
+  function paintClipping(ctx) {
+    const W = view.width, H = view.height;
+    let img;
+    try { img = ctx.getImageData(0, 0, W, H); } catch { return; }
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const r0 = d[i], g0 = d[i + 1], b0 = d[i + 2];
+      if (r0 >= 254 || g0 >= 254 || b0 >= 254) { d[i] = 255; d[i + 1] = 0; d[i + 2] = 40; }
+      else if (r0 <= 1 && g0 <= 1 && b0 <= 1 && d[i + 3]) { d[i] = 0; d[i + 1] = 90; d[i + 2] = 255; }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  // Another tab: warn when the same photo is open there, offer its newer save.
+  const sync = announceOpen(item.id, {
+    onBusy: () => toast("This photo is also open in the editor in another tab. Whichever tab saves last wins.", { ms: 6000 }),
+    onRemoteSave: (rec) => {
+      remoteRecipe = rec;
+      toast("This photo was just saved in another tab.", { ms: 9000, action: "Load it", onAction: () => { set(() => { r = normalizeRecipe(rec || defaultRecipe()); selected = null; }); buildPanel(); remoteRecipe = undefined; } });
+    },
+  });
+
+  const api = { close, save, undo, redo, setTool, toggleSplit, recipe: () => r, item, render: () => paint(), gpu: () => useGL,
+    cycleZoom, setZoom, zoom: () => zoom, toggleHisto, toggleClip, pasteSome, lens: () => { setTool("adjust"); requestAnimationFrame(() => { const g = panel.querySelector(".ed-lens"); g && g.scrollIntoView({ block: "start" }); }); },
+    healBrush: () => { heal.mode = "brush"; setTool("heal"); }, colourRange: () => { setTool("masks"); addMask("colorrange"); } };
   modes.editor = api;
+  histB.classList.toggle("on", histOn); histo.hidden = !histOn;
   setTool(TOOLS.some((t) => t.id === tool) ? tool : "adjust");
   updButtons();
   requestAnimationFrame(() => schedule());

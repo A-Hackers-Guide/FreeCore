@@ -23,6 +23,11 @@ import { openPhotoFrame } from "./frame.js";
 import { LABELS, nextLabel } from "./cullmath.js";
 import { setLabel, analysisState } from "./library.js";
 import { eventsPage, jumpToDate } from "./eventsview.js";
+import { initTabSync } from "./tabsync.js";
+import { applyRemoteEdit } from "./library.js";
+
+// Edits saved in another FreePhotos tab on this device refresh this one (tabsync.js).
+initTabSync({ onSaved: applyRemoteEdit });
 
 const { main } = shell({
   app: "photos",
@@ -170,6 +175,17 @@ cmd("year", "Year in review", "star", () => go("#/create/year"), { keywords: ["r
 cmd("memories-play", "Play today's memories", "play", () => { const m = onThisDay(allItems(), { spread: 1 }).flatMap((x) => x.items); m.length ? startSlideshow(m, 0, { transition: "kenburns", music: store.get("memMusic", true) ? "generated" : undefined }) : toast("No memories today."); });
 cmd("rename", "Rename selected", "rename", () => { const l = selectedItems(); l.length ? bulkRename(l) : toast("Select photos first."); }, { keywords: ["bulk rename"] });
 cmd("sort", "Sort photos…", "sort", async () => { const { SORTS } = await import("./organize.js"); menu({ currentTarget: document.querySelector(".top-more") || document.body }, SORTS.map(([k, l]) => ({ label: l, icon: "sort", onclick: () => { store.set("sort", k); go("#/"); router.render(); } }))); });
+// Round 6: editor commands (only offered while the editor is open) and grid "paste some edits".
+const ED = () => modes.editor;
+cmd("ed-zoom", "Editor: zoom to 100 % / 200 % / fit", "zoomIn", () => ED() && ED().cycleZoom(), { key: "Z", when: ED, keywords: ["loupe", "actual pixels", "1:1", "detail", "magnify"] });
+cmd("ed-histogram", "Editor: show or hide the histogram", "equalizer", () => ED() && ED().toggleHisto(), { key: "I", when: ED, keywords: ["levels", "exposure", "graph"] });
+cmd("ed-clipping", "Editor: clipping warnings (pure white / black)", "contrast", () => ED() && ED().toggleClip(), { key: "J", when: ED, keywords: ["blown highlights", "crushed shadows", "overexposed"] });
+cmd("ed-compare", "Editor: before / after (split, side by side)", "aspect", () => ED() && ED().toggleSplit(), { key: "Y", when: ED, keywords: ["compare", "original", "side by side"] });
+cmd("ed-paste-some", "Editor: paste some edits…", "paste", () => ED() && ED().pasteSome(), { when: ED, keywords: ["selective paste", "copy settings", "sync"] });
+cmd("ed-lens", "Editor: lens corrections (chromatic aberration, defringe, vignetting)", "aspect", () => ED() && ED().lens(), { when: ED, keywords: ["fringe", "purple", "colour edges", "corners", "lens"] });
+cmd("ed-heal-brush", "Editor: healing brush (remove wires, scratches)", "healing", () => ED() && ED().healBrush(), { when: ED, keywords: ["remove", "wire", "scratch", "retouch", "erase"] });
+cmd("ed-colour-range", "Editor: change one colour (colour range mask)", "palette", () => ED() && ED().colourRange(), { when: ED, keywords: ["selective colour", "color", "hue", "replace colour"] });
+cmd("paste-some", "Paste some edits on selected…", "paste", () => { const l = selectedItems().filter((i) => i.kind === "image"); l.length ? import("./batch.js").then((m) => m.pasteSomeTo(l)) : toast("Select photos first."); }, { keywords: ["selective paste", "sync settings", "copy edits"] });
 cmd("gpu", "Toggle GPU editor preview", "speed", () => { const v = !store.get("gpu", true); store.set("gpu", v); toast(v ? "GPU preview on." : "GPU preview off (CPU only)."); }, { keywords: ["webgl", "performance"] });
 cmd("slideshow", "Slideshow of all photos", "slideshow", () => { const l = byTaken(allItems()); if (l.length) startSlideshow(l, 0); });
 cmd("slideshow-fav", "Slideshow of favourites", "slideshow", () => { const l = byTaken(allItems().filter((i) => i.fav)); l.length ? startSlideshow(l, 0) : toast("No favourites yet."); });

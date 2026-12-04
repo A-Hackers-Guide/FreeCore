@@ -104,3 +104,30 @@ canvas.cull-img { width: auto; height: auto; }
 .pframe.night .pf-layer { filter: brightness(.45); }
 .pframe.night .pf-info { opacity: .7; }
 @media (prefers-reduced-motion: reduce) { .pf-layer { transition: none; } }
+
+/* ---- Round 6: editor zoom, histogram, clipping, side by side, paste some ---- */
+.ed-float { position: absolute; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 99px; background: rgba(12,13,16,.72); backdrop-filter: blur(6px); z-index: 3; }
+.ed-float .icon-btn { color: #e8eaee; width: 38px; height: 38px; }
+.ed-float .icon-btn svg { fill: currentColor; }
+.ed-float .icon-btn.on { color: #fff; background: var(--accent); }
+.ed-zoomlab { color: #fff; font-size: 12px; font-weight: 600; padding: 0 8px 0 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ed-zoomlab[hidden] { display: none; }
+.ed-histo { position: absolute; top: 10px; right: 10px; width: 200px; padding: 6px 6px 4px; border-radius: 10px; background: rgba(12,13,16,.72); backdrop-filter: blur(6px); z-index: 3; pointer-events: none; display: grid; gap: 2px; }
+.ed-histo[hidden] { display: none; }
+.ed-histo-cv { width: 100%; height: 50px; display: block; }
+.ed-histo-txt { color: #cfd3da; font-size: 11px; text-align: center; font-variant-numeric: tabular-nums; white-space: pre; }
+.ed-histo.warn .ed-histo-txt { color: #ffb4b4; }
+.editor.zoomed .ed-stage { cursor: grab; }
+.editor.zoomed .ed-stage:active { cursor: grabbing; }
+.editor.sidebyside .ed-stage { cursor: default; }
+.editor.zoomed .ed-canvas { box-shadow: none; }
+.ed-range .chips { margin-bottom: 4px; }
+.paste-part { gap: 10px; align-items: flex-start; padding: 4px 0; cursor: pointer; }
+.paste-part input { width: 18px; height: 18px; margin-top: 1px; accent-color: var(--accent); flex: none; }
+@media (max-width: 760px) {
+  .ed-histo { width: 150px; top: 6px; right: 6px; }
+  .ed-histo-cv { height: 38px; }
+  .ed-float { right: 6px; bottom: 6px; }
+  .ed-float .icon-btn { width: 34px; height: 34px; }
+}
+:root[data-form="tv"] .ed-float .icon-btn { width: 48px; height: 48px; }

@@ -2,7 +2,10 @@
 // perspective, crop), the pixel pipeline (pixels.js), privacy masks, red-eye
 // and overlays (drawings, shapes, text, stickers). Also exports files.
 import { normalizeRecipe, rotatedSize, coverScale, resizeTo, hasPixelOps, effectiveAdjust } from "./recipe.js";
-import { processPixels, fixRedEye, pixelate, boxBlur, healPass, airlight } from "./pixels.js";
+import { processPixels, pixelate, boxBlur, airlight } from "./pixels.js";
+import { prePass, needsPre, fullPass, canvasLimit, fitCanvas, qualityForSize } from "./pipeline.js";
+import { runPixels } from "./pixjob.js";
+import { device } from "../core/core.js";
 import { warpMap, perspectiveFn, lensFn } from "./geometry.js";
 import { liquifyField, liquifyMapper } from "./liquify.js";
 import { glColorPass } from "./glpipe.js";
@@ -25,6 +28,25 @@ export function makeCanvas(w, h) {
   c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
   return c;
 }
+// Frees a canvas' pixel memory now instead of whenever the garbage collector
+// runs (matters on phones, where a few 24 MP canvases exhaust memory).
+export function releaseCanvas(c) {
+  if (!c) return;
+  if (typeof ImageBitmap !== "undefined" && c instanceof ImageBitmap) { c.close(); return; }
+  if (c.width !== undefined) { try { c.width = 0; c.height = 0; } catch {} }
+}
+export const deviceCanvasLimit = () => canvasLimit({ apple: device.apple || device.platform === "ios", lowEnd: device.lowEnd, mobile: device.mobile });
+
+// A readable reason when a photo can't be decoded here (HEIC on most browsers, odd TIFFs...).
+const FORMAT_NAMES = { heic: "HEIC / HEIF", avif: "AVIF", tiff: "TIFF", webp: "WebP", gif: "GIF" };
+export async function decodeError(file) {
+  let kind = "";
+  try { kind = sniff(new Uint8Array(await file.slice(0, 32).arrayBuffer())); } catch {}
+  if (!kind && /\.(heic|heif)$/i.test(file.name || "")) kind = "heic";
+  const name = FORMAT_NAMES[kind];
+  if (kind === "heic") return new Error("This browser can't open HEIC / HEIF photos. Some browsers can, or set your phone camera to save JPEG and import again.");
+  return new Error(name ? `This browser can't decode this ${name} file.` : "This file couldn't be decoded. It may be damaged or in a format this browser doesn't support.");
+}
 
 /* --------------------------------------------------------------- sources */
 
@@ -34,7 +56,24 @@ export async function loadBitmap(item, { maxSide = 0 } = {}) {
   if (bitmapCache.has(key)) return bitmapCache.get(key);
   const file = await getFile(item, { ask: true });
   if (!file) throw new Error("The original file isn't available on this device.");
-  let bmp = await decodeBitmap(file);
+  // Never ask for more than this device can put on a canvas (a 50 MP photo on a phone).
+  const lim = deviceCanvasLimit();
+  if (item.w && item.h) { const f = fitCanvas(item.w, item.h, lim); if (f.scaled) maxSide = Math.min(maxSide || Infinity, Math.max(f.w, f.h)); }
+  let bmp = null;
+  // Decode straight to the size we need when the browser can (no full-size copy in memory).
+  if (maxSide && item.w && item.h && Math.max(item.w, item.h) > maxSide * 1.5 && typeof createImageBitmap === "function" && !/\.(cr2|cr3|nef|arw|dng|raf|orf|rw2|pef|srw|tiff?)$/i.test(item.name || "")) {
+    try {
+      const k = maxSide / Math.max(item.w, item.h);
+      bmp = await createImageBitmap(file, { imageOrientation: "from-image", resizeWidth: Math.max(1, Math.round(item.w * k)), resizeHeight: Math.max(1, Math.round(item.h * k)), resizeQuality: "high" });
+      // the resize must have been applied to the oriented image; otherwise fall back
+      if (Math.abs(bmp.width / bmp.height - item.w / item.h) > 0.02) { bmp.close(); bmp = null; }
+    } catch { bmp = null; }
+  }
+  if (!bmp) {
+    try { bmp = await decodeBitmap(file); }
+    catch { throw await decodeError(file); }
+  }
+  if (!maxSide) { const f = fitCanvas(bmp.width, bmp.height, lim); if (f.scaled) maxSide = Math.max(f.w, f.h); }
   if (maxSide && Math.max(bmp.width, bmp.height) > maxSide) {
     const k = maxSide / Math.max(bmp.width, bmp.height);
     const c = makeCanvas(bmp.width * k, bmp.height * k);
@@ -44,6 +83,8 @@ export async function loadBitmap(item, { maxSide = 0 } = {}) {
     bmp.close && bmp.close();
     bmp = c;
   }
+  // at most one huge (> 16 MP) bitmap stays cached: each costs 64+ MB
+  if (bmp.width * bmp.height > 16e6) for (const [k, v] of [...bitmapCache]) if (v.width * v.height > 16e6) bitmapCache.delete(k);
   bitmapCache.set(key, bmp);
   // evicted bitmaps are not closed: a Create tool or the editor may still be drawing them (GC frees them)
   while (bitmapCache.size > 4) bitmapCache.delete(bitmapCache.keys().next().value);
@@ -148,8 +189,20 @@ function keystone(src, ph, pv) {
 
 /* ---------------------------------------------------------------- render */
 
-// opts: { maxSide, outW, outH, uncropped, noPixels, noOverlays, seed, gl (preview on the GPU when possible) }
-export function render(src, recipe, opts = {}) {
+// Only rotate / flip / crop: drawn straight from the source with one transform
+// (no full-size intermediate canvas, which halves the memory of a 50 MP export).
+const simpleGeometry = (r) => !r.straighten && !r.warp && !r.lens && !(r.liquify && r.liquify.length) && !(r.perspective && (r.perspective.h || r.perspective.v));
+function frameDraw(ctx, src, r, crop, outW, outH, fw, fh) {
+  ctx.save();
+  ctx.scale(outW / (crop.w * fw), outH / (crop.h * fh));
+  ctx.translate(-crop.x * fw + fw / 2, -crop.y * fh + fh / 2);
+  ctx.scale(r.flipH ? -1 : 1, r.flipV ? -1 : 1);
+  if (r.rotate) ctx.rotate((r.rotate * Math.PI) / 180);
+  ctx.drawImage(src, -src.width / 2, -src.height / 2);
+  ctx.restore();
+}
+// Geometry + crop into an output canvas of the right size.
+function geometryStage(src, recipe, opts) {
   const r = normalizeRecipe(recipe);
   const { w: fw, h: fh } = rotatedSize(src.width, src.height, r.rotate);
   const crop = opts.uncropped || !r.crop ? { x: 0, y: 0, w: 1, h: 1 } : r.crop;
@@ -160,25 +213,32 @@ export function render(src, recipe, opts = {}) {
     const k = opts.maxSide ? Math.min(1, opts.maxSide / Math.max(cw, ch)) : 1;
     outW = Math.max(1, Math.round(cw * k)); outH = Math.max(1, Math.round(ch * k));
   }
-  // geometry at just enough resolution for the output
-  const gScale = Math.min(1, Math.max(outW / cw, outH / ch) * 1.0001);
-  const g = geometryCanvas(src, r, gScale);
   const out = makeCanvas(outW, outH);
   const ctx = out.getContext("2d", { willReadFrequently: true });
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(g, crop.x * g.width, crop.y * g.height, crop.w * g.width, crop.h * g.height, 0, 0, outW, outH);
-  const scale = outW / cw; // preview-to-full ratio, keeps detail effects consistent
-  const redeyes = r.overlays.filter((o) => o.type === "redeye");
-  const heals = r.overlays.some((o) => o.type === "heal" || o.type === "clone");
-  if (!opts.noPixels && (hasPixelOps(r) || redeyes.length || heals)) {
+  if (simpleGeometry(r)) frameDraw(ctx, src, r, crop, outW, outH, fw, fh);
+  else {
+    // geometry at just enough resolution for the output
+    const gScale = Math.min(1, Math.max(outW / cw, outH / ch) * 1.0001);
+    const g = geometryCanvas(src, r, gScale);
+    ctx.drawImage(g, crop.x * g.width, crop.y * g.height, crop.w * g.width, crop.h * g.height, 0, 0, outW, outH);
+    releaseCanvas(g);
+  }
+  return { r, out, ctx, crop, outW, outH, scale: outW / cw }; // scale: preview-to-full ratio, keeps detail effects consistent
+}
+
+// opts: { maxSide, outW, outH, uncropped, noPixels, noOverlays, seed, gl (preview on the GPU when possible) }
+export function render(src, recipe, opts = {}) {
+  const { r, out, ctx, crop, outW, outH, scale } = geometryStage(src, recipe, opts);
+  const pre = needsPre(r);
+  if (!opts.noPixels && (hasPixelOps(r) || pre)) {
     let img = ctx.getImageData(0, 0, outW, outH);
-    if (heals) healPass(img, r.overlays, crop);
-    for (const o of redeyes) fixRedEye(img, o.x * outW, o.y * outH, o.r * Math.min(outW, outH));
+    if (pre) prePass(img, r, crop);
     if (hasPixelOps(r)) {
       const A = needsHaze(r) ? hazeOf(out) : 0.9;
       let gpu = null;
       if (opts.gl) {
-        if (heals || redeyes.length) ctx.putImageData(img, 0, 0);
+        if (pre) ctx.putImageData(img, 0, 0);
         gpu = glColorPass(out, r, A);
       }
       if (gpu) {
@@ -189,6 +249,23 @@ export function render(src, recipe, opts = {}) {
       } else processPixels(img, r, { scale, seed: opts.seed || 7, crop, A });
     }
     if (img) ctx.putImageData(img, 0, 0);
+  }
+  if (!opts.noOverlays) drawOverlays(out, r.overlays, { skipMasks: false });
+  return out;
+}
+
+// Same result as render(), but the pixel work runs in a worker (pixjob.js) so
+// the page stays responsive. opts also: lane (worker lane), outSharpen (export).
+export async function renderAsync(src, recipe, opts = {}) {
+  const { r, out, ctx, crop, outW, outH, scale } = geometryStage(src, recipe, opts);
+  if (!opts.noPixels && (hasPixelOps(r) || needsPre(r) || (opts.outSharpen && opts.outSharpen !== "off"))) {
+    const A = hasPixelOps(r) && needsHaze(r) ? hazeOf(out) : 0.9;
+    const pOpts = { crop, scale, seed: opts.seed || 7, A, outSharpen: opts.outSharpen };
+    let data = null;
+    try { data = await runPixels(ctx.getImageData(0, 0, outW, outH), r, pOpts, opts.lane || "main"); }
+    catch (e) { if (e && e.cancelled) { releaseCanvas(out); throw e; } console.warn("FreePhotos: pixel worker failed, running inline", e); data = null; }
+    if (data) ctx.putImageData(new ImageData(data, outW, outH), 0, 0);
+    else { const img = ctx.getImageData(0, 0, outW, outH); fullPass(img, r, pOpts); ctx.putImageData(img, 0, 0); }
   }
   if (!opts.noOverlays) drawOverlays(out, r.overlays, { skipMasks: false });
   return out;
@@ -458,14 +535,18 @@ export const extFor = (type) => (FORMATS.find((f) => f.type === type) || FORMATS
 export const baseName = (name) => String(name || "photo").replace(/\.[^.]+$/, "");
 
 // opts: { format, quality (1-100), resize: {mode,...}, metadata: "strip" | "nogps" | "keep", background }
+// opts also: outSharpen ("off" | "low" | "std" | "high"), targetBytes (lossy formats), onLimit(w, h) when the size had to shrink.
 export async function exportItem(item, recipe, opts = {}) {
   const src = await loadBitmap(item);
   const r = normalizeRecipe(recipe);
   const { w: fw, h: fh } = rotatedSize(src.width, src.height, r.rotate);
   const crop = r.crop || { w: 1, h: 1 };
-  const size = resizeTo(Math.round(fw * crop.w), Math.round(fh * crop.h), opts.resize);
-  const canvas = render(src, r, { outW: size.w, outH: size.h });
-  return encodeCanvas(canvas, { ...opts, original: item });
+  let size = resizeTo(Math.round(fw * crop.w), Math.round(fh * crop.h), opts.resize);
+  const fit = fitCanvas(size.w, size.h, deviceCanvasLimit());
+  if (fit.scaled) { size = fit; opts.onLimit && opts.onLimit(fit.w, fit.h); }
+  const canvas = await renderAsync(src, r, { outW: size.w, outH: size.h, outSharpen: opts.outSharpen, lane: "export" });
+  try { return await encodeCanvas(canvas, { ...opts, original: item }); }
+  finally { releaseCanvas(canvas); }
 }
 
 export async function encodeCanvas(canvas, opts = {}) {
@@ -478,8 +559,18 @@ export async function encodeCanvas(canvas, opts = {}) {
     ctx.fillStyle = opts.background || "#fff"; ctx.fillRect(0, 0, flat.width, flat.height); ctx.drawImage(canvas, 0, 0);
     c = flat;
   }
-  let blob = await new Promise((res) => c.toBlob((b) => res(b), type, (opts.quality || 90) / 100));
+  const enc = (q) => new Promise((res) => c.toBlob((b) => res(b), type, q / 100));
+  let blob = null;
+  if (opts.targetBytes && FORMATS.find((f) => f.type === type && f.lossy)) {
+    // smallest loss of quality that still fits under the size the user asked for
+    const cache = new Map();
+    const got = await qualityForSize(async (q) => { const b = await enc(q); cache.set(q, b); return b ? b.size : Infinity; }, opts.targetBytes * 0.97, { min: 25, max: Math.min(95, opts.quality || 92) });
+    blob = cache.get(got.quality) || null;
+    if (opts.onTarget) opts.onTarget(got);
+  }
+  if (!blob) blob = await enc(opts.quality || 90);
   if (!blob) blob = await canvasToBlob(c, "image/png");
+  if (c !== canvas) releaseCanvas(c);
   // Canvas output has no metadata. "Keep" carries the original EXIF over (orientation reset).
   if (type === "image/jpeg" && opts.original && opts.metadata && opts.metadata !== "strip") {
     try {

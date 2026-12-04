@@ -13,7 +13,7 @@ import { photoGrid, densityControls, emptyState, btn, sel, selecting, clearSelec
 import { openViewer, startSlideshow } from "./viewer.js";
 import { shareItems, downloadItems, shareAlbumHtml, messengerItems } from "./share.js";
 import { createWith } from "./create.js";
-import { pasteEditsTo, applyFilterTo, applyPresetTo } from "./batch.js";
+import { pasteEditsTo, pasteSomeTo, applyFilterTo, applyPresetTo } from "./batch.js";
 import { ruleAlbums } from "./library.js";
 import { describeRules } from "./rules.js";
 
@@ -458,6 +458,7 @@ export function buildActionBar() {
     menu(e, [
       store.get("clipboard", null) ? { label: "Paste edits", icon: "paste", onclick: () => pasteEditsTo(items) } : { label: "Paste edits (copy edits in the editor first)", icon: "paste", onclick: () => toast("Open a photo in the editor and choose More → Copy edits first.") },
       { label: "Apply a filter…", icon: "filter", onclick: () => applyFilterTo(items) },
+      store.get("clipboard", null) ? { label: "Paste some edits…", icon: "paste", onclick: () => pasteSomeTo(items) } : null,
       { label: "Apply a preset…", icon: "tune", onclick: () => applyPresetTo(items) },
       "-",
       { label: "Rate…", icon: "star", onclick: (ev) => rateMenu(ev, items) },
