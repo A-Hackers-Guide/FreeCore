@@ -23,7 +23,8 @@ export function registerCommand(cmd) {
   commands.set(cmd.id, cmd);
   return () => commands.delete(cmd.id);
 }
-export const listCommands = () => [...commands.values()];
+// A command may carry `when: () => boolean` to show only in some states (e.g. while a player is open).
+export const listCommands = () => [...commands.values()].filter((c) => { try { return !c.when || c.when(); } catch { return false; } });
 
 const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 // Simple fuzzy score: all query words must appear; earlier/whole-word matches rank higher.
@@ -66,7 +67,7 @@ export function openPalette() {
     const all = listCommands();
     items = q
       ? all.map((c) => [c, scoreCommand(c, q)]).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1]).map(([c]) => c)
-      : [...recent.map((id) => commands.get(id)).filter((c) => c && !c.input), ...all.filter((c) => !c.input && !recent.includes(c.id))];
+      : [...recent.map((id) => all.find((c) => c.id === id)).filter((c) => c && !c.input), ...all.filter((c) => !c.input && !recent.includes(c.id))];
     items = items.slice(0, 40);
     sel = Math.min(sel, Math.max(0, items.length - 1));
     list.replaceChildren(...(items.length ? items.map((c, i) => h("button.item" + (i === sel ? ".on" : ""), {

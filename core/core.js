@@ -470,7 +470,11 @@ addEventListener("keydown", (e) => {
   if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) && e.key !== "Escape") return;
   if (openDialogs.length && e.key !== "Escape") return;
   const combo = (e.ctrlKey || e.metaKey ? "ctrl+" : "") + (e.altKey ? "alt+" : "") + (e.shiftKey && e.key.length > 1 ? "shift+" : "") + e.key.toLowerCase();
-  const k = keys.find((x) => (x.combo === combo || (x.combo === " " && e.key === " " && !e.ctrlKey && !e.altKey)) && (!x.when || x.when()));
+  const live = (x) => !x.when || x.when();
+  // "shift+n" can be bound separately from "n"; without a shift binding, Shift+N still triggers "n".
+  const shifted = e.shiftKey && /^[a-z]$/i.test(e.key) ? combo.replace(/([^+]+)$/, "shift+$1") : null;
+  const k = (shifted && keys.find((x) => x.combo === shifted && live(x))) ||
+    keys.find((x) => (x.combo === combo || (x.combo === " " && e.key === " " && !e.ctrlKey && !e.altKey)) && live(x));
   if (k) { e.preventDefault(); k.fn(e); }
 });
 export function shortcutsHelp() {
