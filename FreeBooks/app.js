@@ -4,18 +4,37 @@
 import { h, shell, makeRouter, boot, shortcut, extraSettings, toast, fmt, iconBtn, menu, device, gamepadMap, registerCommand, confirmDialog, storageInfo, icon } from "../core/core.js";
 import { homePage, searchPage, shelfPage, browsePage, authorPage, bookPage } from "./views.js";
 import { libraryPage, statsPage, notesPage, importDialog } from "./libview.js";
-import { readerView, closeReader, readerOpen, readerAction } from "./reader.js";
+import { readerView, closeReader, readerOpen as textReaderOpen, readerAction as textReaderAction } from "./reader.js";
+import { pagesView, closePages, pagesOpen, pagesAction } from "./pages.js";
 import { importFiles } from "./books.js";
-import { allBooks, removeBook, store, readerPrefs, setReaderPref, allProgress } from "./store.js";
+import { allBooks, removeBook, store, readerPrefs, setReaderPref, allProgress, getBook } from "./store.js";
+import { FIXED } from "./formats.js";
+import { listsPage, kidsPage, randomBook, randomPage, LISTS } from "./discover.js";
+import { reviewPage, exportCsv } from "./review.js";
+import { seriesPage, tbrShuffle, wrapDialog } from "./journal.js";
+import { opdsPage, opdsFeedPage } from "./opds.js";
+import { profilesDialog, profiles, currentProfile, switchProfile, applyProfileAttr, myBooks } from "./profiles.js";
+import { mountDock, rehost, toggle as audioToggle, current as audioCurrent, stopAudio } from "./audio.js";
+import { importFonts } from "./fonts.js";
 import { CURATED } from "./sources.js";
 import { emptyState, go, readHref } from "./ui.js";
 
+// The text reader and the page viewer (PDF, comics) look the same to the rest of the app.
+const readerOpen = () => textReaderOpen() || pagesOpen();
+const readerAction = (name) => (pagesOpen() ? pagesAction(name) : textReaderAction(name));
+
 const MORE = [
+  { href: "#/review", label: "Daily highlights review", icon: "history" },
   { href: "#/notes", label: "Highlights & notes", icon: "note" },
-  { href: "#/stats", label: "Reading stats & goals", icon: "equalizer" },
+  { href: "#/stats", label: "Reading stats, goals & challenges", icon: "equalizer" },
+  { href: "#/lists", label: "Reading lists", icon: "star" },
+  { href: "#/kids", label: "Kids' corner", icon: "heart" },
+  { href: "#/series", label: "Series", icon: "library" },
+  { href: "#/opds", label: "Catalogs (OPDS)", icon: "cloud" },
   { href: "#/browse", label: "Browse by language & subject", icon: "globe" },
+  { label: "Profiles…", icon: "person", run: () => profilesDialog() },
 ];
-const { main } = shell({
+const { main, dock } = shell({
   app: "books",
   nav: [
     { href: "#/", label: "Discover", icon: "home", tab: true },
@@ -23,14 +42,21 @@ const { main } = shell({
     { href: "#/library", label: "Library", icon: "library", tab: true },
     { href: "#/notes", label: "Highlights & notes", short: "Notes", icon: "note", tab: true },
     { href: "#/stats", label: "Stats & goals", short: "Stats", icon: "equalizer", tab: true },
+    { href: "#/review", label: "Daily review", icon: "history" },
+    { href: "#/lists", label: "Reading lists", icon: "star" },
+    { href: "#/kids", label: "Kids' corner", icon: "heart" },
+    { href: "#/series", label: "Series", icon: "library" },
+    { href: "#/opds", label: "Catalogs (OPDS)", icon: "cloud" },
     "-",
     { label: "Genres" },
     ...CURATED.slice(0, 9).map((c) => ({ href: "#/shelf/" + c.id, label: c.label, icon: c.icon })),
     { href: "#/browse", label: "Languages & subjects", icon: "globe" },
   ],
-  topActions: [iconBtn("upload", "Import books", () => importDialog()), iconBtn("menu", "More", (e) => menu(e, MORE.map((m) => ({ label: m.label, icon: m.icon, onclick: () => go(m.href) }))), "top-more")],
+  topActions: [iconBtn("upload", "Import books", () => importDialog()), iconBtn("menu", "More", (e) => menu(e, MORE.map((m) => ({ label: m.label, icon: m.icon, onclick: () => (m.run ? m.run() : go(m.href)) }))), "top-more")],
 });
 boot("books");
+applyProfileAttr();
+mountDock(dock);
 
 const notFound = () => h("div.page", emptyState("info", "Page not found", "That link doesn't lead anywhere in FreeBooks.", h("a.btn.primary", { href: "#/" }, "Discover books")));
 const router = makeRouter(main, { notFound });
@@ -44,11 +70,20 @@ router
   .add("/shelf/:id", (p) => shelfPage(p))
   .add("/author/:name", (p) => authorPage(p))
   .add("/book/:key", (p) => bookPage(p))
-  .add("/read/:id", (p, q) => readerView(p.id, q));
+  .add("/review", () => reviewPage())
+  .add("/lists", (p, q) => listsPage(q))
+  .add("/kids", () => kidsPage())
+  .add("/series", (p, q) => seriesPage(q))
+  .add("/opds", () => opdsPage())
+  .add("/opds/feed", (p, q) => opdsFeedPage(q))
+  .add("/read/:id", async (p, q) => {
+    const b = await getBook(p.id);
+    return b && FIXED.has(b.format) ? pagesView(p.id, q) : readerView(p.id, q);
+  });
 router.onChange((path) => {
   const r = path.split("/")[1] || "home";
   document.documentElement.dataset.route = r;
-  if (r !== "read") { closeReader(); document.title = "FreeBooks"; }
+  if (r !== "read") { closeReader(); closePages(); document.title = "FreeBooks"; setTimeout(rehost, 60); }
 });
 router.render();
 
@@ -67,13 +102,30 @@ cmd("finished", "Finished books", "check", () => { store.set("libFilter", "finis
 cmd("notes", "Highlights & notes", "note", () => go("#/notes"), ["annotations", "quotes"]);
 cmd("stats", "Reading stats, goals & streak", "equalizer", () => go("#/stats"), ["time", "statistics"]);
 cmd("browse", "Browse by language or subject", "globe", () => go("#/browse"), ["french", "german", "spanish", "topic"]);
-cmd("import", "Import EPUB / TXT / HTML / Markdown files", "upload", () => importDialog(), ["open", "file", "add"]);
+cmd("import", "Import books: EPUB, PDF, comics (CBZ), FB2, TXT, HTML, Markdown", "upload", () => importDialog(), ["open", "file", "add", "pdf", "cbz", "comic", "fb2"]);
+cmd("review", "Daily highlights review", "history", () => go("#/review"), ["readwise", "spaced repetition", "flashcards", "remember"]);
+cmd("lists", "Reading lists", "star", () => go("#/lists"), ["curated", "school", "grade", "short"]);
+for (const l of LISTS) cmd("list:" + l.id, "Reading list: " + l.title, l.icon, () => go("#/lists?id=" + l.id), ["list"]);
+cmd("kids", "Kids' corner: picture books & children's classics", "heart", () => go("#/kids"), ["children", "picture books", "fairy tales"]);
+cmd("series", "Your series", "library", () => go("#/series"), ["sequel", "order"]);
+cmd("tbr", "Shuffle your want-to-read list", "shuffle", () => tbrShuffle(), ["tbr", "random", "what next", "pick"]);
+cmd("wrap", "Your year in books (shareable image)", "photo", () => wrapDialog(), ["wrapped", "wrap-up", "year", "summary"]);
+cmd("csv", "Export all highlights to CSV", "download", () => exportCsv(), ["spreadsheet", "excel", "export"]);
+cmd("opds", "Catalogs (OPDS, Calibre)", "cloud", () => go("#/opds"), ["calibre", "kavita", "komga", "feed", "server"]);
+cmd("randombook", "Surprise me: a random free book", "shuffle", () => randomBook(), ["random", "lucky"]);
+cmd("randompage", "Open one of my books at a random page", "book", () => randomPage(), ["random", "serendipity"]);
+cmd("profiles", "Profiles (family & kids)", "person", () => profilesDialog(), ["family", "child", "user", "account"]);
+cmd("fonts", "Add a reading font from this device", "textsize", () => importFonts(), ["font", "ttf", "otf", "woff"]);
+cmd("audio", "Audiobook: play / pause", "podcast", () => audioToggle(), ["librivox", "listen"]);
+registerCommand({ id: "books:audiostop", label: "Stop the audiobook", icon: "stop", run: () => stopAudio(), when: () => !!audioCurrent(), keywords: ["books", "librivox"] });
+registerCommand({ id: "books:profile-switch", input: true, label: (q) => `Switch to profile "${q}"`, run: (q) => { const p = profiles().find((x) => x.name.toLowerCase().startsWith(q.trim().toLowerCase())); if (p) switchProfile(p.id); else toast("No profile called " + q); }, when: () => profiles().length > 1, keywords: ["books"] });
+registerCommand({ id: "books:search-input", input: true, label: (q) => `Search free books for "${q}"`, run: (q) => go("#/search?q=" + encodeURIComponent(q.trim())), keywords: ["books"] });
 cmd("continue", "Continue reading", "book", continueReading, ["resume", "last book"]);
 cmd("eink", "E-ink mode on/off", "contrast", () => { setReaderPref("eink", !readerPrefs().eink); toast(readerPrefs().eink ? "E-ink mode on." : "E-ink mode off."); }, ["kindle", "paper", "black and white"]);
 for (const c of CURATED) cmd("shelf:" + c.id, "Genre: " + c.label, c.icon, () => go("#/shelf/" + c.id), ["genre", "shelf"]);
 
 async function continueReading() {
-  const [books, prog] = await Promise.all([allBooks(), allProgress()]);
+  const [books, prog] = await Promise.all([myBooks(), allProgress()]);
   const b = books.filter((x) => x.downloaded && x.lastOpened).sort((a, c) => c.lastOpened - a.lastOpened)[0];
   if (b) go(readHref(b.id)); else { toast("Nothing to continue yet."); go("#/"); }
   return prog;
@@ -96,6 +148,7 @@ gamepadMap[3] = () => readerOpen() ? readerAction("listen") : continueReading();
 gamepadMap[2] = () => readerOpen() && readerAction("bookmark");
 gamepadMap[8] = () => readerOpen() && readerAction("settings");
 gamepadMap[9] = () => readerOpen() ? readerAction("toc") : go("#/library");
+shortcut("p", "Audiobook play / pause", () => audioToggle(), { when: () => !!audioCurrent() && !textReaderOpen() });
 
 /* --------------------------------------------------------- OS integrations */
 async function openFiles(list) {
@@ -131,7 +184,7 @@ if ("launchQueue" in window) {
 })();
 // Drag & drop anywhere (except while reading).
 let dragDepth = 0;
-const dropHint = h("div.drop-hint", h("div", h("span", { html: icon("upload"), style: "display:contents" }), h("p", "Drop EPUB, TXT, HTML or Markdown files to add them")));
+const dropHint = h("div.drop-hint", h("div", h("span", { html: icon("upload"), style: "display:contents" }), h("p", "Drop EPUB, PDF, CBZ, FB2, TXT, HTML or Markdown files to add them")));
 addEventListener("dragenter", (e) => { if (readerOpen() || !e.dataTransfer || ![...e.dataTransfer.types].includes("Files")) return; dragDepth++; document.body.append(dropHint); });
 addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; dropHint.remove(); } });
 addEventListener("dragover", (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
@@ -159,6 +212,10 @@ extraSettings.books = () => {
     h("div.stack",
       h("label.row", h("span.grow", "E-ink mode", h("span.small.muted.block", "Black on white, no animations, for e-paper screens")), h("span.switch", eink, h("i"))),
       h("label.row", h("span.grow", "Keep the screen on while reading"), h("span.switch", awake, h("i"))),
+      h("div.row.wrap",
+        h("button.btn.ghost.sm", { type: "button", onclick: () => profilesDialog() }, "Profiles: " + currentProfile().name + (profiles().length > 1 ? ` (${profiles().length})` : "")),
+        h("button.btn.ghost.sm", { type: "button", onclick: () => importFonts() }, "Add a reading font"),
+        h("button.btn.ghost.sm", { type: "button", onclick: () => go("#/opds") }, "Catalogs (OPDS)")),
       h("p.small.muted", "Fonts, sizes, themes, margins and page layout are in the reader's Aa menu."),
       h("div.row.wrap",
         h("button.btn.ghost.sm", { type: "button", onclick: async () => {
@@ -175,6 +232,9 @@ extraSettings.books = () => {
           lic("Internet Archive", "https://archive.org/", "mirror of Project Gutenberg texts and search."),
           lic("Open Library", "https://openlibrary.org/", "book details and covers (data CC0)."),
           lic("Wikipedia", "https://www.wikipedia.org/", "author biographies and look-ups (CC BY-SA 4.0)."),
-          lic("Wiktionary", "https://www.wiktionary.org/", "dictionary definitions (CC BY-SA 4.0).")),
-        h("p", "Read-aloud uses your device's own voices. EPUB unzipping uses the browser's built-in DecompressionStream; no third-party code is included. Only public-domain and openly licensed books are listed. Your own files never leave this device."))));
+          lic("Wiktionary", "https://www.wiktionary.org/", "dictionary definitions and translations (CC BY-SA 4.0)."),
+          lic("LibriVox", "https://librivox.org/", "public-domain audiobooks read by volunteers, streamed from the Internet Archive."),
+          lic("Wikipedia On this day", "https://en.wikipedia.org/wiki/Wikipedia:On_this_day", "authors born today (CC BY-SA 4.0)."),
+          lic("Open Library OPDS", "https://openlibrary.org/developers", "open-access catalog (data CC0).")),
+        h("p", "Read-aloud uses your device's own voices. EPUB and comic unzipping uses the browser's built-in DecompressionStream and PDFs use the browser's own viewer; no third-party code is included. Only public-domain and openly licensed books are listed. Your own files, ratings, reviews and profiles never leave this device."))));
 };

@@ -11,6 +11,7 @@
 // Everything runs on the device. Book markup is sanitised (no scripts, no
 // styles, no remote loads) before it is shown.
 import { openZip } from "./zip.js";
+import { fb2ToBook, decodeXml, openComic, openPdfInfo } from "./formats-more.js";
 
 const XHTML = "http://www.w3.org/1999/xhtml";
 export const ID_PREFIX = "fbx-";
@@ -270,8 +271,9 @@ function htmlToText(s) {
 
 /* ------------------------------------------------- in-memory chapter books */
 
-function memoryBook(format, meta, chapters) {
+export function memoryBook(format, meta, chapters, { cover = null, images = [] } = {}) {
   // chapters: [{ title, html }]
+  const holder = (frag) => chapters.findIndex((c) => c.html.includes(`id="${frag}"`) || c.html.includes(`name="${frag}"`));
   const spine = chapters.map((c, i) => ({ href: "ch" + i, size: Math.max(400, c.html.length), title: c.title || "" }));
   const toc = chapters.map((c, i) => ({ label: c.title || (chapters.length === 1 ? meta.title : `Part ${i + 1}`), href: "ch" + i, depth: 0 }));
   return {
@@ -282,7 +284,11 @@ function memoryBook(format, meta, chapters) {
       const root = document.createElement("div");
       root.className = "ch-root";
       root.append(tpl.content);
-      await sanitize(root, { url: (v) => (/^data:image\//i.test(v) ? v : null), link: (v) => (v.startsWith("#") ? "ch" + i + v : null) });
+      await sanitize(root, { url: (v) => (/^(data:image\/|blob:)/i.test(v) ? v : null), link: (v) => {
+        if (!v.startsWith("#")) return null;
+        const at = holder(v.slice(1)); // footnotes often live in another chapter
+        return "ch" + (at < 0 ? i : at) + v;
+      } });
       return root;
     },
     resolve(fromIndex, href) {
@@ -296,12 +302,12 @@ function memoryBook(format, meta, chapters) {
       }
       return { index, frag: frag || "" };
     },
-    async coverBlob() { return null; },
-    close() {},
+    async coverBlob() { return cover; },
+    close() { images.forEach((u) => URL.revokeObjectURL(u)); },
   };
 }
 
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 /* ---------------------------------------------------------- plain text */
 
@@ -361,7 +367,7 @@ export function textToBook(text, fileTitle = "Untitled") {
 
 /* ------------------------------------------------------------ Markdown */
 
-function mdInline(s) {
+function mdInlineBase(s) {
   s = esc(s);
   s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
   s = s.replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1");
@@ -372,8 +378,17 @@ function mdInline(s) {
   s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
   return s;
 }
-export function markdownToHtml(md) {
-  const lines = md.replace(/\r\n?/g, "\n").split("\n");
+export function markdownToHtml(md, notes = null) {
+  const top = !notes;
+  notes = notes || { defs: new Map(), order: [] };
+  // Footnote definitions "[^id]: text" are collected and listed at the end.
+  md = md.replace(/\r\n?/g, "\n").replace(/^\[\^([^\]]+)\]:\s*(.+)$/gm, (_, id, text) => { notes.defs.set(id, text); return ""; });
+  const mdInline = (s) => mdInlineBase(s).replace(/\[\^([^\]]+)\]/g, (_, id) => {
+    if (!notes.order.includes(id)) notes.order.push(id);
+    const n = notes.order.indexOf(id) + 1;
+    return `<sup><a href="#fn-${esc(id)}" id="fnref-${esc(id)}" epub:type="noteref" class="noteref">${n}</a></sup>`;
+  });
+  const lines = md.split("\n");
   const out = [];
   let i = 0;
   const slug = (s) => s.toLowerCase().replace(/[^\w]+/g, "-").replace(/^-|-$/g, "");
@@ -393,7 +408,7 @@ export function markdownToHtml(md) {
     if (/^>\s?/.test(line)) {
       const buf = [];
       while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ""));
-      out.push(`<blockquote>${markdownToHtml(buf.join("\n"))}</blockquote>`);
+      out.push(`<blockquote>${markdownToHtml(buf.join("\n"), notes)}</blockquote>`);
       continue;
     }
     if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
@@ -421,6 +436,9 @@ export function markdownToHtml(md) {
     const buf = [];
     while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|>|\s*([-*+]|\d+[.)])\s+)/.test(lines[i])) buf.push(lines[i++]);
     out.push(`<p>${mdInline(buf.join("\n")).replace(/ {2,}\n/g, "<br>").replace(/\n/g, " ")}</p>`);
+  }
+  if (top && notes.order.length) {
+    out.push(`<aside class="footnotes" epub:type="footnotes"><hr><ol>${notes.order.map((id) => `<li id="fn-${esc(id)}" epub:type="footnote">${mdInline(notes.defs.get(id) || "")} <a href="#fnref-${esc(id)}" class="backref">↩</a></li>`).join("")}</ol></aside>`);
   }
   return out.join("\n");
 }
@@ -490,6 +508,10 @@ export function htmlToBook(html, fileTitle = "Untitled") {
 export function formatOf(name = "", type = "") {
   const n = name.toLowerCase();
   if (/\.epub$/.test(n) || /epub/.test(type)) return "epub";
+  if (/\.pdf$/.test(n) || /application\/pdf/.test(type)) return "pdf";
+  if (/\.cbz$/.test(n) || /comicbook\+zip|x-cbz/.test(type)) return "cbz";
+  if (/\.fb2\.zip$|\.fbz$/.test(n)) return "fb2z";
+  if (/\.fb2$/.test(n) || /fictionbook/.test(type)) return "fb2";
   if (/\.(md|markdown|mdown)$/.test(n) || /markdown/.test(type)) return "md";
   if (/\.(x?html?)$/.test(n) || /html/.test(type)) return "html";
   if (/\.(txt|text)$/.test(n) || /^text\/plain/.test(type)) return "txt";
@@ -501,8 +523,20 @@ export async function decodeText(blob) {
   try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch { return new TextDecoder("windows-1252").decode(buf); }
 }
 
+// Fixed-layout formats are shown by pages.js, not the reflowing reader.
+export const FIXED = new Set(["pdf", "cbz"]);
+
 export async function openBookFile(blob, format, title = "Untitled") {
   if (format === "epub") return openEpub(blob);
+  if (format === "fb2") return fb2ToBook(await decodeXml(blob), title);
+  if (format === "fb2z") {
+    const zip = await openZip(blob);
+    const name = zip.names().find((n) => /\.fb2$/i.test(n));
+    if (!name) throw new Error("This archive has no FB2 book inside.");
+    return fb2ToBook(await decodeXml(await zip.blob(name)), title);
+  }
+  if (format === "cbz") return openComic(blob, title);
+  if (format === "pdf") return openPdfInfo(blob, title);
   const text = await decodeText(blob);
   if (format === "md") return markdownToBook(text, title);
   if (format === "html") return htmlToBook(text, title);

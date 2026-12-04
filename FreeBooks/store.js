@@ -16,8 +16,9 @@ export function emit(evt, data) { (subs.get(evt) || []).forEach((f) => { try { f
 /* ------------------------------------------------------------- books */
 // Book record:
 // { id, title, author, lang, cover (url) | hasCover (blob in files), source: { kind, id, url, page },
-//   format: epub|txt|html|md, size, downloaded, added, updated, lastOpened, status: want|reading|finished|null,
-//   shelves: [shelfId], subjects: [], readSec, finishedAt, note }
+//   format: epub|txt|html|md|fb2|fb2z|pdf|cbz, size, downloaded, added, updated, lastOpened, status: want|reading|finished|dnf|null,
+//   shelves: [shelfId], subjects: [], readSec, finishedAt, note,
+//   rating (0.5-5), review, moods: [], pace: slow|medium|fast, series: { name, n }, profile: id|"*", pages, rtl }
 export async function allBooks() { return (await db.all("books")) || []; }
 export const getBook = (id) => db.get("books", id);
 export async function saveBook(book) {
@@ -138,6 +139,9 @@ export const READER_DEFAULTS = {
   theme: "auto", font: "serif", size: 100, line: 1.6, margin: 2, justify: true, hyphens: true,
   mode: "paged", spread: "auto", anim: "slide", eink: false, brightness: 1, tapZones: true, awake: true,
   align: "auto", publisherFonts: false, rotation: "auto", paraSpace: false, bold: false,
+  // Added later: reading ruler, bionic-style word starts, e-ink full refresh every N pages,
+  // notes sidebar, footnote pop-ups, read-aloud word highlighting and footnote skipping.
+  ruler: false, rulerLines: 3, bionic: false, einkRefresh: 6, sidebar: false, footPop: true, ttsWords: true, ttsSkipNotes: true,
 };
 export function readerPrefs() { return { ...READER_DEFAULTS, ...store.get("reader", {}) }; }
 export function setReaderPref(k, v) { store.update("reader", {}, (o) => ({ ...o, [k]: v })); emit("readerPrefs", readerPrefs()); }

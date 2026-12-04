@@ -7,7 +7,7 @@ export const bookHref = (key) => "#/book/" + encodeURIComponent(key);
 export const readHref = (id) => "#/read/" + encodeURIComponent(id);
 export const authorHref = (name) => "#/author/" + encodeURIComponent(name);
 
-export const STATUS = { want: "Want to read", reading: "Reading", finished: "Finished" };
+export const STATUS = { want: "Want to read", reading: "Reading", finished: "Finished", dnf: "Did not finish" };
 
 // A book cover: a typeset placeholder (always there, works offline) with the
 // real cover image on top once it loads.

@@ -115,8 +115,10 @@ function seBase(slug, title, authors, cover) {
 export const SE_TAGS = ["adventure", "autobiography", "biography", "childrens", "comedy", "drama", "fantasy", "fiction", "horror", "memoir", "mystery", "nonfiction", "philosophy", "poetry", "satire", "science-fiction", "shorts", "spirituality", "travel"];
 
 export async function searchStandard({ q = "", tag = "", sort = "popularity", page = 1, per = 24 } = {}) {
-  const qs = new URLSearchParams({ query: q, sort, "per-page": String(per), page: String(page), view: "grid" });
-  if (tag) qs.append("tags[]", tag);
+  // Standard Ebooks now redirects tag searches (tags[]=x) to /subjects/x, which
+  // has no CORS header; a keyword search matches the subject tags and does.
+  const query = [q, tag ? tag.replace(/-/g, " ") : ""].filter(Boolean).join(" ");
+  const qs = new URLSearchParams({ query, sort, "per-page": String(per), page: String(page), view: "grid" });
   const html = await cached("se:" + qs, 60 * 60e3, () => fetchText(`${SE}/ebooks?${qs}`));
   return seItemsFromHtml(html);
 }

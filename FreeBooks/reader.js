@@ -12,6 +12,12 @@ import { store, saveProgress, getProgress, patchBook, highlightsFor, saveHighlig
   addStats, flushStats, wpm, learnSpeed, readerPrefs, setReaderPref, on as onStore } from "./store.js";
 import { define, wikiSummary } from "./sources.js";
 import { go, bookHref, emptyState, btn } from "./ui.js";
+import { customFonts, loadCustomFonts, importFonts, removeFont } from "./fonts.js";
+import { translateDialog } from "./translate.js";
+import { xrayDialog } from "./xray.js";
+import { quoteCardDialog, highlightsCsv } from "./review.js";
+import { starPicker } from "./journal.js";
+import * as AB from "./audio.js";
 
 export const COLORS = [["yellow", "Yellow"], ["green", "Green"], ["blue", "Blue"], ["pink", "Pink"], ["purple", "Purple"]];
 const MARGINS = [6, 14, 24, 40, 64, 96];
@@ -23,6 +29,14 @@ const FONTS = {
   classic: 'Georgia, "Times New Roman", Times, serif',
 };
 const FONT_LABELS = [["serif", "Book serif"], ["classic", "Georgia"], ["sans", "Sans-serif"], ["dyslexic", "Dyslexia-friendly"], ["mono", "Monospace"]];
+const fontStack = (key) => (key && key.startsWith("custom:") ? `"${key.slice(7)}", ${FONTS.serif}` : FONTS[key] || FONTS.serif);
+const PRESETS = [
+  ["Comfortable", { size: 100, line: 1.6, margin: 2, justify: true, paraSpace: false, spread: "auto" }],
+  ["Compact", { size: 90, line: 1.4, margin: 1, justify: true, paraSpace: false, spread: "auto" }],
+  ["Large print", { size: 150, line: 1.75, margin: 2, justify: false, paraSpace: true, spread: "single" }],
+  ["Wide margins", { size: 105, line: 1.7, margin: 4, justify: true, paraSpace: false, spread: "single" }],
+  ["Two columns", { size: 95, line: 1.55, margin: 2, justify: true, paraSpace: false, spread: "double", mode: "paged" }],
+];
 const THEMES = [["auto", "Auto"], ["light", "Paper"], ["sepia", "Sepia"], ["green", "Calm"], ["dark", "Dusk"], ["black", "Night"]];
 const BLOCK = "p, h1, h2, h3, h4, h5, h6, li, dt, dd, blockquote, pre, figcaption, caption, td, th, div, section, article, header, footer, aside";
 const hasHL = () => typeof CSS !== "undefined" && CSS.highlights && typeof Highlight === "function";
@@ -73,7 +87,7 @@ export function readerView(id, query = {}) {
     id, root, flow, stage, status, ribbon, dim, flash, top, bottom, panel, selbar, slider, sliderLabel, titleEl, headTitle, bmBtn, ttsBtn, loading,
     prefs, record: null, book: null, ch: 0, page: 0, pages: 1, W: 0, H: 0, cols: 1, index: null, texts: new Map(), words: new Map(),
     hl: [], bm: [], chrome: false, offs: [], cleanup: [], lastTurn: Date.now(), lastActive: Date.now(), tts: null, auto: null, rendering: false,
-    weights: [], total: 1, pendingSearch: null,
+    weights: [], total: 1, pendingSearch: null, einkTurns: 0, rulerY: null, par: null,
   };
   init(S, query).catch((e) => {
     console.error(e);
@@ -96,6 +110,7 @@ async function init(st, query) {
   [st.hl, st.bm] = await Promise.all([highlightsFor(st.id), bookmarksFor(st.id)]);
   const prog = await getProgress(st.id);
   patchBook(st.id, (b) => ({ lastOpened: Date.now(), status: b.status === "finished" ? "finished" : "reading" }));
+  if (customFonts().length) await loadCustomFonts();
   applyPrefs();
   wire(st);
   let ch = 0, at = 0;
@@ -105,6 +120,17 @@ async function init(st, query) {
   st.loading.remove();
   await renderChapter(ch, { at });
   if (query.q) ACTIONS.search(query.q);
+  setTimeout(AB.rehost, 30);
+  // Whispersync-style: offer to jump to where you stopped listening.
+  const ap = AB.audioPos(st.id);
+  if (query.listen) setTimeout(() => S === st && ACTIONS.audiobook(), 200);
+  else if (ap && (!prog || ap.updated > (prog.updated || 0) + 60000) && !AB.current()) {
+    const tracks = await AB.loadAudiobook(ap.abId).then((a) => a.tracks).catch(() => null);
+    if (tracks && S === st) {
+      const ch2 = AB.chapterForTrack(tracks, ap.track, spineTitles());
+      if (ch2 !== st.ch) toast(`You listened up to "${tracks[ap.track].title}".`, { action: "Read from there", onAction: () => renderChapter(ch2, { at: 0 }), ms: 9000 });
+    }
+  }
   if (!store.get("seenReaderHelp")) { store.set("seenReaderHelp", true); toast(device.touch ? "Tap the sides to turn pages, the middle for menus. Press and hold to highlight." : "Use the arrow keys or click the sides to turn pages. Select text to highlight.", { ms: 6000 }); }
 }
 
@@ -121,7 +147,9 @@ export function closeReader() {
   keepAwake(false, "reader");
   flushStats();
   if (document.fullscreenElement === st.root) document.exitFullscreen().catch(() => {});
-  if (hasHL()) { CSS.highlights.delete("fb-tts"); CSS.highlights.delete("fb-search"); }
+  if (hasHL()) { CSS.highlights.delete("fb-tts"); CSS.highlights.delete("fb-search"); CSS.highlights.delete("fb-word"); }
+  if (st.par && st.par.book) st.par.book.close();
+  AB.setReadAlong(null);
   document.title = "FreeBooks";
 }
 
@@ -134,6 +162,22 @@ function wire(st) {
   const relayout = debounce(() => { if (S === st && !st.rendering) { const off = visibleStart(); layout(); goToOffset(off); } }, 160);
   if ("ResizeObserver" in window) { const ro = new ResizeObserver(relayout); ro.observe(stage); st.cleanup.push(() => ro.disconnect()); }
   else add(window, "resize", relayout);
+
+  // Pinch with two fingers: change the text size.
+  const touches = new Map();
+  let pinch0 = 0, pinchSize = 0;
+  add(flow, "pointerdown", (e) => { if (e.pointerType !== "touch") return; touches.set(e.pointerId, e); if (touches.size === 2) { const [a, b] = [...touches.values()]; pinch0 = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); pinchSize = st.prefs.size; } });
+  add(flow, "pointermove", (e) => {
+    if (!touches.has(e.pointerId)) return;
+    touches.set(e.pointerId, e);
+    if (touches.size !== 2 || !pinch0) return;
+    const [a, b] = [...touches.values()];
+    const ratio = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch0;
+    const want = clamp(Math.round((pinchSize * ratio) / 10) * 10, 60, 260);
+    if (Math.abs(want - st.prefs.size) >= 10) { setReaderPref("size", want); down = null; }
+  });
+  const endTouch = (e) => { touches.delete(e.pointerId); if (touches.size < 2) pinch0 = 0; };
+  add(flow, "pointerup", endTouch); add(flow, "pointercancel", endTouch);
 
   // Taps, clicks, swipes.
   let down = null, swiped = false;
@@ -151,7 +195,7 @@ function wire(st) {
     if (swiped) { swiped = false; return; }
     const a = e.target.closest("a");
     if (a) {
-      if (a.dataset.href) { e.preventDefault(); followLink(a.dataset.href); return; }
+      if (a.dataset.href) { e.preventDefault(); if (st.prefs.footPop && isNoteRef(a)) footnotePopup(a); else followLink(a.dataset.href); return; }
       if (a.target === "_blank") return;
     }
     const mark = e.target.closest("mark.hl");
@@ -246,6 +290,11 @@ function wire(st) {
   sc("=", "Bigger text", () => ACTIONS.bigger());
   sc("-", "Smaller text", () => ACTIONS.smaller());
   sc("d", "Cycle reading theme", () => ACTIONS.theme());
+  sc("x", "X-Ray: people, places & terms", () => ACTIONS.xray());
+  sc("shift+n", "Notes sidebar", () => ACTIONS.sidebar());
+  sc("r", "Reading ruler", () => ACTIONS.ruler());
+  sc("shift+arrowdown", "Move the reading ruler down", () => moveRuler(1));
+  sc("shift+arrowup", "Move the reading ruler up", () => moveRuler(-1));
 
   // Palette commands while reading
   const cmd = (id, label, ic, run, keywords = []) => st.offs.push(registerCommand({ id: "reader:" + id, label, icon: ic, run, keywords: ["book", "reader", ...keywords] }));
@@ -262,8 +311,37 @@ function wire(st) {
   cmd("export", "Export highlights to Markdown", "download", () => exportHighlights("file"));
   cmd("sleep", "Read-aloud sleep timer", "sleep", () => ttsPanel());
   cmd("details", "About this book", "info", () => go(bookHref(st.id)));
+  cmd("xray", "X-Ray: people, places & terms", "person", () => ACTIONS.xray(), ["characters", "names", "index"]);
+  cmd("sidebar", "Notes sidebar on/off", "note", () => ACTIONS.sidebar(), ["panel", "annotations"]);
+  cmd("ruler", "Reading ruler / line focus on/off", "straighten", () => ACTIONS.ruler(), ["focus", "line", "dyslexia"]);
+  cmd("bionic", "Bold word starts (bionic-style) on/off", "textsize", () => setReaderPref("bionic", !S.prefs.bionic), ["bionic", "focus", "adhd"]);
+  cmd("parallel", "Side by side with another book (translations)", "book", () => ACTIONS.parallel(), ["dual", "language", "translation", "bilingual"]);
+  cmd("audiobook", "Listen to the free audiobook (LibriVox)", "podcast", () => ACTIONS.audiobook(), ["librivox", "audio", "listen", "whispersync"]);
+  cmd("csv", "Export highlights to CSV", "download", () => exportHighlights("csv"), ["spreadsheet", "excel"]);
+  cmd("pron", "Read-aloud pronunciations", "mic", () => pronDialog(), ["pronunciation", "dictionary", "tts"]);
+  cmd("fonts", "Add a font from this device", "textsize", () => importFonts().then((f) => f && setReaderPref("font", "custom:" + f)), ["font", "typeface", "ttf", "otf"]);
+  cmd("translate", "Translate a word", "globe", () => { const t = String(getSelection()).trim(); if (t) translateDialog(t, st.flow.lang); else toast("Select a word or sentence first."); }, ["translation", "language"]);
+  cmd("dnf", "Mark as did not finish", "close", () => patchBook(st.id, { status: "dnf" }).then(() => { st.record.status = "dnf"; toast("Marked as did not finish."); }), ["abandon", "dnf"]);
 
-  st.offs.push(onStore("readerPrefs", (p) => { if (S === st) { const off = visibleStart(); st.prefs = p; applyPrefs(); layout(); goToOffset(off); } }));
+  st.offs.push(onStore("readerPrefs", (p) => {
+    if (S !== st) return;
+    const off = st.curRange ? st.curRange[0] : visibleStart();
+    const rerender = p.bionic !== st.prefs.bionic;
+    st.prefs = p; applyPrefs();
+    if (rerender) { renderChapter(st.ch, { at: off }); return; }
+    layout(); goToOffset(off); placeRuler(); renderSidebar();
+  }));
+  // Audiobook: stop read-aloud when it starts, follow along chapter by chapter.
+  add(window, "fb:audio-start", () => { if (S === st && st.tts && st.tts.on) stopTTS(st); });
+  let lastTrack = -1;
+  add(window, "fb:audio", (e) => {
+    const a = e.detail;
+    if (S !== st || !a || a.bookId !== st.id) return;
+    if (a.track !== lastTrack) { const was = lastTrack; lastTrack = a.track; if (was >= 0 && store.get("abFollow", true)) followAudio(a); }
+  });
+  AB.setReadAlong((a, force) => { if (S === st && a && a.bookId === st.id) followAudio(a, force); else if (a) location.hash = "#/read/" + encodeURIComponent(a.bookId); });
+  // Ruler follows the mouse on computers.
+  add(stage, "mousemove", (e) => { if (st.prefs.ruler && !st.rulerDrag) { st.rulerY = e.clientY - stage.getBoundingClientRect().top; placeRuler(); } });
   // Appearance follows the suite theme when the reader theme is "auto".
   const mq = matchMedia("(prefers-color-scheme: dark)");
   const onTheme = () => { if (S === st) applyPrefs(); };
@@ -279,6 +357,8 @@ function wire(st) {
   }, 5000);
   st.cleanup.push(() => clearInterval(tick));
   if (st.prefs.awake) keepAwake(true, "reader");
+  buildRuler(st);
+  if (st.prefs.sidebar) setTimeout(() => S === st && renderSidebar(), 0);
   toggleChrome(false);
 }
 
@@ -310,7 +390,8 @@ function applyPrefs() {
   const base = (device.form === "phone" ? 18 : 19) * (p.size / 100) * Math.min(scale, 1.5);
   r.style.setProperty("--rd-size", base.toFixed(2) + "px");
   r.style.setProperty("--rd-line", String(p.line));
-  r.style.setProperty("--rd-font", FONTS[p.font] || FONTS.serif);
+  r.style.setProperty("--rd-font", fontStack(p.font));
+  r.classList.toggle("ruler-on", !!p.ruler);
   r.style.setProperty("--rd-ls", p.font === "dyslexic" ? ".04em" : "normal");
   r.style.setProperty("--rd-ws", p.font === "dyslexic" ? ".14em" : "normal");
   st.dim.style.opacity = String(clamp(1 - p.brightness, 0, 0.85));
@@ -434,6 +515,7 @@ async function renderChapter(ch, { at = 0, frag = "", flash = null, dir = 0 } = 
   const tail = st.prefs.mode === "scroll"
     ? h("div.rd-chend", ch < st.book.spine.length - 1 ? h("button.btn.primary.rd-next-ch", { type: "button", onclick: () => renderChapter(ch + 1, { at: 0 }) }, "Next: " + chapterTitle(ch + 1)) : h("p.muted", "The end."), end)
     : end;
+  if (st.prefs.bionic) bionic(root);
   st.flow.replaceChildren(root, tail);
   st.flow.scrollLeft = 0; st.flow.scrollTop = 0;
   buildIndex();
@@ -459,6 +541,7 @@ async function renderChapter(ch, { at = 0, frag = "", flash = null, dir = 0 } = 
   if (dir) turnFx(dir);
   if (changed && st.tts && st.tts.on) buildSentences();
   update();
+  if (changed) { renderSidebar(); syncParallel(true); }
 }
 
 function showPage(p) {
@@ -586,6 +669,9 @@ function prev() {
 function turnFx(dir) {
   const st = S;
   if (st.prefs.eink) {
+    // Full black flash clears e-paper ghosting; every N pages (0 = never).
+    const every = +st.prefs.einkRefresh || 0;
+    if (!every || ++st.einkTurns % every) return;
     st.flash.classList.remove("on");
     void st.flash.offsetWidth;
     st.flash.classList.add("on");
@@ -593,6 +679,12 @@ function turnFx(dir) {
     return;
   }
   if (st.prefs.mode !== "paged" || st.prefs.anim === "none" || device.lowEnd || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (st.prefs.anim === "flip") {
+    // A page lifting from the spine side.
+    st.flow.style.transformOrigin = dir > 0 ? "left center" : "right center";
+    try { st.flow.animate([{ transform: `perspective(1600px) rotateY(${dir * -18}deg)`, opacity: 0.55, filter: "brightness(.92)" }, { transform: "none", opacity: 1, filter: "none" }], { duration: 300, easing: "cubic-bezier(.2,.75,.25,1)" }); } catch {}
+    return;
+  }
   const kf = st.prefs.anim === "fade"
     ? [{ opacity: 0.25 }, { opacity: 1 }]
     : [{ transform: `translateX(${dir * 28}px)`, opacity: 0.4 }, { transform: "none", opacity: 1 }];
@@ -676,6 +768,7 @@ function update() {
   st.bmBtn.classList.toggle("on", !!here.length);
   st.curRange = [a, b];
   saveSoon();
+  syncParallel(false);
 }
 function estimateBookWords() {
   const st = S;
@@ -730,10 +823,18 @@ function moreMenu(e) {
     { label: st.prefs.eink ? "E-ink mode: on" : "E-ink mode", icon: "contrast", onclick: ACTIONS.eink },
     { label: "Rotation: " + ({ auto: "automatic", portrait: "portrait", landscape: "landscape" }[st.prefs.rotation] || "automatic"), icon: "devices", onclick: ACTIONS.rotate },
     "-",
+    { label: "X-Ray: people, places & terms", icon: "person", onclick: ACTIONS.xray },
+    { label: AB.current() && AB.current().bookId === st.id ? "Audiobook: chapters & speed" : "Listen to the audiobook (LibriVox)", icon: "podcast", onclick: ACTIONS.audiobook },
+    { label: st.prefs.sidebar ? "Hide notes sidebar" : "Notes sidebar", icon: "note", onclick: ACTIONS.sidebar },
+    { label: st.par ? "Close side-by-side book" : "Side by side with another book", icon: "book", onclick: ACTIONS.parallel },
+    { label: st.prefs.ruler ? "Reading ruler: on" : "Reading ruler", icon: "straighten", onclick: ACTIONS.ruler },
+    "-",
     { label: "Export highlights (Markdown)", icon: "download", onclick: () => exportHighlights("file") },
+    { label: "Export highlights (CSV)", icon: "download", onclick: () => exportHighlights("csv") },
     { label: "Share this book", icon: "share", onclick: () => shareOrCopy({ title: st.record.title, text: `I'm reading "${st.record.title}"${st.record.author ? " by " + st.record.author : ""} in FreeBooks`, url: st.record.source && st.record.source.url ? st.record.source.url : location.href }) },
     { label: "About this book", icon: "info", onclick: () => go(bookHref(st.id)) },
     { label: st.record.status === "finished" ? "Marked as finished" : "Mark as finished", icon: "check", onclick: () => markFinished() },
+    st.record.status !== "dnf" ? { label: "Did not finish", icon: "close", onclick: async () => { await patchBook(st.id, { status: "dnf" }); st.record.status = "dnf"; toast("Marked as did not finish. It stays in your library."); } } : null,
   ]);
 }
 
@@ -761,6 +862,31 @@ const ACTIONS = {
     const r = S.root;
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else (r.requestFullscreen ? r.requestFullscreen({ navigationUI: "hide" }) : Promise.reject()).then(lockRotation).catch(() => toast("Full screen isn't available here."));
+  },
+  xray() {
+    const st = S;
+    xrayDialog({ count: st.book.spine.length, text: (i) => chapterText(i), title: (i) => chapterTitle(i), current: st.ch,
+      goTo: (ch, off, len) => renderChapter(ch, { at: off, flash: [off, off + len] }), lookup: (name) => lookup(name, false) });
+  },
+  sidebar() { setReaderPref("sidebar", !S.prefs.sidebar); },
+  ruler() { setReaderPref("ruler", !S.prefs.ruler); toast(S.prefs.ruler ? (device.touch ? "Reading ruler on. Drag it to move it." : "Reading ruler on. It follows the mouse; Shift+arrows move it.") : "Reading ruler off."); },
+  parallel: () => parallelBook(),
+  async audiobook() {
+    const st = S;
+    const cur = AB.current();
+    if (cur && cur.bookId === st.id) { AB.toggle(); return; }
+    const pos = AB.audioPos(st.id);
+    let abId = pos && pos.abId;
+    if (!abId) abId = await AB.chooseAudiobook(st.record.title, st.record.author);
+    if (!abId || S !== st) return;
+    if (st.tts && st.tts.on) stopTTS(st);
+    try {
+      const ab = await AB.loadAudiobook(abId);
+      const track = AB.trackForChapter(ab.tracks, st.ch, spineTitles());
+      const resume = pos && pos.abId === abId && pos.track === track;
+      await AB.playAudiobook(st.id, st.record.title, abId, resume ? {} : { track, time: 0 });
+      toast(`Playing "${ab.tracks[track].title}" from LibriVox.`, { action: "Choose another reading", onAction: async () => { const id2 = await AB.chooseAudiobook(st.record.title, st.record.author); if (id2) AB.playAudiobook(st.id, st.record.title, id2, { track: 0, time: 0 }); } });
+    } catch (e) { toast("Couldn't load the audiobook: " + e.message); }
   },
   rotate() {
     const order = ["auto", "portrait", "landscape"];
@@ -790,7 +916,9 @@ function finishedCard() {
   const done = st.record.status === "finished";
   dialog({
     title: done ? "The end" : "You reached the end",
-    body: h("div.stack", h("p", `"${st.record.title}"${st.record.author ? " by " + st.record.author : ""}.`), h("p.muted.small", "Highlights and notes stay in your library. You can export them any time.")),
+    body: h("div.stack", h("p", `"${st.record.title}"${st.record.author ? " by " + st.record.author : ""}.`),
+      h("div.small.muted", "How was it?"), starPicker(st.record.rating, (v) => { st.record.rating = v; patchBook(st.id, { rating: v || null }); }, { size: "lg" }),
+      h("p.muted.small", "Highlights and notes stay in your library. Add moods and a review on the book's page.")),
     actions: [{ label: "Stay here" }, { label: "Export notes", value: "notes" }, done ? { label: "Back to library", value: "lib", primary: true } : { label: "Mark as finished", value: "finish", primary: true }],
   }).then((v) => {
     if (v === "finish") markFinished().then(() => go("#/library"));
@@ -813,8 +941,12 @@ function tocDialog() {
     return it;
   }));
   let close;
-  dialog({ title: st.record.title, body: h("div.stack", h("p.small.muted", `${st.book.spine.length} sections · ${Math.floor(bookFrac() * 100)}% read`), list), actions: [{ label: "Close" }],
-    onOpen: (_b, c) => { close = c; if (cur) { cur.scrollIntoView({ block: "center" }); cur.focus(); } } });
+  const filter = h("input.input", { type: "search", placeholder: "Find a chapter", "aria-label": "Find a chapter", oninput: () => {
+    const q = filter.value.trim().toLowerCase();
+    list.querySelectorAll(".item").forEach((it) => { it.hidden = !!q && !it.textContent.toLowerCase().includes(q); });
+  } });
+  dialog({ title: st.record.title, body: h("div.stack", h("p.small.muted", `${st.book.spine.length} sections · ${Math.floor(bookFrac() * 100)}% read`), st.book.toc.length > 8 ? h("div.search", h("span", { html: icon("search"), style: "display:contents" }), filter) : null, list), actions: [{ label: "Close" }],
+    onOpen: (_b, c) => { close = c; if (cur) { cur.scrollIntoView({ block: "center" }); if (!device.touch) cur.focus(); } } });
 }
 function followToc(href) {
   const st = S;
@@ -917,6 +1049,7 @@ function repaint() {
   measure();
   goToOffset(off);
   update();
+  renderSidebar();
 }
 
 function selectionInfo() {
@@ -949,6 +1082,8 @@ function onSelection() {
     selBtn("book", word ? "Define" : "Look up", () => lookup(info.text, !!word)),
     selBtn("copy", "Copy", () => { navigator.clipboard.writeText(info.text).then(() => toast("Copied."), () => toast("Couldn't copy.")); clearSel(); }),
     selBtn("share", "Share", () => { shareQuote(info.text); clearSel(); }),
+    selBtn("globe", "Translate", () => { clearSel(); translateDialog(info.text, st.flow.lang); }),
+    selBtn("photo", "Card", () => { clearSel(); quoteCardDialog(info.text, st.record); }),
     selBtn("volume", "Read from here", () => { clearSel(); startTTS(info.start); }));
   st.selbar.hidden = false;
   const rr = st.root.getBoundingClientRect();
@@ -996,6 +1131,8 @@ function highlightMenu(id, el) {
     { label: "Copy", icon: "file", onclick: () => navigator.clipboard.writeText(hl.text + (hl.note ? "\n\nNote: " + hl.note : "")).then(() => toast("Copied.")) },
     { label: "Look up", icon: "book", onclick: () => lookup(hl.text, hl.text.split(/\s+/).length === 1) },
     { label: "Share quote", icon: "share", onclick: () => shareQuote(hl.text, hl.note) },
+    { label: "Quote image card", icon: "photo", onclick: () => quoteCardDialog(hl.text, st.record, hl.note) },
+    { label: "Translate", icon: "globe", onclick: () => translateDialog(hl.text, st.flow.lang) },
     { label: "Read aloud from here", icon: "volume", onclick: () => startTTS(hl.start) },
     { label: "Delete highlight", icon: "delete", danger: true, onclick: async () => { await deleteHighlight(hl.id); st.hl = st.hl.filter((x) => x.id !== hl.id); repaint(); toast("Highlight deleted."); } },
   ]);
@@ -1055,6 +1192,7 @@ async function toggleBookmark() {
     toast("Page bookmarked.");
   }
   update();
+  renderSidebar();
 }
 
 function notesDialog() {
@@ -1080,12 +1218,13 @@ function notesDialog() {
       list = items.length ? h("div.list", items.map((x) => h("div.item",
         h("span.thumb", { html: icon("bookmark") }),
         h("button.meta", { type: "button", onclick: () => { close(); renderChapter(x.ch, { at: x.off }); } },
-          h("span.title", `${x.chTitle || chapterTitle(x.ch)} · ${Math.floor((x.pct || 0) * 100)}%`), h("span.sub", x.text || "")),
+          h("span.title", `${x.chTitle || chapterTitle(x.ch)} · ${Math.floor((x.pct || 0) * 100)}%`), x.note ? h("span.nt", x.note) : null, h("span.sub", x.text || "")),
         iconBtn("delete", "Delete bookmark", async () => { await deleteBookmark(x.id); st.bm = st.bm.filter((y) => y.id !== x.id); update(); render(); })))) : emptyState("bookmark", "No bookmarks", "Press B or tap the bookmark button to mark a page.");
     }
     body.replaceChildren(tabs, list,
       tab === "hl" && st.hl.length ? h("div.row.wrap",
         btn("ghost.sm", "download", "Markdown file", () => exportHighlights("file")),
+        btn("ghost.sm", "download", "CSV", () => exportHighlights("csv")),
         btn("ghost.sm", "file", "Copy", () => exportHighlights("copy")),
         btn("ghost.sm", "share", "Share", () => exportHighlights("share")),
         btn("ghost.sm", "chat", "Send in FreeMessenger", () => exportHighlights("messenger"))) : null);
@@ -1111,6 +1250,7 @@ async function exportHighlights(how) {
   const md = highlightsMarkdown(st.record, hls);
   const name = st.record.title.replace(/[^\w\- ]+/g, "").trim().slice(0, 60) || "highlights";
   if (how === "file") downloadBlob(new Blob([md], { type: "text/markdown" }), `${name} - highlights.md`);
+  else if (how === "csv") downloadBlob(new Blob([highlightsCsv(hls.map((x) => ({ ...x, book: st.record })))], { type: "text/csv;charset=utf-8" }), `${name} - highlights.csv`);
   else if (how === "copy") navigator.clipboard.writeText(md).then(() => toast("Copied as Markdown."));
   else if (how === "share") {
     const f = new File([md], `${name} - highlights.md`, { type: "text/markdown" });
@@ -1141,24 +1281,39 @@ function settingsPanel() {
     h("button.btn.sm", { type: "button", "aria-label": "Smaller text", onclick: () => { ACTIONS.smaller(); settingsPanel(); } }, h("span.a-sm", "A")),
     h("span.grow.center-text", p.size + "%"),
     h("button.btn.sm", { type: "button", "aria-label": "Bigger text", onclick: () => { ACTIONS.bigger(); settingsPanel(); } }, h("span.a-lg", "A")));
-  const fontSel = h("select.input", { "aria-label": "Font", onchange: () => setReaderPref("font", fontSel.value) }, FONT_LABELS.map(([v, l]) => h("option", { value: v, selected: p.font === v }, l)));
+  const fontSel = h("select.input", { "aria-label": "Font", onchange: async () => {
+    if (fontSel.value === "+add") { const f = await importFonts(); if (f) setReaderPref("font", "custom:" + f); settingsPanel(); return; }
+    setReaderPref("font", fontSel.value); settingsPanel();
+  } },
+    FONT_LABELS.map(([v, l]) => h("option", { value: v, selected: p.font === v }, l)),
+    customFonts().map((f) => h("option", { value: "custom:" + f.family, selected: p.font === "custom:" + f.family }, f.name + " (yours)")),
+    h("option", { value: "+add" }, "Add a font from this device…"));
+  const presets = h("div.chips.wrap.presets", PRESETS.map(([l, v]) => h("button.chip", { type: "button", onclick: () => { for (const [k, x] of Object.entries(v)) setReaderPref(k, x); if (v.mode) setTimeout(() => S && renderChapter(S.ch, { at: S.curRange ? S.curRange[0] : 0 }), 30); settingsPanel(); toast("Layout: " + l); } }, l)));
   showPanel(h("div.stack.rd-settings",
     themeBtns,
     sizeRow,
+    h("div.field", h("span", "Quick layouts"), presets),
     h("label.field", h("span", "Font"), fontSel),
+    p.font && p.font.startsWith("custom:") ? h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await removeFont(p.font.slice(7))) { setReaderPref("font", "serif"); settingsPanel(); } } }, "Remove this font") : null,
     range("line", 1.2, 2.2, 0.05, "Line spacing", (v) => v.toFixed(2)),
     range("margin", 0, 5, 1, "Margins", (v) => ["None", "Narrow", "Small", "Medium", "Wide", "Widest"][v]),
     range("brightness", 0.3, 1, 0.05, "Brightness", (v) => Math.round(v * 100) + "%"),
     h("div.field", h("span", "Layout"), seg("mode", [["paged", "Pages"], ["scroll", "Scroll"]])),
     p.mode === "paged" ? h("div.field", h("span", "Pages on screen"), seg("spread", [["auto", "Auto"], ["single", "One"], ["double", "Two"]])) : null,
-    p.mode === "paged" ? h("div.field", h("span", "Page turn"), seg("anim", [["slide", "Slide"], ["fade", "Fade"], ["none", "Instant"]])) : null,
+    p.mode === "paged" ? h("div.field", h("span", "Page turn"), seg("anim", [["slide", "Slide"], ["flip", "Flip"], ["fade", "Fade"], ["none", "Instant"]])) : null,
     toggle("justify", "Justify text"),
     toggle("hyphens", "Hyphenation"),
     toggle("paraSpace", "Space between paragraphs", "Instead of indented first lines"),
     toggle("bold", "Bolder text"),
+    toggle("bionic", "Bold word starts", "Bionic-style: the first letters of each word in bold, to guide the eye"),
+    toggle("ruler", "Reading ruler", "Dims everything except a few lines; follows the mouse or drag it"),
+    p.ruler ? range("rulerLines", 1, 8, 1, "Ruler height", (v) => plural2(v, "line")) : null,
+    toggle("footPop", "Footnotes in a pop-up", "Instead of jumping to the end of the chapter"),
+    toggle("sidebar", "Notes sidebar", "Your highlights and notes for this chapter beside the text (wide screens)"),
     toggle("tapZones", "Tap sides to turn pages"),
     toggle("oneHand", "One-handed: both sides go forward", "Swipe right to go back"),
     toggle("eink", "E-ink mode", "Pure black on white, no animations, full-page refresh"),
+    p.eink ? h("div.field", h("span", "E-ink full refresh"), seg("einkRefresh", [[1, "Every page"], [6, "Every 6"], [12, "Every 12"], [0, "Never"]])) : null,
     toggle("awake", "Keep the screen on while reading"),
     h("button.btn.ghost.sm", { type: "button", onclick: () => { store.set("reader", {}); setReaderPref("theme", "auto"); settingsPanel(); } }, "Reset to defaults")));
 }
@@ -1189,19 +1344,23 @@ function buildSentences() {
       // Long sentences are split at commas/semicolons so speech engines don't cut out.
       if (s.length > 260) {
         let pos = 0;
-        for (const piece of s.split(/(?<=[;:,—])\s+/)) { const k = s.indexOf(piece, pos); if (piece.trim()) out.push({ start: bStart + i + k, end: bStart + i + k + piece.length, text: piece.trim() }); pos = k + piece.length; }
-      } else out.push({ start: bStart + i, end: bStart + i + s.length, text: s.trim() });
+        for (const piece of s.split(/(?<=[;:,—])\s+/)) { const k = s.indexOf(piece, pos); if (piece.trim()) out.push({ start: bStart + i + k + (piece.length - piece.trimStart().length), end: bStart + i + k + piece.length, text: piece.trim() }); pos = k + piece.length; }
+      } else out.push({ start: bStart + i + (s.length - s.trimStart().length), end: bStart + i + s.length, text: s.trim() });
     }
     buf = "";
   };
+  const skipNotes = st.prefs.ttsSkipNotes !== false;
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i];
     const b = n.parentElement ? n.parentElement.closest(BLOCK) : null;
     if (b !== block) { flush(); block = b; bStart = starts[i]; }
-    buf += n.data;
+    // Footnote markers, page numbers and footnote blocks are skipped (blanked so offsets still line up).
+    const pe = n.parentElement;
+    const skip = pe && (pe.closest(".pagenum, [epub\\:type~='pagebreak']") || (skipNotes && (pe.closest("a.noteref, [epub\\:type~='noteref'], [epub\\:type~='footnote'], [epub\\:type~='endnote'], [epub\\:type~='footnotes'], aside.footnotes, .footnote, .footnotes") || (pe.closest("sup") && pe.closest("a[data-href]")))));
+    buf += skip ? " ".repeat(n.data.length) : n.data;
   }
   flush();
-  st.tts.sentences = out;
+  st.tts.sentences = out.filter((x) => /[\p{L}\p{N}]/u.test(x.text));
 }
 function splitRegex(t) {
   const out = [];
@@ -1214,6 +1373,7 @@ function splitRegex(t) {
 function startTTS(fromOff) {
   const st = S;
   if (!("speechSynthesis" in window)) { toast("Read-aloud isn't supported in this browser."); return; }
+  AB.pause();
   stopAuto(st);
   st.tts = st.tts || { on: false, paused: false, idx: 0, sentences: [], rate: store.get("ttsRate", 1), token: 0, sleepAt: 0, sleepChapter: false };
   st.tts.on = true; st.tts.paused = false;
@@ -1240,10 +1400,21 @@ function speak() {
   }
   const token = ++t.token;
   try { if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel(); } catch {}
-  const u = new SpeechSynthesisUtterance(s.text);
+  const spoken = pronounce(s.text);
+  const u = new SpeechSynthesisUtterance(spoken.text);
   const v = pickVoice(st.flow.lang);
   if (v) { u.voice = v; u.lang = v.lang; } else u.lang = st.flow.lang || "en";
   u.rate = t.rate;
+  if (st.prefs.ttsWords !== false && hasHL()) {
+    u.onboundary = (e) => {
+      if (token !== t.token || e.name && e.name !== "word") return;
+      const src = spoken.map(e.charIndex);
+      const rest = s.text.slice(src);
+      const len = e.charLength && !spoken.changed ? e.charLength : (rest.match(/^[\p{L}\p{N}’'\-]+/u) || [""])[0].length || 1;
+      const r = rangeFor(s.start + src, s.start + src + len);
+      if (r) CSS.highlights.set("fb-word", new Highlight(r));
+    };
+  }
   let done = false;
   const advance = () => { if (done || token !== t.token || !t.on || t.paused) return; done = true; t.idx++; speak(); };
   u.onend = advance;
@@ -1290,7 +1461,7 @@ function stopTTS(st) {
   if (!st || !st.tts) return;
   st.tts.on = false; st.tts.token++;
   try { speechSynthesis.cancel(); } catch {}
-  if (hasHL()) CSS.highlights.delete("fb-tts");
+  if (hasHL()) { CSS.highlights.delete("fb-tts"); CSS.highlights.delete("fb-word"); }
   st.ttsBtn.classList.remove("on");
   st.root.classList.remove("speaking");
   if ("mediaSession" in navigator) { navigator.mediaSession.playbackState = "none"; try { navigator.mediaSession.metadata = null; } catch {} }
@@ -1346,6 +1517,11 @@ function ttsPanel() {
     h("label.field", h("span", "Voice"), voiceSel),
     h("label.field", h("span", "Speed ", rateOut), rate),
     h("label.field", h("span", "Sleep timer"), sleepSel),
+    h("div.row.wrap",
+      h("button.btn.ghost.sm", { type: "button", onclick: () => pronDialog() }, "Pronunciations…"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => ACTIONS.audiobook() }, "Human-read audiobook (LibriVox)")),
+    h("label.row.tg", h("span.grow", "Highlight each word", h("span.small.muted.block", "When the voice reports word positions")), h("span.switch", h("input", { type: "checkbox", checked: st.prefs.ttsWords !== false, onchange: (e) => setReaderPref("ttsWords", e.target.checked) }), h("i"))),
+    h("label.row.tg", h("span.grow", "Skip footnote markers"), h("span.switch", h("input", { type: "checkbox", checked: st.prefs.ttsSkipNotes !== false, onchange: (e) => { setReaderPref("ttsSkipNotes", e.target.checked); if (st.tts && st.tts.on) { const cur = st.tts.sentences[st.tts.idx]; buildSentences(); if (cur) st.tts.idx = Math.max(0, st.tts.sentences.findIndex((x) => x.end > cur.start)); } } }), h("i"))),
     !vs.length ? h("p.small.muted", "No voices found yet. Your device's text-to-speech voices appear here once the browser loads them.") : null));
   if (!vs.length && "speechSynthesis" in window) speechSynthesis.addEventListener("voiceschanged", () => { if (S === st && !st.panel.hidden && st.panel.querySelector(".rd-tts")) ttsPanel(); }, { once: true });
   updateTtsPanel();
@@ -1411,3 +1587,241 @@ function autoControls(on) {
     iconBtn("stop", "Stop", () => { stopAuto(st); }));
   st.root.append(bar);
 }
+
+/* ============================================================ footnotes */
+
+function isNoteRef(a) {
+  const type = a.getAttribute("epub:type") || a.getAttribute("role") || "";
+  if (/noteref|doc-noteref/.test(type) || a.classList.contains("noteref")) return true;
+  const t = a.textContent.trim();
+  if (a.closest("sup") && t.length <= 6) return true;
+  return /^[\[(]?(\d{1,3}|[*†‡§¶]|[a-z])[\])]?$/i.test(t) && /note|fn|foot/i.test(a.dataset.href + " " + a.className);
+}
+
+async function footnotePopup(a) {
+  const st = S;
+  const r = st.book.resolve(st.ch, a.dataset.href);
+  if (!r || r.external) { followLink(a.dataset.href); return; }
+  let el = null;
+  try {
+    const root = r.index === st.ch ? st.flow : await st.book.chapter(r.index);
+    el = r.frag ? root.querySelector("#" + CSS.escape(ID_PREFIX + r.frag)) : null;
+  } catch {}
+  if (!el) { followLink(a.dataset.href); return; }
+  // The anchor is often an empty <a id> or a back-link inside the note's paragraph.
+  let box = el;
+  if (!box.textContent.trim() || box.localName === "a" || box.localName === "span") box = el.closest("li, aside, dd, [epub\\:type~='footnote'], [epub\\:type~='endnote'], .footnote, .note, p, div") || el;
+  const clone = box.cloneNode(true);
+  clone.querySelectorAll("a").forEach((x) => { if (/^\s*(↩|\^|\[?\d+\]?|back)\s*$/i.test(x.textContent)) x.remove(); else x.replaceWith(...x.childNodes); });
+  clone.querySelectorAll("[id]").forEach((x) => x.removeAttribute("id"));
+  let text = clone.textContent.replace(/\s+/g, " ").trim();
+  if (!text) { followLink(a.dataset.href); return; }
+  if (text.length > 1600) { clone.textContent = text.slice(0, 1600) + "…"; }
+  const v = await dialog({ title: "Note " + a.textContent.trim().replace(/[\[\]()]/g, ""), body: h("div.footnote-pop.ch-root", clone),
+    actions: [{ label: "Go to note", value: "go" }, { label: "Close", primary: true }] });
+  if (v === "go") followLink(a.dataset.href);
+}
+
+/* ============================================================ bionic */
+// Bold the first part of each word (about 40%) to guide the eye. Text content
+// is unchanged, so positions, highlights and search still line up.
+function bionic(root) {
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (/\S/.test(n.data) && !n.parentElement.closest("pre, code, h1, h2, h3, h4, h5, h6, b.bio") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT) });
+  const list = [];
+  while (tw.nextNode()) list.push(tw.currentNode);
+  for (const n of list) {
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    for (const m of n.data.matchAll(/[\p{L}\p{N}][\p{L}\p{N}’'\-]*/gu)) {
+      const w = m[0];
+      const k = w.length <= 3 ? 1 : Math.ceil(w.length * 0.4);
+      if (m.index > last) frag.append(n.data.slice(last, m.index));
+      const b = document.createElement("b"); b.className = "bio"; b.textContent = w.slice(0, k);
+      frag.append(b, w.slice(k));
+      last = m.index + w.length;
+    }
+    if (last < n.data.length) frag.append(n.data.slice(last));
+    n.replaceWith(frag);
+  }
+}
+
+/* ============================================================ ruler */
+function buildRuler(st) {
+  const ruler = h("div.rd-ruler", { "aria-hidden": "true" }, h("div.rr-top"), h("div.rr-band", h("span.rr-grip")), h("div.rr-bot"));
+  st.stage.append(ruler);
+  st.ruler = ruler;
+  const band = ruler.querySelector(".rr-band");
+  band.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    st.rulerDrag = true; band.setPointerCapture(e.pointerId);
+    const move = (ev) => { st.rulerY = ev.clientY - st.stage.getBoundingClientRect().top; placeRuler(); };
+    const up = () => { st.rulerDrag = false; band.removeEventListener("pointermove", move); band.removeEventListener("pointerup", up); };
+    band.addEventListener("pointermove", move); band.addEventListener("pointerup", up);
+  });
+  placeRuler();
+}
+function lineHeightPx() { const st = S; return (parseFloat(st.root.style.getPropertyValue("--rd-size")) || 18) * (st.prefs.line || 1.6); }
+function placeRuler() {
+  const st = S;
+  if (!st || !st.ruler) return;
+  const H = st.stage.clientHeight;
+  const bandH = lineHeightPx() * clamp(st.prefs.rulerLines || 3, 1, 8);
+  if (st.rulerY == null) st.rulerY = H * 0.35;
+  const top = clamp(st.rulerY - bandH / 2, 0, Math.max(0, H - bandH));
+  st.ruler.style.setProperty("--rr-top", top + "px");
+  st.ruler.style.setProperty("--rr-h", bandH + "px");
+}
+function moveRuler(d) {
+  const st = S;
+  if (!st.prefs.ruler) { setReaderPref("ruler", true); return; }
+  st.rulerY = (st.rulerY == null ? st.stage.clientHeight * 0.35 : st.rulerY) + d * lineHeightPx();
+  if (st.rulerY > st.stage.clientHeight) { st.rulerY = lineHeightPx(); next(); }
+  else if (st.rulerY < 0) { st.rulerY = st.stage.clientHeight - lineHeightPx(); prev(); }
+  placeRuler();
+}
+
+/* ============================================================ notes sidebar */
+function renderSidebar() {
+  const st = S;
+  if (!st) return;
+  let side = st.root.querySelector(".rd-side");
+  const on = !!st.prefs.sidebar;
+  st.root.classList.toggle("side-open", on);
+  if (!on) { if (side) side.remove(); return; }
+  if (!side) { side = h("aside.rd-side", { "aria-label": "Notes for this chapter" }); st.root.append(side); }
+  const hls = st.hl.filter((x) => x.ch === st.ch).sort((a, b) => a.start - b.start);
+  const bms = st.bm.filter((x) => x.ch === st.ch).sort((a, b) => a.off - b.off);
+  const items = [...hls.map((x) => ({ kind: "hl", at: x.start, x })), ...bms.map((x) => ({ kind: "bm", at: x.off, x }))].sort((a, b) => a.at - b.at);
+  side.replaceChildren(
+    h("div.rs-head", h("strong.grow.ellipsis", chapterTitle(st.ch)), iconBtn("close", "Hide sidebar", () => setReaderPref("sidebar", false))),
+    h("button.btn.ghost.sm.block", { type: "button", onclick: async () => {
+      const v = await noteDialog("", "");
+      if (!v) return;
+      const [a] = st.curRange || pageRange();
+      const text = st.index.root ? st.index.root.textContent.slice(a, a + 120).replace(/\s+/g, " ").trim() : "";
+      st.bm.push(await saveBookmark({ bookId: st.id, ch: st.ch, off: a, pct: bookFrac(), text, note: v, chTitle: chapterTitle(st.ch) }));
+      update(); renderSidebar();
+    } }, h("span", { html: icon("add"), style: "display:contents" }), "Note on this page"),
+    items.length ? h("div.rs-list", items.map(({ kind, x }) => h("button.rs-item" + (kind === "hl" ? ".c-" + (x.color || "yellow") : ".bm"), { type: "button", onclick: () => kind === "hl" ? renderChapter(x.ch, { at: x.start, flash: [x.start, x.end] }) : renderChapter(x.ch, { at: x.off }) },
+      kind === "hl" ? h("span.qt", x.text.length > 220 ? x.text.slice(0, 220) + "…" : x.text) : h("span.small.muted", h("span", { html: icon("bookmark"), style: "display:contents" }), " " + (x.text || "").slice(0, 80) + "…"),
+      x.note ? h("span.nt", x.note) : null))) : h("p.small.muted", "No highlights or notes in this chapter yet. Select text to highlight it."));
+}
+
+/* ============================================================ side by side */
+// A second book next to this one (e.g. the original and a translation),
+// following along by chapter and position.
+async function parallelBook() {
+  const st = S;
+  if (st.par) { closeParallel(); return; }
+  const { allBooks } = await import("./store.js");
+  const books = (await allBooks()).filter((b) => b.downloaded && b.id !== st.id && !/^(pdf|cbz)$/.test(b.format || ""));
+  if (!books.length) { toast("Download a second book first (for example the same book in another language)."); return; }
+  const words = st.record.title.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
+  const score = (b) => (b.author && st.record.author && b.author.split(" ").pop() === st.record.author.split(" ").pop() ? 2 : 0) + words.filter((w) => b.title.toLowerCase().includes(w)).length;
+  books.sort((a, b) => score(b) - score(a));
+  let close;
+  const pick = await new Promise((res) => {
+    dialog({ title: "Read side by side with…", wide: true, body: h("div.stack",
+      h("p.small.muted", "Pick a second book, such as the original-language edition or another translation. It follows along chapter by chapter."),
+      h("div.list", books.slice(0, 40).map((b) => h("button.item", { type: "button", onclick: () => { close(); res(b); } }, h("span.meta", h("span.title", b.title), h("span.sub", [b.author, b.lang].filter(Boolean).join(" · ")))))),
+      h("p.small.muted", "Tip: search for the title with a language filter to download a translation.")),
+      actions: [{ label: "Cancel" }], onOpen: (_b, c) => { close = () => { c(); }; } }).then(() => res(null));
+  });
+  if (!pick || S !== st) return;
+  try {
+    const { openStored } = await import("./books.js");
+    const { book, record } = await openStored(pick.id);
+    const pane = h("div.rd-par", { lang: record.lang || book.meta.lang || "" },
+      h("div.rp-head", h("strong.grow.ellipsis", record.title), iconBtn("close", "Close side-by-side", closeParallel)),
+      h("div.rp-body"));
+    st.par = { book, record, pane, ch: -1, weights: book.spine.map((x) => x.size) };
+    st.root.append(pane);
+    st.root.classList.add("par-open");
+    setTimeout(() => { if (S === st) { const off = st.curRange ? st.curRange[0] : 0; layout(); goToOffset(off); syncParallel(true); } }, 60);
+  } catch (e) { toast("Couldn't open that book: " + e.message); }
+}
+function closeParallel() {
+  const st = S;
+  if (!st || !st.par) return;
+  st.par.pane.remove(); st.par.book.close(); st.par = null;
+  st.root.classList.remove("par-open");
+  setTimeout(() => { if (S === st) { const off = st.curRange ? st.curRange[0] : 0; layout(); goToOffset(off); } }, 60);
+}
+async function syncParallel(chapterChanged) {
+  const st = S;
+  if (!st || !st.par) return;
+  const P2 = st.par, n1 = st.book.spine.length, n2 = P2.book.spine.length;
+  // Same structure: same chapter number. Otherwise: same position in the book.
+  let ch2;
+  if (Math.abs(n1 - n2) <= 2) ch2 = clamp(st.ch - (n1 - n2 > 0 ? Math.min(n1 - n2, st.ch) : 0), 0, n2 - 1);
+  else {
+    const f = bookFrac(); let acc = 0; const tot = P2.weights.reduce((a, b) => a + b, 0) || 1;
+    ch2 = P2.weights.findIndex((w) => (acc += w) / tot >= f); if (ch2 < 0) ch2 = n2 - 1;
+  }
+  const body = P2.pane.querySelector(".rp-body");
+  if (ch2 !== P2.ch) {
+    P2.ch = ch2;
+    try { const root = await P2.book.chapter(ch2); if (S !== st || !st.par) return; body.replaceChildren(root); } catch { body.replaceChildren(h("p.muted", "Couldn't open this chapter.")); }
+  }
+  const max = body.scrollHeight - body.clientHeight;
+  if (max > 0) body.scrollTop = chapterFrac() * max;
+}
+
+/* ============================================================ audiobook sync */
+function spineTitles() { const st = S; return st.book.spine.map((_, i) => ({ title: chapterTitle(i) })); }
+async function followAudio(a, force = false) {
+  const st = S;
+  if (!st || !a) return;
+  const ab = await AB.loadAudiobook(a.abId).catch(() => null);
+  if (!ab || S !== st) return;
+  const ch = AB.chapterForTrack(ab.tracks, a.track, spineTitles());
+  if (ch !== st.ch || force) renderChapter(ch, { at: 0, dir: ch > st.ch ? 1 : -1 });
+}
+
+/* ============================================================ pronunciation */
+// Your own pronunciations for read-aloud ("Hermione" -> "her my oh nee").
+// Returns the text to speak and a map from spoken positions back to the book's.
+const prons = () => store.get("pron", []);
+function pronounce(text) {
+  const list = prons().filter((p) => p.from && p.to);
+  if (!list.length) return { text, map: (i) => i, changed: false };
+  const re = new RegExp(`\\b(${list.map((p) => p.from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`, "giu");
+  const segs = [];
+  let out = "", last = 0, m;
+  while ((m = re.exec(text))) {
+    out += text.slice(last, m.index);
+    const p = list.find((x) => x.from.toLowerCase() === m[0].toLowerCase());
+    segs.push({ o: out.length, ol: p.to.length, s: m.index, sl: m[0].length });
+    out += p.to;
+    last = m.index + m[0].length;
+  }
+  out += text.slice(last);
+  const map = (i) => {
+    let shift = 0;
+    for (const g of segs) {
+      if (i < g.o) break;
+      if (i < g.o + g.ol) return g.s;
+      shift += g.sl - g.ol;
+    }
+    return clamp(i + shift, 0, text.length);
+  };
+  return { text: out, map, changed: segs.length > 0 };
+}
+function pronDialog() {
+  const body = h("div.stack");
+  const render = () => {
+    const list = prons();
+    const from = h("input.input", { placeholder: "Word in the book", "aria-label": "Word" });
+    const to = h("input.input", { placeholder: "Say it like…", "aria-label": "Pronunciation" });
+    body.replaceChildren(
+      h("p.small.muted", "Teach read-aloud how to say names and words. Spell them the way they sound."),
+      list.length ? h("div.list", list.map((p, i) => h("div.item", h("span.meta", h("span.title", p.from), h("span.sub", "→ " + p.to)),
+        iconBtn("volume", "Try it", () => { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(p.to); const v = pickVoice(S && S.flow.lang); if (v) u.voice = v; speechSynthesis.speak(u); } catch {} }),
+        iconBtn("delete", "Remove", () => { store.set("pron", list.filter((_, j) => j !== i)); render(); })))) : null,
+      h("form.row.wrap", { onsubmit: (e) => { e.preventDefault(); if (!from.value.trim() || !to.value.trim()) return; store.set("pron", [...list.filter((p) => p.from.toLowerCase() !== from.value.trim().toLowerCase()), { from: from.value.trim(), to: to.value.trim() }]); render(); } },
+        h("div.grow", from), h("div.grow", to), h("button.btn.primary", { type: "submit" }, "Add")));
+  };
+  render();
+  dialog({ title: "Pronunciations", body, actions: [{ label: "Done" }] });
+}
+const plural2 = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;

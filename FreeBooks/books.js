@@ -6,6 +6,7 @@ import { getBook, saveBook, putFile, getFile, files, patchBook, emit } from "./s
 import { downloadItem } from "./sources.js";
 import { openBookFile, formatOf } from "./formats.js";
 import { canUnzip } from "./zip.js";
+import { currentProfileId } from "./profiles.js";
 
 const authorOf = (item) => (item.authors || []).map((a) => a.name).join(", ") || item.author || "";
 
@@ -22,7 +23,7 @@ const pickFormats = (f) => Object.fromEntries(Object.entries(f).filter(([k]) => 
 
 export async function addToLibrary(item, status = "want") {
   let b = await getBook(item.key);
-  if (!b) b = recordFor(item);
+  if (!b) { b = recordFor(item); b.profile = currentProfileId(); }
   if (status) b.status = status;
   await saveBook(b);
   return b;
@@ -54,7 +55,7 @@ async function doDownload(item, { images = true, quiet = false } = {}) {
       },
     });
     label.textContent = "Preparing the book…";
-    let b = (await getBook(item.key)) || recordFor(item);
+    let b = (await getBook(item.key)) || Object.assign(recordFor(item), { profile: currentProfileId() });
     b.format = format; b.size = blob.size; b.downloaded = true; b.note = note || ""; b.downloadedAt = Date.now();
     if (!b.status) b.status = "reading";
     await putFile(b.id, blob);
@@ -80,6 +81,10 @@ async function enrichFromFile(b, blob, { overwrite = false } = {}) {
     if (!b.lang) b.lang = m.lang;
     if (m.description && !b.description) b.description = m.description;
     if (m.subjects && m.subjects.length && !(b.subjects || []).length) b.subjects = m.subjects;
+    if (m.series && !b.series) b.series = { name: m.series, n: parseFloat(m.number) || null };
+    if (m.rtl) b.rtl = true;
+    if (book.pages) b.pages = book.pages.length;
+    if (book.pageCount) b.pages = book.pageCount;
     b.chapters = book.spine.length;
     b.weightTotal = book.spine.reduce((s, x) => s + x.size, 0);
     const cb = await book.coverBlob().catch(() => null);
@@ -90,17 +95,17 @@ async function enrichFromFile(b, blob, { overwrite = false } = {}) {
   } catch (e) { console.warn("FreeBooks: couldn't read book details", e); }
 }
 
-// Import the user's own files (EPUB, TXT, HTML, Markdown). They stay on this device. Returns records.
-export async function importFiles(list) {
+// Import the user's own files (EPUB, PDF, CBZ comics, FB2, TXT, HTML, Markdown). They stay on this device. Returns records.
+export async function importFiles(list, extra = {}) {
   const out = [];
   for (const f of list) {
     const format = formatOf(f.name, f.type);
-    if (!format) { toast(`"${f.name}" isn't a book file FreeBooks can open (EPUB, TXT, HTML or Markdown).`); continue; }
+    if (!format) { toast(`"${f.name}" isn't a book file FreeBooks can open (EPUB, PDF, CBZ, FB2, TXT, HTML or Markdown).`); continue; }
     const id = "local:" + (await hashFile(f));
     let b = await getBook(id);
     if (b && b.downloaded) { out.push(b); continue; }
     const name = f.name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim();
-    b = b || { id, title: name, author: "", lang: "", cover: null, subjects: [], source: { kind: "local", id: f.name }, added: Date.now(), status: "reading", shelves: [], readSec: 0 };
+    b = b || { id, title: name, author: "", lang: "", cover: null, subjects: [], source: { kind: "local", id: f.name, ...(extra.source || {}) }, added: Date.now(), status: "reading", shelves: [], readSec: 0, profile: currentProfileId() };
     b.format = format; b.size = f.size; b.downloaded = true; b.fileName = f.name;
     await putFile(id, f);
     await enrichFromFile(b, f, { overwrite: true });

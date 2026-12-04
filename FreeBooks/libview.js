@@ -5,8 +5,11 @@ import { store, allBooks, allProgress, allShelves, saveShelf, deleteShelf, patch
 import { importFiles, download, itemFromRecord } from "./books.js";
 import { tile, emptyState, btn, go, bookHref, readHref, STATUS, plural, cover } from "./ui.js";
 import { highlightsMarkdown } from "./reader.js";
+import { myBooks, multiProfile, currentProfile, profilesDialog } from "./profiles.js";
+import { challengesSection, wrapDialog, starsText } from "./journal.js";
+import { exportCsv, quoteCardDialog } from "./review.js";
 
-export const IMPORT_ACCEPT = ".epub,.txt,.text,.md,.markdown,.html,.htm,.xhtml,application/epub+zip,text/plain,text/markdown,text/html";
+export const IMPORT_ACCEPT = ".epub,.pdf,.cbz,.fb2,.fbz,.zip,.txt,.text,.md,.markdown,.html,.htm,.xhtml,application/epub+zip,text/plain,text/markdown,text/html,application/pdf";
 export async function importDialog() {
   const fs = await pickFiles({ accept: IMPORT_ACCEPT, multiple: true });
   if (!fs.length) return;
@@ -53,7 +56,7 @@ export function bookMenu(e, b, refresh) {
 
 /* --------------------------------------------------------------- library */
 
-const SORTS = [["recent", "Recently read"], ["added", "Recently added"], ["title", "Title"], ["author", "Author"], ["progress", "Progress"]];
+const SORTS = [["recent", "Recently read"], ["added", "Recently added"], ["title", "Title"], ["author", "Author"], ["progress", "Progress"], ["rating", "Your rating"], ["series", "Series"]];
 
 export async function libraryPage(q = {}) {
   if (q.import) setTimeout(importDialog, 200);
@@ -61,7 +64,7 @@ export async function libraryPage(q = {}) {
   const filter = q.f || store.get("libFilter", "all");
   const sort = store.get("libSort", "recent");
   const view = store.get("libView", "grid");
-  const [books, prog, shelves, stats] = await Promise.all([allBooks(), allProgress(), allShelves(), allStats()]);
+  const [books, prog, shelves, stats] = await Promise.all([myBooks(), allProgress(), allShelves(), allStats()]);
   const refresh = () => dispatchEvent(new HashChangeEvent("hashchange"));
   const g = goal();
   const year = new Date().getFullYear();
@@ -70,6 +73,7 @@ export async function libraryPage(q = {}) {
   const streak = streakOf(stats);
 
   page.append(h("div.page-head", h("h1", "Your library"),
+    multiProfile() ? h("button.chip.profile-chip", { type: "button", title: "Switch profile", onclick: () => profilesDialog() }, h("span.pf-dot", { style: { background: currentProfile().color || "var(--accent)" } }), currentProfile().name) : null,
     btn("primary", "upload", "Import", importDialog),
     h("button.icon-btn", { type: "button", title: view === "grid" ? "List view" : "Grid view", "aria-label": "Change view", html: icon(view === "grid" ? "queue" : "grid"), onclick: () => { store.set("libView", view === "grid" ? "list" : "grid"); refresh(); } })));
 
@@ -83,7 +87,7 @@ export async function libraryPage(q = {}) {
     h("span.small.muted.see", "Stats ›")));
 
   if (!books.length) {
-    page.append(emptyState("book", "Your library is empty", "Find a free classic, or import your own EPUB, text, HTML or Markdown files. Drag them onto this window too.",
+    page.append(emptyState("book", "Your library is empty", "Find a free classic, or import your own EPUB, PDF, comic (CBZ), FB2, text, HTML or Markdown files. Drag them onto this window too.",
       h("a.btn.primary", { href: "#/" }, "Discover books"), btn("", "upload", "Import files", importDialog)));
     return page;
   }
@@ -100,12 +104,12 @@ export async function libraryPage(q = {}) {
       h("span.icon-btn.fill.lg", { html: icon("book") })));
   }
 
-  const counts = { all: books.length, reading: books.filter((b) => b.status === "reading").length, want: books.filter((b) => b.status === "want").length, finished: books.filter((b) => b.status === "finished").length, downloaded: books.filter((b) => b.downloaded).length, mine: books.filter((b) => b.source && b.source.kind === "local").length };
+  const counts = { all: books.length, reading: books.filter((b) => b.status === "reading").length, want: books.filter((b) => b.status === "want").length, finished: books.filter((b) => b.status === "finished").length, dnf: books.filter((b) => b.status === "dnf").length, downloaded: books.filter((b) => b.downloaded).length, mine: books.filter((b) => b.source && b.source.kind === "local").length };
   const chip = (id, label) => h("a.chip" + (filter === id ? ".on" : ""), { href: "#/library?f=" + encodeURIComponent(id), onclick: () => store.set("libFilter", id) }, label);
   const search = h("input.input", { type: "search", placeholder: "Filter by title or author", "aria-label": "Filter library", value: q.q || "" });
   const sortSel = h("select.input.sm-select", { "aria-label": "Sort", onchange: () => { store.set("libSort", sortSel.value); refresh(); } }, SORTS.map(([v, l]) => h("option", { value: v, selected: v === sort }, l)));
   page.append(
-    h("div.chips.lib-chips", chip("all", `All ${counts.all}`), chip("reading", `Reading ${counts.reading}`), chip("want", `Want to read ${counts.want}`), chip("finished", `Finished ${counts.finished}`),
+    h("div.chips.lib-chips", chip("all", `All ${counts.all}`), chip("reading", `Reading ${counts.reading}`), chip("want", `Want to read ${counts.want}`), chip("finished", `Finished ${counts.finished}`), counts.dnf ? chip("dnf", `Did not finish ${counts.dnf}`) : null,
       chip("downloaded", `On this device ${counts.downloaded}`), counts.mine ? chip("mine", `My files ${counts.mine}`) : null,
       ...shelves.map((s) => chip("shelf:" + s.id, `${s.name} ${books.filter((b) => (b.shelves || []).includes(s.id)).length}`)),
       h("button.chip.add-chip", { type: "button", onclick: async () => { const n = await promptDialog("New shelf", { placeholder: "e.g. Summer reading", okLabel: "Create" }); if (n && n.trim()) { const s = await saveShelf({ name: n.trim() }); store.set("libFilter", "shelf:" + s.id); go("#/library?f=shelf:" + s.id); } } }, "+ Shelf")),
@@ -124,6 +128,8 @@ export async function libraryPage(q = {}) {
     title: (a, b) => a.title.replace(/^(the|a|an)\s+/i, "").localeCompare(b.title.replace(/^(the|a|an)\s+/i, "")),
     author: (a, b) => (a.author || "").split(/\s+/).pop().localeCompare((b.author || "").split(/\s+/).pop()) || a.title.localeCompare(b.title),
     progress: (a, b) => ((prog[b.id] || {}).pct || 0) - ((prog[a.id] || {}).pct || 0),
+    rating: (a, b) => (b.rating || 0) - (a.rating || 0) || (b.lastOpened || 0) - (a.lastOpened || 0),
+    series: (a, b) => (a.series ? 0 : 1) - (b.series ? 0 : 1) || ((a.series || {}).name || "").localeCompare((b.series || {}).name || "") || ((a.series || {}).n || 0) - ((b.series || {}).n || 0) || a.title.localeCompare(b.title),
   };
   list.sort(by[sort] || by.recent);
   const box = h("div");
@@ -140,14 +146,14 @@ export async function libraryPage(q = {}) {
         const p = prog[b.id];
         return h("div.item.lib-row",
           h("a.thumb.cv", { href: b.downloaded ? readHref(b.id) : bookHref(b.id), "aria-label": b.title }, cover(b, { size: "mini" })),
-          h("a.meta", { href: b.downloaded ? readHref(b.id) : bookHref(b.id) }, h("span.title", b.title), h("span.sub", [b.author, b.status ? STATUS[b.status] : null, p ? Math.floor(p.pct * 100) + "%" : null, !b.downloaded ? "Not downloaded" : null].filter(Boolean).join(" · "))),
+          h("a.meta", { href: b.downloaded ? readHref(b.id) : bookHref(b.id) }, h("span.title", b.title), h("span.sub", [b.author, b.status ? STATUS[b.status] : null, b.rating ? starsText(b.rating) : null, b.series ? `${b.series.name}${b.series.n ? " #" + b.series.n : ""}` : null, p ? Math.floor(p.pct * 100) + "%" : null, !b.downloaded ? "Not downloaded" : null].filter(Boolean).join(" · "))),
           iconBtn("more", "Options", (e) => bookMenu(e, b, refresh)));
       })));
     } else {
       box.replaceChildren(h("div.grid.books", shown.map((b) => {
         const p = prog[b.id];
         const t = tile(b, { href: b.downloaded ? readHref(b.id) : bookHref(b.id), progress: p ? p.pct : null,
-          badge: b.status === "finished" ? "Finished" : !b.downloaded ? "Cloud" : b.source && b.source.kind === "local" ? "Mine" : null,
+          badge: b.status === "finished" ? (b.rating ? starsText(b.rating) : "Finished") : b.status === "dnf" ? "DNF" : b.format === "pdf" ? "PDF" : b.format === "cbz" ? "Comic" : !b.downloaded ? "Cloud" : b.source && b.source.kind === "local" ? "Mine" : null,
           sub: p && b.status !== "finished" ? `${Math.floor(p.pct * 100)}% · ${b.author || ""}` : b.author || "Unknown author",
           onmenu: (e) => bookMenu(e, b, refresh) });
         t.querySelector(".art").append(h("button.tile-more", { type: "button", "aria-label": "Options for " + b.title, html: icon("more"), onclick: (e) => { e.preventDefault(); e.stopPropagation(); bookMenu(e, b, refresh); } }));
@@ -170,7 +176,7 @@ function ring(frac, big, small) {
 
 export async function statsPage() {
   const page = h("div.page.stats");
-  const [stats, books] = await Promise.all([allStats(), allBooks()]);
+  const [stats, books] = await Promise.all([allStats(), myBooks()]);
   const g = goal();
   const days = Object.keys(stats).sort();
   const sum = (pred, k = "sec") => days.filter(pred).reduce((s, d) => s + (stats[d][k] || 0), 0);
@@ -208,7 +214,7 @@ export async function statsPage() {
   const goalBooks = h("input.input", { type: "number", min: "1", max: "500", value: String(g.books), "aria-label": "Books per year" });
   const goalMin = h("input.input", { type: "number", min: "1", max: "600", value: String(g.minutes), "aria-label": "Minutes per day" });
   page.append(
-    h("div.page-head", h("h1", "Reading stats")),
+    h("div.page-head", h("h1", "Reading stats"), btn("primary", "photo", `${now.getFullYear()} in books`, () => wrapDialog(now.getFullYear()))),
     h("div.stat-grid",
       tilesEl("Today", fmt.duration(todaySec), `goal ${g.minutes} min`),
       tilesEl("This week", fmt.duration(weekSec)),
@@ -225,6 +231,7 @@ export async function statsPage() {
     h("div.section", h("h2", "Books finished by year")),
     Object.keys(perYear).length ? h("div.list", Object.entries(perYear).sort((a, b) => String(b[0]).localeCompare(String(a[0]))).map(([y, n]) => h("div.item", h("span.meta", h("span.title", String(y))), h("span.badge", plural(n, "book"))))) : h("p.muted.small", "Finish a book (or mark one as finished) and it shows up here."),
     finished.length ? h("div.shelf.books.pt", finished.sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0)).slice(0, 20).map((b) => tile(b, { sub: b.finishedAt ? new Date(b.finishedAt).toLocaleDateString() : "" }))) : null,
+    challengesSection(books, () => dispatchEvent(new HashChangeEvent("hashchange"))),
     h("div.section", h("h2", "Goals")),
     h("form.card.row.wrap.goals", { onsubmit: (e) => { e.preventDefault(); store.set("goal", { books: clamp(+goalBooks.value || 12, 1, 500), minutes: clamp(+goalMin.value || 20, 1, 600) }); toast("Goals saved."); } },
       h("label.field.grow", h("span", "Books per year"), goalBooks), h("label.field.grow", h("span", "Minutes per day"), goalMin), h("button.btn.primary", { type: "submit" }, "Save")),
@@ -238,7 +245,9 @@ export async function statsPage() {
 
 export async function notesPage() {
   const page = h("div.page");
-  const [hls, books] = await Promise.all([allHighlights(), allBooks()]);
+  const [all, books, mine] = await Promise.all([allHighlights(), allBooks(), myBooks()]);
+  const vis = new Set(mine.map((b) => b.id)), known = new Set(books.map((b) => b.id));
+  const hls = all.filter((x) => vis.has(x.bookId) || !known.has(x.bookId));
   const byBook = new Map();
   for (const x of hls) { if (!byBook.has(x.bookId)) byBook.set(x.bookId, []); byBook.get(x.bookId).push(x); }
   const bk = Object.fromEntries(books.map((b) => [b.id, b]));
@@ -246,7 +255,9 @@ export async function notesPage() {
     hls.length ? btn("ghost", "download", "Export all", () => {
       const md = [...byBook.entries()].map(([id, list]) => highlightsMarkdown(bk[id] || { title: "Unknown book" }, list)).join("\n\n---\n\n");
       downloadBlob(new Blob([md], { type: "text/markdown" }), `freebooks-highlights-${today()}.md`);
-    }) : null));
+    }) : null,
+    hls.length ? btn("ghost", "download", "CSV", () => exportCsv(hls.map((x) => ({ ...x, book: bk[x.bookId] })))) : null,
+    hls.length ? h("a.btn.primary", { href: "#/review" }, "Daily review") : null));
   if (!hls.length) { page.append(emptyState("note", "No highlights yet", "While reading, select text and pick a colour. Your highlights and notes from every book collect here.")); return page; }
   const q = h("input.input", { type: "search", placeholder: "Search your highlights", "aria-label": "Search highlights" });
   const box = h("div.stack");
@@ -261,7 +272,8 @@ export async function notesPage() {
           iconBtn("chat", "Send to FreeMessenger", () => { const md = highlightsMarkdown(b, items); sendToMessenger({ text: md.length > 3500 ? md.slice(0, 3500) + "\n…" : md }); }),
           iconBtn("download", "Export Markdown", () => downloadBlob(new Blob([highlightsMarkdown(b, items)], { type: "text/markdown" }), `${b.title.replace(/[^\w\- ]+/g, "").slice(0, 60)} - highlights.md`))),
         h("div.nb-list", items.map((x) => h("a.nb-item", { href: b.downloaded ? `#/read/${encodeURIComponent(id)}?ch=${x.ch}&off=${x.start}` : bookHref(id) },
-          h("span.swatch.c-" + x.color), h("span.grow", h("span.qt", x.text.length > 300 ? x.text.slice(0, 300) + "…" : x.text), x.note ? h("span.nt", x.note) : null, h("span.small.muted", x.chTitle || ""))))));
+          h("span.swatch.c-" + x.color), h("span.grow", h("span.qt", x.text.length > 300 ? x.text.slice(0, 300) + "…" : x.text), x.note ? h("span.nt", x.note) : null, h("span.small.muted", x.chTitle || "")),
+          h("button.icon-btn.nb-card", { type: "button", "aria-label": "Quote card", title: "Quote card", html: icon("photo"), onclick: (e) => { e.preventDefault(); e.stopPropagation(); quoteCardDialog(x.text, b, x.note); } })))));
     }));
   };
   q.addEventListener("input", render);

@@ -2,7 +2,7 @@
   "id": "./",
   "name": "FreeBooks",
   "short_name": "FreeBooks",
-  "description": "70,000+ free classic ebooks and your own EPUB, text, HTML and Markdown files, with a beautiful reader, highlights, notes and read-aloud. Free, no ads, no account.",
+  "description": "70,000+ free classic ebooks, free LibriVox audiobooks, and your own EPUB, PDF, comic (CBZ), FB2, text, HTML and Markdown files, with a beautiful reader, highlights, daily review, reading journal and read-aloud. Free, no ads, no account.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -81,6 +81,19 @@
       ]
     },
     {
+      "name": "Daily highlights review",
+      "short_name": "Review",
+      "description": "Revisit your highlights",
+      "url": "./#/review",
+      "icons": [
+        {
+          "src": "icons/note.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
       "name": "Highlights & notes",
       "short_name": "Notes",
       "description": "Everything you highlighted",
@@ -124,6 +137,16 @@
         "text/html": [
           ".html",
           ".htm"
+        ],
+        "application/pdf": [
+          ".pdf"
+        ],
+        "application/vnd.comicbook+zip": [
+          ".cbz"
+        ],
+        "application/x-fictionbook+xml": [
+          ".fb2",
+          ".fbz"
         ]
       },
       "launch_type": "single-client"
@@ -148,7 +171,13 @@
             "text/markdown",
             ".md",
             "text/html",
-            ".html"
+            ".html",
+            "application/pdf",
+            ".pdf",
+            "application/vnd.comicbook+zip",
+            ".cbz",
+            ".fb2",
+            ".fbz"
           ]
         }
       ]

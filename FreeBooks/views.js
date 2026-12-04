@@ -6,6 +6,11 @@ import { store, allBooks, getBook, allProgress, patchBook, allShelves, removeBoo
 import { addToLibrary, download, itemFromRecord } from "./books.js";
 import { tile, shelfRow, skeletons, emptyState, backLink, btn, errorBox, go, bookHref, readHref, authorHref, cover, STATUS, plural } from "./ui.js";
 import { shelfMenu } from "./libview.js";
+import { myBooks, isKid, kidFriendly } from "./profiles.js";
+import { highlightOfTheDay, dueToday, quoteCardDialog } from "./review.js";
+import { bornTodaySection, similarSection, LISTS } from "./discover.js";
+import { reviewBlock, starsText } from "./journal.js";
+import { chooseAudiobook, playAudiobook, audioPos } from "./audio.js";
 
 const searchBox = (value = "", autofocus = false) => {
   const input = h("input.input", { type: "search", name: "q", value, placeholder: "Search 70,000+ free books, authors, subjects", "aria-label": "Search books", enterkeyhint: "search", autocomplete: "off" });
@@ -29,7 +34,8 @@ function fill(el, promise, { empty = "Nothing here right now.", limit = 24, filt
 
 export async function homePage() {
   const page = h("div.page.home");
-  const [books, prog] = await Promise.all([allBooks(), allProgress()]);
+  if (isKid()) { go("#/kids"); return h("div.page"); }
+  const [books, prog] = await Promise.all([myBooks(), allProgress()]);
   const reading = books.filter((b) => b.status === "reading" && b.downloaded).sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0)).slice(0, 12);
   const mine = new Set(books.map((b) => b.id));
   const hour = new Date().getHours();
@@ -48,10 +54,27 @@ export async function homePage() {
         return tile(b, { href: readHref(b.id), progress: p ? p.pct : 0, sub: p ? `${Math.floor((p.pct || 0) * 100)}% · ${p.chTitle || ""}` : "Not started" });
       }))));
   }
+  // Highlight of the day + daily review (Readwise-style).
+  const hod = await highlightOfTheDay().catch(() => null);
+  if (hod) {
+    const due = await dueToday().catch(() => []);
+    page.append(h("section.card.hod",
+      h("div.row", h("p.eyebrow.grow", "Highlight of the day"), h("button.icon-btn", { type: "button", "aria-label": "Make a quote card", title: "Quote card", html: icon("photo"), onclick: () => quoteCardDialog(hod.text, hod.book || {}, hod.note) })),
+      h("blockquote.hod-q", hod.text.length > 420 ? hod.text.slice(0, 420) + "…" : hod.text),
+      h("div.row.wrap", h("span.small.muted.grow", hod.book ? `${hod.book.title}${hod.book.author ? " · " + hod.book.author : ""}` : ""),
+        h("a.btn.sm" + (due.length ? ".primary" : ".ghost"), { href: "#/review" }, due.length ? `Review ${plural(due.length, "highlight")}` : "Daily review"))));
+  }
   const notMine = (it) => !mine.has(it.key);
   // Curated genre chips
   page.append(h("div.section", h("h2", "Browse by genre")), h("div.genres", CURATED.map((c) => h("a.genre", { href: "#/shelf/" + c.id }, h("span", { html: icon(c.icon), style: "display:contents" }), c.label))));
 
+  // Curated reading lists.
+  page.append(h("div.section", h("h2", "Reading lists"), h("a.small", { href: "#/lists" }, "All lists")),
+    h("div.genres", LISTS.map((l) => h("a.genre", { href: "#/lists?id=" + l.id }, h("span", { html: icon(l.icon), style: "display:contents" }), l.title)),
+      h("a.genre", { href: "#/lists" }, h("span", { html: icon("library"), style: "display:contents" }), "School reading by grade"),
+      h("a.genre", { href: "#/kids" }, h("span", { html: icon("heart"), style: "display:contents" }), "Kids' corner")));
+  const born = navigator.onLine !== false ? bornTodaySection() : null;
+  if (born) page.append(born);
   const sePop = h("div.shelf.books");
   const pgPop = h("div.shelf.books");
   const fresh = h("div.shelf.books");
@@ -70,7 +93,7 @@ export async function homePage() {
     h("div.section", h("h2", "Read in another language")),
     h("div.chips.wrap", LANGS.slice(2).map(([code, name]) => h("a.chip", { href: "#/browse?lang=" + code }, name))),
     h("div.section", h("h2", "Your own books")),
-    h("div.card.import-card", h("div.grow", h("h3", "Read your own EPUB, TXT, HTML and Markdown files"), h("p.small.muted", "They stay on this device. Drag files onto this window, or open them with FreeBooks once it's installed.")),
+    h("div.card.import-card", h("div.grow", h("h3", "Read your own EPUB, PDF, comics (CBZ), FB2, TXT, HTML and Markdown files"), h("p.small.muted", "They stay on this device. Drag files onto this window, or open them with FreeBooks once it's installed.")),
       h("a.btn.primary", { href: "#/library?import=1" }, h("span", { html: icon("upload"), style: "display:contents" }), "Import files")),
   );
   fill(fresh, randomPicks(mine), { limit: 18 });
@@ -114,6 +137,7 @@ export async function searchPage(q = {}) {
   try {
     const r = await searchAll(query, { lang });
     if (r.failed) throw new Error("Couldn't reach the book catalogues. Check your connection and try again.");
+    if (isKid()) { r.se = r.se.filter(kidFriendly); r.pg = r.pg.filter(kidFriendly); r.pgNext = false; }
     const parts = [];
     if (r.se.length) parts.push(h("div.section", h("h2", "Standard Ebooks"), h("span.small.muted", "beautiful editions")), h("div.grid.books", r.se.map((it) => tile(it))));
     let pgPage = 1;
@@ -126,6 +150,7 @@ export async function searchPage(q = {}) {
       if (!nx.next) more.remove();
     }) : null;
     if (r.pg.length) parts.push(h("div.section", h("h2", "Project Gutenberg"), r.via === "archive" ? h("span.small.muted", "via the Internet Archive mirror") : null), pgGrid, more);
+    if (!parts.length && isKid()) parts.push(emptyState("heart", "No children's books found", "Kids' profiles only show books for young readers. Try the Kids' corner."), h("a.btn.primary", { href: "#/kids" }, "Kids' corner"));
     if (!parts.length) parts.push(emptyState("search", "No books found", "Try a different spelling, an author's last name, or a subject like \"pirates\"."));
     body.replaceChildren(...parts);
   } catch (e) { body.replaceChildren(errorBox(e, () => go("#/search?q=" + encodeURIComponent(query) + "&t=" + Date.now()))); }
@@ -246,8 +271,17 @@ export async function bookPage({ key }) {
         else { await addToLibrary(it, "want"); toast("Added to Want to read."); }
         renderActions();
       }),
+      btn("ghost", "podcast", audioPos(key) ? "Keep listening" : "Listen free", () => listen()),
       h("button.icon-btn", { type: "button", title: "More", "aria-label": "More options", html: icon("more"), onclick: (e) => moreMenu(e) }));
-    statusRow.replaceChildren(...(r ? [h("span.badge", r.status ? STATUS[r.status] : "In your library"), r.downloaded ? h("span.badge.ok", "Downloaded · " + fmt.bytes(r.size || 0)) : null, r.note ? h("span.small.muted", r.note) : null] : []));
+    statusRow.replaceChildren(...(r ? [h("span.badge", r.status ? STATUS[r.status] : "In your library"), r.rating ? h("span.badge.stars-badge", { "aria-label": r.rating + " stars" }, starsText(r.rating)) : null, r.downloaded ? h("span.badge.ok", "Downloaded · " + fmt.bytes(r.size || 0)) : null, r.series && r.series.name ? h("a.badge", { href: "#/series?name=" + encodeURIComponent(r.series.name) }, r.series.name + (r.series.n ? " #" + r.series.n : "")) : null, r.note ? h("span.small.muted", r.note) : null] : []));
+  };
+  // LibriVox audiobook of this book (via the Internet Archive).
+  const listen = async () => {
+    const pos = audioPos(key);
+    const abId = pos && pos.abId ? pos.abId : await chooseAudiobook(title.replace(/[:;].*$/, ""), authors[0] ? authors[0].name : "");
+    if (!abId) return;
+    if (!(await getBook(key))) await addToLibrary(it, null);
+    playAudiobook(key, title, abId, pos && pos.abId === abId ? { track: pos.track, time: pos.time } : {});
   };
   const getIt = async (images) => {
     try {
@@ -281,6 +315,7 @@ export async function bookPage({ key }) {
         statusRow, progLine, actions, meta)),
     summary ? h("section.book-summary", h("h2", "About this book"), ...summary.split(/\n{2,}/).slice(0, 8).map((p) => h("p", p.replace(/\s*\(This is an automatically generated summary\.\)\s*/i, "")))) : null,
     olBox,
+    reviewBlock(key, it),
     subjects.length ? h("section", h("h2.sm-h", "Subjects"), h("div.chips.wrap", subjects.map((s) => h("a.chip", { href: "#/browse?topic=" + encodeURIComponent(s.replace(/\s*--.*$/, "").toLowerCase()) }, s.replace(/\s*--.*$/, ""))))) : null,
   );
   const bits = [];
@@ -309,6 +344,8 @@ export async function bookPage({ key }) {
         extra ? h("p.small.muted", extra, " · ", h("a", { href: ol.url, target: "_blank", rel: "noopener" }, "Open Library")) : null,
         !summary && ol.description ? h("div.book-summary", h("h2", "About this book"), h("p", ol.description.slice(0, 1200))) : null));
     }).catch(() => {});
+    const sim = similarSection({ ...it, subjects });
+    if (sim) page.append(sim);
     const moreGrid = h("div.shelf.books", skeletons(6));
     page.append(h("div.section", h("h2", "More by " + authors[0].name), h("a.small", { href: authorHref(authors[0].name) }, "Author page")), moreGrid);
     const last = authors[0].name.split(/\s+/).pop().toLowerCase();
