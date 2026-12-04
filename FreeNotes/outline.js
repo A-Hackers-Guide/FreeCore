@@ -73,6 +73,19 @@ export function moveItem(items, i, dir) {
   const next = items.slice(end, nEnd);
   return { items: [...items.slice(0, i), ...next, ...block, ...items.slice(nEnd)], index: i + next.length };
 }
+// Indices of item i's ancestors, outermost first (for zoom breadcrumbs).
+export function ancestorsOf(items, i) {
+  const out = [];
+  let d = items[i] ? items[i].depth : 0;
+  for (let k = i - 1; k >= 0 && d > 0; k--) if (items[k].depth < d) { out.unshift(k); d = items[k].depth; }
+  return out;
+}
+// Zoomed into block z: the indices shown (its descendants), honouring collapsed blocks.
+export function zoomedIndices(items, z, collapsed) {
+  if (z == null || z < 0 || !items[z]) return visibleIndices(items, collapsed);
+  const end = subtreeEnd(items, z);
+  return visibleIndices(items, collapsed).filter((k) => k > z && k < end);
+}
 // Which items are hidden because an ancestor is collapsed (collapsed: Set of indices).
 export function visibleIndices(items, collapsed) {
   const out = [];

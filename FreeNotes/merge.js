@@ -38,7 +38,7 @@ export function mergeKeyed(a, b) {
 // How each meta key merges.
 export const META_MERGE = {
   folders: mergeSet, lists: mergeSet, categories: mergeSet,
-  templates: mergeById, collections: mergeById, canvases: mergeById, habits: mergeHabits, goals: mergeById, smart: mergeById, calsubs: mergeById, boards: mergeKeyed,
+  templates: mergeById, collections: mergeById, canvases: mergeById, habits: mergeHabits, goals: mergeById, smart: mergeById, calsubs: mergeById, projects: mergeById, boards: mergeKeyed,
   moods: mergeKeyed, cards: mergeKeyed, log: (a, b) => mergeLog(a, b), pomo: (a, b) => mergeLog(a, b),
 };
 // Habits: merge the done-days of both sides (union), other fields from the newer one.

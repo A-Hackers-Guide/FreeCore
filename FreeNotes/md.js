@@ -12,7 +12,7 @@
 // block ids (" ^id", hidden) and block references ((id)).
 
 import { highlight } from "./highlight.js";
-import { renderFlow } from "./diagram.js";
+import { renderDiagram } from "./charts.js";
 import { renderMath } from "./math.js";
 
 export const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -142,8 +142,8 @@ function blocks(lines, ctx) {
       while (i < lines.length && !new RegExp("^ {0,3}" + fence[0] + "{" + fence.length + ",}\\s*$").test(lines[i].t)) body.push(lines[i++].t);
       i++;
       const l = lang.toLowerCase();
-      if (l === "flow" || l === "mermaid" || l === "flowchart" || l === "diagram") {
-        out += `<div class="diagram"${lnAttr(ctx, line)}>${renderFlow(body.join("\n"))}</div>`;
+      if (l === "flow" || l === "mermaid" || l === "flowchart" || l === "diagram" || l === "sequence" || l === "gantt" || l === "pie") {
+        out += `<div class="diagram"${lnAttr(ctx, line)}>${renderDiagram(l, body.join("\n"))}</div>`;
         continue;
       }
       if (l === "math" || l === "latex" || l === "tex") {

@@ -2,6 +2,7 @@
 // (matching tasks, tick them right there) and ![[Note]] / ![[Note#Heading]]
 // embeds (transclusion). Called every time a preview is rendered.
 import { h } from "../core/core.js";
+import { RUNNABLE, addRunButton } from "./runner.js";
 import { state, liveNotes, liveTasks, noteTitle, findNoteByTitle, completeTask, on } from "./store.js";
 import { parseQuery, matchQuery } from "./search.js";
 import { stripMarkdown, taskStats } from "./md.js";
@@ -79,6 +80,7 @@ export function hydrateLive(root) {
     const code = cb.querySelector("code[class^=lang-]");
     if (!code) return;
     const lang = code.className.replace(/^lang-/, "").toLowerCase();
+    if (RUNNABLE.has(lang)) { if (!cb.closest(".note-embed, .cv-item")) addRunButton(cb, code); return; }
     if (lang !== "query" && lang !== "tasks" && lang !== "todo") return;
     if (depth(cb) > 1) return;
     try {

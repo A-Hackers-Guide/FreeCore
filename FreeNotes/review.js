@@ -71,6 +71,7 @@ ${mood.avg != null ? `- Mood average: ${mood.avg} / 5\n` : ""}${habitRows.map(([
     h("div.page-head",
       h("div.row", ibtn("chevron", "Previous week", () => go("#/review?w=" + (offset - 1)), "flip"), ibtn("chevron", "Next week", () => go("#/review?w=" + (offset + 1)))),
       h("h1", "Weekly review"), h("span.muted", `${fmtDate(from, { month: "short", day: "numeric" })} – ${fmtDate(to, { month: "short", day: "numeric" })}`), h("span.grow"),
+      h("a.btn.ghost.sm", { href: "#/review/guided" }, "Guided review"),
       btn("note", "Write review note", writeNote, "primary sm")),
     h("div.stat-cards",
       h("div.card.stat", h("b", String(done.length)), h("span.small.muted", "tasks done")),

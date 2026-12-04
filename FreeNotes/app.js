@@ -10,7 +10,13 @@ import { state, prefs, load, on, newNote, saveNote, wipeAll, liveTasks, newTask 
 import { notesPage, notesView, notesMounted } from "./notes.js";
 import { tasksPage, openTask, VIEWS } from "./tasks.js";
 import { calendarPage, editEvent } from "./calendar.js";
-import { journalPage, graphPage, searchPage, watchPage, openDaily, startReminders, askNotifications } from "./views.js";
+import { graphPage, searchPage, watchPage, openDaily, startReminders, askNotifications } from "./views.js";
+import { journalPage, journalPrompt, addWeather, setPlace, addPhoto } from "./journal.js";
+import { projectsPage, editProject } from "./projects.js";
+import { reviewWizard } from "./reviewwiz.js";
+import { importBookHighlights } from "./books.js";
+import { comfortDialog, applyComfort } from "./comfort.js";
+import { runCodeAllowed, setRunCode } from "./runner.js";
 import { currentEditor, openWiki } from "./editor.js";
 import { importDialog, exportDialog, importFiles, exportICS } from "./io.js";
 import { lockAll } from "./lock.js";
@@ -20,7 +26,7 @@ import { newEvent } from "./store.js";
 import { todayYmd, minutes, hhmm } from "./dates.js";
 import { databasesPage, databasePage, createDatabase, importCSVDatabase } from "./collections.js";
 import { tagsPage, kanbanPage, bulkTag, duplicatesDialog } from "./organize.js";
-import { canvasesPage, canvasPage, newCanvas } from "./canvas.js";
+import { canvasesPage, canvasPage, newCanvas, importCanvasFile } from "./canvas.js";
 import { trackersPage, editHabit, editGoal, habitCheckins } from "./habits.js";
 import { focusPage, focusPicker, mountFocusDock, stopFocus } from "./pomodoro.js";
 import { reviewPage } from "./review.js";
@@ -53,6 +59,7 @@ const { main, dock } = shell({
     { href: "#/tasks/plan", label: "Plan day", icon: "timer" },
     { href: "#/tasks/matrix", label: "Matrix", icon: "grid" },
     { href: "#/tasks/stats", label: "Stats & streaks", icon: "equalizer" },
+    { href: "#/projects", label: "Projects", icon: "flag" },
     "-",
     { label: "Organise" },
     { href: "#/db", label: "Databases", icon: "grid" },
@@ -75,7 +82,7 @@ const { main, dock } = shell({
 boot("notes");
 // Our own icons in the shell nav where core has no good match.
 for (const [href, name] of [["#/calendar", "calendar"], ["#/tasks/today", "today"], ["#/tasks/upcoming", "upcoming"], ["#/tasks/all", "inbox"], ["#/tasks/board", "board"], ["#/tasks/stats", "stats"], ["#/graph", "graph"], ["#/notes?view=archive", "archive"],
-  ["#/db", "database"], ["#/canvas", "canvas"], ["#/kanban", "board"], ["#/tags", "tag"], ["#/habits", "fire"], ["#/focus", "timer"], ["#/review", "review"], ["#/sync", "sync"], ["#/tasks/plan", "week"], ["#/tasks/matrix", "matrix"], ["#/cards", "cards"]]) {
+  ["#/db", "database"], ["#/canvas", "canvas"], ["#/kanban", "board"], ["#/tags", "tag"], ["#/habits", "fire"], ["#/focus", "timer"], ["#/review", "review"], ["#/sync", "sync"], ["#/tasks/plan", "week"], ["#/tasks/matrix", "matrix"], ["#/cards", "cards"], ["#/projects", "target"]]) {
   document.querySelectorAll(`a[href="${href}"] > span:first-child`).forEach((s) => { s.innerHTML = ico(name); });
 }
 
@@ -142,6 +149,9 @@ router
   .add("/habits", (p, q) => trackersPage(p, q))
   .add("/focus", (p, q) => focusPage(p, q))
   .add("/review", (p, q) => reviewPage(p, q))
+  .add("/review/guided", () => reviewWizard())
+  .add("/projects", (p, q) => projectsPage({}, q))
+  .add("/projects/:id", (p, q) => projectsPage(p, q))
   .add("/sync", () => syncPage())
   .add("/cards", (p, q) => cardsPage(p, q));
 router.onChange((path) => {
@@ -157,6 +167,7 @@ router.onChange((path) => {
 /* --------------------------------------------------------------- startup */
 main.append(h("div.loading-page", h("div.spinner")));
 initAppLock();
+applyComfort();
 mountFocusDock(dock);
 load().then(async () => {
   await whenUnlocked();
@@ -302,6 +313,24 @@ cmd("cards-study", "Study due flashcards", "play", () => go("#/cards"), { key: "
 cmd("clip", "Clip a web page (save a link as a note)", "link", () => clipDialog(), { key: "Shift+W", keywords: ["web clipper", "bookmark", "url", "read later", "save page"] });
 cmd("on-this-day", "On this day (memories)", "history", onThisDay, { key: "Shift+O", keywords: ["memories", "anniversary", "throwback", "journal"] });
 cmd("random", "Open a random note", "shuffle", randomNote, { keywords: ["serendipity", "surprise", "rediscover"] });
+// Round 4
+cmd("projects", "Projects", "flag", () => go("#/projects"), { keywords: ["gantt", "milestones", "project management", "timeline"] });
+cmd("new-project", "New project", "add", async () => { const p = await editProject(); if (p) go("#/projects/" + p.id); }, { keywords: ["gantt", "milestones"] });
+cmd("projects-timeline", "Projects timeline (Gantt)", "flag", () => go("#/projects?view=timeline"), { keywords: ["gantt", "roadmap", "schedule"] });
+cmd("okr", "Goals & key results (OKRs)", "star", () => go("#/habits?tab=goals"), { keywords: ["okr", "key results", "objectives"] });
+cmd("review-guided", "Guided weekly review (step by step)", "check", () => go("#/review/guided"), { keywords: ["gtd", "inbox zero", "wizard", "plan next week"] });
+cmd("journal-year", "Journal: year in review", "book", () => go("#/journal?view=year"), { keywords: ["day one", "stats", "recap", "wrapped"] });
+cmd("journal-map", "Journal: map of entries", "map", () => go("#/journal?view=map"), { keywords: ["places", "location", "day one"] });
+cmd("journal-prompts", "Journal prompts", "book", () => go("#/journal?view=prompts"), { keywords: ["writing prompt", "ideas", "inspiration"] });
+cmd("journal-prompt", "Random journal prompt", "shuffle", journalPrompt, { keywords: ["writing prompt", "inspiration"] });
+cmd("journal-weather", "Add today's weather to the journal", "cloud", () => addWeather(), { keywords: ["day one", "temperature"] });
+cmd("journal-place", "Add a place to today's journal entry", "map", () => setPlace(), { keywords: ["location", "where", "day one"] });
+cmd("journal-photo", "Add a photo to today's journal entry", "photo", () => addPhoto(), { keywords: ["picture", "image", "day one"] });
+cmd("books", "Import highlights from FreeBooks", "book", importBookHighlights, { keywords: ["kindle", "reading", "highlights", "book notes", "readwise"] });
+cmd("comfort", "Reading & writing comfort (dyslexia-friendly)", "accessibility", comfortDialog, { keywords: ["dyslexia", "font", "spacing", "line height", "accessibility", "ruler", "tint"] });
+cmd("import-canvas", "Import a .canvas file (Obsidian / JSON Canvas)", "upload", () => importCanvasFile(), { keywords: ["obsidian", "json canvas", "whiteboard"] });
+cmd("run-code", "Allow running JavaScript code blocks", "play", () => setRunCode(true), { when: () => !runCodeAllowed(), keywords: ["sandbox", "javascript", "execute"] });
+cmd("run-code-off", "Stop allowing code blocks to run", "stop", () => setRunCode(false), { when: runCodeAllowed, keywords: ["sandbox", "javascript"] });
 cmd("export-zip", "Export Markdown + attachments (.zip)", "download", () => exportVault(), { keywords: ["obsidian", "vault", "markdown", "zip", "backup"] });
 // Commands that take what you type in the palette
 registerCommand({ id: "notes:quick-note", input: true, icon: "add", label: (q) => `Quick note: “${q}”`, run: async (q) => { q = q.trim(); if (!q) return; const [first, ...rest] = q.split(/\s*\/\/\s*/); const n = newNote({ title: first.slice(0, 120), body: rest.join("\n") }); await saveNote(n); toast("Note saved.", { action: "Open", onAction: () => go("#/note/" + n.id) }); } });
@@ -352,6 +381,7 @@ shortcut("shift+m", "Eisenhower matrix", () => go("#/tasks/matrix"));
 shortcut("shift+s", "Study flashcards", () => go("#/cards"));
 shortcut("shift+w", "Clip a web page", () => clipDialog());
 shortcut("shift+o", "On this day", onThisDay);
+shortcut("shift+j", "Projects", () => go("#/projects"));
 shortcut("ctrl+shift+l", "Lock FreeNotes (app lock)", () => lockNow(), { when: appLockOn });
 shortcut("c", "New calendar event", () => editEvent(newEvent({ start: new URLSearchParams(location.hash.split("?")[1] || "").get("d") || todayYmd() })), { when: () => route().startsWith("/calendar") });
 shortcut("arrowleft", "Calendar: previous", () => document.querySelector(".cal-page")?.calStep(-1), { when: () => route().startsWith("/calendar") && noDialog() });
@@ -390,6 +420,7 @@ extraSettings.notes = () => {
       sel("Spellcheck while writing", "spellcheck", true, [[true, "On"], [false, "Off"]], (v) => v === "true"),
       sel("Voice dictation", "cloudDictation", prefs.get("cloudDictation", "") === true ? "yes" : "", [["", "Ask first"], ["no", "On-device only (never online)"], ["yes", "Allow online recognition"]]),
       sel("Schedule on Today", "todayAgenda", true, [[true, "Show"], [false, "Hide"]], (v) => v === "true"),
+      sel("Run JavaScript code blocks", "runCode", false, [[false, "Off"], [true, "On (sandboxed, no network)"]], (v) => v === "true"),
       sel("Transcribe voice memos", "voiceTranscribe", true, [[true, "When speech recognition is available"], [false, "Never"]], (v) => v === "true")),
     h("div.row.wrap",
       h("button.btn.ghost.sm", { type: "button", onclick: appLockSettings }, appLockOn() ? "App lock settings" : "Turn on app lock"),
@@ -397,6 +428,8 @@ extraSettings.notes = () => {
       h("button.btn.ghost.sm", { type: "button", onclick: encryptedExport }, "Encrypted export"),
       h("button.btn.ghost.sm", { type: "button", onclick: manageSubscriptions }, "Calendar subscriptions")),
     h("div.row.wrap",
+      h("button.btn.ghost.sm", { type: "button", onclick: comfortDialog }, "Reading comfort"),
+      h("button.btn.ghost.sm", { type: "button", onclick: importBookHighlights }, "FreeBooks highlights"),
       h("button.btn.ghost.sm", { type: "button", onclick: askNotifications }, "Reminder notifications"),
       h("button.btn.ghost.sm", { type: "button", onclick: importDialog }, "Import"),
       h("button.btn.ghost.sm", { type: "button", onclick: exportDialog }, "Export"),

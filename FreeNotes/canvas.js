@@ -2,8 +2,11 @@
 // device). Text cards, sticky notes, note cards that open a real note, and
 // arrows between them. Pan by dragging the background (or arrow keys), zoom
 // with the wheel / pinch / + −, double-click to add a card, drag the dot on a
-// card's edge onto another card to connect them.
-import { h, toast, menu, uid, confirmDialog, promptDialog, dialog, device, debounce } from "../core/core.js";
+// card's edge onto another card to connect them. Round 4: groups (frames that
+// move their cards along), link cards, JSON Canvas (.canvas, Obsidian's open
+// format) import/export and export as an SVG or PNG picture.
+import { h, toast, menu, uid, confirmDialog, promptDialog, dialog, device, debounce, pickFiles, downloadBlob } from "../core/core.js";
+import { groupMembers, boundsOf, toJSONCanvas, fromJSONCanvas, canvasSVG, safeColor } from "./canvascore.js";
 import { state, saveMeta, noteTitle, liveNotes, newNote, saveNote, on } from "./store.js";
 import { stripMarkdown } from "./md.js";
 import { renderNote } from "./editor.js";
@@ -23,9 +26,23 @@ export async function newCanvas(name) {
   await saveMeta("canvases");
   go("#/canvas/" + c.id);
 }
+// Import an Obsidian / JSON Canvas file as a new canvas. Notes are matched by title (file name).
+export async function importCanvasFile(file) {
+  if (!file) { const [f] = await pickFiles({ accept: ".canvas,.json,application/json", multiple: false }); if (!f) return; file = f; }
+  let r;
+  try {
+    const byTitle = new Map(liveNotes().map((n) => [noteTitle(n).toLowerCase(), n.id]));
+    r = fromJSONCanvas(await file.text(), { newId: uid, findNote: (path) => byTitle.get(path.split("/").pop().replace(/\.md$/i, "").toLowerCase()) || null });
+  } catch (e) { toast("Couldn't read that canvas: " + e.message); return; }
+  const c = { id: uid(), name: file.name.replace(/\.(canvas|json)$/i, "") || "Imported canvas", items: r.items, edges: r.edges, view: { x: 0, y: 0, z: 1 }, created: Date.now(), updated: Date.now() };
+  state.canvases = [...state.canvases, c];
+  await saveMeta("canvases");
+  toast(`Imported ${plural(r.items.length, "card")}${r.missing.length ? ` · ${plural(r.missing.length, "file")} not found here (kept as links)` : ""}.`);
+  go("#/canvas/" + c.id);
+}
 export function canvasesPage() {
   return h("div.page.canvas-list",
-    h("div.page-head", h("h1", "Canvases"), h("span.grow"), btn("add", "New canvas", () => newCanvas(), "primary sm")),
+    h("div.page-head", h("h1", "Canvases"), h("span.grow"), btn("upload", "Import .canvas", () => importCanvasFile(), "ghost sm"), btn("add", "New canvas", () => newCanvas(), "primary sm")),
     h("p.small.muted", "Spread out ideas, notes and sticky notes on an endless board and connect them with arrows. Saved on this device."),
     state.canvases.length ? h("div.db-cards", state.canvases.map((c) => h("a.card.db-card", { href: "#/canvas/" + c.id },
       h("span.db-ic", { html: ico("canvas") }), h("div", h("b", c.name), h("div.small.muted", `${plural(c.items.length, "card")} · ${plural(c.edges.length, "arrow")}`))))) :
@@ -79,6 +96,12 @@ export function canvasPage(params) {
       if (!n) return '<p class="muted">Note not found (deleted?)</p>';
       return `<h3>${escape(noteTitle(n))}</h3>` + (n.locked ? '<p class="muted">Locked</p>' : renderNote((n.body || "").slice(0, 1500), { readOnly: true, lines: false }).html);
     }
+    if (it.type === "group") return "";
+    if (it.type === "link") {
+      if (!it.url) return '<p class="muted">Double-click to add a link</p>';
+      let host = it.url; try { host = new URL(it.url).hostname.replace(/^www\./, ""); } catch {}
+      return `<p class="cv-linkhost">${escape(host)}</p><p><a href="${escape(it.url)}" target="_blank" rel="noopener noreferrer">${escape(it.title || it.url)}</a></p>`;
+    }
     return it.text ? renderNote(it.text, { readOnly: true, lines: false }).html : '<p class="muted">Double-click to write</p>';
   };
   const drawItem = (it) => {
@@ -92,7 +115,14 @@ export function canvasPage(params) {
       els.set(it.id, el);
     }
     el.className = "cv-item cv-" + it.type + (selected && selected.kind === "item" && selected.id === it.id ? " sel" : "");
-    Object.assign(el.style, { left: it.x + "px", top: it.y + "px", width: it.w + "px", height: it.h + "px", background: it.type === "sticky" ? it.color || STICKY[0] : it.color || "" });
+    const col = safeColor(it.color);
+    Object.assign(el.style, { left: it.x + "px", top: it.y + "px", width: it.w + "px", height: it.h + "px", background: it.type === "sticky" ? col || STICKY[0] : it.type === "group" ? "" : col || "", zIndex: it.type === "group" ? "0" : "" });
+    el.style.setProperty("--gcol", it.type === "group" && col ? col : "");
+    if (it.type === "group") {
+      let lab = el.querySelector(".cv-glabel");
+      if (!lab) { lab = h("div.cv-glabel", { title: "Double-click to rename the group" }); el.prepend(lab); }
+      lab.textContent = it.label || "Group";
+    }
     if (editing !== it.id) el.querySelector(".cv-body").innerHTML = itemText(it);
     return el;
   };
@@ -140,7 +170,7 @@ export function canvasPage(params) {
   const select = (sel) => { selected = sel; drawAll(); };
   const addItem = (type, at, extra = {}) => {
     const p = at || toWorld(vp.getBoundingClientRect().left + vp.clientWidth / 2, vp.getBoundingClientRect().top + vp.clientHeight / 2);
-    const size = type === "sticky" ? [180, 160] : type === "note" ? [280, 220] : [260, 110];
+    const size = type === "sticky" ? [180, 160] : type === "note" ? [280, 220] : type === "group" ? [520, 360] : type === "link" ? [260, 100] : [260, 110];
     let x = Math.round(p.x - size[0] / 2), y = Math.round(p.y - size[1] / 2);
     // don't stack exactly on top of another card
     for (let i = 0; i < 40 && c.items.some((o) => Math.abs(o.x - x) < 24 && Math.abs(o.y - y) < 24); i++) { x += 30; y += 30; }
@@ -148,8 +178,18 @@ export function canvasPage(params) {
     c.items.push(it);
     persist();
     select({ kind: "item", id: it.id });
-    if (type !== "note") startEdit(it);
+    if (type !== "note" && type !== "group") startEdit(it);
     return it;
+  };
+  // A group around the selected card (or an empty one in the middle of the view).
+  const addGroup = async (at) => {
+    const sel = selected && selected.kind === "item" ? c.items.find((i) => i.id === selected.id) : null;
+    const label = await promptDialog("New group", { label: "Name", value: "Group", okLabel: "Create" });
+    if (label == null) return;
+    if (sel && sel.type !== "group") {
+      const g = { id: uid(), type: "group", text: "", label: label.trim() || "Group", ...boundsOf([sel], 30) };
+      c.items.unshift(g); persist(); select({ kind: "item", id: g.id });
+    } else addItem("group", at, { label: label.trim() || "Group" });
   };
   const addNoteCard = async (at) => {
     const notes = liveNotes().filter((n) => !n.coll).sort((a, b) => b.updated - a.updated);
@@ -170,8 +210,21 @@ export function canvasPage(params) {
     selected = null;
     persist(); drawAll();
   };
-  function startEdit(it) {
+  async function startEdit(it) {
     if (it.type === "note") { go("#/note/" + it.noteId); return; }
+    if (it.type === "group") {
+      const v = await promptDialog("Rename group", { label: "Name", value: it.label || "Group", okLabel: "Save" });
+      if (v != null) { it.label = v.trim() || "Group"; persist(); drawItem(it); }
+      return;
+    }
+    if (it.type === "link") {
+      const v = await promptDialog("Link card", { label: "Web address (https://…)", value: it.url || "https://", okLabel: "Save" });
+      if (v == null) return;
+      const url = v.trim();
+      if (url && !/^https?:\/\/\S+$/i.test(url)) { toast("Use a web address that starts with https://"); return; }
+      it.url = url; persist(); drawItem(it);
+      return;
+    }
     const el = els.get(it.id) || drawItem(it);
     editing = it.id;
     const ta = h("textarea.cv-edit", { "aria-label": "Card text", placeholder: "Write… (Markdown works)" });
@@ -192,7 +245,7 @@ export function canvasPage(params) {
     if (e.target.closest(".cv-edit, a, .cv-toolbar")) return;
     vp.focus({ preventScroll: true });
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    vp.setPointerCapture(e.pointerId);
+    try { vp.setPointerCapture(e.pointerId); } catch {}
     if (pointers.size === 2) { const [a, b] = [...pointers.values()]; act = { kind: "pinch", d: Math.hypot(a.x - b.x, a.y - b.y), z: vz }; return; }
     const itemEl = e.target.closest(".cv-item");
     const edgeEl = e.target.closest("g.cv-edge");
@@ -203,7 +256,8 @@ export function canvasPage(params) {
       if (e.target.classList.contains("cv-handle")) { act = { kind: "connect", it }; return; }
       if (e.target.classList.contains("cv-resize")) { act = { kind: "resize", it, sx: e.clientX, sy: e.clientY, w: it.w, h: it.h }; return; }
       if (!selected || selected.id !== it.id) select({ kind: "item", id: it.id });
-      act = { kind: "move", it, ox: p.x - it.x, oy: p.y - it.y, moved: false };
+      const kids = it.type === "group" ? groupMembers(c.items, it).map((m) => ({ m, x: m.x - it.x, y: m.y - it.y })) : [];
+      act = { kind: "move", it, ox: p.x - it.x, oy: p.y - it.y, moved: false, kids };
     } else if (edgeEl) { select({ kind: "edge", id: edgeEl.dataset.id }); act = null; }
     else { if (selected) select(null); act = { kind: "pan", sx: e.clientX, sy: e.clientY, vx, vy }; vp.classList.add("panning"); }
   });
@@ -213,7 +267,11 @@ export function canvasPage(params) {
     if (act.kind === "pinch" && pointers.size === 2) { const [a, b] = [...pointers.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); zoomAt((act.z * (d / act.d)) / vz, (a.x + b.x) / 2, (a.y + b.y) / 2); return; }
     const p = toWorld(e.clientX, e.clientY);
     if (act.kind === "pan") { vx = act.vx + e.clientX - act.sx; vy = act.vy + e.clientY - act.sy; applyView(); }
-    else if (act.kind === "move") { act.it.x = Math.round((p.x - act.ox) / 10) * 10; act.it.y = Math.round((p.y - act.oy) / 10) * 10; act.moved = true; drawItem(act.it); drawEdges(); }
+    else if (act.kind === "move") {
+      act.it.x = Math.round((p.x - act.ox) / 10) * 10; act.it.y = Math.round((p.y - act.oy) / 10) * 10; act.moved = true; drawItem(act.it);
+      for (const k of act.kids) { k.m.x = act.it.x + k.x; k.m.y = act.it.y + k.y; drawItem(k.m); }
+      drawEdges();
+    }
     else if (act.kind === "resize") { act.it.w = Math.max(120, Math.round((act.w + (e.clientX - act.sx) / vz) / 10) * 10); act.it.h = Math.max(60, Math.round((act.h + (e.clientY - act.sy) / vz) / 10) * 10); drawItem(act.it); drawEdges(); }
     else if (act.kind === "connect") { const a = act.it; ghost.setAttribute("d", `M${a.x + a.w / 2} ${a.y + a.h / 2} L${p.x} ${p.y}`); }
   });
@@ -236,7 +294,12 @@ export function canvasPage(params) {
   vp.addEventListener("pointercancel", up);
   vp.addEventListener("dblclick", (e) => {
     const itemEl = e.target.closest(".cv-item");
-    if (itemEl) { const it = c.items.find((i) => i.id === itemEl.dataset.id); if (it && editing !== it.id) startEdit(it); return; }
+    if (itemEl) {
+      const it = c.items.find((i) => i.id === itemEl.dataset.id);
+      if (it && it.type === "group" && !e.target.closest(".cv-glabel")) { addItem("card", toWorld(e.clientX, e.clientY)); return; }
+      if (it && editing !== it.id) startEdit(it);
+      return;
+    }
     const edgeEl = e.target.closest("g.cv-edge");
     if (edgeEl) { editEdge(c.edges.find((x) => x.id === edgeEl.dataset.id)); return; }
     addItem("card", toWorld(e.clientX, e.clientY));
@@ -255,7 +318,8 @@ export function canvasPage(params) {
       select({ kind: "item", id: it.id });
       menu(e, [
         it.type !== "note" ? { label: "Edit text", icon: "edit", onclick: () => startEdit(it) } : { label: "Open note", icon: "note", onclick: () => go("#/note/" + it.noteId) },
-        it.type !== "note" ? { label: "Turn into a note", icon: "note", onclick: async () => { const n = newNote({ body: it.text || "" }); await saveNote(n); Object.assign(it, { type: "note", noteId: n.id, text: "" }); persist(); drawAll(); toast("Saved as a note."); } } : null,
+        it.type !== "group" ? { label: "Put in a new group", icon: "canvas", onclick: () => addGroup() } : { label: "Select cards inside", icon: "canvas", onclick: () => toast(plural(groupMembers(c.items, it).length, "card") + " inside. Drag the group to move them together.") },
+        it.type === "card" || it.type === "sticky" ? { label: "Turn into a note", icon: "note", onclick: async () => { const n = newNote({ body: it.text || "" }); await saveNote(n); Object.assign(it, { type: "note", noteId: n.id, text: "" }); persist(); drawAll(); toast("Saved as a note."); } } : null,
         { label: "Colour…", icon: "palette", onclick: () => menu(e, [{ label: "Default", onclick: () => { it.color = ""; persist(); drawItem(it); } }, ...STICKY.map((col, i) => ({ label: ["Yellow", "Orange", "Green", "Blue", "Purple", "Pink", "Lime"][i], onclick: () => { it.color = col; persist(); drawItem(it); } }))]) },
         { label: "Duplicate", icon: "copy", onclick: () => { const d = { ...it, id: uid(), x: it.x + 30, y: it.y + 30 }; c.items.push(d); persist(); drawAll(); } },
         { label: "Delete", icon: "delete", danger: true, onclick: removeSelected },
@@ -263,7 +327,9 @@ export function canvasPage(params) {
     } else menu(e, [
       { label: "Add card", icon: "note", onclick: () => addItem("card", at) },
       { label: "Add sticky note", icon: "sticky", onclick: () => addItem("sticky", at) },
-      { label: "Add a note…", icon: "link", onclick: () => addNoteCard(at) },
+      { label: "Add a note…", icon: "note", onclick: () => addNoteCard(at) },
+      { label: "Add a link card", icon: "link", onclick: () => addItem("link", at) },
+      { label: "Add a group", icon: "canvas", onclick: () => addGroup(at) },
       "-", { label: "Zoom to fit", icon: "fit", onclick: fit },
     ]);
   });
@@ -298,12 +364,14 @@ export function canvasPage(params) {
       const sx = nx.x * vz + vx, sy = nx.y * vz + vy;
       if (sx < 0 || sy < 0 || sx > W - 50 || sy > H - 50) { vx = W / 2 - (nx.x + nx.w / 2) * vz; vy = H / 2 - (nx.y + nx.h / 2) * vz; applyView(); }
     } else if (k === "n" || k === "N") { e.preventDefault(); addItem(e.shiftKey ? "sticky" : "card"); }
+    else if (k === "g" || k === "G") { e.preventDefault(); addGroup(); }
+    else if (k === "l" || k === "L") { e.preventDefault(); addItem("link"); }
     else if (k === "Escape" && selected) { e.preventDefault(); e.stopPropagation(); select(null); }
   });
 
   const name = h("input.db-name", { value: c.name, "aria-label": "Canvas name", onchange: (e) => { c.name = e.target.value.trim() || "Untitled canvas"; saveCanvas(c); } });
   const toolbar = h("div.cv-toolbar.row.wrap",
-    btn("note", "Card", () => addItem("card"), "ghost sm"), btn("sticky", "Sticky", () => addItem("sticky"), "ghost sm"), btn("link", "Note", () => addNoteCard(), "ghost sm"),
+    btn("note", "Card", () => addItem("card"), "ghost sm"), btn("sticky", "Sticky", () => addItem("sticky"), "ghost sm"), btn("link", "Note", () => addNoteCard(), "ghost sm"), btn("canvas", "Group", () => addGroup(), "ghost sm"), btn("link", "Link", () => addItem("link"), "ghost sm"),
     h("span.grow"),
     ibtn("zoomout", "Zoom out (−)", () => zoomAt(1 / 1.2)), zoomLbl, ibtn("zoomin", "Zoom in (+)", () => zoomAt(1.2)), ibtn("fit", "Zoom to fit (0)", fit),
     ibtn("more", "Canvas options", (e) => menu(e, [
@@ -315,6 +383,12 @@ export function canvasPage(params) {
         await saveNote(n);
         go("#/note/" + n.id);
       } },
+      "-",
+      { label: "Export as JSON Canvas (.canvas)", icon: "download", onclick: () => exportJSONCanvas(c) },
+      { label: "Export as picture (PNG)", icon: "image", onclick: () => exportPicture(c, "png") },
+      { label: "Export as picture (SVG)", icon: "image", onclick: () => exportPicture(c, "svg") },
+      { label: "Import a .canvas file as a new canvas", icon: "upload", onclick: () => importCanvasFile() },
+      "-",
       { label: "Delete canvas", icon: "delete", danger: true, onclick: async () => { if (await confirmDialog("Delete canvas?", `“${c.name}” will be deleted. Notes on it are kept.`, "Delete", true)) { state.canvases = state.canvases.filter((x) => x.id !== c.id); await saveMeta("canvases"); go("#/canvas"); } } },
     ])));
   const page = h("div.canvas-page", h("div.cv-head", h("a.icon-btn", { href: "#/canvas", "aria-label": "All canvases", title: "All canvases", html: ico("back") }), name, toolbar), vp,
@@ -325,3 +399,39 @@ export function canvasPage(params) {
   return page;
 }
 const escape = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+const fileName = (s) => String(s || "canvas").replace(/[\\/:*?"<>|]+/g, "-").trim().slice(0, 80) || "canvas";
+// Obsidian-compatible: note cards become file nodes named after the note title.
+function exportJSONCanvas(c) {
+  const json = toJSONCanvas(c, { notePath: (id) => { const n = state.notes.get(id); return n ? (n.folder ? n.folder + "/" : "") + fileName(noteTitle(n)) + ".md" : null; } });
+  downloadBlob(new Blob([JSON.stringify(json, null, 2)], { type: "application/json" }), fileName(c.name) + ".canvas");
+  toast("Saved " + fileName(c.name) + ".canvas — opens in Obsidian and other JSON Canvas apps.");
+}
+const plainOf = (it) => {
+  if (it.type === "note") { const n = state.notes.get(it.noteId); return !n ? "" : n.locked ? "Locked note" : stripMarkdown(n.body || "").slice(0, 600); }
+  if (it.type === "link") return it.url || "";
+  return stripMarkdown(it.text || "");
+};
+export function canvasPicture(c) {
+  const dark = document.documentElement.matches("[data-theme=dark], [data-theme=black]") || (!document.documentElement.matches("[data-theme=light]") && matchMedia("(prefers-color-scheme: dark)").matches && document.documentElement.dataset.theme !== "contrast");
+  return canvasSVG(c, { textOf: plainOf, titleOf: (it) => (it.type === "note" ? noteTitle(state.notes.get(it.noteId) || { title: "Missing note" }) : null), dark });
+}
+async function exportPicture(c, kind) {
+  if (!c.items.length) { toast("The canvas is empty."); return; }
+  const svg = canvasPicture(c);
+  if (kind === "svg") { downloadBlob(new Blob([svg], { type: "image/svg+xml" }), fileName(c.name) + ".svg"); return; }
+  const m = /width="(\d+(?:\.\d+)?)" height="(\d+(?:\.\d+)?)"/.exec(svg);
+  const w = +m[1], hh = +m[2];
+  const scale = Math.max(0.25, Math.min(2, 8000 / Math.max(w, hh)));
+  const img = new Image();
+  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  try {
+    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error("image")); img.src = url; });
+    const cv = document.createElement("canvas");
+    cv.width = Math.round(w * scale); cv.height = Math.round(hh * scale);
+    cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+    const blob = await new Promise((res) => cv.toBlob(res, "image/png"));
+    if (!blob) throw new Error("toBlob");
+    downloadBlob(blob, fileName(c.name) + ".png");
+  } catch { toast("This browser couldn't make a PNG; saving an SVG picture instead."); downloadBlob(new Blob([svg], { type: "image/svg+xml" }), fileName(c.name) + ".svg"); }
+  finally { URL.revokeObjectURL(url); }
+}

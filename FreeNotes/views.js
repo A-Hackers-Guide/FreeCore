@@ -1,4 +1,4 @@
-// Other screens: journal (daily notes + calendar picker), graph of linked
+// Other screens: daily notes (ensureDaily / openDaily), graph of linked
 // notes, global search across notes/tasks/events, the watch checklist, and
 // reminders (Notification API while the app is open + missed ones on open).
 import { h, toast, debounce, device, setBadge, haptic } from "../core/core.js";
@@ -12,7 +12,8 @@ import { instances, editEvent } from "./calendar.js";
 import { openTask, taskRow } from "./tasks.js";
 
 /* ---------------------------------------------------------------- journal */
-export async function openDaily(d = todayYmd()) {
+// The journal entry for a day, made from the journal template if there isn't one yet.
+export async function ensureDaily(d = todayYmd()) {
   let n = liveNotes().find((x) => x.daily === d);
   if (!n) {
     const tpl = allTemplates().find((t) => t.id === prefs.get("journalTpl", "b:journal")) || allTemplates().find((t) => t.id === "b:journal");
@@ -20,41 +21,13 @@ export async function openDaily(d = todayYmd()) {
     n = newNote({ title: x.title, body: x.body, daily: d, folder: "Journal" });
     await saveNote(n);
   }
+  return n;
+}
+export async function openDaily(d = todayYmd()) {
+  const n = await ensureDaily(d);
   go("#/note/" + n.id);
 }
-export function journalPage(params, query) {
-  if (params.date) { openDaily(params.date); return h("div.page"); }
-  const month = query.m ? query.m + "-01" : startOfMonth(todayYmd());
-  const entries = new Map(liveNotes().filter((n) => n.daily).map((n) => [n.daily, n]));
-  const ws = prefs.get("weekStart", 1);
-  const gs = startOfWeek(month, ws);
-  const today = todayYmd();
-  const cal = h("div.jcal", { role: "grid", "aria-label": monthTitle(month) },
-    [...Array(7)].map((_, i) => h("div.dow", parseYmd(addDays(gs, i)).toLocaleDateString(undefined, { weekday: "narrow" }))),
-    [...Array(42)].map((_, i) => {
-      const d = addDays(gs, i);
-      const has = entries.has(d);
-      return h("button.jday", { type: "button", class: (d.slice(0, 7) !== month.slice(0, 7) ? "other " : "") + (d === today ? "today " : "") + (has ? "has" : ""),
-        "aria-label": fmtDate(d, { weekday: "long", month: "long", day: "numeric" }) + (has ? " — has an entry" : ""), onclick: () => openDaily(d) }, String(parseYmd(d).getDate()));
-    }));
-  const list = [...entries.values()].sort((a, b) => b.daily.localeCompare(a.daily));
-  // streak of consecutive journal days
-  let jstreak = 0, d = entries.has(today) ? today : addDays(today, -1);
-  while (entries.has(d)) { jstreak++; d = addDays(d, -1); }
-  return h("div.page.journal-page",
-    h("div.page-head", h("h1", "Journal"), h("span.grow"), btn("book", "Today's entry", () => openDaily(), "primary")),
-    h("div.journal-grid",
-      h("section.card.jcal-card",
-        h("div.row", ibtn("chevron", "Previous month", () => go("#/journal?m=" + addMonths(month, -1).slice(0, 7)), "flip"), h("h2.grow.center", monthTitle(month)), ibtn("chevron", "Next month", () => go("#/journal?m=" + addMonths(month, 1).slice(0, 7)))),
-        cal,
-        h("p.small.muted", jstreak ? `${plural(jstreak, "day")} in a row. ` : "", `${plural(list.length, "entry", "entries")} in total. Days with a dot have an entry.`)),
-      h("section.journal-list",
-        list.length ? h("div.list", list.slice(0, 100).map((n) => h("a.item", { href: "#/note/" + n.id },
-          h("div.jdate", h("b", String(parseYmd(n.daily).getDate())), h("span.small", parseYmd(n.daily).toLocaleDateString(undefined, { month: "short" }))),
-          h("div.meta", h("div.title", relDay(n.daily) === fmtDate(n.daily, { month: "short", day: "numeric" }) ? fmtDate(n.daily, { weekday: "long", month: "long", day: "numeric" }) : relDay(n.daily)),
-            h("div.sub", n.locked ? "Locked" : snippet(stripMarkdown(n.body), "", 110)))))) :
-          emptyState("book", "Start your journal", "One note per day, made from the Journal template. Pick any day on the calendar.", btn("book", "Write today's entry", () => openDaily(), "primary")))));
-}
+// The journal page itself lives in journal.js.
 
 /* ------------------------------------------------------------------ graph */
 export function graphPage() {

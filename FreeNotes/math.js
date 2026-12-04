@@ -2,7 +2,9 @@
 // into plain HTML/CSS on this device (no fonts or libraries downloaded). Pure.
 // Supports ^ and _ (with {groups}), \frac \dfrac \tfrac, \sqrt[n]{}, \text{},
 // \mathbb/\mathrm/\mathbf/\mathit, \left( \right), \overline, \hat \bar \vec \dot,
-// Greek letters, common operators/relations/arrows, \sum \prod \int with limits.
+// Greek letters, common operators/relations/arrows, \sum \prod \int with limits,
+// \begin{matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|cases|aligned|array}…\end,
+// \binom, \boxed, \cancel, \pmod, \color{name}{…} and \overbrace/\underbrace.
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -82,6 +84,26 @@ function parse(tokens) {
     if (tk.k === "}") return "";
     if (tk.k !== "cmd") return "";
     const c = tk.v;
+    if (c === "begin") return env(rawGroup());
+    if (c === "binom" || c === "dbinom" || c === "tbinom") { const a = group(), b = group(); return `<span class="mdelim mstretch" style="--rows:2">(</span><span class="mfrac mbinom"><span class="mnum">${a}</span><span class="mden">${b}</span></span><span class="mdelim mstretch" style="--rows:2">)</span>`; }
+    if (c === "boxed" || c === "fbox") return `<span class="mboxed">${group()}</span>`;
+    if (c === "cancel" || c === "bcancel" || c === "xcancel") return `<span class="mcancel">${group()}</span>`;
+    if (c === "pmod") return `<span class="mo">(</span><span class="mfn">mod</span> ${group()}<span class="mo">)</span>`;
+    if (c === "bmod") return `<span class="mfn">mod</span>`;
+    if (c === "color" || c === "textcolor") {
+      const col = rawGroup().trim();
+      const safe = /^(?:[a-z]{3,20}|#[0-9a-f]{3}|#[0-9a-f]{6})$/i.test(col) ? col : "";
+      const body = group();
+      return safe ? `<span style="color:${safe}">${body}</span>` : body;
+    }
+    if (c === "overbrace" || c === "underbrace") {
+      const a = group();
+      let note = "";
+      const want = c === "overbrace" ? "^" : "_";
+      if (peek() && peek().k === want) { p++; note = group(); }
+      const over = c === "overbrace";
+      return `<span class="mbrace ${over ? "over" : "under"}">${over && note ? `<span class="mbnote">${note}</span>` : ""}<span class="mbbody">${a}</span>${!over && note ? `<span class="mbnote">${note}</span>` : ""}</span>`;
+    }
     if (c === "frac" || c === "dfrac" || c === "tfrac") { const a = group(), b = group(); return `<span class="mfrac"><span class="mnum">${a}</span><span class="mden">${b}</span></span>`; }
     if (c === "sqrt") { const n = optArg(); const a = group(); return `<span class="msqrt">${n ? `<sup class="mroot">${n}</sup>` : ""}<span class="mrad">√</span><span class="mrbody">${a}</span></span>`; }
     if (c === "text" || c === "textrm" || c === "mathrm" || c === "operatorname") return `<span class="mtext">${esc(rawGroup())}</span>`;
@@ -106,7 +128,8 @@ function parse(tokens) {
   }
   function seq(until) {
     let out = "";
-    while (p < tokens.length && !(until && peek().k === until)) {
+    const stop = typeof until === "function" ? until : (tk) => !!until && tk.k === until;
+    while (p < tokens.length && !stop(peek())) {
       const tk = tokens[p++];
       if (tk.k === "^" || tk.k === "_") {
         // attach to previous output: find limits for big operators
@@ -125,7 +148,36 @@ function parse(tokens) {
     }
     return out;
   }
+  // \begin{env} … \end{env}: cells split by & and rows by \\.
+  function env(nameRaw) {
+    const name = String(nameRaw || "").replace(/\*$/, "").trim();
+    if (name === "array") rawGroup(); // the column spec ({cc|c}) is ignored
+    const rows = [[]];
+    const cellStop = (tk) => (tk.k === "ch" && tk.v === "&") || (tk.k === "cmd" && (tk.v === "\\" || tk.v === "cr" || tk.v === "end"));
+    let guard = 0;
+    while (p < tokens.length && guard++ < 5000) {
+      rows[rows.length - 1].push(seq(cellStop));
+      const tk = tokens[p++];
+      if (!tk) break;
+      if (tk.k === "cmd" && tk.v === "end") { rawGroup(); break; }
+      if (tk.k === "cmd" && (tk.v === "\\" || tk.v === "cr")) rows.push([]);
+    }
+    if (rows.length > 1 && rows[rows.length - 1].every((x) => x === "")) rows.pop();
+    return envHTML(name, rows);
+  }
   return seq(null);
+}
+
+const DELIMS = { pmatrix: ["(", ")"], bmatrix: ["[", "]"], Bmatrix: ["{", "}"], vmatrix: ["|", "|"], Vmatrix: ["‖", "‖"], cases: ["{", ""], dcases: ["{", ""], rcases: ["", "}"] };
+// Rows of HTML cells → a CSS grid between stretched delimiters (exported for tests).
+export function envHTML(name, rows) {
+  const cols = Math.max(1, ...rows.map((r) => r.length));
+  const n = rows.length;
+  const kind = /^(aligned|align|alignat|split|eqnarray|gathered)$/.test(name) ? "align" : /cases/.test(name) ? "cases" : "matrix";
+  const cells = rows.map((r) => [...Array(cols)].map((_, j) => `<span class="mcell${kind === "align" ? (j % 2 ? " l" : " r") : kind === "cases" ? " l" : ""}">${r[j] ?? ""}</span>`).join("")).join("");
+  const [l, r] = DELIMS[name] || ["", ""];
+  const d = (ch) => (ch ? `<span class="mdelim mstretch" style="--rows:${n}">${esc(ch)}</span>` : "");
+  return `<span class="mmat m-${kind}">${d(l)}<span class="mtable" style="grid-template-columns:repeat(${cols},auto)">${cells}</span>${d(r)}</span>`;
 }
 
 // renderMath(tex, display) → HTML string.

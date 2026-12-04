@@ -19,6 +19,7 @@ export const state = {
   // newer features (all in the "meta" store, so backups and sync include them)
   collections: [], canvases: [], habits: [], moods: {}, goals: [], pomo: [], smart: [], calsubs: [], boards: {},
   cards: {}, // flashcard review state: cardId → { due, ivl, ef, reps, lapses, updated }
+  projects: [], // round 4: projects (task list + dates + milestones), see projcore.js
   loaded: false,
 };
 // Unlocked note bodies for this session only: id → { key, body }
@@ -28,8 +29,8 @@ const subs = {};
 export const on = (ev, fn) => { (subs[ev] = subs[ev] || []).push(fn); return () => { subs[ev] = subs[ev].filter((f) => f !== fn); }; };
 export const emit = (ev, data) => (subs[ev] || []).forEach((f) => { try { f(data); } catch (e) { console.error(e); } });
 
-export const META_KEYS = ["folders", "templates", "lists", "categories", "log", "collections", "canvases", "habits", "moods", "goals", "pomo", "smart", "calsubs", "boards", "cards"];
-const META_DEFAULTS = () => ({ folders: [], templates: [], lists: ["Inbox"], categories: [], log: [], collections: [], canvases: [], habits: [], moods: {}, goals: [], pomo: [], smart: [], calsubs: [], boards: {}, cards: {} });
+export const META_KEYS = ["folders", "templates", "lists", "categories", "log", "collections", "canvases", "habits", "moods", "goals", "pomo", "smart", "calsubs", "boards", "cards", "projects"];
+const META_DEFAULTS = () => ({ folders: [], templates: [], lists: ["Inbox"], categories: [], log: [], collections: [], canvases: [], habits: [], moods: {}, goals: [], pomo: [], smart: [], calsubs: [], boards: {}, cards: {}, projects: [] });
 export async function load() {
   const [notes, tasks, events, meta] = await Promise.all([db.all("notes"), db.all("tasks"), db.all("events"), db.entries("meta")]);
   for (const n of notes) state.notes.set(n.id, n);
@@ -38,6 +39,7 @@ export async function load() {
   for (const [k, v] of meta) {
     if (!META_KEYS.includes(k) || v == null) continue;
     if (k === "cards" && (typeof v !== "object" || Array.isArray(v))) continue; // newer key: ignore anything malformed
+    if (k === "projects" && !Array.isArray(v)) continue;
     state[k] = v;
   }
   if (!state.lists.includes("Inbox")) state.lists.unshift("Inbox");
