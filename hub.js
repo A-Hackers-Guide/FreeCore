@@ -1,6 +1,7 @@
 import {
   h, icon, iconBtn, APPS, appIcon, boot, openSettings, install, canInstall, applyTheme, device, installSteps, storageInfo, persistStorage, fmt, toast,
   openPalette, backupDialog, registerCommand, shortcut, shared, LINKS, STORAGE_LINKS, recentApps, storageByApp, peekDB, plural, formatList,
+  menu, dialog, showQR, clearAppData, backupApps, appOfKey, dataSaver, devicePrefs, setDevicePref, settings,
 } from "./core/core.js";
 
 boot("hub");
@@ -27,7 +28,7 @@ const paintNet = () => {
   const on = navigator.onLine !== false;
   const ready = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
   net.className = "net-pill " + (on ? "on" : "off");
-  net.replaceChildren(ic(on ? "wifi" : "wifiOff"), h("span", on ? (ready ? "Online · ready offline" : "Online") : "Offline · saved things still work"));
+  net.replaceChildren(ic(on ? "wifi" : "wifiOff"), h("span.net-text", on ? (ready ? "Online · ready offline" : "Online") : "Offline · saved things still work"));
   net.title = on ? (ready ? "This page is saved on your device and opens without a connection." : "Connected.") : "No connection. Everything saved on this device keeps working.";
 };
 addEventListener("online", paintNet); addEventListener("offline", paintNet);
@@ -79,11 +80,14 @@ function renderGrid(focusId, focusWhich) {
       h("div.card-tools",
         iconBtn(isPinned ? "pin" : "starOutline", isPinned ? `Unpin ${a.name}` : `Pin ${a.name} to the top`, () => togglePin(a), "sm pin-btn" + (isPinned ? " on" : "")),
         editing ? iconBtn("back", `Move ${a.name} earlier`, () => move(a, -1), "sm move-l") : null,
-        editing ? iconBtn("back", `Move ${a.name} later`, () => move(a, 1), "sm move-r") : null));
+        editing ? iconBtn("back", `Move ${a.name} later`, () => move(a, 1), "sm move-r") : null,
+        editing ? null : (() => { const b = iconBtn("more", `More for ${a.name}`, (e) => appMenu(a, e.currentTarget), "sm more-btn"); b.setAttribute("aria-haspopup", "menu"); return b; })()));
   }));
   grid.querySelectorAll(".move-l").forEach((b, i) => { const a = shown[i]; const l = orderedApps(); const k = l.indexOf(a); b.disabled = !(k > 0 && p.includes(l[k - 1].id) === p.includes(a.id)); });
   grid.querySelectorAll(".move-r").forEach((b, i) => { const a = shown[i]; const l = orderedApps(); const k = l.indexOf(a); b.disabled = !(k < l.length - 1 && p.includes(l[k + 1].id) === p.includes(a.id)); });
   if (!shown.length) grid.append(h("div.empty", ic("search"), h("p", `No app matches "${searchInput.value.trim()}".`)));
+  // Screen readers hear how many results the search found (only while searching).
+  resultsNote.textContent = q ? `${plural(shown.length, "app")}, ${plural(linkMatches(q).length, "screen")} found.` : "";
   if (focusId) {
     const card = grid.querySelector(`[data-id="${focusId}"]`);
     const el = card && (focusWhich === "left" ? card.querySelector(".move-l") : focusWhich === "right" ? card.querySelector(".move-r") : card.querySelector(".pin-btn"));
@@ -100,8 +104,73 @@ const editBtn = h("button.btn.ghost.sm", { type: "button", "aria-pressed": "fals
 } }, ic("drag"), "Arrange");
 const resetBtn = h("button.btn.ghost.sm", { type: "button", hidden: true, onclick: () => { shared.remove("hub.order"); shared.remove("hub.pinned"); toast("App order reset.", { id: "pin" }); renderGrid(); } }, "Reset");
 
+/* ------------------------------------------- per-app actions (⋯ menu) */
+
+const appUrl = (a, hash = "") => new URL(a.path + hash, location.href).href;
+const hasData = (a) => backupApps.includes(a.id) && a.id !== "hub";
+function appMenu(a, anchor) {
+  const p = pinned().includes(a.id);
+  menu(anchor, [
+    { label: "Open " + a.name, icon: "link", onclick: () => { location.href = a.path; } },
+    { label: p ? "Unpin" : "Pin to the top", icon: p ? "pin" : "starOutline", onclick: () => togglePin(a) },
+    { label: "QR code to open on another device", icon: "share", onclick: () => showQR({ url: appUrl(a), title: a.name }) },
+    { label: `Changes in ${a.name}`, icon: "history", onclick: () => { location.hash = "/changelog?app=" + a.id; } },
+    device.standalone || device.form === "tv" ? null : { label: "Install " + a.name, icon: "install", onclick: () => { location.href = a.path + "?install"; } },
+    a.id === "messenger" ? null : { label: "Save for offline use", icon: "download", onclick: () => saveOffline(a) },
+    hasData(a) ? "-" : null,
+    hasData(a) ? { label: `Back up ${a.name}'s data`, icon: "backup", onclick: () => backupDialog({ apps: [a.id] }) } : null,
+    hasData(a) ? { label: `Clear ${a.name}'s data…`, icon: "delete", danger: true, onclick: () => clearDialog(a) } : null,
+  ]);
+}
+
+// What one app keeps on this device (counts only; nothing is read out).
+async function appFootprint(a) {
+  const keys = [];
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (appOfKey(k) === a.id) keys.push(k); } } catch {}
+  const dbs = await safe(async () => indexedDB.databases ? (await indexedDB.databases()).map((d) => d.name).filter((n) => appOfKey(n) === a.id) : null, null);
+  const cacheNames = await safe(async () => self.caches ? (await caches.keys()).filter((k) => appOfKey(k) === a.id) : [], []);
+  return { keys: keys.length, dbs, caches: cacheNames.length };
+}
+
+async function clearDialog(a) {
+  const f = await appFootprint(a);
+  if (!f.keys && f.dbs && !f.dbs.length && !f.caches) { dialog({ title: `Nothing to clear`, body: `${a.name} has nothing saved on this device right now.` }); return; }
+  const what = [f.keys ? plural(f.keys, "setting") : "", f.dbs ? (f.dbs.length ? plural(f.dbs.length, "database") : "") : "its databases"].filter(Boolean);
+  const offline = h("input", { type: "checkbox" });
+  const body = h("div.stack",
+    h("p", what.length ? `This removes ${formatList(what)} that ${a.name} saved on this device: its library, history, progress and settings for that app.` : `${a.name} has nothing saved on this device right now.`),
+    h("p", h("strong", "This can't be undone. "), "Other Free apps aren't touched. Make a backup first if you might want it back."),
+    f.caches ? h("label.row.clear-offline", offline, h("span", `Also remove the offline copy of ${a.name} (it downloads again next time you open it)`)) : null);
+  const how = await dialog({ title: `Clear ${a.name}'s data?`, body,
+    actions: [{ label: "Cancel" }, { label: "Back up first", value: "backup" }, { label: "Clear data", value: "clear", danger: true }] });
+  if (how === "backup") return backupDialog({ apps: [a.id] });
+  if (how !== "clear") return;
+  try {
+    const r = await clearAppData(a.id, { offline: offline.checked });
+    const done = [r.keys ? plural(r.keys, "setting") : "", r.dbs.length ? plural(r.dbs.length, "database") : "", r.caches ? "the offline copy" : ""].filter(Boolean);
+    toast(done.length ? `Cleared ${formatList(done)} from ${a.name}.` : `${a.name} had nothing to clear.`);
+    if (r.blocked.length) toast(`Close ${a.name}'s other tabs to finish clearing it.`, { ms: 8000 });
+    renderToday();
+    if (location.hash.startsWith("#/storage") || location.hash.startsWith("#/health")) route(true);
+  } catch (e) { toast(e.message || "Couldn't clear that app."); }
+}
+
+// Install an app's service worker from here so it opens without a connection.
+// Same origin only: the app's own sw.js caches its files and the shared core.
+async function saveOffline(a, { quiet = false } = {}) {
+  if (!navigator.serviceWorker || location.protocol === "file:") { if (!quiet) toast("This browser can't save apps for offline use."); return false; }
+  try {
+    const reg = await navigator.serviceWorker.register(a.path + "sw.js", { scope: a.path });
+    const w = reg.installing || reg.waiting;
+    if (w && w.state !== "activated") await new Promise((res) => { const t = setTimeout(res, 20000); w.addEventListener("statechange", () => { if (w.state === "activated" || w.state === "redundant") { clearTimeout(t); res(); } }); });
+    if (!quiet) toast(`${a.name} is saved for offline use.`);
+    return true;
+  } catch { if (!quiet) toast(`Couldn't save ${a.name} for offline use.`); return false; }
+}
+
 /* ------------------------------------------------- search + jump to */
 
+const resultsNote = h("p.sr-only", { role: "status", "aria-live": "polite" });
 const searchInput = h("input.hub-search-input", { type: "search", placeholder: "Search apps and screens…", "aria-label": "Search Free apps and their screens", autocomplete: "off", spellcheck: "false" });
 const jump = h("div.jump", { hidden: true });
 function linkMatches(q) {
@@ -134,9 +203,9 @@ searchInput.addEventListener("keydown", (e) => {
 });
 shortcut("/", "Search apps and screens", () => { location.hash = ""; searchInput.focus(); searchInput.select(); });
 
-const searchBar = h("div.hub-search",
-  ic("search"), searchInput,
-  h("button.kbd-btn", { type: "button", onclick: openPalette, title: "Search every action (command palette)", "aria-label": "Open the command palette" }, h("kbd.badge", device.apple ? "⌘K" : "Ctrl K")));
+const searchBar = h("div.hub-search", { role: "search" },
+  ic("search"), searchInput, resultsNote,
+  h("button.kbd-btn", { type: "button", onclick: openPalette, title: "Search every action (command palette)", "aria-label": "Open the command palette" }, h("span.kbd-icon", { html: icon("command") }), h("kbd.badge", device.apple ? "⌘K" : "Ctrl K")));
 
 /* ---------------------------------------------------- recently used */
 
@@ -168,7 +237,7 @@ function todayCard(app, title, body, { href, cls = "" } = {}) {
     h("header", appIcon(a, 26), h("h3", title), href ? h("a.small", { href: a.path + href, "aria-label": `${title}: open ${a.name}` }, "Open") : null),
     body);
 }
-const progress = (frac) => h("span.bar", { role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(frac * 100)) }, h("i", { style: { width: Math.max(2, Math.min(100, frac * 100)) + "%" } }));
+const progress = (frac, label = "Progress") => h("span.bar", { role: "progressbar", "aria-label": label, "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(frac * 100)) }, h("i", { style: { width: Math.max(2, Math.min(100, frac * 100)) + "%" } }));
 
 const readers = {
   async video() {
@@ -180,7 +249,7 @@ const readers = {
     const v = byId.video;
     return todayCard("video", "Continue watching", h("div.today-list", items.map((x) =>
       h("a.today-row", { href: v.path + (x.href && String(x.href).startsWith("#/") ? x.href : "") },
-        h("span.grow", h("span.t", x.title), h("span.s", x.dur ? `${fmt.time(x.pos)} of ${fmt.time(x.dur)}` : fmt.time(x.pos) + " in"), x.dur ? progress(x.pos / x.dur) : null)))), { href: "#/history" });
+        h("span.grow", h("span.t", x.title), h("span.s", x.dur ? `${fmt.time(x.pos)} of ${fmt.time(x.dur)}` : fmt.time(x.pos) + " in"), x.dur ? progress(x.pos / x.dur, "Watched") : null)))), { href: "#/continue" });
   },
   async music() {
     const s = readLS("freemusic.session", null);
@@ -203,7 +272,7 @@ const readers = {
       const b = await peek("freebooks", "books", id);
       if (!b || !b.title) continue;
       rows.push(h("a.today-row", { href: byId.books.path + "#/read/" + encodeURIComponent(id) },
-        h("span.grow", h("span.t", b.title), h("span.s", [b.author, Math.floor((p.pct || 0) * 100) + "% read"].filter(Boolean).join(" · ")), progress(p.pct || 0))));
+        h("span.grow", h("span.t", b.title), h("span.s", [b.author, Math.floor((p.pct || 0) * 100) + "% read"].filter(Boolean).join(" · ")), progress(p.pct || 0, "Read"))));
     }
     return rows.length ? todayCard("books", "Continue reading", h("div.today-list", rows), { href: "#/library" }) : null;
   },
@@ -247,6 +316,15 @@ const readers = {
       h("span.big", Math.round(c.temperature_2m) + unit),
       h("span.grow", h("span.t", wmoText(c.weather_code) || "Now"), h("span.s", [hiLo, (age > 3 * 3600e3 ? "Saved " : "Updated ") + fmt.ago(rec.t)].filter(Boolean).join(" · ")))), { href: "#/" });
   },
+  // Only shown when the browser's space for Free apps is nearly used up.
+  async storage() {
+    const s = await storageInfo();
+    if (!s.quota || s.used / s.quota < 0.85) return null;
+    return h("section.today-card.warn-card", { "aria-label": "Storage almost full" },
+      h("header", h("span.app-icon.warn", { html: icon("storage") }), h("h3", "Storage almost full"), h("a.small", { href: "#/storage" }, "Manage")),
+      h("p.s", `Free apps are using ${fmt.bytes(s.used)} of the ${fmt.bytes(s.quota)} this browser allows. ${s.persisted ? "" : "The browser may clear offline data to make room. "}See what each app keeps, or clear one app's downloads.`),
+      progress(s.used / s.quota, "Storage used"));
+  },
   async streaks() {
     const rows = [];
     const today = ymd();
@@ -275,7 +353,8 @@ const readers = {
   },
 };
 
-const todayWrap = h("div.today-grid", { "aria-live": "polite" });
+// Not a live region: Today re-renders whenever the tab comes back, which would be noisy.
+const todayWrap = h("div.today-grid");
 const todayHead = h("p.today-date");
 const todaySection = h("section.today", { "aria-labelledby": "today-h" });
 async function renderToday() {
@@ -288,12 +367,14 @@ async function renderToday() {
   if (off) { todaySection.classList.add("collapsed"); return; }
   todaySection.classList.remove("collapsed");
   todaySection.append(todayWrap);
-  if (!todayWrap.children.length) todayWrap.replaceChildren(h("div.skeleton.today-skel"), h("div.skeleton.today-skel"));
+  if (!todayWrap.children.length) todayWrap.replaceChildren(h("div.skeleton.today-skel", { "aria-hidden": "true" }), h("div.skeleton.today-skel", { "aria-hidden": "true" }));
+  todayWrap.setAttribute("aria-busy", "true");
   if (!dbNames) dbNames = await safe(async () => indexedDB.databases ? new Set((await indexedDB.databases()).map((d) => d.name)) : null);
   const cards = (await Promise.all(Object.values(readers).map((f) => safe(f)))).filter(Boolean);
   todayWrap.replaceChildren(...(cards.length ? cards : [h("div.today-empty", ic("today"),
     h("p", "Your day shows up here as you use the apps: what you were watching, listening to and reading, today's tasks, the weather for your place and your streaks."),
     h("p.small.muted", "It's read straight from this device. Nothing is collected or sent anywhere."))]));
+  todayWrap.removeAttribute("aria-busy");
 }
 addEventListener("pageshow", (e) => { if (e.persisted) { renderToday(); renderRecent(); } });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !location.hash.slice(2)) { renderToday(); renderRecent(); } });
@@ -302,6 +383,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 
 // Newest first. Shown on the hub (and #/news) so people discover features.
 const NEWS = [
+  ["FreeCore", "Back up or restore one app at a time, clear one app's data, QR codes to open any app on another device, a list of changes in each app, an offline check for every app, install steps per device, and a help overlay for keyboards, TV remotes and controllers (View button)."],
   ["FreeCore", "A Today view (continue watching, reading and listening, today's tasks, weather, streaks), pin and arrange your apps, search every app's screens from the hub, storage used by each app, and privacy, accessibility and keyboard pages."],
   ["Every app", "Ctrl+K now finds the main screens of every Free app: type \"radar\", \"calendar\" or \"podcasts\" from anywhere."],
   ["FreeArithmetic", "New app: every school subject for every grade, Pre-K to college, with 3,300+ skills, lessons, 98 interactive labs, practice, tests, games and printable worksheets."],
@@ -353,7 +435,8 @@ const PLATFORMS = [
   ["quest", "oculus", "Meta Quest"], ["tv", "other", "Smart TV, Fire TV, Android TV, consoles"],
 ];
 const isHere = (p) => p === device.platform || (p === "tv" && device.form === "tv");
-const guide = h("div.device-guide", PLATFORMS.map(([p, b, label]) => {
+// Built only when the install page opens (keeps the home screen quick to show).
+const installGuideList = () => h("div.device-guide", PLATFORMS.map(([p, b, label]) => {
   const s = installSteps("any Free app", p, b);
   return h("details.card", { open: isHere(p) },
     h("summary", h("strong", label), isHere(p) ? h("span.badge", "This device") : null),
@@ -456,8 +539,116 @@ const PAGES = {
     return box;
   } },
 
-  news: { title: "What's new", icon: "star", render: () => newsList() },
+  news: { title: "What's new", icon: "star", render: () => h("div.stack", newsList(), h("p", h("a", { href: "#/changelog" }, "Every change, app by app"))) },
+
+  install: { title: "Install on any device", icon: "install", render: () => h("div.stack",
+    h("p.muted", device.form === "tv"
+      ? "TVs can't install web apps, but every Free app runs full screen here with your remote. To use one on your phone, scan its code."
+      : "Each Free app installs like a native app: its own icon and window, full screen, and it keeps working offline. Pick your device for the exact steps."),
+    h("div.row.wrap",
+      h("button.btn", { type: "button", onclick: () => showQR({ url: appUrl(byId.hub), title: "Open FreeCore on your phone" }) }, ic("share"), "QR code for this page"),
+      device.standalone || device.form === "tv" ? null : h("button.btn.primary", { type: "button", onclick: () => install("hub") }, ic("install"), "Install FreeCore")),
+    installGuideList(),
+    h("h2", "Each app"),
+    h("div.list.install-apps", apps.map((a) => h("div.item", appIcon(a, 36),
+      h("div.meta", h("div.title", a.name), h("div.sub", a.id === "messenger" ? "Opens at its own address" : "Installs separately, with its own icon")),
+      iconBtn("share", `QR code for ${a.name}`, () => showQR({ url: appUrl(a), title: a.name }), "sm"),
+      device.standalone || device.form === "tv" ? null : h("a.btn.ghost.sm", { href: a.path + "?install" }, "Install"))))) },
+
+  changelog: { title: "Changes in each app", icon: "history", render: (q) => { const box = h("div.stack", h("div.loading", h("span.spinner"), "Loading…")); renderChangelog(box, q.app); return box; } },
+
+  health: { title: "Offline check", icon: "wifiOff", render: () => { const box = h("div.stack", h("div.loading", h("span.spinner"), "Checking each app…")); renderHealth(box); return box; } },
 };
+
+/* ------------------------------------------------- changes in each app */
+// changelog.json is written by tools/make-changelog.mjs from the git history and
+// shipped with the hub (same origin, cached for offline). Nothing is fetched elsewhere.
+let changelogData = null;
+async function renderChangelog(box, appId) {
+  if (!changelogData) changelogData = await safe(async () => { const r = await fetch("changelog.json", { cache: "no-cache" }); if (!r.ok) throw 0; return r.json(); });
+  const entries = (changelogData && Array.isArray(changelogData.entries) ? changelogData.entries : []).filter((e) => e && byId[e.app] && e.text);
+  if (!entries.length) { box.replaceChildren(h("div.empty", ic("history"), h("p", "The list of changes isn't available right now. It's saved for offline use the first time it loads."))); return; }
+  const present = [...new Set(entries.map((e) => e.app))];
+  const order = ["hub", ...APPS.map((a) => a.id).filter((id) => id !== "hub")].filter((id) => present.includes(id));
+  const sel = appId && present.includes(appId) ? appId : "";
+  const shown = sel ? entries.filter((e) => e.app === sel) : entries;
+  const label = (id) => (id === "hub" ? "FreeCore & every app" : byId[id].name);
+  const chip = (id, text) => h("a.chip" + (sel === id ? ".on" : ""), { href: "#/changelog" + (id ? "?app=" + id : ""), "aria-current": sel === id ? "page" : null }, text);
+  box.replaceChildren(
+    h("p.muted", sel ? `What changed in ${label(sel)}, newest first.` : "What changed in every Free app, newest first. Pick an app to see only its changes."),
+    h("nav.chips.wrap-chips", { "aria-label": "Filter by app" }, chip("", "All"), order.map((id) => chip(id, label(id)))),
+    h("ol.list.changelog", shown.map((e) => {
+      const a = byId[e.app];
+      return h("li.item", { style: { "--c": a.color } }, appIcon(a, 32),
+        h("div.meta", h("div.title", sel ? "" : label(e.app) + " ", e.round ? h("span.badge", "Round " + e.round) : null, h("time.small.muted", { datetime: e.date }, " " + new Date(e.date + "T12:00").toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }))),
+          h("div.sub.wrap", e.text)));
+    })),
+    changelogData.generated ? h("p.small.muted", "List updated " + changelogData.generated + ".") : null);
+}
+
+/* ---------------------------------------------------------- offline check */
+const cacheBytes = async (cache, limit = 400) => {
+  const reqs = await cache.keys();
+  let bytes = 0, measured = 0;
+  for (const r of reqs.slice(0, limit)) {
+    const res = await cache.match(r);
+    if (!res) continue;
+    const len = +res.headers.get("content-length");
+    if (len) bytes += len; else if (res.type !== "opaque") bytes += (await res.blob()).size;
+    measured++;
+  }
+  return { count: reqs.length, bytes: measured && reqs.length > measured ? Math.round((bytes / measured) * reqs.length) : bytes, approx: reqs.length > measured };
+};
+async function appHealth(a, regs, cacheNames) {
+  const scope = appUrl(a);
+  const reg = regs.find((r) => r.scope === scope);
+  const mine = cacheNames.filter((k) => appOfKey(k) === a.id);
+  const shellName = mine.filter((k) => /-v\d+$/.test(k)).sort().pop();
+  let shell = null, extra = { count: 0, bytes: 0, approx: false }, ready = false;
+  if (shellName) {
+    const c = await caches.open(shellName);
+    shell = await cacheBytes(c);
+    ready = !!((await c.match(a.path)) || (await c.match(a.path + "index.html")));
+  }
+  for (const k of mine.filter((k) => k !== shellName)) { const x = await cacheBytes(await caches.open(k), 150); extra.count += x.count; extra.bytes += x.bytes; extra.approx = extra.approx || x.approx; }
+  return { a, reg, shellName, shell, extra, ready: ready && !!reg };
+}
+async function renderHealth(box) {
+  if (!self.caches || !navigator.serviceWorker) { box.replaceChildren(h("p", "This browser can't keep apps for offline use (or this page isn't served securely).")); return; }
+  const regs = await safe(() => navigator.serviceWorker.getRegistrations(), []);
+  const cacheNames = await safe(() => caches.keys(), []);
+  const list = [byId.hub, ...apps.filter((a) => a.id !== "messenger")];
+  const rows = await Promise.all(list.map((a) => safe(() => appHealth(a, regs, cacheNames), { a, reg: null, shell: null, extra: { count: 0, bytes: 0 }, ready: false })));
+  const [info] = await Promise.all([storageInfo()]);
+  const okCount = rows.filter((r) => r.ready).length;
+  const missing = rows.filter((r) => !r.ready && r.a.id !== "hub");
+  const saveAll = h("button.btn.primary", { type: "button", disabled: !missing.length, onclick: async () => {
+    saveAll.disabled = true; saveAll.lastChild.textContent = "Saving…";
+    let n = 0;
+    for (const r of missing) { if (await saveOffline(r.a, { quiet: true })) n++; saveAll.lastChild.textContent = `Saving… ${n} of ${missing.length}`; }
+    toast(n ? `Saved ${plural(n, "app")} for offline use.` : "Couldn't save the apps for offline use.");
+    renderHealth(box);
+  } }, ic("download"), missing.length ? `Save the other ${plural(missing.length, "app")} for offline use` : "Every app is saved");
+  const saver = h("input", { type: "checkbox", checked: dataSaver(), onchange: () => { setDevicePref("data", saver.checked ? "saver" : "auto"); toast(saver.checked ? "Data saver on in every Free app." : "Data saver follows your device again."); } });
+  box.replaceChildren(
+    h("div.card.stack",
+      h("p", h("strong", `${okCount} of ${rows.length}`), " Free apps open without a connection on this device."),
+      progress(okCount / rows.length, "Apps ready offline"),
+      h("div.row.wrap", saveAll, info.persisted ? h("span.badge", "Protected from automatic clean-up") : h("button.btn.ghost", { type: "button", onclick: async () => { toast((await persistStorage()) ? "Protected from automatic clean-up." : "Your browser didn't allow it. Installing an app usually does."); renderHealth(box); } }, ic("shield"), "Protect from clean-up")),
+      h("p.small.muted", "Saving an app downloads its own files from this site (about 1 to 11 MB each). Nothing else is sent or fetched.")),
+    h("div.list.health-list", rows.map((r) => {
+      const a = r.a;
+      const status = r.ready ? "Ready offline" : r.reg ? "Saving or out of date" : "Not saved yet";
+      const bits = [r.shell ? `App files ${fmt.bytes(r.shell.bytes)} (${plural(r.shell.count, "file")})` : "",
+        r.extra.count ? `saved for offline viewing ${r.extra.approx ? "about " : ""}${fmt.bytes(r.extra.bytes)} (${plural(r.extra.count, "item")})` : ""].filter(Boolean);
+      return h("div.item", appIcon(a, 36),
+        h("div.meta", h("div.title", a.name, " ", h("span.badge" + (r.ready ? ".ok" : ".warn"), status)), h("div.sub.wrap", bits.length ? formatList(bits, { type: "unit" }) : "Nothing saved for offline use")),
+        r.ready || a.id === "hub" ? null : h("button.btn.ghost.sm", { type: "button", onclick: async (e) => { e.currentTarget.disabled = true; await saveOffline(a); renderHealth(box); } }, "Save"));
+    })),
+    h("h2", "Data saver"),
+    h("label.row.card", h("span.grow", h("strong", "Use less data in every Free app"), h("br"), h("span.small.muted", "Lighter images, no autoplaying previews or effects. Apps read this one setting.")), h("span.switch", saver, h("i"))),
+    h("p.small.muted", "FreeMessenger lives at its own address; open it once to save it."));
+}
 
 async function renderStorage(box) {
   const [info, rows] = await Promise.all([storageInfo(), safe(() => storageByApp(APPS), [])]);
@@ -479,9 +670,14 @@ async function renderStorage(box) {
       const bits = [r.local ? fmt.bytes(r.local) + " settings" : "", r.dbs.length ? fmt.bytes(r.db) + (r.dbs.some((d) => d.approx) ? " (approx.)" : "") + " in " + plural(r.dbs.reduce((n, d) => n + d.records, 0), "saved item") : "", r.caches ? plural(r.caches, "file") + " kept for offline use" : ""].filter(Boolean);
       return h("div.item", appIcon(a, 36),
         h("div.meta", h("div.title", a.name, h("span.small.muted", " " + fmt.bytes(r.total))), h("div.sub.wrap", bits.length ? formatList(bits, { type: "unit" }) : "Nothing saved yet"), progress(r.total / max)),
-        a.id === "hub" ? null : h("a.btn.ghost.sm", { href: a.path + (manage || ""), title: manage ? `Manage ${a.name} storage` : `Open ${a.name}` }, manage ? "Manage" : "Open"));
+        a.id === "hub" ? null : h("div.row.storage-actions",
+          h("a.btn.ghost.sm", { href: a.path + (manage || ""), title: manage ? `Manage ${a.name} storage` : `Open ${a.name}` }, manage ? "Manage" : "Open"),
+          hasData(a) ? iconBtn("more", `More for ${a.name}: back up or clear its data`, (e) => menu(e.currentTarget, [
+            { label: `Back up ${a.name}'s data`, icon: "backup", onclick: () => backupDialog({ apps: [a.id] }) },
+            { label: `Clear ${a.name}'s data…`, icon: "delete", danger: true, onclick: () => clearDialog(a) }]), "sm") : null));
     })),
-    h("p.small.muted", "Nothing here leaves your device. To remove everything, clear this site's data in your browser's settings (make a backup first)."));
+    h("p.small.muted", "Nothing here leaves your device. Use ⋯ to back up or clear one app. To remove everything, clear this site's data in your browser's settings (make a backup first)."),
+    h("p", h("a", { href: "#/health" }, "Which apps open offline?")));
 }
 
 /* ------------------------------------------------------------- layout */
@@ -503,8 +699,10 @@ const home = h("div.hub-home",
       ? "TVs can't install web apps, but every Free app runs full screen here with your remote."
       : device.standalone ? "You're using FreeCore as an installed app. Install the others the same way." : `Install each app on your ${device.mobile ? "Home Screen" : device.apple ? "Dock" : "computer"}: its own icon and window, full screen, works offline, and still 100% free.`),
     getApps, storageLine),
-  h("div.section", h("h2", "Works on every device")),
-  guide,
+  h("div.section", h("h2", "Works on every device"), h("a.small", { href: "#/install" }, "Install steps")),
+  h("div.card.row.wrap.devices-card", ic("devices"),
+    h("p.grow", "iPhone, iPad, Android, Windows, Mac, Linux, Chromebook, headsets and TVs. Each app adapts to the screen and works with touch, keyboard, remote or controller."),
+    h("div.row.wrap", h("a.btn", { href: "#/install" }, "Install steps"), h("button.btn.ghost", { type: "button", onclick: () => showQR({ url: appUrl(byId.hub), title: "Open FreeCore on your phone" }) }, ic("share"), "Open on your phone"))),
   h("div.section", h("h2", "What's new"), h("a.small", { href: "#/news" }, "See all")),
   newsList(6),
   h("div.section", h("h2", "Your stuff, your device")),
@@ -542,10 +740,12 @@ document.body.append(h("div.hub",
 
 // Tiny hash router for the info pages: #/privacy, #/accessibility, #/shortcuts, #/storage, #/news.
 let lastScroll = 0;
+let shownKey = "";
 function route() {
-  const key = location.hash.replace(/^#\/?/, "").split("?")[0];
+  const [key, qs] = location.hash.replace(/^#\/?/, "").split("?");
   const page = PAGES[key];
   if (!page) {
+    shownKey = "";
     const wasPage = !pageBox.hidden;
     pageBox.hidden = true; home.hidden = false;
     document.title = "FreeCore: free apps for everything";
@@ -553,10 +753,20 @@ function route() {
     return;
   }
   if (pageBox.hidden) lastScroll = scrollY;
+  // Same page again (a filter chip, or a refresh after clearing data): keep the
+  // scroll position and put focus back on the control that was used.
+  const same = shownKey === key, y = scrollY, focusHref = same && document.activeElement && document.activeElement.getAttribute("href");
+  shownKey = key;
   home.hidden = true; pageBox.hidden = false;
   document.title = page.title + " · FreeCore";
   const head = h("h1", { tabindex: "-1" }, page.title);
-  pageBox.replaceChildren(h("div.page-head", h("a.btn.ghost.sm", { href: "#", onclick: (e) => { e.preventDefault(); goHome(); } }, ic("back"), "All apps"), head), page.render());
+  pageBox.replaceChildren(h("div.page-head", h("a.btn.ghost.sm", { href: "#", onclick: (e) => { e.preventDefault(); goHome(); } }, ic("back"), "All apps"), head), page.render(Object.fromEntries(new URLSearchParams(qs || ""))));
+  if (same) {
+    scrollTo(0, y);
+    const again = focusHref && [...pageBox.querySelectorAll("a[href]")].find((x) => x.getAttribute("href") === focusHref);
+    (again || head).focus({ preventScroll: true });
+    return;
+  }
   scrollTo(0, 0);
   head.focus({ preventScroll: true });
 }

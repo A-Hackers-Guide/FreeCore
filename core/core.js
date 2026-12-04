@@ -2,6 +2,7 @@
 // Plain ES modules, no framework, no build step. Import what you need:
 //   import { h, shell, toast, db, store, router } from "../core/core.js";
 import { icon } from "./icons.js";
+import { durationText } from "./pure.js";
 export { icon };
 
 /* ------------------------------------------------------------------ DOM */
@@ -132,12 +133,7 @@ export const fmt = {
   speed(mps, units = settings.get("units")) {
     return units === "imperial" ? Math.round(mps * 2.23694) + " mph" : Math.round(mps * 3.6) + " km/h";
   },
-  duration(sec) {
-    sec = Math.round(sec);
-    if (sec < 60) return sec + " s";
-    const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
-    return h ? `${h} h ${m} min` : `${m} min`;
-  },
+  duration: durationText, // 42 -> "42 s", 600 -> "10 min", 5400 -> "1 h 30 min" (3599 -> "1 h 0 min")
   ago(ts) {
     const s = (Date.now() - ts) / 1000;
     const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
@@ -460,13 +456,13 @@ export function openSwitcher(here) {
 
 // Device detection/adaptation, install support and remote/gamepad navigation
 // live in their own modules; core re-exports them so apps import one file.
-import { device, devicePrefs, setDevicePref, haptic, setBadge, persistStorage, storageInfo } from "./device.js";
+import { device, devicePrefs, setDevicePref, haptic, setBadge, persistStorage, storageInfo, dataSaver } from "./device.js";
 import { installGuide, installBanner, installSteps, canPrompt, iosSplash, appleMeta } from "./install.js";
-import { gamepadMap, enableSpatialNav, move as spatialMove } from "./spatial.js";
-export { device, devicePrefs, setDevicePref, haptic, setBadge, persistStorage, storageInfo, installSteps, gamepadMap, enableSpatialNav, spatialMove };
+import { gamepadMap, gamepadHelp, enableSpatialNav, move as spatialMove } from "./spatial.js";
+export { device, devicePrefs, setDevicePref, haptic, setBadge, persistStorage, storageInfo, dataSaver, installSteps, gamepadMap, gamepadHelp, enableSpatialNav, spatialMove };
 export const canInstall = () => canPrompt();
-import { initSuite, registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink } from "./suite.js";
-export { registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink };
+import { initSuite, registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink, appDataPrefixes, appOfKey, backupApps, backupContents, clearAppData } from "./suite.js";
+export { registerCommand, listCommands, openPalette, backupDialog, makeBackup, restoreBackup, sendToMessenger, messengerLink, appDataPrefixes, appOfKey, backupApps, backupContents, clearAppData };
 import { initExtras, plural, formatList, notify, notifyPermission, askNotify, confetti, celebrate, onboarding, resetOnboarding, readShareTarget, canShareFiles, storageByApp, peekDB } from "./extras.js";
 export { plural, formatList, notify, notifyPermission, askNotify, confetti, celebrate, onboarding, resetOnboarding, readShareTarget, canShareFiles, storageByApp, peekDB };
 import { LINKS, STORAGE_LINKS } from "./links.js";
@@ -526,10 +522,47 @@ addEventListener("keydown", (e) => {
     keys.find((x) => (x.combo === combo || (x.combo === " " && e.key === " " && !e.ctrlKey && !e.altKey)) && live(x));
   if (k) { e.preventDefault(); k.fn(e); }
 });
+const PAD_NAMES = { 2: "X", 3: "Y", 4: "LB", 5: "RB", 6: "LT", 7: "RT", 8: "View", 9: "Menu", 10: "L3", 11: "R3", 16: "Home" };
+let helpOpen = false;
+// Keyboard + remote/controller help. Opens with "?", the palette, Settings, or
+// the controller's View button when the app hasn't mapped it. Apps label their
+// mapped controller buttons with gamepadHelp[i] = "What it does".
 export function shortcutsHelp() {
+  if (helpOpen) return;
   // Split on "+" but keep a literal "+" key (e.g. "+" or "shift++").
   const pretty = (c) => c === " " ? "Space" : (c.match(/\+$|[^+]+/g) || [c]).map((p) => p.length === 1 ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1)).join(" + ");
-  dialog({ title: "Keyboard shortcuts", body: h("div.list", keys.filter((k) => k.desc && (!k.when || k.when())).map((k) => h("div.item", h("div.meta", k.desc), h("kbd.badge", pretty(k.combo))))) });
+  const rows = (list) => h("div.list", list.map(([k, d]) => h("div.item", h("div.meta", d), h("kbd.badge", k))));
+  const kb = keys.filter((k) => k.desc && (!k.when || k.when())).map((k) => [pretty(k.combo), k.desc]);
+  const pad = [["A / OK", "Choose"], ["B / Back", "Go back, close"], ["D-pad / left stick", "Move between controls"], ["Right stick", "Scroll"],
+    ...Object.entries(gamepadHelp).filter(([i, d]) => d && gamepadMap[i]).map(([i, d]) => [PAD_NAMES[i] || "Button " + i, d]),
+    gamepadMap[8] ? null : ["View", "Show this help"]].filter(Boolean);
+  const kbSec = kb.length ? [h("h3.help-h", "Keyboard"), rows(kb)] : [];
+  const padSec = [h("h3.help-h", "TV remote or game controller"), rows(pad)];
+  const padFirst = device.input === "gamepad" || device.form === "tv" || device.form === "vr";
+  helpOpen = true;
+  Promise.resolve(dialog({ title: "Shortcuts & controls", body: h("div.stack.help-overlay", padFirst ? [padSec, kbSec] : [kbSec, padSec]) })).finally(() => { helpOpen = false; });
+}
+
+// QR codes made on this device (the encoder loads only when first used).
+// qrSVG(text, { ecl: "M", border: 4, dark, light }) -> Promise<svg string>
+export async function qrSVG(text, opts = {}) {
+  const { encodeQR, toSVG } = await import("./qr.js");
+  return toSVG(encodeQR(String(text), { ecl: opts.ecl || "M" }), opts);
+}
+// showQR({ url, title, text }): a dialog with a scannable code, the link, copy and save.
+export async function showQR({ url, title = "Scan to open", text = "" } = {}) {
+  const value = url || text;
+  if (!value) return;
+  let svg;
+  try { svg = await qrSVG(value); } catch (e) { toast(e.message || "That's too long for a QR code."); return; }
+  const fileName = (String(title).replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "qr") + "-qr.svg";
+  return dialog({ title, body: h("div.stack.qr-dialog",
+    h("div.qr-box", { role: "img", "aria-label": "QR code for " + value, html: svg }),
+    h("p.small.qr-url", value),
+    h("p.small.muted", "Made on this device. Point another phone's camera at it to open the same page there."),
+    h("div.row.wrap",
+      h("button.btn.ghost.sm", { type: "button", onclick: async () => { try { await navigator.clipboard.writeText(value); toast("Copied."); } catch { promptDialog("Copy this", { value, okLabel: "Done" }); } } }, h("span", { html: icon("link"), style: "display:contents" }), "Copy link"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => downloadBlob(new Blob([svg], { type: "image/svg+xml" }), fileName) }, h("span", { html: icon("download"), style: "display:contents" }), "Save image"))) });
 }
 // Overlays go inside the fullscreen element when there is one, so menus,
 // dialogs and toasts stay visible over a fullscreen video or map.
@@ -686,7 +719,8 @@ export function boot(app) {
   applyTheme();
   registerSW();
   const meta = metaOf(app);
-  initSuite({ h, icon, dialog, toast, downloadBlob, pickFiles, fmt });
+  initSuite({ h, icon, dialog, toast, downloadBlob, pickFiles, fmt,
+    appName: (id) => id === "hub" ? "FreeCore (suite settings)" : (ALL_APPS.find((a) => a.id === id) || { name: id }).name });
   shortcut("ctrl+k", "Search actions (command palette)", openPalette);
   for (const a of APPS) if (a.id !== app) registerCommand({ id: "app:" + a.id, label: "Open " + a.name, hint: a.desc, icon: a.icon, keywords: ["app", "switch"], run: () => { location.href = a.path; } });
   const themes = [["auto", "Match device"], ["light", "Light"], ["dark", "Dark"], ["black", "Black (OLED)"], ["contrast", "High contrast"]];
@@ -694,7 +728,8 @@ export function boot(app) {
   registerCommand({ id: "core:settings", label: "Settings", icon: "settings", run: () => openSettings(app) });
   registerCommand({ id: "core:backup", label: "Backup & move to a new device", icon: "backup", keywords: ["export", "import", "restore", "transfer"], run: backupDialog });
   registerCommand({ id: "core:install", label: "Install " + meta.name + " as an app", icon: "install", keywords: ["home screen", "dock", "pwa"], run: () => install(app) });
-  registerCommand({ id: "core:keys", label: "Keyboard shortcuts", icon: "keyboard", run: shortcutsHelp });
+  registerCommand({ id: "core:keys", label: "Keyboard shortcuts", icon: "keyboard", keywords: ["controller", "gamepad", "remote", "help"], run: shortcutsHelp });
+  registerCommand({ id: "core:qr", label: "Show a QR code for this page", icon: "share", keywords: ["phone", "scan", "open on another device"], run: () => showQR({ url: location.href, title: document.title }) });
   registerCommand({ id: "core:share", label: "Share this page", icon: "share", run: () => shareOrCopy({ title: document.title, url: location.href }) });
   registerCommand({ id: "core:messenger", label: "Send this page in FreeMessenger", icon: "chat", keywords: ["message", "text"], run: () => sendToMessenger({ text: document.title, url: location.href }) });
   registerCommand({ id: "core:fullscreen", label: "Toggle full screen", icon: "fullscreen", run: () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}) });
@@ -707,6 +742,7 @@ export function boot(app) {
   // Links like /FreeCore/FreeMusic/?install open the install guide (used by the hub).
   if (/[?&]install(=|&|$)/.test(location.search)) addEventListener("load", () => setTimeout(() => install(app), 600), { once: true });
   shortcut("?", "Show keyboard shortcuts", shortcutsHelp);
+  addEventListener("fc:gamepadhelp", shortcutsHelp);
   markRecent(app);
   // Suite-wide palette: other apps' main screens, shown only when the user types
   // (so they don't crowd the list), e.g. "radar" or "calendar" from any app.

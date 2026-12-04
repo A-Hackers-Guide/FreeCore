@@ -128,7 +128,22 @@ export function setDevicePref(key, value) {
   try { localStorage.setItem(PREF, JSON.stringify(p)); } catch {}
   update();
 }
-addEventListener("storage", (e) => { if (e.key === PREF) update(); });
+addEventListener("storage", (e) => { if (e.key === PREF || e.key === "freecore.reduceData") update(); });
+
+// Reduced-data mode, one flag for the whole suite. True when the user picked
+// "Data saver" (Settings → This device), turned on the suite-wide
+// `freecore.reduceData` setting, or the browser/OS asks to save data (or the
+// connection is 2G). "Full quality" in Settings always wins. Apps should skip
+// autoplaying previews, prefetching and big artwork when it's on.
+// Also mirrored as <html data-datasaver> and `device.dataSaver`.
+export function dataSaver() {
+  const p = devicePrefs();
+  if (p.data === "saver") return true;
+  if (p.data === "full") return false;
+  try { if (JSON.parse(localStorage.getItem("freecore.reduceData") || "false") === true) return true; } catch {}
+  const c = navigator.connection || {};
+  return !!(c.saveData || /(^|-)2g$/.test(c.effectiveType || ""));
+}
 
 const root = document.documentElement;
 let last = "";
@@ -143,12 +158,13 @@ function update() {
   const ds = root.dataset;
   ds.platform = device.platform; ds.browser = device.browser; ds.form = device.form; ds.size = device.size;
   ds.input = device.input; ds.display = device.display; ds.orient = device.orient;
-  toggle("lowend", device.lowEnd); toggle("fold", device.fold);
+  device.dataSaver = dataSaver();
+  toggle("lowend", device.lowEnd); toggle("fold", device.fold); toggle("datasaver", device.dataSaver);
   toggle("reducemotion", prefs.motion === "reduce" || (prefs.motion === "auto" && (mq("(prefers-reduced-motion: reduce)") || device.lowEnd)));
   // Text scale: user setting × form default (TVs are read from across the room).
   const base = device.form === "tv" ? 1.35 : device.form === "vr" ? 1.2 : device.form === "watch" ? 0.9 : 1;
   root.style.setProperty("--text-scale", String(Math.round(base * (Number(prefs.textScale) || 1) * 100) / 100));
-  const sig = JSON.stringify([device.form, device.size, device.input, device.display, device.orient, device.lowEnd, device.fold]);
+  const sig = JSON.stringify([device.form, device.size, device.input, device.display, device.orient, device.lowEnd, device.fold, device.dataSaver]);
   if (sig !== last) { last = sig; dispatchEvent(new CustomEvent("fc:device", { detail: device })); }
 }
 function toggle(name, on) { if (on) root.setAttribute("data-" + name, ""); else root.removeAttribute("data-" + name); }

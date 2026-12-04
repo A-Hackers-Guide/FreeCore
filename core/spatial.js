@@ -116,6 +116,8 @@ addEventListener("keydown", (e) => {
 // Apps can map X/Y/LB/RB/LT/RT/View/Menu/L3/R3/Home to their own shortcuts:
 //   gamepadMap[3] = () => player.toggle();
 export const gamepadMap = {};
+// Optional labels for the controller help overlay: gamepadHelp[3] = "Play / pause".
+export const gamepadHelp = {};
 let raf = 0;
 const prev = new Map();
 let repeatAt = 0, heldDir = null;
@@ -136,7 +138,12 @@ function poll(t) {
     if (now.some(Boolean)) markGamepadInput();
     if (pressed(0)) activate();
     if (pressed(1)) back();
-    for (const i of [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16]) if (pressed(i) && gamepadMap[i]) gamepadMap[i]();
+    for (const i of [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16]) {
+      if (!pressed(i)) continue;
+      if (gamepadMap[i]) gamepadMap[i]();
+      // View with nothing mapped: show the keyboard / controller help overlay.
+      else if (i === 8) dispatchEvent(new Event("fc:gamepadhelp"));
+    }
     // Direction from D-pad or left stick, with key-repeat while held.
     const ax = p.axes[0] || 0, ay = p.axes[1] || 0;
     const dir = now[12] || ay < -0.6 ? "up" : now[13] || ay > 0.6 ? "down" : now[14] || ax < -0.6 ? "left" : now[15] || ax > 0.6 ? "right" : null;

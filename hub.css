@@ -96,8 +96,10 @@
 .card-tools { position: absolute; top: 12px; right: 10px; display: flex; gap: 2px; z-index: 1; }
 .icon-btn.sm { width: 34px; height: 34px; }
 .icon-btn.sm svg { width: 19px; height: 19px; }
-.card-tools .pin-btn { opacity: 0; transition: opacity .15s; }
-.app-card:hover .pin-btn, .app-card:focus-within .pin-btn, .pin-btn.on, .apps.editing .pin-btn, :root[data-input="touch"] .pin-btn { opacity: 1; }
+.card-tools .pin-btn, .card-tools .more-btn { opacity: 0; transition: opacity .15s; }
+.app-card:hover .pin-btn, .app-card:focus-within .pin-btn, .pin-btn.on, .apps.editing .pin-btn, :root[data-input="touch"] .pin-btn,
+.app-card:hover .more-btn, .app-card:focus-within .more-btn, :root[data-input="touch"] .more-btn, :root[data-input="gamepad"] .more-btn, :root[data-input="keys"] .more-btn { opacity: 1; }
+.app-card h3 { padding-right: 76px; }
 .card-tools .pin-btn.on { background: transparent; }
 .card-tools .move-r svg { transform: rotate(180deg); }
 .card-tools .icon-btn:disabled { opacity: .3; }
@@ -163,13 +165,14 @@
 :root[data-form="tv"] .device-guide, :root[data-display="standalone"] .device-guide { display: none; }
 :root[data-form="tv"] .hero { padding: 2vh 0 2vh; }
 :root[data-form="tv"] .hero p, :root[data-form="tv"] .pills { display: none; }
-:root[data-form="tv"] .pin-btn { opacity: 1; }
+:root[data-form="tv"] .pin-btn, :root[data-form="tv"] .more-btn { opacity: 1; }
+:root[data-form="tv"] .card-tools .icon-btn:focus-visible { outline: 3px solid var(--c, var(--accent)); outline-offset: 2px; }
 
 @media (max-width: 560px) {
   .hub { padding: 0 16px 48px; }
   .hero { padding: 24px 0 20px; }
   .hero p { font-size: 16px; }
-  .net-pill span { display: none; }
+  .net-pill .net-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .net-pill { padding: 6px; }
   .app-card { padding: 18px; gap: 10px; }
   .today .section { flex-wrap: wrap; }
@@ -179,3 +182,28 @@
 :root[data-reducemotion] .app-card:hover, :root[data-reducemotion] .app-card:focus-within { transform: none; }
 :root[data-form="tv"] .skip { display: none; }
 @media (max-width: 560px) { .hub-top .cmd { display: none; } .hub-top .brand { flex: 1 1 auto; } }
+
+/* round 2: storage warning, offline check, changes, install, per-app actions */
+.warn-card { border-top-color: #f5a524; }
+.warn-card .warn { width: 26px; height: 26px; border-radius: 8px; background: #f5a524; display: grid; place-items: center; flex: none; }
+.warn-card .warn svg { width: 16px; height: 16px; fill: #fff; }
+.badge.ok { background: color-mix(in srgb, var(--ok) 18%, var(--panel)); color: var(--text); }
+.badge.warn { background: color-mix(in srgb, #f5a524 22%, var(--panel)); color: var(--text); }
+.health-list .meta, .changelog .meta, .install-apps .meta { min-width: 0; flex: 1; }
+.health-list .sub.wrap, .changelog .sub.wrap { white-space: normal; }
+.health-list .title, .changelog .title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; white-space: normal; }
+.health-list .app-icon, .changelog .app-icon, .install-apps .app-icon { border-radius: 10px !important; flex: none; }
+.health-list .app-icon svg, .changelog .app-icon svg, .install-apps .app-icon svg { width: 18px; height: 18px; }
+.changelog { list-style: none; padding: 0; margin: 0; }
+.changelog .item { align-items: flex-start; }
+.wrap-chips { flex-wrap: wrap; overflow: visible; }
+.storage-actions { gap: 4px; flex: none; }
+.clear-offline { gap: 10px; align-items: flex-start; }
+.clear-offline input { width: 20px; height: 20px; flex: none; margin-top: 2px; accent-color: var(--danger, #d63031); }
+.devices-card > span > svg { width: 28px; height: 28px; fill: var(--accent); flex: none; }
+.hub-page label.card { gap: 12px; align-items: center; }
+.hub-page a.chip { display: inline-flex; align-items: center; text-decoration: none; }
+.kbd-btn .kbd-icon svg { width: 20px; height: 20px; fill: currentColor; display: block; }
+.kbd-btn .kbd-icon { display: none; }
+:root[data-input="touch"] .kbd-btn kbd { display: none; }
+:root[data-input="touch"] .kbd-btn .kbd-icon { display: block; }

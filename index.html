@@ -4,13 +4,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#2f6fed">
-  <meta name="description" content="FreeCore: a family of free, open-source apps. Messaging, music and radio, maps and GPS, video. No ads, no accounts, no tracking.">
+  <meta name="description" content="FreeCore: a family of free, open-source apps. Messaging, music and radio, maps and GPS, video, weather, books, notes, photos, games, learning and tools. No ads, no accounts, no tracking.">
   <title>FreeCore: free apps for everything</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="core/core.css">
   <link rel="stylesheet" href="hub.css">
+  <!-- Fetch the whole core module graph in parallel instead of one import at a time. -->
+  <link rel="modulepreload" href="core/core.js">
+  <link rel="modulepreload" href="core/icons.js">
+  <link rel="modulepreload" href="core/apps.js">
+  <link rel="modulepreload" href="core/device.js">
+  <link rel="modulepreload" href="core/install.js">
+  <link rel="modulepreload" href="core/spatial.js">
+  <link rel="modulepreload" href="core/suite.js">
+  <link rel="modulepreload" href="core/extras.js">
+  <link rel="modulepreload" href="core/links.js">
+  <link rel="modulepreload" href="core/pure.js">
   <script type="module" src="hub.js"></script>
 </head>
 <body>

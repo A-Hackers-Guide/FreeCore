@@ -69,6 +69,16 @@ Run `node tools/make-icons.mjs` to generate its PNG icons.
 | `recentApps()` | Recently used Free app ids, newest first (`freecore.recentApps`; `boot()` records each app). Shared with the hub and the launcher. |
 | `LINKS`, `STORAGE_LINKS` (core/links.js) | Static deep links to every app's main screens (`[appId, hash, label, keywords]`). `boot()` registers the other apps' links as `searchOnly` palette commands, so typing "radar" or "calendar" in any app's Ctrl+K jumps there. `STORAGE_LINKS[app]` = each app's storage screen. Keep hashes in sync with app routers. |
 
+| `dataSaver()` | Suite-wide reduced-data flag: true for Settings → This device → "Data saver", `freecore.reduceData = true`, or the browser's save-data / 2G hint ("Full quality" always wins). Also `device.dataSaver` and `<html data-datasaver>`. Skip autoplaying previews, prefetching and big artwork when it's on. |
+| `makeBackup({ apps })`, `restoreBackup(data, { replace, apps })`, `backupDialog({ apps })`, `backupContents(data)`, `backupApps` | Backups can cover just some apps (ids from `backupApps`; `"hub"` = `freecore.*` settings). A single-app file remembers its apps, so restoring it with "replace" only replaces those apps. Restoring offers a tick list of the apps in the file. |
+| `clearAppData(id, { offline })` | Removes one app's localStorage keys and all its IndexedDB databases (and, with `offline: true`, its offline copy). Never touches other apps. Returns `{ keys, dbs, caches, blocked }`. |
+| `appDataPrefixes(id)`, `appOfKey(name)` | Which storage names belong to which app (`free<id>`; FreeArithmetic also `freemath`; hub `freecore`). Pure helpers live in `core/pure.js`. |
+| `qrSVG(text, opts)` → Promise, `showQR({ url, title })` | QR codes made on the device (encoder in `core/qr.js`, loaded on first use). `showQR` is a dialog with copy + save. Palette: "Show a QR code for this page". |
+| `gamepadHelp[i] = "label"` | Labels mapped controller buttons in the help overlay. `?` (or the controller's View button when an app hasn't mapped it) opens "Shortcuts & controls": keyboard keys plus remote/controller buttons. |
+| `fmt.duration` | Rounds to whole minutes before splitting hours, so 3599 s is "1 h 0 min", never "60 min". |
+
+Tests for core: `node --test tools/test-core.test.mjs` (pure helpers, scoped backup/restore/clear, QR) and `node --test tools/test-links.test.mjs` (every `LINKS` / `STORAGE_LINKS` hash must match a route in that app's router; parameter routes must use an id the app defines).
+
 Command palette: a command with `searchOnly: true` is left out of the empty-query list but still matches typed text. Ctrl/Cmd+K now also opens the palette while a one-line `<input>` has focus (textareas and rich editors keep Ctrl+K).
 
 New icons: `pin`, `today`, `shield`, `accessibility`, `storage`, `wifi`, `task`, `fire`. Backups now include FreeArithmetic's `freemath.*` localStorage keys.
@@ -125,6 +135,9 @@ cached weather for the saved place, game / learning / review streaks; task names
 hidden when FreeNotes' app lock is on), app search + "jump to" screens, pinning and
 arranging apps (`freecore.hub.pinned`, `freecore.hub.order`), recently used apps,
 "What's new" with *New* badges (`freecore.hub.newsSeen`), an online/offline pill, and
-pages at `#/storage` (per-app usage, protect from clean-up), `#/privacy`,
-`#/accessibility`, `#/shortcuts` and `#/news`. Hide Today with `freecore.hub.today = false`
+pages at `#/storage` (per-app usage, protect from clean-up, back up or clear one app), `#/privacy`,
+`#/accessibility`, `#/shortcuts`, `#/news`, `#/install` (steps per device + QR codes), `#/changelog`
+(changes per app, from `changelog.json`: run `node tools/make-changelog.mjs` after committing a round) and `#/health`
+(which apps open offline, their cache sizes, save every app for offline, data saver). Each app card has a ⋯ menu
+(QR code, changes, install, save offline, back up / clear its data). Hide Today with `freecore.hub.today = false`
 (the Hide button). Every reader is defensive: missing data is skipped silently.

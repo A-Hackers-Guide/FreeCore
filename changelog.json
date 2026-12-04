@@ -1,0 +1,437 @@
+{
+ "generated": "2026-12-04",
+ "entries": [
+  {
+   "app": "video",
+   "date": "2026-12-04",
+   "round": 7,
+   "text": "Watch queue, continue-watching page, per-video speed memory, chapter files and built-in MP4/MKV chapters, subtitle-line navigation, A-B loop study options, ends-at clock, skip silence, mono audio, TV remote and controller keys, five more Commons topics"
+  },
+  {
+   "app": "music",
+   "date": "2026-12-04",
+   "round": 7,
+   "text": "Sidecar .lrc lyrics, audio output picker, volume limit, richer sleep timer, jump-to-time and number keys, long-track resume, skip counting, silence trim, genre EQ presets, history export, alarm snooze, queue end clock, TV remote colour keys; alarm fade and playlist tag-edit fixes"
+  },
+  {
+   "app": "tools",
+   "date": "2026-12-04",
+   "round": null,
+   "text": "Quality round: ~60 wrong results fixed across dates, time zones, text, cron, units, numbers, data formats, PDF, CSV and device tools; freeze caps and NaN-proof output; synonym/typo-tolerant search; brand names removed; 10 new tools (loan APR comparison, speed/distance/time, .ics maker, password strength, JSONPath, bitrate, print DPI, feels-like and more); 297 -> 459 tests"
+  },
+  {
+   "app": "maps",
+   "date": "2026-12-04",
+   "round": 7,
+   "text": "GPS jitter filter, sturdier rerouting (wrong-way, back-off, offline), voice timing; clustered big saved lists; best stop order, round trip, avoid-this-spot, trip cost, print directions, free drive with speed limits, nearby reminders, transit lines at stops, saved map views"
+  },
+  {
+   "app": "weather",
+   "date": "2026-12-04",
+   "round": 5,
+   "text": "Quality: per-place updates, real DST offsets everywhere, polar night/midnight sun, date-line fixes, cache versioning, retry/back-off with Retry-After, cross-tab notifications, 15 lazy screens, accessible charts with tables, tour and teaching empty states"
+  },
+  {
+   "app": "games",
+   "date": "2026-12-04",
+   "round": 4,
+   "text": "Quality: stronger Go and Hexbridge AI in a worker, solvable Sun Pyramid deals, per-level Tower Tumble, Puck Rink AI fix, Dockhand hint off main thread, faster Loopline; all 75 games hardened (corrupt saves, pagehide, rotation, hidden tab, gamepad unplug, leaks); move announcements and colour-blind palettes"
+  },
+  {
+   "app": "photos",
+   "date": "2026-12-04",
+   "round": 5,
+   "text": "Smart albums with 21 rule types, events & trips, burst finder, jump to date, bulk tags, CSV catalog export, slideshow transitions + music playlist, shortcuts sheet; incremental grid updates and big-library speedups, tile accessibility"
+  },
+  {
+   "app": "notes",
+   "date": "2026-12-04",
+   "round": 5,
+   "text": "Quality: cross-tab sync, single reminder leader, DST/TZID-correct calendar, maths/query/rename fixes, safer history & locked-note saves, big-library performance (0 ms typing block, 60fps graph), accessibility, onboarding samples"
+  },
+  {
+   "app": "books",
+   "date": "2026-12-04",
+   "round": 5,
+   "text": "Windowed library grid for 3,000+ books, reader/audio/study/citation polish, EPUB browser tests"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-04",
+   "round": null,
+   "text": "Suite links + hub news for FreeArithmetic round 3"
+  },
+  {
+   "app": "math",
+   "date": "2026-12-04",
+   "round": 3,
+   "text": "Content QA (~15,800 items reviewed, ~460 fixed, US items labelled, multi-answer orderings accepted), 98 labs (+15 science, +6 for other subjects: map quiz, grammar, poetry meter, listen & speak, rhythm, block coding), adaptive placement tests, certificates, printable skill plans"
+  },
+  {
+   "app": "video",
+   "date": "2026-12-04",
+   "round": 6,
+   "text": "Robust streaming retry/offline, resume/source-switch/picture-in-picture/iPhone fullscreen/Live TV drift/kids timer/editor export fixes, leak + storage-full + offline handling; lazy-loaded modules (home JS 950KB -> 453KB), virtual library grid (5k videos: 2.9s -> 0.6s), a11y pass, welcome tour"
+  },
+  {
+   "app": "tools",
+   "date": "2026-12-04",
+   "round": 4,
+   "text": "62 new tools (282 total) incl. new Learn & science category, ciphers with cracking, pixel art, dev/a11y checkers; per-tool menu with pin to home, share links with inputs (hash only, secrets excluded), recent inputs, print"
+  },
+  {
+   "app": "maps",
+   "date": "2026-12-04",
+   "round": 6,
+   "text": "Route comparison with CO2 per mode, indoor floors + entrances, saved-place labels + exported/GPX/KML/GeoJSON/CSV import & export, open bike-share feeds bike share; fixes (route cameras, unnamed places, landmark lookups, follow-mode pull-back, unhandled promises); suite links"
+  },
+  {
+   "app": "music",
+   "date": "2026-12-04",
+   "round": 6,
+   "text": "12 playback/memory/storage/offline bug fixes, virtualised library (20k tracks: worst phone frame 317ms -> 61ms, albums 4s -> 90ms), search index, accessibility pass, first-run tour, music quiz, song notes, play count reset; suite links"
+  },
+  {
+   "app": "photos",
+   "date": "2026-12-04",
+   "round": 4,
+   "text": "Effects tab (WB eyedropper, denoise, sharpen, grading wheels, B&W mixer, colour replace, duotone, grain/halation/light leaks), retouch + liquify, RAW/TIFF import, cull & compare, EXIF search, HDR/focus stack/long exposure merge, social sizes with smart crop, TV photo frame"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-04",
+   "round": null,
+   "text": "Hub news + suite links for FreeArithmetic round 2"
+  },
+  {
+   "app": "math",
+   "date": "2026-12-04",
+   "round": 2,
+   "text": "3,379 skills (+1,062: college maths/science, economics/psychology, Korean/Arabic/Hindi/Russian, deeper health/money/study/CS/arts), 77 labs (+24), lab links + real-world boxes in lessons, glossaries (~1,650 terms), adventure path + unit reviews, daily/seasonal quests, companion reactions, 4 new games"
+  },
+  {
+   "app": "notes",
+   "date": "2026-12-04",
+   "round": 4,
+   "text": "Canvas groups + JSON Canvas + image export, outliner zoom, more maths, sequence/gantt/pie diagrams, sandboxed JS runner (opt-in), journal, projects + OKRs, FreeBooks highlights import, guided weekly review, reading comfort; suite links"
+  },
+  {
+   "app": "weather",
+   "date": "2026-12-04",
+   "round": 4,
+   "text": "Health & body indices (WBGT, migraine, joints, asthma), mountain summit forecast, solar & energy, wind for riding/sailing, stargazing table, surf score, wallpaper maker, rain vibration; suite links for new screens"
+  },
+  {
+   "app": "games",
+   "date": "2026-12-04",
+   "round": 3,
+   "text": "25 new original games (75 total) incl. roguelike, farming, city builder, deck-builder, box pushing (60 levels), trivia, draw-and-guess, air hockey/tanks/light-trails 2P; pass-and-play for 2-6, celebrate + first-run tours for every game"
+  },
+  {
+   "app": "video",
+   "date": "2026-12-04",
+   "round": 5,
+   "text": "Multi-clip video editor with transitions/titles/music ducking/WebM export, diary + review cards, player tools (bookmarks, chapter editor, scene chapters, burst, 360 viewer, loudness), subtitle editor, newsreel channel + festival picks, kids corner, number-key tuning; fix 0-length recorder videos"
+  },
+  {
+   "app": "books",
+   "date": "2026-12-04",
+   "round": 4,
+   "text": "Audiobook speed/sleep fade/bookmarks/car mode/skip silence, editor + covers + tags + bulk + duplicates + export, DOCX import, citations + summaries + study guides, book clubs via share link, kids' sticker book"
+  },
+  {
+   "app": "maps",
+   "date": "2026-12-03",
+   "round": 5,
+   "text": "SOS screen (emergency numbers, coords, nearest hospital/police), trip check-ins via FreeMessenger, trail difficulty layer, encyclopedia map pins, nearby filters (open now, wheelchair, EV plug/power), new categories, on-device place photos"
+  },
+  {
+   "app": "music",
+   "date": "2026-12-03",
+   "round": 5,
+   "text": "Listening recap + share card, parametric EQ with headphone EQ import and device profiles, ReplayGain, MP3 tag writing, podcast timestamp chapters, radio recording, practice mode, key/chord detection, genres/decades, album shuffle, cover maker"
+  },
+  {
+   "app": "tools",
+   "date": "2026-12-03",
+   "round": 3,
+   "text": "84 new on-device tools (220 total) across maths, text, developer, PDF/files, image/audio, money/health/home and device tests"
+  },
+  {
+   "app": "notes",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Plan-your-day time blocking + auto-plan, time estimates, Eisenhower matrix, flashcards (spaced repetition), live query/task blocks + embeds, web clipper, Markdown zip export/import, template variables, voice memo transcripts, on this day"
+  },
+  {
+   "app": "photos",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Levels, .cube LUTs, lens blur, preset codes, ID-photo/print layouts, batch export (formats, rename, watermark, ZIP), calendar, insights, date shift, set location, encrypted vault"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Hub Today dashboard, app search + deep links, pin/arrange, storage/privacy/accessibility/shortcuts pages; core notify/confetti/onboarding/plural helpers, cross-app palette links, toast queue, Ctrl+K in inputs; launcher search + keys"
+  },
+  {
+   "app": "weather",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Model comparison + ensemble confidence, this-year-so-far climate, river levels, UV burn time by skin type, custom alert rules, trips + packing, day-ahead story, CSV export, radar speed"
+  },
+  {
+   "app": "books",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Speed reader, vocabulary builder, e-reader clippings import, reading insights + badges, free library texts/encyclopedia books, read-it-later, night shift, custom themes, tap zones, reading timer"
+  },
+  {
+   "app": "math",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Launches: 2,317 skills across 10 subjects Pre-K to college, lessons with worked examples, adaptive practice, 53 labs, tests/drills/daily/diagnostic modes, games, worksheets, parent dashboard, profiles"
+  },
+  {
+   "app": "video",
+   "date": "2026-12-03",
+   "round": 4,
+   "text": "Live TV channels with EPG, home preview/top 10/next up, avatars + maturity limits, replay heatmap, stats, ambient glow, caption sync/presets, companion sign/AD track, TV-show grouping, NFO/posters, playlists, Learn hub, smart downloads"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Shared core: pickFiles capture option (open camera directly); FreeMaps parking uses it"
+  },
+  {
+   "app": "maps",
+   "date": "2026-12-03",
+   "round": 4,
+   "text": "Offline vector areas + offline search, opening hours, ratings/notes, list sharing, nav extras (leave-by, cameras opt-in, breaks, HUD), parking timer, fitness stats, compass, coordinate converter, contours/slope, imagery time machine"
+  },
+  {
+   "app": "games",
+   "date": "2026-12-03",
+   "round": 2,
+   "text": "22 new original games (50 total), chess puzzles/analysis/PGN/clocks, XP and weekly goals, achievements, party mode, challenge links, accessibility palettes"
+  },
+  {
+   "app": "music",
+   "date": "2026-12-03",
+   "round": 4,
+   "text": "Discover, Studio (multitrack, drums, synth, ringtones), smart playlists, ratings, crossfade/loudness, party queue, voice commands, storage manager"
+  },
+  {
+   "app": "tools",
+   "date": "2026-12-03",
+   "round": 2,
+   "text": "74 new tools (136 total) - PDF stamp/sign/compress/forms, ZIP, media tools, recipe chain, dev formatters & generators, math/science, money & health, time tools, device testers; palette quick answers. Core: h sets textarea/select value as a property"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Shared core: apps can map stick clicks (L3/R3) and Home gamepad buttons"
+  },
+  {
+   "app": "photos",
+   "date": "2026-12-03",
+   "round": 2,
+   "text": "GPU editor, HSL/curves/masks/heal/perspective, layers & stickers, presets, smart duplicates/blur/documents/colour search, ratings & flags, hidden album, storage manager, places map, memories music, year in review, design, camera, scanner, video editor, album HTML sharing"
+  },
+  {
+   "app": "notes",
+   "date": "2026-12-03",
+   "round": 2,
+   "text": "Slash menu, outliner, databases, canvas, kanban, habits/mood/goals, Pomodoro, calendar upgrades & ICS subscriptions, weekly review, diagrams/math/code, app lock, encrypted export, device-to-device sync; core menus accept raw SVG icons"
+  },
+  {
+   "app": "books",
+   "date": "2026-12-03",
+   "round": 2,
+   "text": "PDF, comics (CBZ), FB2, free audiobooks audiobooks with read-along, word highlighting, ratings & reviews, challenges, year in books, highlight review, X-Ray, reader tools, reading lists, kids corner, family profiles, OPDS"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Check.mjs: parse in-process with node:vm (7x faster), fix paths with ~"
+  },
+  {
+   "app": "weather",
+   "date": "2026-12-03",
+   "round": 2,
+   "text": "Animated wind/temperature/rain maps, satellite, night sky & aurora, garden frost dates, records, storms, glance & ambient clock, advice, commute, personality, share card, sonified forecast"
+  },
+  {
+   "app": "math",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Live installable placeholder (being built), real link in every menu"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Show FreeArithmetic as coming soon"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Shared core: shift+letter shortcuts bind separately; commands can carry when"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Hide FreeArithmetic (soon) from menus until it ships"
+  },
+  {
+   "app": "math",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Now covers every school subject"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Store screenshots for every app; screenshot tool drives the browser over DevTools for real phone viewports"
+  },
+  {
+   "app": "video",
+   "date": "2026-12-03",
+   "round": 3,
+   "text": "Network streams & M3U/XMLTV, streaming, studio recorders/clips/GIFs, watch together, notes/transcripts, kids wellbeing limits, national library archive, space agency missions, classics explorer, palette commands"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Register FreeArithmetic in the suite (registry, icon, accent, backup, tools, hub news)"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "App icons for the new apps; make-icons waits for Edge and uses a profile per render"
+  },
+  {
+   "app": "photos",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "New app: on-device gallery, albums, memories, non-destructive editor, collages/GIF/meme, EXIF stripping; README backup notes"
+  },
+  {
+   "app": "tools",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "New app: 62 tools (calculators, converters, timers, text, developer, PDF/image, device tools), all on-device"
+  },
+  {
+   "app": "notes",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "New app: notes, tasks, calendar, journal, wiki links, history, locking; everything on-device"
+  },
+  {
+   "app": "games",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "New app: 28 original arcade, puzzle, board and card games, daily challenge, badges, controllers/TV/touch"
+  },
+  {
+   "app": "books",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "New app; palette input commands; backups cover new apps; strict syntax checker; hub news"
+  },
+  {
+   "app": "weather",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "New app: forecasts, radar, graphs, air & pollen, marine, ski, history, compare, best-time activities, alerts, TV/watch/car modes, offline"
+  },
+  {
+   "app": "maps",
+   "date": "2026-12-03",
+   "round": 3,
+   "text": "Rain radar, earthquakes & natural events, bike share, hiking planner, sun/moon, drawing, share sheet with QR, travel guide, ISS, wheelchair routing, geo quiz, commute"
+  },
+  {
+   "app": "music",
+   "date": "2026-12-03",
+   "round": 3,
+   "text": "Concerts, classical, sleep sounds, tuner/metronome, effects, DJ mode, listen-history service, library tools, palette commands; stricter legal filter"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Register six new Free apps (Weather, Books, Notes, Photos, Games, Tools): registry, accents, icons, backup namespaces, launcher icons, tooling"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Search box (command palette), what's new, backup & move card"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Shared core: command palette (Ctrl+K), one-file backup & restore, send to FreeMessenger, high-contrast theme, colour and font options"
+  },
+  {
+   "app": "video",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "TV browse, phone gestures, power player, Commons + open video networks sources, profiles + Kids, recommendations, downloads, QR share Install screenshots for hub and every app; core: gamepad and Back defer to a capturing player"
+  },
+  {
+   "app": "music",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Podcasts, audiobooks, car mode, TV ambient, smart playlists, stats, offline, alarm, karaoke FreeMaps: Valhalla routing (avoid tolls, multi-stop, 7 modes), transit, weather, place info, driving mode, speed limits, layers, imports core: shared wake lock owners, gamepad raw arrows for data-nav=off, fc:back hook, '+' shortcut, banner auto-hide"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Install-on-this-device, every-device guide, storage; core: ?install links, per-platform steps"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Shared core: device detection + adaptive layout, install support for every device, TV/gamepad navigation"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Launcher: re-mount after single-page body swaps"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Launcher: no-button mode for host menus, per-site hide, older-browser safe"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "Shared app registry + launcher.js: a Free apps button for every site"
+  },
+  {
+   "app": "hub",
+   "date": "2026-12-03",
+   "round": null,
+   "text": "FreeCore: shared foundation, hub, FreeMusic, FreeMaps and FreeVideo"
+  }
+ ]
+}

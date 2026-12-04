@@ -12,6 +12,9 @@
 //
 // UI primitives come in via init(ui) from core.js to avoid an import cycle.
 
+import { appDataPrefixes, appOfKey as ownerOf, nameBelongsTo } from "./pure.js";
+export { appDataPrefixes };
+
 let U = null;
 export function initSuite(ui) { U = ui; }
 
@@ -95,6 +98,12 @@ export function openPalette() {
 const LS_PREFIX = /^(freecore|freemusic|freemaps|freevideo|freeweather|freebooks|freenotes|freephotos|freegames|freetools|freearithmetic|freemath)\b/;
 // Each app keeps small data in IndexedDB "free<id>" (backed up) and big files in "free<id>-files" / "-offline" (skipped).
 const DBS = ["freemusic", "freemaps", "freevideo", "freeweather", "freebooks", "freenotes", "freephotos", "freegames", "freetools", "freearithmetic"];
+// App ids a backup can hold, in registry order ("hub" = suite-wide settings, freecore.*).
+export const backupApps = ["hub", "music", "maps", "video", "weather", "books", "notes", "photos", "games", "tools", "math"];
+// appOfKey("freemusic.queue") -> "music"; null for keys that aren't a Free app's.
+export const appOfKey = (name) => ownerOf(name, backupApps);
+const inScope = (name, apps) => !apps || apps.some((id) => nameBelongsTo(name, id));
+const scopeOf = (apps) => (Array.isArray(apps) && apps.length ? apps.filter((a) => backupApps.includes(a)) : null);
 
 // Turn a value into something JSON can hold; returns undefined for things we
 // can't/shouldn't move (Blobs, file handles, ArrayBuffers).
@@ -121,14 +130,18 @@ function revive(v) {
 const idb = (name) => new Promise((res, rej) => { const r = indexedDB.open(name); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onupgradeneeded = () => { /* didn't exist */ }; });
 const reqP = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 
-export async function makeBackup() {
+// makeBackup({ apps }) -> backup object. With `apps` (ids from backupApps) only
+// those apps' data is included and the file records it in `apps`.
+export async function makeBackup(opts = {}) {
+  const apps = scopeOf(opts && opts.apps);
   const out = { app: "FreeCore", format: 1, created: new Date().toISOString(), from: location.origin, localStorage: {}, indexedDB: {} };
+  if (apps) out.apps = apps;
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (LS_PREFIX.test(k)) out.localStorage[k] = localStorage.getItem(k);
+    if (LS_PREFIX.test(k) && inScope(k, apps)) out.localStorage[k] = localStorage.getItem(k);
   }
-  let known = DBS;
-  try { if (indexedDB.databases) { const have = (await indexedDB.databases()).map((d) => d.name); known = DBS.filter((n) => have.includes(n)); } } catch {}
+  let known = DBS.filter((n) => inScope(n, apps));
+  try { if (indexedDB.databases) { const have = (await indexedDB.databases()).map((d) => d.name); known = known.filter((n) => have.includes(n)); } } catch {}
   for (const name of known) {
     try {
       const db = await idb(name);
@@ -145,13 +158,17 @@ export async function makeBackup() {
   return out;
 }
 
-export async function restoreBackup(data, { replace = false } = {}) {
+// restoreBackup(data, { replace, apps }): merge (default) or replace. `apps`
+// limits the restore to those apps; a single-app backup file is limited to its
+// own apps automatically, so "replace" never wipes the other apps.
+export async function restoreBackup(data, { replace = false, apps } = {}) {
   if (!data || data.app !== "FreeCore" || !data.localStorage) throw new Error("That isn't a FreeCore backup file.");
+  const scope = scopeOf(apps) || scopeOf(data.apps);
   let n = 0;
-  if (replace) for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (LS_PREFIX.test(k)) localStorage.removeItem(k); }
-  for (const [k, v] of Object.entries(data.localStorage)) if (LS_PREFIX.test(k)) { localStorage.setItem(k, v); n++; }
+  if (replace) for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (LS_PREFIX.test(k) && inScope(k, scope)) localStorage.removeItem(k); }
+  for (const [k, v] of Object.entries(data.localStorage)) if (LS_PREFIX.test(k) && inScope(k, scope)) { localStorage.setItem(k, v); n++; }
   for (const [name, { version, stores }] of Object.entries(data.indexedDB || {})) {
-    if (!DBS.includes(name)) continue;
+    if (!DBS.includes(name) || !inScope(name, scope)) continue;
     const db = await new Promise((res, rej) => {
       const r = indexedDB.open(name, version || 1);
       r.onupgradeneeded = () => { for (const s of Object.keys(stores)) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
@@ -171,11 +188,55 @@ export async function restoreBackup(data, { replace = false } = {}) {
   return n;
 }
 
-export function backupDialog() {
+// Which apps have data in a backup object -> [{ id, settings, items }].
+export function backupContents(data) {
+  const by = new Map();
+  const row = (id) => { if (!by.has(id)) by.set(id, { id, settings: 0, items: 0 }); return by.get(id); };
+  for (const k of Object.keys((data && data.localStorage) || {})) { const id = appOfKey(k); if (id) row(id).settings++; }
+  for (const [name, d] of Object.entries((data && data.indexedDB) || {})) {
+    const id = appOfKey(name);
+    if (id) row(id).items += Object.values((d && d.stores) || {}).reduce((m, x) => m + (x ? x.length : 0), 0);
+  }
+  return backupApps.filter((id) => by.has(id)).map((id) => by.get(id));
+}
+
+// clearAppData(id, { offline }) removes one app's data from this device: its
+// localStorage keys, all of its IndexedDB databases (including "-files" /
+// "-offline" ones) and, with offline: true, its offline copy (Cache Storage).
+// Never touches other apps. Resolves { keys, dbs, caches, blocked } where
+// `blocked` lists databases another open tab is still using (deleted once it closes).
+export async function clearAppData(id, { offline = false } = {}) {
+  if (!id || !backupApps.includes(id) || id === "hub") throw new Error("Unknown app.");
+  const out = { keys: 0, dbs: [], caches: 0, blocked: [] };
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const k = localStorage.key(i);
+    if (k && nameBelongsTo(k, id)) { localStorage.removeItem(k); out.keys++; }
+  }
+  let names = null;
+  try { if (indexedDB.databases) names = (await indexedDB.databases()).map((d) => d.name).filter(Boolean); } catch {}
+  if (!names) names = appDataPrefixes(id).flatMap((p) => [p, p + "-files", p + "-offline"]);
+  for (const name of names.filter((n) => nameBelongsTo(n, id))) {
+    const r = await new Promise((res) => {
+      let req;
+      try { req = indexedDB.deleteDatabase(name); } catch { return res("error"); }
+      req.onsuccess = () => res("ok"); req.onerror = () => res("error");
+      req.onblocked = () => res("blocked"); // the delete still finishes when the other tab closes
+    });
+    if (r === "ok") out.dbs.push(name); else if (r === "blocked") out.blocked.push(name);
+  }
+  if (offline && self.caches) {
+    try { for (const k of await caches.keys()) if (nameBelongsTo(k, id) && (await caches.delete(k))) out.caches++; } catch {}
+  }
+  return out;
+}
+
+export function backupDialog(opts) {
+  // Used directly as an onclick handler too, so `opts` may be an Event.
+  const only = opts && !(typeof Event !== "undefined" && opts instanceof Event) ? scopeOf(opts.apps) : null;
   if (!U) return;
   const { h, dialog, toast, downloadBlob, pickFiles, fmt } = U;
   const info = h("p.small.muted", "Counting…");
-  makeBackup().then((b) => { const size = JSON.stringify(b).length; const recs = Object.values(b.indexedDB).reduce((n, d) => n + Object.values(d.stores).reduce((m, s) => m + s.length, 0), 0); info.textContent = `${Object.keys(b.localStorage).length} settings and ${recs} saved items, about ${fmt.bytes(size)}.`; });
+  makeBackup({ apps: only }).then((b) => { const size = JSON.stringify(b).length; const recs = Object.values(b.indexedDB).reduce((n, d) => n + Object.values(d.stores).reduce((m, s) => m + s.length, 0), 0); info.textContent = `${Object.keys(b.localStorage).length} settings and ${recs} saved items, about ${fmt.bytes(size)}.`; });
   dialog({
     title: "Backup & move to a new device",
     body: h("div.stack",
@@ -183,8 +244,8 @@ export function backupDialog() {
       info,
       h("div.row.wrap",
         h("button.btn.primary", { type: "button", onclick: async () => {
-          const b = await makeBackup();
-          downloadBlob(new Blob([JSON.stringify(b)], { type: "application/json" }), `freecore-backup-${new Date().toISOString().slice(0, 10)}.json`);
+          const b = await makeBackup({ apps: only });
+          downloadBlob(new Blob([JSON.stringify(b)], { type: "application/json" }), `freecore-${only ? only.join("-") + "-" : ""}backup-${new Date().toISOString().slice(0, 10)}.json`);
           toast("Backup saved. Keep it somewhere safe.");
         } }, "Save backup file"),
         h("button.btn", { type: "button", onclick: async () => {
@@ -193,10 +254,22 @@ export function backupDialog() {
           try {
             const data = JSON.parse(await f.text());
             if (data.app !== "FreeCore") throw new Error("That isn't a FreeCore backup file.");
-            const how = await dialog({ title: "Restore backup", body: `Backup from ${new Date(data.created).toLocaleString()}. Add it to what's on this device, or replace everything here with it?`,
-              actions: [{ label: "Cancel" }, { label: "Replace everything", value: "replace", danger: true }, { label: "Add to this device", value: "merge", primary: true }] });
+            // Pick which apps to restore (all ticked); a scoped dialog only offers its own apps.
+            const contents = backupContents(data).filter((c) => !only || only.includes(c.id));
+            if (!contents.length) throw new Error(only ? "That backup has nothing for this app." : "That backup is empty.");
+            const names = U.appName || ((id) => id);
+            const boxes = contents.map((c) => {
+              const cb = h("input", { type: "checkbox", checked: true, value: c.id });
+              return { cb, el: h("label.row.restore-app", cb, h("span.grow", names(c.id)), h("span.small.muted", [c.settings ? c.settings + " settings" : "", c.items ? c.items + " items" : ""].filter(Boolean).join(", "))) };
+            });
+            const how = await dialog({ title: "Restore backup",
+              body: h("div.stack", h("p.muted", `Backup from ${new Date(data.created).toLocaleString()}. Add it to what's on this device, or replace the chosen apps' data with it?`),
+                contents.length > 1 ? h("div.stack.restore-apps", { role: "group", "aria-label": "Apps to restore" }, boxes.map((b) => b.el)) : null),
+              actions: [{ label: "Cancel" }, { label: "Replace", value: "replace", danger: true }, { label: "Add to this device", value: "merge", primary: true }] });
             if (!how) return;
-            const n = await restoreBackup(data, { replace: how === "replace" });
+            const chosen = boxes.filter((b) => b.cb.checked).map((b) => b.cb.value);
+            if (!chosen.length) { toast("Nothing chosen to restore."); return; }
+            const n = await restoreBackup(data, { replace: how === "replace", apps: chosen });
             toast(`Restored ${n} items. Reloading…`);
             setTimeout(() => location.reload(), 1200);
           } catch (e) { toast(e.message || "Couldn't read that file."); }
