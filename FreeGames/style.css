@@ -2,6 +2,7 @@
 
 /* ---------------------------------------------------------------- hub */
 .g-hub .page-head .search { max-width: 340px; flex: 1 1 220px; }
+.g-hub .page-head h1 { flex: 1 0 auto; }
 .g-hub .chips { margin-bottom: 8px; }
 .g-art { display: block; width: 100%; height: 100%; border-radius: inherit; overflow: hidden; background: var(--c, var(--accent)); }
 .g-art svg { display: block; width: 100%; height: 100%; }
