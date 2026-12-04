@@ -14,6 +14,7 @@ import { empty, loading, go } from "./ui.js";
 import { enableNotify, notifyOn } from "./alerts.js";
 import { startNudges } from "./nudges.js";
 import { rulesPage, checkRules } from "./rules-ui.js";
+import { parseLaunch } from "./safe.js";
 
 // Heavy or rarely used screens load on first visit (the maps, wind particles,
 // models, history, energy, mountain...): the first paint only needs Today.
@@ -324,24 +325,16 @@ async function openPoint(lat, lon) {
 /* ------------------------------------------------- links & share target */
 // ?lat=..&lon=..&name=.. (shared forecasts) and the manifest share_target
 // (?text / ?url / ?title from other apps: coordinates or a place name).
+// Coordinates must be valid (refused, not clamped onto a pole), names are
+// plain text, and the share-target text is capped (safe.js parseLaunch).
 async function handleLaunch() {
-  const q = new URLSearchParams(location.search);
+  const r = parseLaunch(location.search);
   let handled = false;
-  if (q.get("lat") && q.get("lon")) {
-    const lat = +q.get("lat"), lon = +q.get("lon");
-    if (isFinite(lat) && isFinite(lon)) { places.setTemp({ name: q.get("name") || `${lat.toFixed(2)}, ${lon.toFixed(2)}`, lat, lon }); handled = true; }
-  } else if (q.get("text") || q.get("url") || q.get("title")) {
-    const txt = [q.get("title"), q.get("text"), q.get("url")].filter(Boolean).join(" ");
-    const m = txt.match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/) || txt.match(/[@=](-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/);
-    if (m) { places.setTemp({ name: `${(+m[1]).toFixed(2)}, ${(+m[2]).toFixed(2)}`, lat: +m[1], lon: +m[2] }); handled = true; }
-    else {
-      const name = (q.get("title") || q.get("text") || "").replace(/https?:\/\/\S+/g, "").trim().slice(0, 80);
-      if (name) {
-        try { const { searchPlaces } = await import("./api.js"); const r = await searchPlaces(name); if (r[0]) { places.setTemp(r[0]); handled = true; } } catch {}
-      }
-    }
+  if (r?.place) handled = !!places.setTemp(r.place);
+  else if (r?.search) {
+    try { const { searchPlaces } = await import("./api.js"); const hits = await searchPlaces(r.search); if (hits[0]) handled = !!places.setTemp(hits[0]); } catch {}
   }
-  if (q.toString()) history.replaceState(null, "", location.pathname + location.hash);
+  if (location.search) history.replaceState(null, "", location.pathname + location.hash);
   return handled;
 }
 

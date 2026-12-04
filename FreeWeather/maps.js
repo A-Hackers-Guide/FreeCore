@@ -54,7 +54,7 @@ export function mapsPage(place, query = {}, { onPick, tz } = {}) {
   const mapEl = h("div.radar-map");
   box.append(mapEl);
   const map = new TileMap(mapEl, { lat: place.lat, lon: place.lon, zoom: 5, minZoom: 2, maxZoom: 10 });
-  map.addLayer({ id: "base", url: OSM, maxZoom: 19, className: "base" });
+  map.addLayer({ id: "base", url: OSM, maxZoom: 19, className: "base", cors: true });
   const field = h("canvas.wx-field"), parts = h("canvas.wx-parts");
   mapEl.insertBefore(field, map.markerEl); mapEl.insertBefore(parts, map.markerEl);
   const pin = h("div.radar-pin", { html: icon("place"), title: place.name });
@@ -90,7 +90,7 @@ export function mapsPage(place, query = {}, { onPick, tz } = {}) {
     if (sat) { map.removeLayer(sat); sat = null; }
     if (id === "sat") {
       const date = gibsDate();
-      sat = map.addLayer({ id: "sat", url: (z, x, y) => `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_CorrectedReflectance_TrueColor/default/${date}/GoogleMapsCompatible_Level9/${z}/${y}/${x}.jpg`, maxZoom: 9, className: "sat" });
+      sat = map.addLayer({ id: "sat", url: (z, x, y) => `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_CorrectedReflectance_TrueColor/default/${date}/GoogleMapsCompatible_Level9/${z}/${y}/${x}.jpg`, maxZoom: 9, className: "sat", cors: true });
     }
     bar.hidden = id === "sat";
     updateCredit();

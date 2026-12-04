@@ -6,6 +6,7 @@
 // Values are kept in base units: °C, mm, cm, km/h, %, UV index, US AQI.
 
 import { offsetFn, localMidnight, localHourAt, localDayNum, atLocal, nextMidnight } from "./tz.js";
+import { text } from "./safe.js";
 
 export const METRICS = [
   { id: "temp_below", label: "Temperature below", key: "temperature_2m", op: "<", kind: "temp", def: 0 },
@@ -105,6 +106,6 @@ export function pruneFired(fired, now = Date.now()) {
 export function normalizeRule(r, id) {
   const m = metricById(r?.metric);
   const win = WINDOWS.some((w) => w[0] === r?.window) ? r.window : "h12";
-  const v = Number(r?.value);
-  return { id: r?.id || id, name: String(r?.name || "").slice(0, 60), metric: m.id, value: isFinite(v) ? v : m.def, window: win, on: r?.on !== false };
+  const v = typeof r?.value === "number" || typeof r?.value === "string" ? Number(r.value) : NaN;
+  return { id: typeof r?.id === "string" && /^[\w-]{1,40}$/.test(r.id) ? r.id : id, name: text(r?.name, 60), metric: m.id, value: isFinite(v) ? v : m.def, window: win, on: r?.on !== false };
 }

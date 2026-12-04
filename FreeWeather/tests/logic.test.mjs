@@ -218,7 +218,7 @@ test("trip days use the forecast first, then normals", () => {
 /* ------------------------------------------------------------------- csv */
 test("CSV escaping and tables", () => {
   assert.equal(cell('He said "hi", ok'), '"He said ""hi"", ok"');
-  assert.equal(cell("=SUM(A1)"), '"=SUM(A1)"');
+  assert.equal(cell("=SUM(A1)"), "'=SUM(A1)");
   assert.equal(cell(-3.456), "-3.46");
   assert.equal(cell(null), "");
   assert.equal(toCSV(["a", "b"], [[1, "x"]]), "a,b\r\n1,x\r\n");

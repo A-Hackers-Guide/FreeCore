@@ -2,10 +2,14 @@
 // functions (tested in tests/); the screen passes column definitions with the
 // user's units and the place's local time.
 
+// Text a spreadsheet would read as a formula (=, +, -, @, tab or CR first: a
+// place named "=HYPERLINK(...)") gets a leading apostrophe so it stays text.
+// Quotes alone don't stop a spreadsheet from running it.
 export function cell(v) {
   if (v == null || (typeof v === "number" && !isFinite(v))) return "";
-  const s = typeof v === "number" ? String(Math.round(v * 100) / 100) : String(v);
-  return /[",\n\r;]/.test(s) || /^\s|\s$/.test(s) || /^[=+\-@]/.test(s) && typeof v !== "number" ? `"${s.replace(/"/g, '""')}"` : s;
+  let s = typeof v === "number" ? String(Math.round(v * 100) / 100) : String(v);
+  if (typeof v !== "number" && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return /[",\n\r;]/.test(s) || /^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 export function toCSV(header, rows) {
   return [header, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";

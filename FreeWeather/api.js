@@ -9,6 +9,7 @@ import { openDB } from "../core/core.js";
 import { levelKeys } from "./mountain.js";
 import { retryDelay, parseRetryAfter, retryable, makeCooldown } from "./net.js";
 import { normLon, dayIndexAt } from "./tz.js";
+import { latLon, cleanNwsAlerts, cleanSearchHit, cleanReverse, cleanRadarIndex, cleanStorm, RADAR_HOST, RADAR_PATH } from "./safe.js";
 
 // Forecast + 30-year history caches are rebuildable, so they live in
 // "freeweather-offline", which suite backups skip. Saved places and settings
@@ -109,7 +110,14 @@ export async function clearCache() {
 }
 
 const qs = (o) => Object.entries(o).filter(([, v]) => v != null).map(([k, v]) => k + "=" + encodeURIComponent(Array.isArray(v) ? v.join(",") : v)).join("&");
-const ll = (p) => ({ latitude: Math.max(-90, Math.min(90, +p.lat)).toFixed(4), longitude: normLon(+p.lon).toFixed(4) });
+// Coordinates go on the wire only when they are real numbers in range: a
+// place restored from a backup with junk coordinates is refused, not sent.
+const ll = (p) => {
+  const c = p && latLon(p.lat, p.lon);
+  if (!c) throw Object.assign(new Error("Bad coordinates"), { status: 400 });
+  return { latitude: c.lat.toFixed(4), longitude: normLon(c.lon).toFixed(4) };
+};
+const okPlace = (p) => !!(p && latLon(p.lat, p.lon));
 
 /* --------------------------------------------------------------- forecast */
 const CURRENT = ["temperature_2m", "relative_humidity_2m", "apparent_temperature", "is_day", "precipitation", "rain", "showers", "snowfall", "weather_code",
@@ -154,7 +162,7 @@ export async function brief(place, opts) {
 // → Map(place.id → { t, v, stale? }) (missing when nothing is known).
 export async function briefMany(list, { force = false } = {}) {
   const out = new Map(), need = [];
-  await Promise.all(list.map(async (p) => {
+  await Promise.all(list.filter(okPlace).map(async (p) => {
     const f = await peek("fc", p);
     if (!force && fresh(f, BRIEF_TTL)) { const v = briefFromFc(f.v); if (v) { out.set(p.id, { t: f.t, v }); return; } }
     const b = await peek("brief", p);
@@ -251,13 +259,11 @@ export function elevation(place) {
 /* ---------------------------------------------------------- official alerts */
 const inUS = (q) => { const p = { lat: +q.lat, lon: normLon(+q.lon) }; return (p.lat > 17 && p.lat < 72 && p.lon > -180 && p.lon < -64) || (p.lat > 13 && p.lat < 21 && p.lon > 144 && p.lon < 146); };
 export async function nwsAlerts(place, opts) {
-  if (!inUS(place)) return { v: [] };
+  if (!okPlace(place) || !inUS(place)) return { v: [] };
   return load("nws", place, 5 * 60e3, async () => {
-    const j = await wxFetch(`https://api.weather.gov/alerts/active?point=${(+place.lat).toFixed(4)},${(+place.lon).toFixed(4)}`, { headers: { Accept: "application/geo+json" }, timeout: 12000 });
-    return (j.features || []).map((f) => f.properties).map((a) => ({
-      id: "nws:" + a.id, official: true, source: "National Weather Service", title: a.event, level: /Extreme|Severe/.test(a.severity) ? "severe" : /Warning/.test(a.event) ? "warning" : "advisory",
-      text: a.headline || "", detail: [a.description, a.instruction].filter(Boolean).join("\n\n"), start: Date.parse(a.onset || a.effective) / 1000, end: Date.parse(a.ends || a.expires) / 1000, area: a.areaDesc,
-    }));
+    const c = ll(place);
+    const j = await wxFetch(`https://api.weather.gov/alerts/active?point=${c.latitude},${c.longitude}`, { headers: { Accept: "application/geo+json" }, timeout: 12000 });
+    return cleanNwsAlerts(j);
   }, opts);
 }
 
@@ -265,14 +271,14 @@ export async function nwsAlerts(place, opts) {
 export async function searchPlaces(q, signal) {
   const lang = (navigator.language || "en").split("-")[0];
   const j = await wxFetch("https://geocoding-api.open-meteo.com/v1/search?" + qs({ name: q, count: 12, language: lang, format: "json" }), { signal, timeout: 10000 });
-  return (j.results || []).map((r) => ({ id: "g" + r.id, name: r.name, admin: r.admin1 || "", country: r.country || "", cc: r.country_code || "", lat: r.latitude, lon: r.longitude, tz: r.timezone, elev: r.elevation, pop: r.population }));
+  return (Array.isArray(j?.results) ? j.results.slice(0, 20) : []).map(cleanSearchHit).filter(Boolean);
 }
 export async function reverse(lat, lon) {
   try {
-    const j = await wxFetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&accept-language=${encodeURIComponent(navigator.language || "en")}`, { timeout: 8000 });
-    const a = j.address || {};
-    return { name: a.city || a.town || a.village || a.hamlet || a.municipality || a.county || j.name || "", admin: a.state || a.region || "", country: a.country || "", cc: (a.country_code || "").toUpperCase() };
-  } catch { return { name: "", admin: "", country: "" }; }
+    const c = ll({ lat, lon });
+    const j = await wxFetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${c.latitude}&lon=${c.longitude}&accept-language=${encodeURIComponent(navigator.language || "en")}`, { timeout: 8000 });
+    return cleanReverse(j);
+  } catch { return { name: "", admin: "", country: "", cc: "" }; }
 }
 
 /* ---------------------------------------------------------------- radar */
@@ -283,8 +289,9 @@ export async function radarIndex() {
   if (radarMemo && Date.now() - radarMemo.t < 120e3) return radarMemo.v;
   const p = (async () => {
     const j = await wxFetch("https://api.rainviewer.com/public/weather-maps.json", { timeout: 10000 });
-    const frames = [...(j.radar?.past || []).map((f) => ({ ...f, kind: "past" })), ...(j.radar?.nowcast || []).map((f) => ({ ...f, kind: "nowcast" }))];
-    return { host: j.host, frames };
+    const v = cleanRadarIndex(j);
+    if (!v.frames.length) throw Object.assign(new Error("No radar frames"), { status: 502 });
+    return v;
   })();
   radarMemo = { t: Date.now(), v: p };
   p.catch(() => { radarMemo = null; });
@@ -293,6 +300,10 @@ export async function radarIndex() {
 // One radar tile as RGBA pixels (decoded to dBZ in nowcast.js).
 // The tile server sends CORS headers, so the pixels can be read.
 export async function radarPixels(host, path, z, x, y) {
+  // Only the radar tile server, a plain frame path and whole tile numbers.
+  const n = 2 ** z;
+  if (host !== RADAR_HOST || typeof path !== "string" || !RADAR_PATH.test(path) ||
+    !Number.isInteger(z) || z < 0 || z > 12 || !Number.isInteger(x) || x < 0 || x >= n || !Number.isInteger(y) || y < 0 || y >= n) throw Object.assign(new Error("Bad radar tile"), { status: 400 });
   const blob = await wxFetch(`${host}${path}/256/${z}/${x}/${y}/2/0_0.png`, { timeout: 12000, retries: 1, as: "blob" });
   const bmp = await createImageBitmap(blob);
   const c = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(256, 256) : Object.assign(document.createElement("canvas"), { width: 256, height: 256 });
@@ -388,13 +399,7 @@ export function auroraAt(place, opts) {
 export function tropical(opts) {
   return load("tc", { lat: 0, lon: 0 }, 60 * 60e3, async () => {
     const j = await wxFetch("https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=TC", { timeout: 20000, retries: 1 });
-    return (j.features || []).map((f) => {
-      const p = f.properties || {}, c = f.geometry?.coordinates || [];
-      return { id: p.eventid + ":" + p.episodeid, name: p.eventname || p.name || "Storm", lat: +c[1], lon: +c[0], level: (p.alertlevel || "").toLowerCase(),
-        text: p.description || p.htmldescription || "", sev: p.severitydata?.severitytext || "", from: Date.parse(p.fromdate) / 1000, to: Date.parse(p.todate) / 1000,
-        current: p.iscurrent === true || p.iscurrent === "true" || Date.parse(p.todate) > Date.now() - 36 * 3600e3, countries: (p.affectedcountries || []).map((x) => x.countryname).filter(Boolean),
-        link: p.url?.report || "" };
-    }).filter((x) => isFinite(x.lat) && isFinite(x.lon));
+    return (Array.isArray(j?.features) ? j.features.slice(0, 200) : []).map(cleanStorm).filter(Boolean);
   }, opts);
 }
 

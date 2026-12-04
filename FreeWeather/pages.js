@@ -105,7 +105,7 @@ export function chartsPage(place, s, query = {}) {
   if (!s) return loading();
   const fc = s.fc, tz = fc.timezone;
   const page = h("div.page.wx-charts");
-  const range = query.range || store.get("chartRange", "48h");
+  const range = ["24h", "48h", "5d", "7d", "16d"].includes(query.range) ? query.range : store.get("chartRange", "48h");
   const box = h("div.stack");
   const draw = (r) => {
     store.set("chartRange", r);

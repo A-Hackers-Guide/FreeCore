@@ -5,8 +5,20 @@
 import { settings, makeStore } from "../core/core.js";
 import * as U from "./units.js";
 import { offsetFn, localHourAt } from "./tz.js";
+import { cleanStored } from "./safe.js";
 
-export const store = makeStore("freeweather");
+// Stored records can come back from a restored backup, edited by hand: every
+// read of a known key goes through its normaliser in safe.js (places with
+// valid coordinates, text as strings, numbers in range, known choices only).
+const rawStore = makeStore("freeweather");
+export const store = {
+  ...rawStore,
+  get(k, def) {
+    const v = rawStore.get(k, undefined);
+    return v == null ? def : cleanStored(k, v, def);
+  },
+  update(k, def, fn) { const v = fn(store.get(k, def)); rawStore.set(k, v); return v; },
+};
 
 /* ------------------------------------------------------------ WMO codes */
 // kind drives the icon and the animated scene.

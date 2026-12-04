@@ -9,7 +9,10 @@ import { tTime, tDay, store } from "./wx.js";
 import { normLon } from "./tz.js";
 
 const D2R = Math.PI / 180;
+// Junk coordinates (a damaged or hostile backup) land on 0,0 instead of
+// putting the map somewhere no tile loop can reach.
 const project = (lat, lon) => {
+  lat = isFinite(+lat) ? +lat : 0; lon = isFinite(+lon) ? normLon(+lon) : 0;
   const s = Math.sin(Math.max(-85.05, Math.min(85.05, lat)) * D2R);
   return { x: (lon + 180) / 360, y: 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI) };
 };
@@ -66,12 +69,13 @@ export class TileMap {
   _render(all) {
     const w = this.el.clientWidth, hgt = this.el.clientHeight;
     if (!w || !hgt) return;
+    if (!isFinite(this.x) || !isFinite(this.y) || !isFinite(this.z)) { this.x = 0.5; this.y = 0.5; this.z = this.minZoom; }
     const ws = 256 * 2 ** this.z, left = this.x * ws - w / 2, top = this.y * ws - hgt / 2;
     for (const L of this.layers) {
       if (L.hidden && !all) continue;
       const tz = Math.max(0, Math.min(this.z - L.zOff, L.maxZoom)), ts = 256 * 2 ** (this.z - tz), n = 2 ** tz;
       const keep = new Set();
-      const ix0 = Math.floor(left / ts), ix1 = Math.floor((left + w) / ts), iy0 = Math.max(0, Math.floor(top / ts)), iy1 = Math.min(n - 1, Math.floor((top + hgt) / ts));
+      const ix0 = Math.floor(left / ts), ix1 = Math.min(ix0 + 64, Math.floor((left + w) / ts)), iy0 = Math.max(0, Math.floor(top / ts)), iy1 = Math.min(n - 1, Math.floor((top + hgt) / ts));
       for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) {
         const k = `${tz}/${ix}/${iy}`; keep.add(k);
         let img = L.tiles.get(k);
@@ -151,7 +155,7 @@ export function radarView(place, { onPick, compact = false, tz } = {}) {
   const mapEl = h("div.radar-map");
   box.append(mapEl);
   const map = new TileMap(mapEl, { lat: place.lat, lon: place.lon, zoom: compact ? 6 : 7, maxZoom: 12 });
-  map.addLayer({ id: "base", url: OSM, maxZoom: 19, className: "base" });
+  map.addLayer({ id: "base", url: OSM, maxZoom: 19, className: "base", cors: true });
   const pin = h("div.radar-pin", { html: icon("place"), title: place.name });
   map.addMarker(place.lat, place.lon, pin);
 
@@ -174,7 +178,7 @@ export function radarView(place, { onPick, compact = false, tz } = {}) {
 
   // Frames load lazily (the next one is prefetched) so the radar stays well
   // below RainViewer's per-device rate limit; 512 px tiles mean 4x fewer requests.
-  const ensure = (i) => layers[i] || (layers[i] = map.addLayer({ id: "r" + frames[i].time, url: (z, x, y) => `${host}${frames[i].path}/512/${z}/${x}/${y}/2/1_1.png`, maxZoom: 7, size: 512, lazy: true, opacity: 0, className: "radar-layer" }));
+  const ensure = (i) => layers[i] || (layers[i] = map.addLayer({ id: "r" + frames[i].time, url: (z, x, y) => `${host}${frames[i].path}/512/${z}/${x}/${y}/2/1_1.png`, maxZoom: 7, size: 512, lazy: true, opacity: 0, className: "radar-layer", cors: true }));
   const ready = (L) => [...L.tiles.values()].every((img) => img.complete);
   function prefetch(i) { const L = ensure((i + frames.length) % frames.length); map._render(true); return L; }
   function show(i) {
