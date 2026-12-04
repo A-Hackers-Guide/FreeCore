@@ -799,3 +799,58 @@ span.fm-star svg { width: 15px; height: 15px; }
 :root[data-form="watch"] .fm-dial { width: 70vw; }
 :root[data-form="watch"] .fm-camalert { top: 30%; font-size: 13px; padding: 6px 10px; }
 @media (prefers-reduced-motion: reduce) { .fm-rose, .fm-target, .fm-sunmk, .fm-moonmk { transition: none; } }
+
+/* ---------------------------------------------------------------- round 5 */
+/* SOS */
+.fm-sos { display: grid; gap: 10px; }
+.fm-sosnums, .fm-soscoords, .fm-sos > .row, .fm-sos > .fm-loading, .fm-soswhere > .fm-loading, .fm-sosnear > .fm-error, .fm-sosnear > p { margin-left: 16px; margin-right: 16px; }
+.fm-sosnums > p { margin: 6px 2px 0; }
+.fm-sosbtns { display: flex; flex-wrap: wrap; gap: 8px; }
+.fm-soscall { flex: 1 1 120px; display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 8px; padding: 10px 14px; border-radius: 14px;
+  background: var(--panel-2); color: var(--text); text-decoration: none; border: 2px solid #d7263d; min-height: 56px; }
+.fm-soscall .ico { grid-row: span 2; }
+.fm-soscall .ico svg { width: 26px; height: 26px; fill: #d7263d; }
+.fm-soscall b { font-size: 22px; line-height: 1.1; }
+.fm-soscall span:last-child { font-size: 12px; color: var(--muted); }
+.fm-soscall.main { flex-basis: 100%; background: #d7263d; color: #fff; }
+.fm-soscall.main .ico svg { fill: #fff; }
+.fm-soscall.main b { font-size: 30px; }
+.fm-soscall.main span:last-child { color: rgba(255,255,255,.9); }
+.fm-soscall:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.fm-soscoords { padding: 12px; border-radius: 14px; background: var(--panel-2); display: grid; gap: 4px; }
+.fm-sosbig { font-size: clamp(22px, 6vw, 30px); font-weight: 700; letter-spacing: .02em; user-select: all; }
+.fm-sosaddr { display: flex; gap: 6px; align-items: flex-start; font-size: 14px; }
+.fm-sosaddr .ico svg { width: 18px; height: 18px; }
+.fm-sosformats dd { word-break: break-word; }
+.fm-sositem, .fm-sosnone { display: flex; align-items: center; gap: 10px; }
+.fm-sositem .thumb, .fm-sosnone .thumb { color: #fff; }
+.fm-sositem .thumb svg, .fm-sosnone .thumb svg { fill: #fff; }
+.fm-sosnone { opacity: .65; }
+.fm-plain { all: unset; cursor: pointer; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fm-plain:focus-visible { outline: 2px solid var(--accent); border-radius: 6px; }
+.fm-plain .title { font-weight: 600; }
+.fm-plain .sub { font-size: 13px; color: var(--muted); }
+:root[data-form="tv"] .fm-soscall b { font-size: 28px; }
+:root[data-form="watch"] .fm-sosformats, :root[data-form="watch"] .fm-sosnear { display: none; }
+
+/* Trip check-in */
+.fm-checkin { display: grid; gap: 10px; }
+.fm-checkin > :not(.fm-head):not(.fm-actions) { margin-left: 16px; margin-right: 16px; }
+.fm-checkin > p { margin-top: 0; margin-bottom: 0; }
+.fm-checkcard { padding: 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 12%, var(--panel-2)); display: grid; gap: 4px; }
+.fm-checkbig { font-size: 20px; font-weight: 700; }
+.fm-checkcard .ico svg { width: 16px; height: 16px; vertical-align: -3px; }
+
+/* Trail difficulty legend: dashed key for faint paths */
+.fm-dashkey { background: repeating-linear-gradient(90deg, var(--text) 0 4px, transparent 4px 7px) !important; height: 4px !important; border: 0 !important; }
+
+/* Nearby filters */
+.fm-catfilters { margin: 0 14px 8px; }
+
+/* Place photos (on device) */
+.fm-notephotos { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: thin; }
+.fm-notephoto { flex: 0 0 auto; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: var(--panel-2); padding: 0; cursor: pointer; display: grid; place-items: center; }
+.fm-notephoto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fm-notephoto.add .ico svg { width: 24px; height: 24px; fill: var(--muted); }
+.fm-notephoto:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fm-photobig { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: 10px; }

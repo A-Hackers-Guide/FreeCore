@@ -19,7 +19,7 @@ export async function clearParkingExtras() {
 }
 
 // Shrinks a camera photo to ~1280 px JPEG so it doesn't eat storage.
-async function shrink(file) {
+export async function shrink(file) {
   try {
     const bmp = await createImageBitmap(file);
     const k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));

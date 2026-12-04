@@ -1,7 +1,8 @@
 // Reviews-lite: your own star rating, "been here" date and private notes for
 // any place, kept only on this device (IndexedDB "freemaps", included in the
 // suite backup). Shown on place sheets and listed in "My ratings & notes".
-import { h, clear, toast, debounce, downloadBlob, fmt } from "../core/core.js";
+import { h, clear, toast, debounce, downloadBlob, fmt, pickFiles, dialog, uid } from "../core/core.js";
+import { shrink } from "./parking.js";
 import * as data from "./data.js";
 import { haversine } from "./geo.js";
 import { app, ico, ibtn, header, loadingBox, distText } from "./ui.js";
@@ -15,13 +16,30 @@ export async function setNote(p, patch) {
   const key = noteKey(p);
   const cur = (await data.getState(PREFIX + key).catch(() => null)) || { key, created: Date.now() };
   const rec = { ...cur, name: p.pin ? (p.title || cur.name || "Dropped pin") : p.name || cur.name, lat: +p.lat, lon: +p.lon, osm: p.osm || null, type: p.type || cur.type || "", ...patch, updated: Date.now() };
-  if (!rec.rating && !rec.note && !rec.visited) { await data.delState(PREFIX + key); return null; }
+  if (!rec.rating && !rec.note && !rec.visited && !rec.photos) { await data.delState(PREFIX + key); return null; }
   await data.setState(PREFIX + key, rec);
   return rec;
 }
 export async function allNotes() {
   const entries = await data.db.entries("state");
   return entries.filter(([k]) => String(k).startsWith(PREFIX)).map(([, v]) => v).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+}
+
+// Photos of a place (waypoint photos), shrunk on the device and kept in
+// IndexedDB next to the note ("ph:<place key>:<id>" → JPEG Blob). Never uploaded;
+// the suite backup leaves Blobs out, so they stay on this device.
+const PH = "ph:";
+const MAX_PHOTOS = 12;
+export async function photoKeys(p) {
+  const pre = PH + noteKey(p) + ":";
+  try { return (await data.db.keys("state")).filter((k) => String(k).startsWith(pre)).sort(); } catch { return []; }
+}
+async function addPhotos(p, files) {
+  const have = (await photoKeys(p)).length;
+  const list = files.filter((f) => /^image\//.test(f.type)).slice(0, Math.max(0, MAX_PHOTOS - have));
+  if (!list.length) { if (files.length) toast(have >= MAX_PHOTOS ? `Up to ${MAX_PHOTOS} photos per place` : "That isn't a photo"); return 0; }
+  for (const f of list) await data.setState(`${PH}${noteKey(p)}:${Date.now().toString(36)}${uid().slice(0, 4)}`, await shrink(f));
+  return list.length;
 }
 
 const stars = (n, onPick, size = "") => h("div.fm-stars" + size, { role: onPick ? "radiogroup" : "img", "aria-label": n ? `${n} of 5 stars` : "Not rated" },
@@ -47,10 +65,40 @@ export function notesBox(p) {
         stars((rec && rec.rating) || 0, (n) => save({ rating: n }, n ? `Rated ${n} star${n > 1 ? "s" : ""}` : "Rating removed")),
         h("button.chip" + (visited ? ".on" : ""), { type: "button", "aria-pressed": String(!!visited), onclick: () => save({ visited: visited ? null : Date.now() }) },
           ico(visited ? "check" : "flag"), visited ? "Been here · " + new Date(visited).toLocaleDateString([], { month: "short", year: "numeric" }) : "Mark as been here")),
-      ta);
+      ta, photoRow);
+  };
+  // Photo strip (object URLs are revoked when the strip redraws or the sheet closes).
+  const photoRow = h("div.fm-notephotos");
+  let urls = [];
+  const freeUrls = () => { urls.forEach((u) => URL.revokeObjectURL(u)); urls = []; };
+  const drawPhotos = async () => {
+    const keys = await photoKeys(p);
+    const blobs = await Promise.all(keys.map((k) => data.getState(k).catch(() => null)));
+    freeUrls();
+    const add = async (capture) => {
+      const files = await pickFiles({ accept: "image/*", multiple: !capture, capture: capture ? "environment" : "" });
+      if (!files.length) return;
+      const n = await addPhotos(p, files);
+      if (n) { rec = await setNote(p, { ...(rec || {}), photos: (await photoKeys(p)).length }); toast(n === 1 ? "Photo added (only on this device)" : `${n} photos added`); drawPhotos(); }
+    };
+    photoRow.replaceChildren(
+      ...keys.map((k, i) => {
+        if (!(blobs[i] instanceof Blob)) return null;
+        const u = URL.createObjectURL(blobs[i]); urls.push(u);
+        return h("button.fm-notephoto", { type: "button", "aria-label": `Photo ${i + 1} of ${keys.length}`, onclick: () => viewPhoto(u, k) }, h("img", { src: u, alt: "" }));
+      }).filter(Boolean),
+      h("button.fm-notephoto.add", { type: "button", onclick: () => add(true), title: "Take a photo", "aria-label": "Take a photo of this place" }, ico("camera")),
+      h("button.fm-notephoto.add", { type: "button", onclick: () => add(false), title: "Add photos from the gallery", "aria-label": "Add photos from your gallery" }, ico("image")));
+  };
+  const viewPhoto = async (u, k) => {
+    const v = await dialog({ title: (rec && rec.name) || p.name || "Photo", wide: true, body: h("img.fm-photobig", { src: u, alt: "Your photo of this place" }),
+      actions: [{ label: "Delete", value: "del" }, { label: "Close", value: "close", primary: true }] });
+    if (v === "del") { await data.delState(k); rec = await setNote(p, { ...(rec || {}), photos: (await photoKeys(p)).length || 0 }); drawPhotos(); toast("Photo deleted"); }
   };
   render();
+  drawPhotos();
   getNote(p).then((r) => { rec = r; render(); });
+  app.onLeave(freeUrls);
   return box;
 }
 
@@ -73,7 +121,7 @@ export function notesView(params, query, isCurrent) {
         app.addViewMarker({ lon: r.lon, lat: r.lat, el: h("div.fm-notedot", { title: r.name }, r.rating ? String(r.rating) : "•") });
         return h("button.item", { type: "button", onclick: () => app.openPlace({ id: r.osm ? "osm:" + r.osm : `pt:${(+r.lat).toFixed(6)},${(+r.lon).toFixed(6)}`, name: r.name, lat: r.lat, lon: r.lon, osm: r.osm, type: r.type, icon: "place", tags: {} }) },
           h("span.thumb", ico(r.visited ? "check" : "star")),
-          h("span.meta", h("span.title", r.name || "Place"), r.rating ? stars(r.rating, null, ".sm") : null, h("span.sub", [r.note, r.visited ? "been " + fmt.ago(r.visited) : null].filter(Boolean).join(" · "))),
+          h("span.meta", h("span.title", r.name || "Place"), r.rating ? stars(r.rating, null, ".sm") : null, h("span.sub", [r.note, r.photos ? (r.photos === 1 ? "1 photo" : r.photos + " photos") : null, r.visited ? "been " + fmt.ago(r.visited) : null].filter(Boolean).join(" · "))),
           me ? h("span.muted.small", distText(haversine(me, [r.lon, r.lat]))) : null);
       })));
   };

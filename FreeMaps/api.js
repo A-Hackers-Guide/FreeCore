@@ -37,7 +37,7 @@ function explain(e, what) {
 const titleCase = (s) => String(s || "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 const TYPE_NAMES = { yes: "", house: "Address", residential: "Street", primary: "Road", secondary: "Road", tertiary: "Road", unclassified: "Road",
   service: "Road", trunk: "Highway", motorway: "Motorway", fast_food: "Fast food", fuel: "Fuel station", charging_station: "EV charging",
-  atm: "ATM", cafe: "Café", administrative: "Area", bus_stop: "Bus stop", station: "Station", aerodrome: "Airport", supermarket: "Supermarket" };
+  atm: "ATM", cafe: "Café", defibrillator: "Defibrillator (AED)", viewpoint: "Viewpoint", police: "Police", administrative: "Area", bus_stop: "Bus stop", station: "Station", aerodrome: "Airport", supermarket: "Supermarket" };
 export const typeName = (key, value) => (value in TYPE_NAMES ? TYPE_NAMES[value] : titleCase(value)) || titleCase(key);
 
 // Picks a map icon for an OSM key/value.
@@ -47,6 +47,10 @@ export function placeIcon(key, value) {
   if (/cafe|ice_cream/.test(v)) return "cafe";
   if (v === "fuel") return "fuel";
   if (v === "charging_station") return "ev";
+  if (v === "defibrillator") return "heart";
+  if (v === "police") return "shield";
+  if (v === "viewpoint") return "visibility";
+  if (k === "historic") return "historic";
   if (/parking/.test(v)) return "parking";
   if (/hospital|clinic|doctors|dentist/.test(v)) return "hospital";
   if (v === "pharmacy" || v === "chemist") return "pharmacy";
@@ -98,7 +102,7 @@ export function placeFromNominatim(j) {
 export function placeFromOverpass(el) {
   const t = el.tags || {};
   const lat = el.lat ?? el.center?.lat, lon = el.lon ?? el.center?.lon;
-  const key = ["amenity", "shop", "tourism", "leisure", "healthcare"].find((k) => t[k]) || "amenity";
+  const key = ["amenity", "shop", "tourism", "leisure", "healthcare", "historic", "emergency"].find((k) => t[k]) || "amenity";
   const street = [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" ");
   const address = joinAddr([street, t["addr:city"], t["addr:postcode"]]);
   const osm = OSM_T[el.type] + el.id;
@@ -197,6 +201,10 @@ export const CATEGORIES = [
   { id: "toilets", label: "Toilets", icon: "wc", q: ['nwr["amenity"="toilets"]["access"!~"^(private|no|customers)$"]'], along: true },
   { id: "water", label: "Drinking water", icon: "water", q: ['nwr["amenity"="drinking_water"]', 'nwr["drinking_water"="yes"]["amenity"~"^(fountain|water_point)$"]'] },
   { id: "hotel", label: "Hotels", icon: "hotel", q: ['nwr["tourism"~"^(hotel|motel|guest_house|hostel)$"]'], along: true },
+  { id: "viewpoint", label: "Viewpoints", icon: "visibility", q: ['nwr["tourism"="viewpoint"]'] },
+  { id: "historic", label: "Historic sites", icon: "historic", q: ['nwr["historic"~"^(castle|monument|memorial|ruins|archaeological_site|fort|manor|city_gate|church|monastery|tower|building)$"]["name"]', 'nwr["tourism"="museum"]["name"]'] },
+  { id: "police", label: "Police", icon: "shield", q: ['nwr["amenity"="police"]'] },
+  { id: "aed", label: "Defibrillators", icon: "heart", q: ['node["emergency"="defibrillator"]'] },
 ];
 
 export function overpassQuery(cat, bbox, max = 200) {
