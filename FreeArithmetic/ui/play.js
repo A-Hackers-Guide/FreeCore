@@ -12,7 +12,7 @@ import { SIMS, simById, loadSim } from "../sims/index.js";
 import { runSession } from "./session.js";
 import { scopePicker } from "./scope.js";
 import { emptyState, gradeLabel, skillHref, fmtMs } from "./common.js";
-import { sfx, say, reducedMotion, confetti, canListen, listen, canSpeak, sayMarkup } from "./fx.js";
+import { sfx, say, reducedMotion, confetti, canListen, listen, canSpeak, sayMarkup, VOICE_NOTE } from "./fx.js";
 
 const isDark = () => matchMedia("(prefers-color-scheme: dark)").matches && !/light/.test(document.documentElement.dataset.theme || "") || /dark|black/.test(document.documentElement.dataset.theme || "");
 
@@ -229,10 +229,11 @@ export async function helperPage(root, params, q) {
     if (hits.length) location.hash = skillHref(hits[0]); else location.hash = "#/search?q=" + encodeURIComponent(r.title || r.family);
   }
   const mic = canListen ? h("button.btn.ghost", { type: "button", onclick: async () => { try { const t = await listen("en-US"); if (t) { input.value = t.replace(/\bequals\b/gi, "=").replace(/\bsquared\b/gi, "^2").replace(/\bplus\b/gi, "+").replace(/\bminus\b/gi, "-").replace(/\btimes\b/gi, "*").replace(/\bover\b/gi, "/"); go(); } } catch (e) { toast(e.message); } } }, h("span", { html: icon("mic"), style: "display:contents" }), "Speak") : null;
+  if (mic) mic.title = VOICE_NOTE;
   input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); } });
   root.replaceChildren(h("div.page.helper",
     h("h1", "🧑‍🏫 Homework helper"),
-    h("p.muted", "Type or paste a maths problem and get every step explained. Works offline; nothing is sent anywhere."),
+    h("p.muted", "Type or paste a maths problem and get every step explained. Works offline: what you type stays on this device." + (canListen ? " Speak uses the browser's own speech recognition, which some browsers run on an online service." : "")),
     h("div.helper-bar", input, h("div.row", mic, h("span.grow"), h("button.btn.primary", { type: "button", onclick: go }, "Solve"))),
     out,
     h("h2.section-h", "What I can solve"),

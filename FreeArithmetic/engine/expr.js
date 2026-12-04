@@ -82,22 +82,30 @@ function splitIdent(word, out) {
   }
 }
 
+// Typed answers and calculator input are short: longer input and deeper
+// nesting are refused (they used to take seconds or overflow the stack).
+export const MAX_EXPR_LENGTH = 1000, MAX_EXPR_DEPTH = 200;
 export function parse(str) {
   if (str == null || !String(str).trim()) throw new ExprError("Empty expression");
+  if (String(str).length > MAX_EXPR_LENGTH) throw new ExprError("That's too long");
   const toks = tokenize(str);
-  let p = 0;
+  let p = 0, depth = 0;
+  const guard = (f) => () => {
+    if (++depth > MAX_EXPR_DEPTH) throw new ExprError("Too many brackets or signs in a row");
+    try { return f(); } finally { depth--; }
+  };
   const peek = () => toks[p];
   const eat = (k) => { const t = toks[p]; if (!t || t.k !== k) throw new ExprError(`Expected '${k}'`); p++; return t; };
   let absDepth = 0;
 
-  function expr() {
+  const expr = guard(() => {
     let a = term();
     while (peek() && (peek().k === "+" || peek().k === "-")) {
       const op = toks[p++].k;
       a = { t: "bin", op, a, b: term() };
     }
     return a;
-  }
+  });
   // Can the token start an implicit-multiplication factor?
   const startsFactor = (t) => t && (t.k === "num" || t.k === "var" || t.k === "const" || t.k === "fn" || t.k === "(" || (t.k === "|" && absDepth === 0));
   function term() {
@@ -110,13 +118,13 @@ export function parse(str) {
     }
     return a;
   }
-  function unary() {
+  const unary = guard(() => {
     const t = peek();
     if (t && t.k === "-") { p++; return { t: "neg", a: unary() }; }
     if (t && t.k === "+") { p++; return unary(); }
     return power();
-  }
-  function power() {
+  });
+  const power = guard(() => {
     let base = postfix();
     if (peek() && peek().k === "^") {
       p++;
@@ -124,13 +132,13 @@ export function parse(str) {
       return { t: "bin", op: "^", a: base, b: ex };
     }
     return base;
-  }
-  function unaryPow() {
+  });
+  const unaryPow = guard(() => {
     const t = peek();
     if (t && t.k === "-") { p++; return { t: "neg", a: unaryPow() }; }
     if (t && t.k === "+") { p++; return unaryPow(); }
     return power();
-  }
+  });
   function postfix() {
     let a = atom();
     while (peek() && peek().k === "!") { p++; a = { t: "fact", a }; }
@@ -183,6 +191,7 @@ export function parse(str) {
 
 const fact = (n) => {
   if (n < 0 || !Number.isInteger(n)) return gamma(n + 1);
+  if (n > 170) return Infinity; // 171! is past the largest number (and "1e20!" used to loop for ever)
   let r = 1; for (let i = 2; i <= n; i++) r *= i; return r;
 };
 function gamma(z) {

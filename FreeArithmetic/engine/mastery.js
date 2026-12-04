@@ -48,8 +48,11 @@ export function xpFor({ correct, level = 1, streak = 0, timed = false }) {
   return 8 + level * 2 + Math.min(10, streak) + (timed ? 2 : 0);
 }
 // Player level: level n needs 50*n*(n+1) total XP.
+// Closed form (a loop counting up froze the app on a huge XP from a backup).
 export function playerLevel(xp) {
-  let n = 0;
+  xp = typeof xp === "number" && isFinite(xp) ? Math.min(Math.max(0, xp), 1e12) : 0;
+  let n = Math.max(0, Math.floor(Math.sqrt(xp / 50 + 0.25) - 1.5));
+  while (n > 0 && 50 * (n + 1) * n > xp) n--;
   while (50 * (n + 1) * (n + 2) <= xp) n++;
   const base = 50 * n * (n + 1), next = 50 * (n + 1) * (n + 2);
   return { level: n + 1, into: xp - base, need: next - base, pct: (xp - base) / (next - base) };

@@ -8,7 +8,7 @@ import { md, inline } from "../engine/render.js";
 import { renderVisual } from "../engine/visual.js";
 import { exprToTex } from "../engine/check.js";
 import { setting } from "./store.js";
-import { canListen, listen, spokenToAnswer, sayMarkup, canSpeak } from "./fx.js";
+import { canListen, listen, spokenToAnswer, sayMarkup, canSpeak, VOICE_NOTE } from "./fx.js";
 
 const ACCENTS = {
   spanish: "á é í ó ú ñ ü ¿ ¡", french: "é è ê à â ç î ô û ë ï œ", german: "ä ö ü ß", italian: "à è é ì ò ù",
@@ -138,7 +138,7 @@ export function questionView(p, { onSubmit, area, category, compact = false, aut
     const line = h("div.qv-line", p.prompt ? h("span.qv-prompt", { html: inline(p.prompt) }) : null, input,
       p.unit || a.unit ? h("span.qv-unit", { html: inline(p.unit || a.unit) }) : null);
     const tools = h("div.qv-tools");
-    if (canListen) tools.append(h("button.icon-btn.sm", { type: "button", title: "Answer by voice", "aria-label": "Answer by voice", html: icon("mic"),
+    if (canListen) tools.append(h("button.icon-btn.sm", { type: "button", title: "Answer by voice. " + VOICE_NOTE, "aria-label": "Answer by voice", html: icon("mic"),
       onclick: async (e) => {
         const b = e.currentTarget; b.classList.add("on");
         try { const t = await listen(area === "languages" ? langOf(category) : "en-US"); if (t) { input.value = kp === "text" ? t : spokenToAnswer(t); preview(); input.focus(); } }

@@ -7,6 +7,8 @@ import { openDB, uid } from "../../core/core.js";
 import { todayKey, addDays } from "../engine/rng.js";
 import { nextScore, levelFor, xpFor, playerLevel, sm2, band } from "../engine/mastery.js";
 import { activeDays, streakFrom, applyShield, shieldsEarned, MAX_SHIELDS, newUnlocks, reviewQueue, afterReview } from "../engine/motivate.js";
+import { cleanProfile, cleanApp, cleanIds, cleanAssigned, MAX_IMPORT_BYTES } from "../engine/sanitize.js";
+import { GRADES } from "../engine/contract.js";
 
 const db = openDB("freearithmetic", ["meta", "profiles"]);
 const subs = new Set();
@@ -29,6 +31,10 @@ function blank(name = "Learner", extra = {}) {
   };
 }
 
+// Profiles from a backup restore or a progress file are rebuilt field by
+// field (engine/sanitize.js) before anything reads them.
+const clean = (raw) => cleanProfile(raw, { defaults: DEFAULT_SETTINGS, colors: COLORS, avatars: AVATARS, grades: GRADES.map((g) => g.id), newId: uid, blank });
+
 let saveTimer = null;
 const dirty = new Set();
 function save(p) {
@@ -47,15 +53,15 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 export async function load() {
   try {
     const [ids, active, app] = await Promise.all([db.get("meta", "profiles"), db.get("meta", "active"), db.get("meta", "app")]);
-    mem.profiles = Array.isArray(ids) ? ids : [];
+    mem.profiles = cleanIds(ids);
     for (const id of mem.profiles) {
-      const p = await db.get("profiles", id);
-      if (p) store.set(id, { ...blank(), ...p, settings: { ...DEFAULT_SETTINGS, ...(p.settings || {}) } });
+      const p = clean(await db.get("profiles", id));
+      if (p) store.set(id, { ...p, id });
     }
     mem.profiles = mem.profiles.filter((id) => store.has(id));
     mem.active = store.has(active) ? active : mem.profiles[0] || null;
     if (store.get(mem.active)) maintainStreak(store.get(mem.active));
-    if (app) mem.app = { ...mem.app, ...app };
+    if (app) mem.app = cleanApp(app);
   } catch { /* private mode: memory only */ }
 }
 export const hasProfiles = () => mem.profiles.length > 0;
@@ -169,7 +175,7 @@ export function recordDaily(day, result) {
 export function recordPlacement(area, info) { const p = me(); if (!p) return; p.placement[area] = { ...info, at: Date.now() }; save(p); changed("progress"); }
 export function recordSim(id, done) { const p = me(); if (!p) return []; const s = p.sims[id] || { done: [], visits: 0 }; s.visits++; for (const d of done) if (!s.done.includes(d)) { s.done.push(d); bumpLog(p, "sims", 1); } p.sims[id] = s; save(p); changed("progress"); return evaluateBadges(p, { sim: id }); }
 export function recordGame(id, r) { const p = me(); if (!p) return []; const g = p.games[id] || { plays: 0, best: 0 }; g.plays++; bumpLog(p, "games", 1); g.best = Math.max(g.best, r.score || 0); p.games[id] = g; save(p); changed("progress"); return evaluateBadges(p, { game: id }); }
-export function addAssigned(a) { const p = me(); if (!p) return; p.assigned = [a, ...p.assigned.filter((x) => x.link !== a.link)].slice(0, 30); save(p); changed("progress"); }
+export function addAssigned(a) { const p = me(); a = cleanAssigned(a); if (!p || !a) return; p.assigned = [a, ...p.assigned.filter((x) => x.link !== a.link)].slice(0, 30); save(p); changed("progress"); }
 export function markAssignedDone(link, score) { const p = me(); if (!p) return; const a = p.assigned.find((x) => x.link === link); if (a) { a.done = Date.now(); a.score = score; save(p); changed("progress"); } }
 
 /* --------------------------------------------------------------- quests */
@@ -271,9 +277,9 @@ export const todayStats = (p = me()) => (p && p.days[todayKey()]) || { ms: 0, q:
 /* ---------------------------------------------------- export / import */
 export function exportProfile(p = me()) { return { app: "FreeArithmetic", format: 1, exported: new Date().toISOString(), profile: p }; }
 export async function importProfile(data, { asNew = true } = {}) {
-  const src = data && data.profile;
-  if (!src || !src.skills) throw new Error("This file isn't a FreeArithmetic progress file.");
-  const p = { ...blank(), ...src, settings: { ...DEFAULT_SETTINGS, ...(src.settings || {}) } };
+  const src = data && typeof data === "object" ? data.profile : null;
+  const p = src && typeof src === "object" && src.skills && typeof src.skills === "object" ? clean(src) : null;
+  if (!p) throw new Error("This file isn't a FreeArithmetic progress file.");
   if (asNew || store.has(p.id)) p.id = uid();
   store.set(p.id, p);
   mem.profiles.push(p.id);
@@ -281,6 +287,15 @@ export async function importProfile(data, { asNew = true } = {}) {
   await db.put("meta", "profiles", mem.profiles);
   changed("profiles");
   return p;
+}
+
+// Reads a picked progress file: refuses anything over the size cap before
+// reading it, then parses it.
+export async function readProgressFile(file) {
+  if (!file || typeof file.size !== "number" || file.size > MAX_IMPORT_BYTES) throw new Error("That file is too big to be a progress file.");
+  const s = await file.text();
+  if (s.length > MAX_IMPORT_BYTES) throw new Error("That file is too big to be a progress file.");
+  try { return JSON.parse(s); } catch { throw new Error("That file couldn't be read."); }
 }
 
 /* -------------------------------------------------------------- badges */

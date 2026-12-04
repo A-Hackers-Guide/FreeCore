@@ -58,7 +58,7 @@ function report(p) {
   const maxQ = Math.max(5, ...days.map((d) => (p.days[d] || {}).q || 0));
   const W = 14 * 22, H = 90;
   const bars = days.map((d, i) => { const x = p.days[d] || { q: 0, c: 0 }; const bh = (x.q / maxQ) * (H - 18), ch = (x.c / maxQ) * (H - 18);
-    return `<g><rect x="${i * 22 + 3}" y="${H - 14 - bh}" width="16" height="${bh}" rx="3" fill="var(--line)"/><rect x="${i * 22 + 3}" y="${H - 14 - ch}" width="16" height="${ch}" rx="3" fill="var(--accent)"/><text x="${i * 22 + 11}" y="${H - 2}" font-size="8" text-anchor="middle" fill="var(--muted)">${Number(d.slice(8))}</text><title>${d}: ${x.q} questions, ${x.c} correct</title></g>`; }).join("");
+    return `<g><rect x="${i * 22 + 3}" y="${H - 14 - bh}" width="16" height="${bh}" rx="3" fill="var(--line)"/><rect x="${i * 22 + 3}" y="${H - 14 - ch}" width="16" height="${ch}" rx="3" fill="var(--accent)"/><text x="${i * 22 + 11}" y="${H - 2}" font-size="8" text-anchor="middle" fill="var(--muted)">${Number(d.slice(8))}</text><title>${d}: ${Math.round(+x.q || 0)} questions, ${Math.round(+x.c || 0)} correct</title></g>`; }).join("");
   const byArea = {};
   for (const [id, st] of Object.entries(p.skills)) { const a = st.area || "math"; const b = (byArea[a] ||= { n: 0, q: 0, c: 0, m: 0, sum: 0 }); b.n++; b.q += st.n; b.c += st.c; b.sum += st.s; if (st.s >= 100) b.m++; }
   const trouble = Object.entries(p.skills).filter(([, s]) => s.n >= 3).map(([id, s]) => ({ id, s, acc: s.c / s.n })).filter((x) => x.acc < 0.7 && x.s.s < 80).sort((a, b) => a.acc - b.acc).slice(0, 8);

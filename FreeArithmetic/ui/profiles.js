@@ -49,7 +49,7 @@ async function importFlow(after) {
   const files = await pickFiles({ accept: ".json,application/json", multiple: false });
   if (!files || !files.length) return;
   try {
-    const data = JSON.parse(await files[0].text());
+    const data = await store.readProgressFile(files[0]);
     const p = await store.importProfile(data);
     if (!store.me()) await store.switchProfile(p.id);
     toast(`Imported ${p.name}'s progress.`);

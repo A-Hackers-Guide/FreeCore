@@ -96,6 +96,9 @@ export function spokenToAnswer(t) {
   s = s.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b/g, (w) => String(WORDNUM[w]));
   return s.replace(/\s*([.\/+*^-])\s*/g, "$1").trim();
 }
+// Voice input is the browser's own speech recognition. Some browsers send the
+// audio to an online speech service, so the buttons say so.
+export const VOICE_NOTE = "Voice input uses your browser's speech recognition, which may send the audio to an online service.";
 export function listen(lang = "en-US") {
   return new Promise((resolve, reject) => {
     if (!SR) { reject(new Error("Voice input isn't supported in this browser.")); return; }

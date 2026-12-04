@@ -31,7 +31,9 @@ function stripUnit(s, unit) {
   }
   t = t.replace(/\s*(°|degrees?|%|percent)$/i, "").trim();
   // trailing words/units (letters, ², ³, /, spaces) after a number
-  const m = /^(.*?\d)\s*[a-zA-Zµ°²³'"]+(?:[\s/·*^]*[a-zA-Zµ°²³'"0-9]*)*\.?$/.exec(t);
+  // (One flat character class for the tail: the old nested "(a*b*)*" form took
+  // exponential time on a long run of letters that didn't match.)
+  const m = /^(.*?\d)\s*[a-zA-Zµ°²³'"]+[\s/·*^a-zA-Zµ°²³'"0-9]*\.?$/.exec(t);
   if (m && /^[-+]?[\d.,\s/]+$/.test(m[1])) t = m[1];
   return t;
 }
@@ -491,9 +493,13 @@ const toIdxList = (input) => (Array.isArray(input) ? input : String(input).split
 
 /* ------------------------------------------------------------------ main */
 
+// No real answer is this long; longer input is refused before any parsing.
+export const MAX_ANSWER_LENGTH = 1000;
+const answerLength = (v) => (Array.isArray(v) ? v.reduce((s, x) => s + answerLength(x) + 1, 0) : String(v ?? "").length);
 export function check(input, a, problem) {
   if (!a) return NO();
   if (input == null || (typeof input === "string" && !input.trim()) || (Array.isArray(input) && !input.length)) return { ok: false, blank: true, msg: "Type an answer first." };
+  if (answerLength(input) > MAX_ANSWER_LENGTH) return NO("That answer is too long.");
   try {
     switch (a.kind) {
       case "num": return checkNum(input, a);

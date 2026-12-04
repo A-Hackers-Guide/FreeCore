@@ -17,6 +17,7 @@ export const fmtDuration = (ms) => {
 
 // Original medal art: ribbon + disc; colour by score band.
 export function medal(score, started = true, size = 1) {
+  score = typeof score === "number" && isFinite(score) ? Math.round(score) : 0; // it goes into markup below
   const b = band(score, started);
   const col = { new: "#cbd5e1", started: "#fb923c", progress: "#facc15", excellent: "#a3e635", challenge: "#38bdf8", mastered: "#f59e0b" }[b];
   const ring = b === "mastered" ? "#fde68a" : "rgba(255,255,255,.55)";

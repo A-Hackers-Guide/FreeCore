@@ -122,5 +122,5 @@ test("round-5 commands are registered and the new files are precached", () => {
   for (const id of ["fa:report:print", "fa:report:all", "fa:learner:switch"]) assert.ok(app.includes(`id: "${id}"`), id);
   const sw = read("sw.js");
   for (const f of ["engine/report.js", "lessons/languages.js", "lessons/cs.js", "lessons/arts.js", "lessons/health.js", "lessons/finlit.js", "lessons/study.js"]) assert.ok(sw.includes(`"${f}"`), f);
-  assert.match(sw, /version: 6\b/);
+  assert.ok(+sw.match(/version: (\d+)\b/)[1] >= 6); // bumped since (7: security round)
 });

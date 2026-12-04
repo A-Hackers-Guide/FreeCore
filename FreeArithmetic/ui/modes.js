@@ -284,7 +284,8 @@ export async function flashPage(root) {
 /* ------------------------------------------------------ assignments */
 // Link: #/assign?s=id1,id2&n=10&seed=abc&t=Title&a=area
 export async function assignPage(root, params, q) {
-  const ids = String(q.s || "").split(",").filter(Boolean);
+  // A link can carry anything: at most 40 plain skill ids and a short title.
+  const ids = [...new Set(String(q.s || "").slice(0, 2000).split(",").filter((x) => /^[\w.-]{1,40}$/.test(x)))].slice(0, 40);
   if (!ids.length) { root.replaceChildren(h("div.page", emptyState("📬", "No assignment here", "Teachers and parents can make an assignment link from the Parents & teachers page.", h("a.btn.primary", { href: "#/parent" }, "Make an assignment")))); return; }
   const skills = [];
   for (const id of ids) { const sk = await ensureSkill(id, q.a); if (sk) skills.push(sk); }
@@ -292,7 +293,7 @@ export async function assignPage(root, params, q) {
   const n = Math.max(1, Math.min(60, Number(q.n) || 10));
   const seed = q.seed ? strToSeed(q.seed) : hashStr(ids.join(","));
   const link = location.href;
-  const title = q.t || "Assignment";
+  const title = String(q.t || "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, " ").trim().slice(0, 80) || "Assignment";
   store.addAssigned({ link, title, skills: ids, n, at: Date.now() });
   const rng = makeRng(seed);
   const plan = Array.from({ length: n }, (_, i) => ({ skill: skills[i % skills.length], level: Math.max(1, Math.min(5, Number(q.l) || 2)), seed: (rng() * 4294967296) >>> 0 }));
