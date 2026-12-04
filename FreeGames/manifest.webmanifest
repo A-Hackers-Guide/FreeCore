@@ -6,22 +6,118 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "display_override": ["fullscreen", "window-controls-overlay", "standalone"],
+  "display_override": [
+    "fullscreen",
+    "window-controls-overlay",
+    "standalone"
+  ],
   "orientation": "any",
-  "launch_handler": { "client_mode": "focus-existing" },
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
   "background_color": "#0f1115",
   "theme_color": "#e5484d",
-  "categories": ["games", "entertainment"],
+  "categories": [
+    "games",
+    "entertainment"
+  ],
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
   ],
   "shortcuts": [
-    { "name": "Daily challenge", "short_name": "Daily", "description": "Today's puzzle, the same for everyone", "url": "./#/daily", "icons": [{ "src": "icons/daily.svg", "sizes": "any", "type": "image/svg+xml" }] },
-    { "name": "Chess", "short_name": "Chess", "url": "./#/game/chess", "icons": [{ "src": "icons/chess.svg", "sizes": "any", "type": "image/svg+xml" }] },
-    { "name": "Sudoku", "short_name": "Sudoku", "url": "./#/game/sudoku", "icons": [{ "src": "icons/sudoku.svg", "sizes": "any", "type": "image/svg+xml" }] },
-    { "name": "Crate Cascade", "short_name": "Cascade", "url": "./#/game/cascade", "icons": [{ "src": "icons/cascade.svg", "sizes": "any", "type": "image/svg+xml" }] },
-    { "name": "Klondike solitaire", "short_name": "Solitaire", "url": "./#/game/klondike", "icons": [{ "src": "icons/solitaire.svg", "sizes": "any", "type": "image/svg+xml" }] }
+    {
+      "name": "Daily challenge",
+      "short_name": "Daily",
+      "description": "Today's puzzle, the same for everyone",
+      "url": "./#/daily",
+      "icons": [
+        {
+          "src": "icons/daily.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Chess",
+      "short_name": "Chess",
+      "url": "./#/game/chess",
+      "icons": [
+        {
+          "src": "icons/chess.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Sudoku",
+      "short_name": "Sudoku",
+      "url": "./#/game/sudoku",
+      "icons": [
+        {
+          "src": "icons/sudoku.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Crate Cascade",
+      "short_name": "Cascade",
+      "url": "./#/game/cascade",
+      "icons": [
+        {
+          "src": "icons/cascade.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Klondike solitaire",
+      "short_name": "Solitaire",
+      "url": "./#/game/klondike",
+      "icons": [
+        {
+          "src": "icons/solitaire.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "screenshots/wide.png",
+      "sizes": "1280x800",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Original games for everyone"
+    },
+    {
+      "src": "screenshots/narrow.png",
+      "sizes": "412x915",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Original games for everyone"
+    }
   ]
 }

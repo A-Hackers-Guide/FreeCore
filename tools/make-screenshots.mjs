@@ -1,12 +1,18 @@
 // Captures store-style screenshots of each app (wide desktop + narrow phone)
 // with headless Edge/Chrome, for the manifest's "screenshots" (Android and
 // desktop browsers show them in a richer install dialog).
-// Needs the dev server: node tools/serve.mjs   then: node tools/make-screenshots.mjs
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
+// Needs the dev server: node tools/serve.mjs   then: node tools/make-screenshots.mjs [folders...]
+//
+// Drives the browser over the DevTools protocol (Node's built-in WebSocket, no
+// npm deps) so the phone shot gets a real 412px mobile viewport and each page
+// gets time to load its content. (`--screenshot` can't go below Edge's minimum
+// window width and fires before async content renders.)
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const base = process.env.BASE || "http://localhost:8420/FreeCore/";
@@ -28,32 +34,88 @@ const shots = [
   ["FreeTools", "#/", "Dozens of everyday tools"],
   ["FreeArithmetic", "#/", "Every maths topic, every grade"],
 ];
-// Only folders that exist (new apps may not be built yet).
-const sizes = [["wide", 1280, 800], ["narrow", 412, 915]];
-// A throwaway profile per capture, so a running Edge/Chrome (or the previous
-// capture still shutting down) doesn't swallow the job.
-const profiles = [];
+// [form, width, height, mobile]
+const sizes = [["wide", 1280, 800, false], ["narrow", 412, 915, true]];
+const settle = Number(process.env.SETTLE_MS || 5000);
+const only = process.argv.slice(2); // optional folder filter; "." = hub
 
-for (const [dir, route, label] of shots.filter(([d]) => existsSync(join(root, d, "manifest.webmanifest")))) {
+// --- launch one headless browser with a throwaway profile
+const profile = mkdtempSync(join(tmpdir(), "fcshots-"));
+const proc = spawn(browser, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--disable-extensions",
+  "--mute-audio", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"], { stdio: "ignore" });
+const portFile = join(profile, "DevToolsActivePort");
+for (let i = 0; i < 120 && !existsSync(portFile); i++) await sleep(250);
+if (!existsSync(portFile)) { console.error("Browser didn't start"); process.exit(1); }
+const [port, path] = readFileSync(portFile, "utf8").trim().split("\n");
+const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`);
+await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+
+let nextId = 1;
+const pending = new Map(), listeners = [];
+ws.onmessage = (ev) => {
+  const m = JSON.parse(ev.data);
+  if (m.id && pending.has(m.id)) { const { res, rej } = pending.get(m.id); pending.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); }
+  else if (m.method) for (const l of listeners) l(m);
+};
+const send = (method, params = {}, sessionId) => new Promise((res, rej) => {
+  const id = nextId++; pending.set(id, { res, rej });
+  ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+});
+const waitEvent = (name, sessionId, ms) => new Promise((res) => {
+  const t = setTimeout(() => { off(); res(false); }, ms);
+  const l = (m) => { if (m.method === name && m.sessionId === sessionId) { clearTimeout(t); off(); res(true); } };
+  const off = () => listeners.splice(listeners.indexOf(l), 1);
+  listeners.push(l);
+});
+
+async function capture(url, w, hgt, mobile, out) {
+  // A fresh browser context per shot = clean storage, like a first visit.
+  const { browserContextId } = await send("Target.createBrowserContext");
+  const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
+  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+  try {
+    await send("Page.enable", {}, sessionId);
+    await send("Emulation.setDeviceMetricsOverride", { width: w, height: hgt, deviceScaleFactor: 1, mobile, screenWidth: w, screenHeight: hgt }, sessionId);
+    if (mobile) {
+      await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, sessionId);
+      await send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36" }, sessionId);
+    }
+    const loaded = waitEvent("Page.loadEventFired", sessionId, 30000);
+    await send("Page.navigate", { url }, sessionId);
+    await loaded;
+    await sleep(settle);
+    // Hide install banners/toasts so the shot shows the app itself.
+    await send("Runtime.evaluate", { expression: `document.querySelectorAll('.install-banner,.toast,.toasts').forEach(e=>e.remove())` }, sessionId).catch(() => {});
+    const { data } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }, sessionId);
+    writeFileSync(out, Buffer.from(data, "base64"));
+    return true;
+  } catch (e) { console.log("  error:", e.message); return false; }
+  finally {
+    await send("Target.closeTarget", { targetId }).catch(() => {});
+    await send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+  }
+}
+
+for (const [dir, route, label] of shots.filter(([d]) => existsSync(join(root, d, "manifest.webmanifest")) && (!only.length || only.includes(d)))) {
   const outDir = join(root, dir, "screenshots");
   mkdirSync(outDir, { recursive: true });
   const url = base + (dir === "." ? "" : dir + "/") + route;
   const list = [];
-  for (const [form, w, hgt] of sizes) {
+  for (const [form, w, hgt, mobile] of sizes) {
     const out = join(outDir, `${form}.png`);
-    if (existsSync(out)) unlinkSync(out);
-    const profile = mkdtempSync(join(tmpdir(), "fcshots-")); profiles.push(profile);
-    execFileSync(browser, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--disable-extensions", `--user-data-dir=${profile}`,
-      `--window-size=${w},${hgt}`, "--virtual-time-budget=9000", `--screenshot=${out}`, url], { stdio: "ignore", timeout: 90000 });
-    // Edge's launcher can return before the real browser writes the file: wait for it.
-    for (let i = 0; i < 120 && !existsSync(out); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
-    console.log(existsSync(out) ? "wrote" : "FAILED", out);
-    if (existsSync(out)) list.push({ src: `screenshots/${form}.png`, sizes: `${w}x${hgt}`, type: "image/png", form_factor: form, label });
+    const ok = await capture(url, w, hgt, mobile, out);
+    console.log(ok ? "wrote" : "FAILED", out);
+    if (ok) list.push({ src: `screenshots/${form}.png`, sizes: `${w}x${hgt}`, type: "image/png", form_factor: form, label });
   }
+  if (!list.length) continue; // never point the manifest at missing files
   const mf = join(root, dir, "manifest.webmanifest");
   const m = JSON.parse(readFileSync(mf, "utf8"));
-  if (!list.length) continue; // never point the manifest at missing files
   m.screenshots = list;
   writeFileSync(mf, JSON.stringify(m, null, 2) + "\n");
 }
-for (const p of profiles) { try { rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch {} } // Edge may still hold one briefly
+
+try { await send("Browser.close"); } catch {}
+ws.close();
+await sleep(1000);
+try { proc.kill(); } catch {}
+try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch {}

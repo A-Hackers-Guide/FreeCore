@@ -6,27 +6,128 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "display_override": ["window-controls-overlay", "standalone"],
+  "display_override": [
+    "window-controls-overlay",
+    "standalone"
+  ],
   "orientation": "any",
-  "launch_handler": { "client_mode": "focus-existing" },
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
   "background_color": "#0f1115",
   "theme_color": "#0b8fd6",
-  "categories": ["weather"],
+  "categories": [
+    "weather"
+  ],
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
   ],
   "shortcuts": [
-    { "name": "Today", "short_name": "Today", "description": "Current conditions and forecast", "url": "./#/", "icons": [{ "src": "icons/today.svg", "sizes": "any", "type": "image/svg+xml" }] },
-    { "name": "Rain radar", "short_name": "Radar", "description": "Animated rain radar", "url": "./#/radar", "icons": [{ "src": "icons/radar.svg", "sizes": "any", "type": "image/svg+xml" }] },
-    { "name": "Air quality & pollen", "short_name": "Air", "url": "./#/air", "icons": [{ "src": "icons/air.svg", "sizes": "any", "type": "image/svg+xml" }] },
-    { "name": "Places", "short_name": "Places", "description": "Your saved places", "url": "./#/places", "icons": [{ "src": "icons/places.svg", "sizes": "any", "type": "image/svg+xml" }] },
-    { "name": "TV dashboard", "short_name": "Dashboard", "description": "Ambient weather dashboard with clock", "url": "./#/tv", "icons": [{ "src": "icons/tv.svg", "sizes": "any", "type": "image/svg+xml" }] }
+    {
+      "name": "Today",
+      "short_name": "Today",
+      "description": "Current conditions and forecast",
+      "url": "./#/",
+      "icons": [
+        {
+          "src": "icons/today.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Rain radar",
+      "short_name": "Radar",
+      "description": "Animated rain radar",
+      "url": "./#/radar",
+      "icons": [
+        {
+          "src": "icons/radar.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Air quality & pollen",
+      "short_name": "Air",
+      "url": "./#/air",
+      "icons": [
+        {
+          "src": "icons/air.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "Places",
+      "short_name": "Places",
+      "description": "Your saved places",
+      "url": "./#/places",
+      "icons": [
+        {
+          "src": "icons/places.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    },
+    {
+      "name": "TV dashboard",
+      "short_name": "Dashboard",
+      "description": "Ambient weather dashboard with clock",
+      "url": "./#/tv",
+      "icons": [
+        {
+          "src": "icons/tv.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ]
+    }
   ],
   "share_target": {
     "action": "./",
     "method": "GET",
-    "params": { "title": "title", "text": "text", "url": "url" }
-  }
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  },
+  "screenshots": [
+    {
+      "src": "screenshots/wide.png",
+      "sizes": "1280x800",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Forecasts, rain radar and air quality"
+    },
+    {
+      "src": "screenshots/narrow.png",
+      "sizes": "412x915",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Forecasts, rain radar and air quality"
+    }
+  ]
 }
