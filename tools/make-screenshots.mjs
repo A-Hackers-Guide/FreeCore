@@ -32,7 +32,7 @@ const shots = [
   ["FreePhotos", "#/", "Your photos and a full editor"],
   ["FreeGames", "#/", "Original games for everyone"],
   ["FreeTools", "#/", "Dozens of everyday tools"],
-  ["FreeArithmetic", "#/", "Every maths topic, every grade"],
+  ["FreeArithmetic", "#/", "Every subject, every grade"],
 ];
 // [form, width, height, mobile]
 const sizes = [["wide", 1280, 800, false], ["narrow", 412, 915, true]];
