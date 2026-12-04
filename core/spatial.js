@@ -112,8 +112,8 @@ addEventListener("keydown", (e) => {
 
 /* --------------------------------------------------------------- gamepads */
 
-// Buttons (standard mapping): 0 A, 1 B, 2 X, 3 Y, 4 LB, 5 RB, 6 LT, 7 RT, 8 View, 9 Menu, 12-15 D-pad.
-// Apps can map X/Y/LB/RB/LT/RT/Menu to their own shortcuts:
+// Buttons (standard mapping): 0 A, 1 B, 2 X, 3 Y, 4 LB, 5 RB, 6 LT, 7 RT, 8 View, 9 Menu, 10 L3, 11 R3, 12-15 D-pad, 16 Home.
+// Apps can map X/Y/LB/RB/LT/RT/View/Menu/L3/R3/Home to their own shortcuts:
 //   gamepadMap[3] = () => player.toggle();
 export const gamepadMap = {};
 let raf = 0;
@@ -136,7 +136,7 @@ function poll(t) {
     if (now.some(Boolean)) markGamepadInput();
     if (pressed(0)) activate();
     if (pressed(1)) back();
-    for (const i of [2, 3, 4, 5, 6, 7, 8, 9]) if (pressed(i) && gamepadMap[i]) gamepadMap[i]();
+    for (const i of [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16]) if (pressed(i) && gamepadMap[i]) gamepadMap[i]();
     // Direction from D-pad or left stick, with key-repeat while held.
     const ax = p.axes[0] || 0, ay = p.axes[1] || 0;
     const dir = now[12] || ay < -0.6 ? "up" : now[13] || ay > 0.6 ? "down" : now[14] || ax < -0.6 ? "left" : now[15] || ax > 0.6 ? "right" : null;
