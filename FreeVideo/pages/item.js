@@ -7,11 +7,14 @@ import { errorBox, emptyBox, vi, paragraphs, SOURCES } from "../ui.js";
 import { itemMenu } from "./library.js";
 import { addToCollection, shareDialog, downloadDialog, ratingButtons } from "./collections.js";
 import { logButton } from "./diary.js";
+import { addToQueue, canQueue } from "../queueui.js";
 
 // Rate / Save to collection / Share (with QR) / Download for offline.
 function moreActions(card, { download = true, ep = "" } = {}) {
   const info = { source: card.source, id: card.id, ep, title: card.title };
   return [
+    canQueue(card) ? h("button.btn.ghost", { type: "button", title: "Plays after the video you're watching", onclick: () => addToQueue({ ...card, ep }, { next: true }) }, vi("next"), "Play next") : null,
+    canQueue(card) ? h("button.btn.ghost", { type: "button", onclick: () => addToQueue({ ...card, ep }) }, vi("playlistAdd"), "Add to queue") : null,
     h("button.btn.ghost", { type: "button", onclick: (e) => addToCollection(e, { ...card, ep }) }, vi("playlistAdd"), "Save"),
     h("button.btn.ghost", { type: "button", onclick: () => shareDialog(info, 0) }, vi("share"), "Share"),
     download ? h("button.btn.ghost", { type: "button", onclick: async (e) => {

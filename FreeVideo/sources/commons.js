@@ -15,6 +15,12 @@ export const TOPICS = [
   { id: "history", title: "Historic footage", q: "historic footage newsreel", color: "#6b7280" },
   { id: "science", title: "Science", q: "science experiment", color: "#0e7490" },
   { id: "openmovies", title: "Open movies", q: "open movie blender", color: "#7a4dff" },
+  // Round 7: community-reviewed picks and category-based topics (Commons categories).
+  { id: "featured", title: "Featured & quality videos", q: "hastemplate:Assessments", color: "#b45309" },
+  { id: "timelapse", title: "Time-lapse", q: 'incategory:"Time-lapse videos"', color: "#0369a1", kids: true },
+  { id: "animatedfilms", title: "Animated films", q: 'incategory:"Animated films"', color: "#c2410c" },
+  { id: "trains", title: "Trains", q: 'incategory:"Videos of trains"', color: "#4d7c0f", kids: true },
+  { id: "cats", title: "Cats", q: 'incategory:"Videos of cats"', color: "#be185d", kids: true },
 ];
 
 const baseParams = () => ({ action: "query", format: "json", formatversion: "2", origin: "*" });

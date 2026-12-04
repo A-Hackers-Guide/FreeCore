@@ -1,4 +1,6 @@
 import { makeDiary } from "./diary.js";
+import { makeQueue } from "./queue.js";
+import { makeSpeeds } from "./study.js";
 
 // Local state: resume positions, watch history, watch later, preferences.
 // Takes any store with get(key, def) / set(key, value) (core makeStore in the
@@ -34,6 +36,13 @@ export const PREF_DEFAULTS = {
   heroPreview: true,   // muted preview in the home page's featured banner
   diaryAuto: true,     // finishing a video logs it in the diary (no rating)
   loudNorm: false,     // loudness normaliser (WebAudio compressor) where sound can be processed
+  // Round 7
+  rememberSpeed: true, // each video (and series) keeps the speed you chose
+  abCount: 0,          // A-B loop: repeats before playing on (0 = forever)
+  abGap: 0,            // A-B loop: seconds of pause between repeats
+  skipSilence: false,  // lectures: quiet parts play fast (where sound can be processed)
+  mono: false,         // mix stereo to mono (one earbud / one ear)
+  timeMode: "elapsed", // elapsed | remaining | endsAt
 };
 
 const RESUME_MAX = 300, HISTORY_MAX = 300;
@@ -306,7 +315,8 @@ export function makeState(store, now = () => Date.now()) {
 
   const finishedMap = () => store.get("watched", {});
   const diary = makeDiary(store, now);
-  return { prefs, resume, history, later, ratings, playlists, stats, marks, notes, wb, plays, heat, goal, finishedMap, diary };
+  const queue = makeQueue(store), speeds = makeSpeeds(store, now);
+  return { prefs, resume, history, later, ratings, playlists, stats, marks, notes, wb, plays, heat, goal, finishedMap, diary, queue, speeds };
 }
 
 // Smooths replay bins into a 0-1 curve; null until some part was replayed.

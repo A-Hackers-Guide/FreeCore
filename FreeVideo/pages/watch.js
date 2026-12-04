@@ -26,6 +26,9 @@ import * as dl from "../downloads.js";
 import { termsOf, kidsAllowed } from "../recs.js";
 import { parseTimeParam } from "../logic.js";
 import { Player } from "../player.js";
+import { queuedNext, queueHref } from "../queueui.js";
+import { queueKey } from "../queue.js";
+import { readEmbeddedChapters } from "../chapfile.js";
 import { errorBox, emptyBox, vi, vbtn, paragraphs } from "../ui.js";
 import { addToCollection, shareDialog, downloadDialog, ratingButtons } from "./collections.js";
 
@@ -232,7 +235,10 @@ async function resolveLocal(id) {
     duration: rec.duration || 0, hasNext: i >= 0 && i < sib.length - 1, hasPrev: i > 0,
     errorHint: "MP4 (H.264/AAC) and WebM play in every browser; MKV, HEVC, AVI or WMV files may not.",
     seriesKey: show ? "show:" + show.key : sib.length > 1 ? "local:" + (rec.folder || "") : "", seriesLabel: show ? show.name : rec.folder || "this folder",
+    chapters: Array.isArray(rec.chapters) ? rec.chapters : [],
   };
+  // Chapters inside the file (MP4 / MKV / WebM), read once on this device and kept with the video.
+  if (!Array.isArray(rec.chapters)) media.readChapters = async () => { const ch = await readEmbeddedChapters(await local.fileFor(rec), rec.name || ""); local.update(id, { chapters: ch }).catch(() => {}); return ch; };
   return {
     media,
     info: { source: "local", id, ep: "", title: media.title, sub: show ? show.name : rec.folder || "", poster: "", itemHref: show ? `#/show/${encodeURIComponent(show.key)}` : `#/item/local/${encodeURIComponent(id)}`, card: { ...local.toCard(rec), poster: "" },
@@ -580,9 +586,14 @@ export function watchPage({ source, id }, query, isCurrent) {
         if (player.v.loop) return;
         if (r.channel) { retune(); return; }
         if (r.offlineNext) r.offlineNext();
-        if (r.next) player.showUpNext(r.next, prefs.get("autoplayNext") ? 5 : 0, () => { markAutoNext(); location.replace(r.next.href); }, () => { player.seekTo(0); player.play(); });
+        // Your queue comes first, then the series' / collection's own next video.
+        const nx = queuedNext(media.key, resumeKey(info.source, info.id, info.ep)) || r.next;
+        if (nx) player.showUpNext(nx, prefs.get("autoplayNext") ? 5 : 0, () => { markAutoNext(); location.replace(nx.href); }, () => { player.seekTo(0); player.play(); });
         else player.showEnded(() => { player.seekTo(0); player.play(); });
       },
+      speedFor: (m) => S.speeds.get(m.key, m.seriesKey || ""),
+      onSpeed: (m, rate, def) => S.speeds.set(m.key, m.seriesKey || "", rate, def),
+      onQueueNext: () => { const q = queuedNext(media.key, resumeKey(info.source, info.id, info.ep)); if (q) location.replace(q.href); else toast("Your queue is empty."); },
       onWatch: (sec) => { S.stats.addWatch(info.source, sec); if (!r.channel) S.plays.add(media.key, sec, { ...saveInfo, ep: info.ep || "" }); },
       onHeat: r.channel ? null : (bins) => S.heat.merge(media.key, bins),
       heat: () => (r.channel ? null : S.heat.get(media.key)),
@@ -613,6 +624,8 @@ export function watchPage({ source, id }, query, isCurrent) {
       if (!started) {
         started = true;
         if (!info.noHistory) S.history.add({ key: media.key, ...saveInfo, terms: info.terms || [] });
+        // Started from the queue (or queued and opened directly): it leaves the queue.
+        if (S.queue.started(resumeKey(info.source, info.id, info.ep))) drawSide(r);
         if (!r.channel) S.plays.started(media.key);
         S.stats.addSession();
         if (r.jfReport) r.jfReport.start(player.time);
@@ -634,6 +647,7 @@ export function watchPage({ source, id }, query, isCurrent) {
     // Channels: the start point is taken from the clock when the file is ready
     // (liveTune), not now, so slow loading doesn't leave the viewer behind.
     player.load(media, { startAt, askResume, autoplay: !at, liveTune: !!r.channel });
+    if (media.readChapters) media.readChapters().then((ch) => { if (ch.length && !player.destroyed && player.media === media) { media.chapters = ch; player.drawTicks(); player.flash("bookmark", `${ch.length} chapters`, 1400); } }).catch(() => {});
     if (startAt === 0 && query.t != null) S.resume.remove(media.key);
     // "Start together" links: wait for (or catch up with) the shared start time.
     if (at) player.v.addEventListener("loadedmetadata", () => applySyncedStart(player, startAt, at), { once: true });
@@ -722,10 +736,24 @@ export function watchPage({ source, id }, query, isCurrent) {
       lp ? lp.el : null);
   }
 
+  // The watch queue under the episode list (or on its own when there's none).
+  function queueBox(r) {
+    const here = new Set([r.media.key, resumeKey(r.info.source, r.info.id, r.info.ep)]);
+    const q = S.queue.list().filter((it) => !here.has(queueKey(it)));
+    if (!q.length) return null;
+    return h("div.watch-queue",
+      h("div.section", h("h2", "Your queue"), h("a.small", { href: "#/queue" }, "Edit")),
+      h("div.list.episodes.compact", q.slice(0, 10).map((it, i) => h("div.item.ep",
+        h("a.meta", { href: queueHref(it), onclick: (ev) => { ev.preventDefault(); location.replace(queueHref(it)); } }, h("div.title", (i + 1) + ". " + (it.title || "Untitled")), it.sub ? h("div.sub", it.sub) : null),
+        vbtn("close", "Remove from queue", () => { S.queue.remove(queueKey(it)); drawSide(r); })))),
+      q.length > 10 ? h("p.muted.small", `and ${q.length - 10} more`) : null);
+  }
   function drawSide(r) {
+    const qb = queueBox(r);
     if (!r.list || !r.list.length) {
-      side.hidden = true;
-      root.classList.add("no-side");
+      side.hidden = !qb;
+      root.classList.toggle("no-side", !qb);
+      side.replaceChildren(...(qb ? [qb] : []));
       return;
     }
     side.hidden = false;
@@ -736,7 +764,7 @@ export function watchPage({ source, id }, query, isCurrent) {
     const plTools = r.playlist ? h("div.row.pl-tools",
       h("button.chip" + (prefs.get("plShuffle") ? ".on" : ""), { type: "button", onclick: (e) => { prefs.set("plShuffle", !prefs.get("plShuffle")); e.currentTarget.classList.toggle("on"); applyPlaylist(r, query); } }, vi("shuffle"), "Shuffle"),
       h("button.chip" + (prefs.get("plLoop") ? ".on" : ""), { type: "button", onclick: (e) => { prefs.set("plLoop", !prefs.get("plLoop")); e.currentTarget.classList.toggle("on"); applyPlaylist(r, query); } }, vi("repeat"), "Loop")) : null;
-    side.replaceChildren(h("div.section", h("h2", r.listTitle || "Up next"), r.next ? h("span.muted.small", prefs.get("autoplayNext") ? "Autoplay on" : "Autoplay off") : null), plTools, cur);
+    side.replaceChildren(h("div.section", h("h2", r.listTitle || "Up next"), r.next ? h("span.muted.small", prefs.get("autoplayNext") ? "Autoplay on" : "Autoplay off") : null), plTools, cur, qb);
     const on = cur.querySelector(".on");
     if (on) requestAnimationFrame(() => { cur.scrollTop = on.offsetTop - cur.offsetTop - 40; });
   }

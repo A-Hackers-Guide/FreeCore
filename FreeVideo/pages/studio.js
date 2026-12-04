@@ -160,6 +160,8 @@ export function clipDialog(player, r, at = player.time) {
   const cors = !media.local;
   const dur = player.duration || 0;
   let a = Math.max(0, Math.floor(at)), b = Math.min(dur || a + 10, a + 10);
+  // An A–B loop that's set is the natural clip: start from it.
+  if (player.ab && player.ab.a != null && player.ab.b > player.ab.a) { a = player.ab.a; b = player.ab.b; }
   let mode = "clip";
   const body = h("div.stack.clip-box");
   let close = null, job = null;

@@ -5,7 +5,7 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freevideo",
-  version: 6,
+  version: 7,
   shell: [
     "./", "index.html", "style.css", "manifest.webmanifest", "icon.svg",
     "icons/continue.svg", "icons/search.svg", "icons/download.svg", "icons/library.svg",
@@ -16,6 +16,7 @@ freecoreSW({
     "channels.js", "channeldata.js", "ownmedia.js", "avatars.js", "companion.js", "a11y.js", "marks.js",
     "timeline.js", "editor.js", "diary.js", "subedit.js", "scenes.js", "tools.js", "vr360.js", "pagekeys.js",
     "robust.js", "overlays.js", "tour.js", "vgrid.js",
+    "study.js", "queue.js", "queueui.js", "chapfile.js", "remote.js",
     "sources/net.js", "sources/archive.js", "sources/nasa.js", "sources/jellyfin.js", "sources/commons.js", "sources/peertube.js", "sources/loc.js", "sources/classics.js", "sources/festival.js",
     "pages/home.js", "pages/browse.js", "pages/search.js", "pages/library.js", "pages/server.js",
     "pages/item.js", "pages/watch.js", "pages/lists.js", "pages/collections.js", "pages/me.js",
@@ -28,7 +29,6 @@ freecoreSW({
     /^https:\/\/upload\.wikimedia\.org\/.*\.(jpe?g|png)$/i,
     /^https:\/\/[^/]+\/lazy-static\/(previews|thumbnails)\//,
     /^https:\/\/[^/]+\/static\/(previews|thumbnails)\//,
-    /^https:\/\/tile\.loc\.gov\/.*\.(jpe?g|png|gif)$/i,
     /^https:\/\/tile\.loc\.gov\/.*\.(jpe?g|png|gif)$/i,
   ],
 });

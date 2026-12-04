@@ -18,7 +18,7 @@ export function normGainStep(cur, rms, dt, { target = NORM_TARGET, min = NORM_MI
   return cur + (want - cur) * (1 - Math.exp(-Math.max(0, dt) / tau));
 }
 export class AudioFX {
-  constructor(video) { this.v = video; this.ctx = null; this.gain = 1; this.night = false; this.norm = false; this.normGain = 1; this.normTimer = 0; }
+  constructor(video) { this.v = video; this.ctx = null; this.gain = 1; this.night = false; this.norm = false; this.mono = false; this.analyse = false; this.normGain = 1; this.normTimer = 0; }
   get active() { return !!this.ctx; }
   static supported() { return typeof window !== "undefined" && !!(window.AudioContext || window.webkitAudioContext); }
   ensure() {
@@ -32,15 +32,24 @@ export class AudioFX {
     this.limit.threshold.value = -1; this.limit.knee.value = 0; this.limit.ratio.value = 20; this.limit.attack.value = 0.002; this.limit.release.value = 0.1;
     this.ng = this.ctx.createGain();
     this.an = this.ctx.createAnalyser(); this.an.fftSize = 2048; this.buf = new Float32Array(this.an.fftSize);
-    this.src.connect(this.comp); this.comp.connect(this.g); this.g.connect(this.ng); this.g.connect(this.an); this.ng.connect(this.limit); this.limit.connect(this.ctx.destination);
+    // Mono: a one-channel node downmixes (speakers interpretation); the output upmixes it to both ears.
+    this.monoNode = this.ctx.createGain();
+    this.src.connect(this.comp); this.comp.connect(this.g); this.g.connect(this.ng); this.g.connect(this.an); this.ng.connect(this.limit); this.limit.connect(this.monoNode); this.monoNode.connect(this.ctx.destination);
   }
   level() { if (!this.an) return 0; this.an.getFloatTimeDomainData(this.buf); let s = 0; for (let i = 0; i < this.buf.length; i++) s += this.buf[i] * this.buf[i]; return Math.sqrt(s / this.buf.length); }
-  set({ gain = this.gain, night = this.night, norm = this.norm } = {}) {
+  set({ gain = this.gain, night = this.night, norm = this.norm, mono = this.mono, analyse = this.analyse } = {}) {
     this.gain = Math.min(3, Math.max(1, gain));
     this.night = !!night;
     this.norm = !!norm;
-    if (!this.ctx && this.gain === 1 && !this.night && !this.norm) return;
+    this.mono = !!mono;
+    this.analyse = !!analyse;
+    if (!this.ctx && this.gain === 1 && !this.night && !this.norm && !this.mono && !this.analyse) return;
     this.ensure();
+    try {
+      this.monoNode.channelCount = this.mono ? 1 : 2;
+      this.monoNode.channelCountMode = this.mono ? "explicit" : "max";
+      this.monoNode.channelInterpretation = "speakers";
+    } catch {}
     const c = this.comp, t = this.ctx.currentTime;
     // Night mode: squash loud explosions, lift quiet dialogue.
     if (this.night) { c.threshold.setValueAtTime(-42, t); c.knee.setValueAtTime(18, t); c.ratio.setValueAtTime(10, t); c.attack.setValueAtTime(0.004, t); c.release.setValueAtTime(0.3, t); }

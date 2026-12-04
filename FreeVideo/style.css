@@ -947,3 +947,25 @@ a.chip { text-decoration: none; display: inline-flex; align-items: center; }
 :root[data-form="tv"] .btn:focus-visible, :root[data-form="tv"] .icon-btn:focus-visible, :root[data-form="tv"] .input:focus-visible { outline: 4px solid var(--accent); outline-offset: 3px; }
 :root[data-form="tv"] .tile:focus-visible .art { box-shadow: 0 0 0 5px var(--accent), 0 8px 24px rgba(0,0,0,.5); }
 :root[data-form="tv"] .tile, :root[data-form="tv"] .item, :root[data-form="tv"] .chip { scroll-margin: 120px 80px; }
+
+/* ---------------------------------------------------------------- round 7 */
+/* Watch queue page, the queue under the episode list, Continue watching */
+.queue-list { padding: 0; margin: 0; list-style: none; }
+.queue-list .item { align-items: center; }
+.queue-btns { gap: 2px; flex: none; }
+.icon-btn.dim { opacity: .35; }
+.watch-queue { margin-top: 16px; }
+.watch-queue .item.ep { display: flex; align-items: center; gap: 6px; }
+.watch-queue .item.ep .meta { flex: 1; min-width: 0; text-decoration: none; color: inherit; }
+.lib-continue { margin-bottom: 12px; }
+@media (max-width: 600px) {
+  .queue-list .item .thumb.wide { width: 72px; min-width: 72px; height: 41px; flex: none; }
+  .queue-list .ep-n { width: 18px; }
+  .queue-list .item { gap: 8px; padding-left: 8px; padding-right: 4px; }
+  .queue-btns .icon-btn { width: 34px; height: 34px; }
+}
+/* Skip silence: a small badge while quiet parts play fast */
+.vp.skipping-silence::after { content: "⏩ Skipping silence"; position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 6;
+  background: rgba(0,0,0,.6); color: #fff; font-size: 13px; padding: 4px 10px; border-radius: 999px; pointer-events: none; }
+.vp.mini.skipping-silence::after { display: none; }
+:root[data-form="tv"] .queue-btns .icon-btn { width: 48px; height: 48px; }

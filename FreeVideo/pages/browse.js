@@ -19,7 +19,7 @@ export function browsePage() {
   const cols = kids ? COLLECTIONS.filter((c) => KIDS_ARCHIVE_COLLECTIONS.includes(c.id)) : COLLECTIONS;
   const cur = kids ? CURATED.filter((r) => r.kids) : CURATED;
   const ptTopics = kids ? PT_TOPICS.filter((t) => [13, 15, 16, 17].includes(t.category)) : PT_TOPICS;
-  const wcTopics = kids ? WC_TOPICS.filter((t) => ["animation", "nature", "space", "science"].includes(t.id)) : WC_TOPICS;
+  const wcTopics = kids ? WC_TOPICS.filter((t) => t.kids || ["animation", "nature", "space", "science"].includes(t.id)) : WC_TOPICS;
   return h("div.page",
     pageHead("Browse"),
     h("div.section", h("h2", "Hand-picked"), h("span.muted.small", "Internet Archive")),

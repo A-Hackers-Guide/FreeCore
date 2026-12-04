@@ -14,6 +14,7 @@ import { vicon } from "../ui.js";
 import { wbConfig, wellbeingCheck, limitState, dayKey as wbDay } from "../wellbeing.js";
 import * as dl from "../downloads.js";
 import { tile, shelf, vbtn, vi, itemHref } from "../ui.js";
+import { queueHref } from "../queueui.js";
 
 // Tiles for resume entries (Continue watching), each with a remove button.
 export function resumeTiles(entries, localMap = new Map()) {
@@ -122,11 +123,17 @@ export function homePage() {
   const cont = S.resume.list().slice(0, 20);
   if (cont.length) {
     const row = h("div.shelf");
-    root.append(h("section.shelf-sec", h("div.section", h("h2", "Continue watching"), h("a.small", { href: "#/history" }, "History")), row));
+    root.append(h("section.shelf-sec", h("div.section", h("h2", "Continue watching"), h("a.small", { href: "#/continue" }, "See all")), row));
     const needLocal = cont.some((e) => e.source === "local");
     (needLocal ? local.list() : Promise.resolve([])).then((recs) => {
       row.replaceChildren(...resumeTiles(cont, new Map(recs.map((r) => [r.id, r]))));
     }).catch(() => row.replaceChildren(...resumeTiles(cont)));
+  }
+  // Your queue (what plays next)
+  const queued = S.queue.list();
+  if (queued.length) {
+    root.append(h("section.shelf-sec", h("div.section", h("h2", "Your queue"), h("a.small", { href: "#/queue" }, `Edit (${queued.length})`)),
+      h("div.shelf", queued.slice(0, 20).map((it, i) => tile({ ...it, ratio: "16/9" }, { href: queueHref(it), sub: [i === 0 ? "Next" : "", it.sub].filter(Boolean).join(" · "), fit: it.source === "archive" ? "contain" : "cover" })))));
   }
 
   // Next episodes of your own TV shows.

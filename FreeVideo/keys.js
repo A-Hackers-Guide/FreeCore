@@ -58,6 +58,16 @@ export const PLAYER_ACTIONS = [
   { id: "autoChapters", desc: "Automatic chapters from scene changes", key: "", run: tools("autoChapters") },
   { id: "loudNorm", desc: "Normalise loudness on / off", key: "", run: (p) => p.setNorm(!p.norm) },
   { id: "diaryLog", desc: "Log this video in your diary", key: "", run: (p) => p.o.onLog && p.o.onLog() },
+  // Round 7
+  { id: "prevLine", desc: "Previous subtitle line", key: "[", run: (p) => p.cueJump(-1) },
+  { id: "nextLine", desc: "Next subtitle line", key: "]", run: (p) => p.cueJump(1) },
+  { id: "repeatLine", desc: "Replay the current subtitle line", key: "r", run: (p) => p.cueJump(0) },
+  { id: "skipSilence", desc: "Skip silence on / off (lectures)", key: "", run: (p) => p.setSkipSilence(!p.silence) },
+  { id: "mono", desc: "Mono audio on / off", key: "", run: (p) => p.setMono(!p.prefs.get("mono")) },
+  { id: "timeMode", desc: "Time display: elapsed, remaining, ends at", key: "", run: (p) => p.timeEl.click() },
+  { id: "loadChapters", desc: "Load a chapters file", key: "", run: (p) => p.loadChapterFile() },
+  { id: "saveChapters", desc: "Save chapters as WebVTT", key: "", run: (p) => p.saveChapterFile() },
+  { id: "queueNext", desc: "Play the next video in your queue", key: "", run: (p) => (p.o.onQueueNext ? p.o.onQueueNext() : toast("Your queue is empty.")) },
 ];
 export const DEFAULT_KEYS = Object.fromEntries(PLAYER_ACTIONS.map((a) => [a.id, a.key]));
 export const currentKeymap = () => mergeKeymap(DEFAULT_KEYS, prefs.get("keymap") || {});

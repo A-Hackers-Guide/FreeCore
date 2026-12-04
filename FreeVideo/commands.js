@@ -5,6 +5,7 @@ import { registerCommand, toast, shortcutsHelp, promptDialog } from "../core/cor
 import { S, prefs, nav, profiles, isKids, jfVisible } from "./ctx.js";
 import { MISSIONS } from "./sources/nasa.js";
 import { TOPICS as LOC_TOPICS } from "./sources/loc.js";
+import { TOPICS as WC_TOPICS } from "./sources/commons.js";
 import { COLLECTIONS } from "./sources/archive.js";
 import { EQ_PRESETS } from "./extras.js";
 import { SPEED_PRESETS } from "./learn.js";
@@ -23,6 +24,10 @@ export function registerAppCommands({ keysDialog, importPicked, importFolder, pr
   C("library", "My videos", "folder", go("/library"), { keywords: ["local", "files", "library"] });
   C("server", "My server (Jellyfin)", "server", go("/server"), { keywords: ["jellyfin", "media server"] });
   C("later", "Watch later", "watchLater", go("/later"));
+  C("queue", "Queue: what plays next", "next", go("/queue"), { keywords: ["up next", "play next", "playlist", "auto next"] });
+  C("queue.play", "Play my queue", "play", () => { const it = S.queue.list()[0]; if (!it) { toast("Your queue is empty."); return; } location.hash = `/watch/${it.source}/${encodeURIComponent(it.id)}` + (it.ep ? "?ep=" + encodeURIComponent(it.ep) : ""); }, { keywords: ["queue", "start"], when: () => S.queue.size() > 0 });
+  C("queue.clear", "Clear my queue", "delete", () => { S.queue.clear(); toast("Queue cleared"); }, { when: () => S.queue.size() > 0 });
+  C("continue", "Continue watching (everything in progress)", "replay10", go("/continue"), { keywords: ["resume", "in progress", "unfinished"] });
   C("collections", "Collections", "playlist", go("/collections"), { keywords: ["playlists"] });
   C("downloads", "Downloads (offline)", "download", go("/downloads"));
   C("history", "History", "history", go("/history"));
@@ -56,6 +61,7 @@ export function registerAppCommands({ keysDialog, importPicked, importFolder, pr
   C("src.nasa", "Source: NASA videos", "rocket", go("/search?src=nasa"), { keywords: ["space"] });
   for (const m of MISSIONS) C("src.nasa." + m.id, "NASA mission: " + m.title, "rocket", go("/browse/nasa/" + m.id), { keywords: ["space", "mission"] });
   C("src.commons", "Source: Wikimedia Commons", "globe", go("/search?src=commons"));
+  for (const t of WC_TOPICS) C("src.commons." + t.id, "Wikimedia Commons: " + t.title, "globe", go("/browse/commons/" + t.id), { keywords: ["commons", "free license"], when: () => !isKids() || !!t.kids || ["animation", "nature", "space", "science"].includes(t.id) });
   C("src.peertube", "Source: PeerTube", "video", go("/search?src=peertube"));
   C("src.loc", "Source: Library of Congress films", "library", go("/search?src=loc"), { keywords: ["loc", "national screening room"] });
   for (const t of LOC_TOPICS) C("src.loc." + t.id, "Library of Congress: " + t.title, "library", go("/browse/loc/" + t.id));
@@ -82,6 +88,9 @@ export function registerAppCommands({ keysDialog, importPicked, importFolder, pr
   toggle("ambient", "ambient", "Toggle ambient glow", "contrast");
   toggle("smartdl", "smartDownloads", "Toggle smart downloads", "download");
   toggle("heropreview", "heroPreview", "Toggle home page previews", "movie");
+  toggle("rememberSpeed", "rememberSpeed", "Toggle remembering each video's speed", "speed");
+  toggle("skipSilence", "skipSilence", "Toggle skip silence (lectures)", "speed");
+  toggle("mono", "mono", "Toggle mono audio", "volume");
   registerProfileCommands(profilesDialog);
   addEventListener("fv:profile", () => registerProfileCommands(profilesDialog));
 }
@@ -104,7 +113,8 @@ export function registerPlayerCommands(player) {
     framePrev: "prev", frameNext: "next", start: "replay10", end: "next", fullscreen: "fullscreen", mute: "volume", subs: "subtitles", subEarlier: "subtitles", subLater: "subtitles", ab: "repeat",
     intro: "next", screenshot: "photo", menu: "settings", pip: "pip", theater: "tv", next: "next", prev: "prev", slower: "speed", faster: "speed", audioOnly: "music", note: "edit", live: "tv", party: "devices", clip: "movie",
     chUp: "next", chDown: "prev", stats: "info", ambient: "contrast", subSync: "subtitles", companion: "pip",
-    bookmark: "bookmark", burst: "camera", view360: "globe", tools: "build", chapterEdit: "listView", autoChapters: "movie", loudNorm: "equalizer", diaryLog: "today" };
+    bookmark: "bookmark", burst: "camera", view360: "globe", tools: "build", chapterEdit: "listView", autoChapters: "movie", loudNorm: "equalizer", diaryLog: "today",
+    prevLine: "subtitles", nextLine: "subtitles", repeatLine: "replay10", skipSilence: "speed", mono: "volume", timeMode: "timer", loadChapters: "upload", saveChapters: "download", queueNext: "playlist" };
   for (const a of PLAYER_ACTIONS) {
     if (a.id === "toggleK") continue;
     P(a.id, a.desc, icons[a.id] || "play", a.run, { key: keyLabel(a.id) || undefined });

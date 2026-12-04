@@ -1,5 +1,9 @@
 // Shared UI pieces for FreeVideo pages: tiles, shelves, skeletons, states.
-import { h, icon, lazyImg, hashColor, fmt } from "../core/core.js";
+import { h, icon, lazyImg, hashColor, fmt, menu } from "../core/core.js";
+
+// Right-click / long-press menu for every tile (set by app.js: queue actions).
+// tileHooks.menu(card, opts) -> core menu() items or null.
+export const tileHooks = { menu: null };
 
 // A few extra Material icons (Apache 2.0) kept local so core/icons.js stays untouched.
 const EXTRA = {
@@ -61,8 +65,10 @@ export function tile(c, opts = {}) {
   const p = opts.progress ?? c.progress;
   if (p > 0.005) art.append(h("span.prog", { style: { width: Math.min(100, p * 100) + "%" } }));
   if (c.played && !(p > 0.005)) art.append(h("span.seen", { title: "Watched", html: vicon("check") }));
-  return h("a.tile", { href: opts.href || itemHref(c), title: c.title },
+  const el = h("a.tile", { href: opts.href || itemHref(c), title: c.title },
     art, h("div.title", c.title), (opts.sub ?? c.sub) ? h("div.sub", opts.sub ?? c.sub) : null);
+  if (tileHooks.menu && !opts.noMenu) el.addEventListener("contextmenu", (e) => { const items = tileHooks.menu(c, opts); if (items && items.length) { e.preventDefault(); menu(e, items); } });
+  return el;
 }
 
 export function skeletonTiles(n = 8, ratio = "16/9") {

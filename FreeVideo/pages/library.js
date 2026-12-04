@@ -5,6 +5,8 @@ import { tile, emptyBox, vi, vbtn, pageHead } from "../ui.js";
 import { importPlaylistFile } from "./shows.js";
 import { virtualGrid, lazyArt } from "../vgrid.js";
 import { makeIndex, filterSort, storageErrorText } from "../robust.js";
+import { queueMenuItems, toQueueItem } from "../queueui.js";
+import { resumeTiles } from "./home.js";
 
 const SORTS = { added: "Recently added", name: "Name", duration: "Length", size: "File size", folder: "Folder" };
 
@@ -62,7 +64,10 @@ export function libraryPage(_, query, isCurrent) {
   const bulkBar = h("div.bulk-bar", { hidden: true, role: "toolbar", "aria-label": "Selected videos" });
   const tools = h("div.lib-tools", filterIn, sortSel, selectBtn, status);
   const content = h("div");
-  const body = h("div", tools, bulkBar, content);
+  // Continue watching (your files only), above the grid.
+  const contBox = h("section.shelf-sec.lib-continue");
+  contBox.hidden = true;
+  const body = h("div", contBox, tools, bulkBar, content);
   const root = h("div.page.library",
     pageHead("My videos",
       h("button.btn.primary", { type: "button", onclick: importPicked }, vi("add"), "Add videos"),
@@ -115,6 +120,10 @@ export function libraryPage(_, query, isCurrent) {
         h("p.muted.small.center", local.hasDirPicker() ? "Tip: drag and drop files onto this page." : "Your browser can't keep folder access, so files over 300 MB are kept for this session only (re-link them by adding them again)."));
       return;
     }
+    const byId = new Map(recs.map((r) => [r.id, r]));
+    const cont = filter || selecting ? [] : S.resume.list().filter((e) => e.source === "local" && byId.has(e.id)).slice(0, 12);
+    contBox.hidden = !cont.length;
+    if (cont.length) contBox.replaceChildren(h("div.section", h("h2", "Continue watching"), h("a.small", { href: "#/continue" }, "See all")), h("div.shelf", resumeTiles(cont, byId)));
     const list = filterSort(recs, { q: filter, sort, hays: index.hays });
     shown = list;
     drawBulk(list);
@@ -131,7 +140,7 @@ export function libraryPage(_, query, isCurrent) {
   function tileFor(r) {
     const prog = S.resume.progress("local:" + r.id);
     // The thumbnail's object URL is made only once the tile settles on screen.
-    const t = lazyArt(tile({ ...local.toCard(r, { noPoster: true }) }, { progress: prog, badge: !local.isAvailable(r) ? "Re-link" : r.playable === false ? "May not play" : null }), () => local.thumbURL(r));
+    const t = lazyArt(tile({ ...local.toCard(r, { noPoster: true }) }, { noMenu: true, progress: prog, badge: !local.isAvailable(r) ? "Re-link" : r.playable === false ? "May not play" : null }), () => local.thumbURL(r));
     const more = vbtn("more", "More actions", (e) => { e.preventDefault(); e.stopPropagation(); itemMenu(e, r); }, "tile-more");
     t.querySelector(".art").append(more);
     t.addEventListener("contextmenu", (e) => { e.preventDefault(); itemMenu(e, r); });
@@ -154,6 +163,7 @@ export function libraryPage(_, query, isCurrent) {
       h("strong", n ? `${n} selected` : "Tap videos to select them"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => { const all = list.every((r) => sel.has(r.id)); list.forEach((r) => (all ? sel.delete(r.id) : sel.add(r.id))); vg.refresh(); draw(); } }, list.every((r) => sel.has(r.id)) && list.length ? "Select none" : "Select all"),
       h("button.btn.ghost.sm", { type: "button", disabled: !n, onclick: (e) => bulkCollect(e, picked()) }, vi("playlistAdd"), "Add to collection"),
+      h("button.btn.ghost.sm", { type: "button", disabled: !n, onclick: () => { const c = S.queue.addMany(picked().map((r) => toQueueItem({ source: "local", id: r.id, title: r.title, sub: r.folder || "My videos" }))); toast(`Queued ${n} video${n === 1 ? "" : "s"} (${c} in your queue)`, { action: "Queue", onAction: () => { location.hash = "/queue"; } }); } }, vi("next"), "Add to queue"),
       h("button.btn.ghost.sm", { type: "button", disabled: !n, onclick: async () => {
         const f = await promptDialog("Move to folder", { label: "Folder name (empty = no folder)", value: (picked()[0] || {}).folder || "" });
         if (f == null) return;
@@ -202,6 +212,7 @@ export function itemMenu(e, r, after) {
   menu(e, [
     { label: "Play", icon: "play", onclick: () => { location.hash = `/watch/local/${encodeURIComponent(r.id)}`; } },
     { label: "Details", icon: "info", onclick: () => { location.hash = `/item/local/${encodeURIComponent(r.id)}`; } },
+    ...queueMenuItems({ source: "local", id: r.id, title: r.title, sub: r.folder || "My videos" }),
     { label: "Rename", icon: "edit", onclick: async () => { const t = await promptDialog("Rename", { value: r.title, label: "Title" }); if (t && t.trim()) { await local.update(r.id, { title: t.trim() }); after && after(); } } },
     { label: "Clip, GIF & poster frame…", icon: "movie", onclick: () => { location.hash = `/watch/local/${encodeURIComponent(r.id)}?clip=1`; } },
     { label: "Add subtitles…", icon: "subtitles", onclick: async () => { const [f] = await pickFiles({ accept: ".srt,.vtt,.ass,.ssa", multiple: false }); if (f) { await local.addSubtitle(r.id, f); toast("Subtitles added."); after && after(); } } },

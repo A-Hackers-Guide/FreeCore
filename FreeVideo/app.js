@@ -1,8 +1,10 @@
 // FreeVideo — free films, open movies, NASA, Wikimedia Commons, PeerTube,
 // your own videos and your own media server.
-import { h, shell, boot, makeRouter, shortcut, shortcutsHelp, extraSettings, iconBtn, menu, confirmDialog, toast, closeTopDialog, device, gamepadMap, registerCommand } from "../core/core.js";
+import { h, shell, boot, makeRouter, shortcut, shortcutsHelp, extraSettings, iconBtn, menu, confirmDialog, toast, closeTopDialog, device, gamepadMap, registerCommand, clamp, fmt } from "../core/core.js";
 import { S, prefs, nav, jfInfo, jfDisconnect, profiles, isKids } from "./ctx.js";
-import { emptyBox } from "./ui.js";
+import { emptyBox, tileHooks } from "./ui.js";
+import { queueMenuItems } from "./queueui.js";
+import { remoteAction, stickSeekRate } from "./remote.js";
 import { avatarSVG } from "./avatars.js";
 import { wbConfig, wbSummary } from "./wellbeing.js";
 import { shareTargetRoute, fileKind, SUB_SIZES, SUB_COLORS, SUB_BGS, SUB_POS } from "./logic.js";
@@ -75,6 +77,8 @@ const { main, dock } = shell({
     "-",
     { label: "Your lists" },
     { href: "#/later", label: "Watch later", icon: "watchLater" },
+    { href: "#/queue", label: "Queue", icon: "next" },
+    { href: "#/continue", label: "Continue watching", icon: "replay10", short: "Continue" },
     { href: "#/collections", label: "Collections", icon: "playlist" },
     { href: "#/downloads", label: "Downloads", icon: "download" },
     { href: "#/history", label: "History", icon: "history" },
@@ -84,6 +88,8 @@ const { main, dock } = shell({
   topActions: [
     iconBtn("library", "Your lists", (e) => menu(e.currentTarget, [
       { label: "Watch later", icon: "watchLater", onclick: () => { location.hash = "/later"; } },
+      { label: "Queue", icon: "next", onclick: () => { location.hash = "/queue"; } },
+      { label: "Continue watching", icon: "replay10", onclick: () => { location.hash = "/continue"; } },
       { label: "Collections", icon: "playlist", onclick: () => { location.hash = "/collections"; } },
       { label: "Downloads", icon: "download", onclick: () => { location.hash = "/downloads"; } },
       { label: "History", icon: "history", onclick: () => { location.hash = "/history"; } },
@@ -136,6 +142,8 @@ router
   .add("/server/item/:id", lazy("server", "serverItemPage"))
   .add("/later", lazy("lists", "laterPage"))
   .add("/history", lazy("lists", "historyPage"))
+  .add("/queue", lazy("lists", "queuePage"))
+  .add("/continue", lazy("lists", "continuePage"))
   .add("/collections", lazy("collections", "collectionsPage"))
   .add("/collection/:id", lazy("collections", "collectionPage"))
   .add("/downloads", lazy("me", "downloadsPage"))
@@ -147,6 +155,8 @@ router
   .add("/item/:source/:id", lazy("item", "itemPage"))
   .add("/watch/:source/:id", lazy("watch", "watchPage"));
 installOverlayGuards(router);
+// Right-click / long-press on any tile: Play next / Add to queue.
+tileHooks.menu = (c) => queueMenuItems(c);
 
 /* ----------------------------------------------------------- mini-player */
 // Leaving the watch page while a video plays shrinks it into a mini-player
@@ -352,7 +362,9 @@ addEventListener("keydown", (e) => {
 setTimeout(() => { local.autoRescan({ maxAgeMin: 60 }).catch(() => {}); local.watchDirs(() => {}).catch(() => {}); }, 8000);
 
 // Game controllers (standard mapping): X subtitles, Y play/pause, LB/RB −10/+10 s,
-// LT/RT previous/next, Menu the player menu. A/B/D-pad are core navigation.
+// LT/RT previous/next, Menu the player menu, View chapters, L3 A–B loop,
+// R3 replay the subtitle line; the right stick scrubs left / right.
+// A/B/D-pad are core navigation.
 const G = (fn) => () => { if (playerOn()) { fn(nav.player); nav.player.poke(); } };
 Object.assign(gamepadMap, {
   2: G((p) => p.toggleSubs()),
@@ -362,7 +374,61 @@ Object.assign(gamepadMap, {
   6: G((p) => p.media && p.media.hasPrev && p.o.onPrev()),
   7: G((p) => p.media && p.media.hasNext && p.o.onNext()),
   9: G((p) => (p.panel.hidden ? p.openPanel("root") : p.closePanel())),
+  8: G((p) => (p.panel.hidden || p.panelPage !== "chapters" ? p.openPanel("chapters") : p.closePanel())),
+  10: G((p) => p.abCycle()),
+  11: G((p) => p.cueJump(0)),
 });
+// Right stick (x axis) scrubs while held: faster the further it's pushed; the seek happens on release.
+let padRaf = 0, padLast = 0, padScrub = null, padOsd = 0;
+function padLoop(t) {
+  padRaf = 0;
+  const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
+  if (!pads.length) { padScrub = null; padLast = 0; return; }
+  const p = nav.player;
+  if (playerOn() && !p.isLive() && p.duration && !document.querySelector(".backdrop")) {
+    const x = pads.map((g) => g.axes[2] || 0).find((v) => Math.abs(v) > 0.25) || 0;
+    const rate = stickSeekRate(x);
+    const dt = padLast ? Math.min(0.1, (t - padLast) / 1000) : 0;
+    if (rate) {
+      if (!padScrub) padScrub = { t: p.time };
+      padScrub.t = clamp(padScrub.t + rate * dt, 0, p.duration);
+      p.scrubTo(padScrub.t, false);
+      p.showControls();
+      if (t - padOsd > 150) { padOsd = t; p.flash(rate < 0 ? "replay10" : "forward10", fmt.time(padScrub.t) + " / " + fmt.time(p.duration), 600); }
+    } else if (padScrub) { p.scrubTo(padScrub.t, true); padScrub = null; }
+  } else padScrub = null;
+  padLast = t;
+  padRaf = requestAnimationFrame(padLoop);
+}
+const padStart = () => { if (!padRaf) padRaf = requestAnimationFrame(padLoop); };
+addEventListener("gamepadconnected", padStart);
+addEventListener("focus", () => { if (navigator.getGamepads && Array.from(navigator.getGamepads()).some(Boolean)) padStart(); });
+
+// TV remotes: media keys and the four colour keys (red subtitles, green audio
+// only, yellow chapters, blue speed), Info for stats. See remote.js.
+addEventListener("keydown", (e) => {
+  const a = remoteAction(e);
+  if (!a || !playerOn() || document.querySelector(".backdrop")) return;
+  const p = nav.player;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const now = performance.now();
+  if (/^(play|pause|playPause|forward|rewind|next|prev|stop)$/.test(a) && now - (p._msAt || 0) < 500) return; // the media session already did it
+  p._remoteAt = now;
+  if (a === "play") p.play();
+  else if (a === "pause") p.pause();
+  else if (a === "playPause") p.toggle();
+  else if (a === "stop") { p.pause(); p.o.onClose && p.o.onClose(); return; }
+  else if (a === "forward") p.skip(10);
+  else if (a === "rewind") p.skip(-10);
+  else if (a === "next") { if (p.media.hasNext) p.o.onNext(); }
+  else if (a === "prev") { if (p.media.hasPrev) p.o.onPrev(); }
+  else if (a === "red") p.toggleSubs();
+  else if (a === "green") p.toggleAudioOnly();
+  else if (a === "yellow") p.openPanel("chapters");
+  else if (a === "blue") p.openPanel("speed");
+  else if (a === "info") p.toggleStats();
+  p.poke();
+}, true);
 
 /* ---------------------------------------------------------------- settings */
 
@@ -395,6 +461,9 @@ extraSettings.video = () => {
     sw("diaryAuto", "Log finished videos in my diary", "Adds a diary entry (without a rating) when you watch something to the end."),
     sw("loudNorm", "Normalise loudness", "Keeps videos at a similar volume where the host allows sound processing (your files, NASA, Commons, PeerTube)."),
     sw("subsAlways", "Always show subtitles", "Turns captions on whenever a video has them, in your device's language when there's a choice."),
+    sw("rememberSpeed", "Remember the speed of each video", "A video (and every episode of a series or course) plays at the speed you last chose for it."),
+    sw("skipSilence", "Skip silence", "Quiet parts of lectures and talks play fast. Works where the sound can be processed (your files, downloads, NASA, Commons, PeerTube)."),
+    sw("mono", "Mono audio", "Mixes left and right together, for one earbud or hearing on one side (where the sound can be processed)."),
     sel("speed", "Default playback speed", [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => [s, s === 1 ? "Normal" : s + "×"])),
     sel("quality", "Preferred quality", [["auto", "Automatic (best that plays reliably, up to 1080p)"], ["high", "Highest available"], ["low", "Lowest (save data)"]]),
     sw("dataSaver", "Data saver", "Always start with the smallest version of a video." + (device.lowEnd ? " (On automatically on this device.)" : "")),

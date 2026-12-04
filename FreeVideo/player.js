@@ -10,6 +10,9 @@
 // Round 3: HLS / live streams (hls.js), audio-only mode, automatic
 // picture-in-picture, picture presets, dual subtitles, speed-learning presets,
 // a lock overlay (watch-time limits) and a draggable, resizable mini-player.
+// Round 7: per-video speed memory, subtitle-line navigation, A-B loop repeats
+// and pauses (shadowing), "ends at" clock, skip silence, mono audio, chapter
+// files (load WebVTT / FFmetadata / lists, save WebVTT).
 import { h, fmt, clamp, downloadBlob, pickFiles, keepAwake, device, haptic, shortcutsHelp } from "../core/core.js";
 import { vicon, vi } from "./ui.js";
 import { parseSubtitles, cueSegments } from "./subs.js";
@@ -24,6 +27,8 @@ import { heatCurve, heatBin, HEAT_BINS } from "./state.js";
 import { CAPTION_PRESETS, SUB_FONTS, SUB_EDGES, captionPresetOf, nextCueChoices, tapSyncDelay } from "./a11y.js";
 import { SPEED_PRESETS } from "./learn.js";
 import { pickDefaultSub } from "./a11y.js";
+import { cueNav, abAfterPass, abNudge, endsAt, nextTimeMode, silenceStep, silenceSaved, AB_COUNTS, AB_GAPS } from "./study.js";
+import { parseChapterFile, chaptersToVtt } from "./chapfile.js";
 
 // Live players. Subtitle-style prefs are watched once per prefs object (core
 // stores can't unsubscribe), so destroyed players don't pile up as listeners.
@@ -34,6 +39,9 @@ function hookSubStyle(prefs) {
   if (HOOKED.has(prefs) || !prefs.on) return;
   HOOKED.add(prefs);
   for (const k of SUB_KEYS) prefs.on(k, () => { for (const p of LIVE) if (p.prefs === prefs && !p.destroyed) p.applySubStyle(); });
+  // Sound settings changed in Settings / the palette while a video plays.
+  prefs.on("mono", () => { for (const p of LIVE) if (p.prefs === prefs && !p.destroyed && p.media && p.canProcessAudio()) p.applyAudio(false); });
+  prefs.on("skipSilence", () => { const v = !!prefs.get("skipSilence"); for (const p of LIVE) if (p.prefs === prefs && !p.destroyed && p.media && !!p.silence !== v) p.setSkipSilence(v, true); });
 }
 // Words for icon-only on-screen messages, for screen readers.
 const SAY = { play: "Playing", pause: "Paused", replay10: "", forward10: "", volumeOff: "Muted", fullscreen: "", fullscreenExit: "" };
@@ -58,7 +66,10 @@ export class Player {
     this.subDelay = 0;
     this.tried = new Set();
     this.destroyed = false;
-    this.showRemaining = false;
+    this.timeMode = this.prefs.get("timeMode") || "elapsed";
+    this.baseRate = 1;         // the speed the viewer chose (skip-silence plays faster on top)
+    this.abPasses = 0;
+    this.silence = null;       // { st, timer, fastSec } while skipping silence
     this.ab = null;            // A-B loop { a, b }
     this.sleep = null;         // { at } | { endOfVideo: true }
     this.adj = { ...ADJ_DEFAULTS, ...(this.prefs.get("adj") || {}), zoom: 1, rotate: 0, flipH: false, flipV: false, fill: false };
@@ -115,11 +126,11 @@ export class Player {
       this.heatEl, h("div.vp-track", this.buffered, this.abEl, this.played), this.ticks, this.knob, this.tip);
 
     this.playBtn = btn("play", "Play (k)", () => this.toggle(), "vp-play");
-    this.prevBtn = btn("prev", "Previous (shift+p)", () => this.o.onPrev && this.o.onPrev());
+    this.prevBtn = btn("prev", "Previous", () => this.o.onPrev && this.o.onPrev());
     this.nextBtn = btn("next", "Next (n)", () => this.o.onNext && this.o.onNext());
     this.muteBtn = btn("volume", "Mute (m)", () => this.toggleMute());
     this.vol = h("input.range.vp-vol", { type: "range", min: "0", max: "1", step: "0.05", "aria-label": "Volume" });
-    this.timeEl = h("button.vp-time", { type: "button", title: "Toggle remaining time", "aria-label": "Time (press to switch between elapsed and remaining)", onclick: () => { this.showRemaining = !this.showRemaining; this.updateTime(); } }, "0:00 / 0:00");
+    this.timeEl = h("button.vp-time", { type: "button", title: "Elapsed, remaining or the time it ends", "aria-label": "Time (press to switch between elapsed, remaining and the time it ends)", onclick: () => { this.timeMode = nextTimeMode(this.timeMode); this.prefs.set("timeMode", this.timeMode); this.updateTime(); this.say(this.timeEl.textContent); } }, "0:00 / 0:00");
     this.chapEl = h("button.vp-chap.ellipsis", { type: "button", title: "Chapters", onclick: () => this.openPanel("chapters", true) });
     this.chapEl.hidden = true;
     this.liveBtn = h("button.vp-live", { type: "button", title: "Jump to live", onclick: () => this.goLive() }, h("i"), "LIVE");
@@ -212,7 +223,9 @@ export class Player {
     on("durationchange", () => { this.updateLive(); this.updateTime(); this.updateBuffered(); this.drawTicks(); if (this.preview) this.preview.setDuration(this.duration); });
     on("loadedmetadata", () => { this.updateLive(); this.updateTime(); this.mediaSessionPosition(); this.el.classList.toggle("portrait", v.videoHeight > v.videoWidth); this.drawTicks(); this.measureFps(); this.measureDuration(); });
     on("volumechange", () => { this.updateButtons(); this.vol.value = v.muted ? 0 : v.volume; this.vol.setAttribute("aria-valuetext", v.muted ? "Muted" : Math.round(v.volume * 100) + "%"); this.setVolFill(); });
-    on("ratechange", () => this.mediaSessionPosition());
+    // Speed set from elsewhere (watch-together sync, the browser's own menu) becomes the chosen speed,
+    // except while skip-silence is fast-forwarding a quiet part.
+    on("ratechange", () => { if (!(this.silence && this.silence.st.fast)) this.baseRate = v.playbackRate; this.mediaSessionPosition(); });
     on("ended", () => {
       this.updateButtons(); this.showControls(); this.flushWatch();
       if (this.sleep && this.sleep.endOfVideo) { this.sleep = null; this.flash("sleep", "Sleep timer: stopped"); return; }
@@ -459,6 +472,7 @@ export class Player {
   //          subs:[{label,lang,load()}], duration, hasNext, hasPrev, local, cors, chapters, seriesKey,
   //          audio:[{label,select()}], audioNote, previewUrl, castable }
   load(media, { startAt = 0, autoplay = true, askResume = 0, liveTune = false } = {}) {
+    if (this._speedSaveT && this.media) { clearTimeout(this._speedSaveT); this._speedSaveT = 0; if (this.o.onSpeed) this.o.onSpeed(this.media, this.baseRate, +this.prefs.get("speed") || 1); }
     this.media = media;
     this.tried = new Set();
     this._corsRetry = false;
@@ -475,9 +489,12 @@ export class Player {
     this.v.style.background = media.poster ? `#000 url("${String(media.poster).replace(/["\\\n]/g, encodeURIComponent)}") center / contain no-repeat` : "";
     this.prevBtn.hidden = !media.hasPrev;
     this.nextBtn.hidden = !media.hasNext;
-    this.v.playbackRate = this.v.defaultPlaybackRate = +this.prefs.get("speed") || 1;
+    const remembered = this.prefs.get("rememberSpeed") && this.o.speedFor ? this.o.speedFor(media) : null;
+    this.baseRate = clampSpeed(remembered || +this.prefs.get("speed") || 1);
+    this.v.playbackRate = this.v.defaultPlaybackRate = this.baseRate;
+    if (remembered && Math.abs(remembered - (+this.prefs.get("speed") || 1)) > 0.01) this.v.addEventListener("loadedmetadata", () => this.flash("speed", "Your speed for this video: " + this.baseRate + "×", 1400), { once: true });
     this.v.loop = false;
-    this.ab = null;
+    this.ab = null; this.abPasses = 0; clearTimeout(this._abGapT);
     this.cues = []; this.subIndex = -1; this.cues2 = []; this.subIndex2 = -1; this.renderCues([]);
     this.audioArt.querySelector("strong").textContent = media.title || "";
     this.audioArt.firstChild.style.backgroundImage = media.poster ? `url("${String(media.poster).replace(/["\\\n]/g, encodeURIComponent)}")` : "";
@@ -495,7 +512,8 @@ export class Player {
       this.setSource(this.qi, startAt, autoplay);
     }
     this.autoSubs();
-    if (media.cors && (this.night || this.boost > 1 || this.norm)) this.applyAudio();
+    if (media.cors && (this.night || this.boost > 1 || this.norm || this.prefs.get("mono"))) this.applyAudio();
+    if (this.prefs.get("skipSilence")) this.setSkipSilence(true, true); else this.setSkipSilence(false, true);
     const reduce = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     this.setAmbient(!!this.prefs.get("ambient") && !device.lowEnd && !device.tenFoot && !reduce && !this.mini);
   }
@@ -692,8 +710,16 @@ export class Player {
   toggleMute() { const v = this.v; v.muted = !v.muted; if (!v.muted && v.volume === 0) v.volume = 0.5; this.savedVol(); this.flash(v.muted ? "volumeOff" : "volume", v.muted ? "Muted" : Math.round(v.volume * 100) + "%"); }
   savedVol() { this.prefs.set("volume", this.v.volume); this.prefs.set("muted", this.v.muted); }
 
-  setSpeed(r) { r = clampSpeed(r); this.v.playbackRate = r; this.flash("speed", r + "×"); }
-  speedStep(dir) { this.setSpeed(stepSpeed(this.v.playbackRate, dir)); }
+  setSpeed(r, quiet = false) {
+    r = clampSpeed(r);
+    this.baseRate = r;
+    if (!(this.silence && this.silence.st.fast)) this.v.playbackRate = r;
+    if (!quiet) this.flash("speed", r + "×");
+    // Remembered for this video (and its series); saved a moment later so sliders don't write on every step.
+    clearTimeout(this._speedSaveT);
+    this._speedSaveT = setTimeout(() => { this._speedSaveT = 0; if (!this.destroyed && this.media && this.prefs.get("rememberSpeed") && this.o.onSpeed) this.o.onSpeed(this.media, r, +this.prefs.get("speed") || 1); }, 600);
+  }
+  speedStep(dir) { this.setSpeed(stepSpeed(this.baseRate, dir)); }
 
   setQuality(i) {
     if (i === this.qi) return;
@@ -708,6 +734,7 @@ export class Player {
 
   abCycle() {
     this.ab = abNext(this.ab, this.time);
+    this.abPasses = 0; clearTimeout(this._abGapT);
     if (!this.ab) this.flash("repeat", "A–B loop off");
     else if (this.ab.b == null) this.flash("repeat", "Loop start (A) " + fmt.time(this.ab.a));
     else this.flash("repeat", `Looping ${fmt.time(this.ab.a)} – ${fmt.time(this.ab.b)}`, 1600);
@@ -779,7 +806,21 @@ export class Player {
   tickExtras() {
     const t = this.time;
     const back = abLoopTarget(this.ab, t);
-    if (back != null && !this.v.paused) this.seekTo(back);
+    if (back != null && !this.v.paused) {
+      if (t >= this.ab.b) {
+        // One pass done: repeat (after an optional pause, for shadowing) or stop after N repeats.
+        const r = abAfterPass({ count: this.prefs.get("abCount"), gap: this.prefs.get("abGap") }, this.abPasses);
+        this.abPasses = r.passes;
+        if (r.action === "stop") { this.ab = null; this.abPasses = 0; this.drawTicks(); this.flash("repeat", `Loop done (${r.passes}×)`, 1400); }
+        else if (r.pause > 0) {
+          this.pause(); this.seekTo(back);
+          const ab = this.ab;
+          clearTimeout(this._abGapT);
+          this._abGapT = setTimeout(() => { if (!this.destroyed && this.ab === ab && this.v.paused) this.play(); }, r.pause * 1000);
+          this.flash("repeat", `Repeat ${r.passes + 1}${this.prefs.get("abCount") ? " of " + this.prefs.get("abCount") : ""}`, Math.min(1500, r.pause * 1000));
+        } else this.seekTo(back);
+      } else this.seekTo(back);
+    }
     const intro = introSkipTarget(this.introMarks(), t);
     if (intro != null && this.prefs.get("autoSkipIntro") && !this._introDone && !this.v.paused) { this._introDone = true; this.seekTo(intro); this.flash("next", "Skipped intro (auto)"); }
     this.skipBtn.hidden = intro == null || this.mini;
@@ -863,7 +904,7 @@ export class Player {
   applySpeedPreset(id) {
     const p = SPEED_PRESETS.find((x) => x.id === id);
     if (!p || !this.media) return;
-    this.v.playbackRate = clampSpeed(p.speed);
+    this.setSpeed(p.speed, true);
     const subs = this.media.subs || [];
     if (p.subs && this.subIndex < 0 && subs.length) this.toggleSubs();
     if (p.dual && subs.length > 1) {
@@ -881,9 +922,45 @@ export class Player {
   setBoost(g) { this.boost = clamp(g, 1, 3); this.applyAudio(true); }
   setNight(on) { this.night = !!on; this.prefs.set("night", this.night); this.applyAudio(true); }
   setNorm(on) { this.norm = !!on; this.prefs.set("loudNorm", this.norm); this.applyAudio(false); if (this.canProcessAudio()) this.flash("volume", "Normalise loudness: " + (this.norm ? "on" : "off")); else this.flash("warning", "This video's host doesn't allow sound processing.", 3000); }
+  setMono(on) {
+    this.prefs.set("mono", !!on);
+    if (!this.canProcessAudio()) { this.flash("warning", "This video's host doesn't allow sound processing, so it can't be mixed to mono.", 3500); return; }
+    this.applyAudio(false);
+    this.flash("volume", on ? "Mono audio: both ears hear everything" : "Stereo audio");
+  }
+  // Skip silence (lectures): quiet stretches play at 3x until someone speaks again.
+  // Needs sound processing (CORS-clean media), like boost and night mode.
+  setSkipSilence(on, quiet = false) {
+    // The pref is saved after the state changes, so the prefs hook sees nothing to do.
+    const save = () => { if (!quiet) this.prefs.set("skipSilence", !!on); };
+    if (this.silence) { clearInterval(this.silence.timer); if (this.v.playbackRate !== this.baseRate) this.v.playbackRate = this.baseRate; }
+    const had = this.silence;
+    this.silence = null;
+    this.el.classList.remove("skipping-silence");
+    if (!on || !this.media || this.isLive()) { if (had) this.applyAudio(false); save(); if (!quiet && !on) this.flash("speed", "Skip silence off"); return; }
+    if (!this.canProcessAudio()) { save(); if (!quiet) this.flash("warning", "This video's host doesn't allow sound processing, so silences can't be detected. It works for your own videos, downloads, NASA, Commons and PeerTube.", 4500); return; }
+    this.silence = { st: { quiet: 0, fast: false }, fastSec: 0, timer: 0 };
+    this.applyAudio(false);
+    let last = performance.now();
+    this.silence.timer = setInterval(() => {
+      const s = this.silence;
+      if (!s || this.destroyed) return;
+      const now = performance.now(), dt = (now - last) / 1000;
+      last = now;
+      if (this.v.paused || this.v.seeking || this.v.muted || this.v.volume === 0 || !this.fx || !this.fx.active) return;
+      const r = silenceStep(s.st, this.fx.level(), dt, this.baseRate);
+      if (r.st.fast) s.fastSec += dt;
+      s.st = r.st;
+      this.el.classList.toggle("skipping-silence", r.st.fast);
+      if (Math.abs(this.v.playbackRate - r.rate) > 0.01) this.v.playbackRate = r.rate;
+    }, 100);
+    save();
+    if (!quiet) this.flash("speed", "Skip silence on: quiet parts play fast", 1800);
+  }
+  silenceSavedSec() { return this.silence ? silenceSaved(this.silence.fastSec, this.baseRate) : 0; }
   applyAudio(loud = false) {
     if (!this.canProcessAudio()) { if (loud && (this.boost > 1 || this.night)) this.flash("warning", "This video's host doesn't allow sound processing. Download it (or use your own copy) to boost it.", 4000); return; }
-    try { this.fx.set({ gain: this.boost, night: this.night, norm: this.norm }); } catch {}
+    try { this.fx.set({ gain: this.boost, night: this.night, norm: this.norm, mono: !!this.prefs.get("mono"), analyse: !!this.silence }); } catch {}
     if (loud) this.flash("volume", (this.night ? "Night mode · " : "") + "Volume boost " + Math.round(this.boost * 100) + "%");
   }
 
@@ -980,6 +1057,17 @@ export class Player {
     if (this.panelPage === "subs") this.openPanel("subs");
   }
 
+  // Previous / next subtitle line, or replay the current one (language study).
+  cueJump(dir) {
+    if (!this.cues.length) { this.flash("subtitles", "Turn subtitles on to move by line", 1600); return; }
+    const t = cueNav(this.cues, this.time - this.subDelay, dir);
+    if (t == null) { this.flash("subtitles", dir > 0 ? "No more lines" : "No earlier line", 1200); return; }
+    this._userShift = performance.now();
+    this.seekTo(Math.max(0, t + this.subDelay - 0.05));
+    if (this.v.paused) this.play();
+    this.flash("subtitles", dir > 0 ? "Next line" : dir < 0 ? "Previous line" : "Again", 700);
+  }
+
   // Frame-accurate subtitle timing while playing (timeupdate alone is ~4 Hz).
   cueLoop() {
     cancelAnimationFrame(this._raf);
@@ -1073,7 +1161,7 @@ export class Player {
     if (page === "root") {
       const intro = this.introMarks();
       body = [
-        row("Speed", v.playbackRate === 1 ? "Normal" : v.playbackRate + "×", () => this.openPanel("speed"), { icon: "speed", more: true }),
+        row("Speed", this.baseRate === 1 ? "Normal" : this.baseRate + "×", () => this.openPanel("speed"), { icon: "speed", more: true }),
         m.qualities.length > 1 || (this.hlsCtl && this.hlsCtl.levels().length > 1) ? row("Quality", this.qualityLabel(), () => this.openPanel("quality"), { icon: "hd", more: true }) : null,
         row("Subtitles", this.subIndex >= 0 ? m.subs[this.subIndex].label : "Off", () => this.openPanel("subs"), { icon: "subtitles", more: true }),
         row("Subtitle style", (CAPTION_PRESETS.find((c) => c.id === captionPresetOf(this.prefs)) || { label: SUB_SIZES[this.prefs.get("subSize")] }).label, () => this.openPanel("substyle"), { icon: "textsize", more: true }),
@@ -1081,6 +1169,7 @@ export class Player {
         row("Sound: boost & night mode", (this.night ? "Night · " : "") + pct(this.boost), () => this.openPanel("sound"), { icon: "equalizer", more: true }),
         row("Picture", isDefaultAdj(this.adj) ? "Normal" : (EQ_PRESETS.find((p) => p.id === presetOf(this.adj)) || { label: "Adjusted" }).label, () => this.openPanel("picture"), { icon: "tune", more: true }),
         row("Audio only", this.audioOnly ? "On" : "Off", () => { this.toggleAudioOnly(); this.openPanel("root"); }, { icon: "audiotrack" }),
+        !this.isLive() ? row("Skip silence", this.silence ? "On" + (this.silenceSavedSec() >= 5 ? " · saved " + fmt.time(this.silenceSavedSec()) : "") : "Off", () => { this.setSkipSilence(!this.silence); this.openPanel("root"); }, { icon: "speed" }) : null,
         row("Chapters & markers", this.chapters.length ? String(this.chapters.length) : "Add", () => this.openPanel("chapters"), { icon: "bookmark", more: true }),
         row("A–B loop", this.ab ? (this.ab.b != null ? `${fmt.time(this.ab.a)}–${fmt.time(this.ab.b)}` : "A set") : "Off", () => this.openPanel("ab"), { icon: "repeatOne", more: true }),
         m.seriesKey ? row("Skip intro", intro && intro.end ? "until " + fmt.time(intro.end) : "Not set", () => this.openPanel("intro"), { icon: "next", more: true }) : null,
@@ -1107,9 +1196,12 @@ export class Player {
         sec("Speed learning"),
         ...SPEED_PRESETS.map((p) => row(p.label, p.hint, () => { this.applySpeedPreset(p.id); this.openPanel("speed"); }, { icon: p.id === "normal" ? "play" : "speed" })),
         sec("Speed"),
-        slider("Custom speed", 0.25, 4, 0.05, v.playbackRate, (x) => x.toFixed(2) + "×", (x) => { v.playbackRate = clampSpeed(x); }),
-        ...SPEEDS.map((s) => row(s === 1 ? "Normal" : s + "×", null, () => { this.setSpeed(s); this.openPanel("speed"); }, { radio: true, on: Math.abs(v.playbackRate - s) < 0.01 })),
-        row("Use this speed by default", null, () => { this.prefs.set("speed", v.playbackRate); this.flash("speed", "Default speed " + v.playbackRate + "×"); }, { icon: "check" })];
+        slider("Custom speed", 0.25, 4, 0.05, this.baseRate, (x) => x.toFixed(2) + "×", (x) => this.setSpeed(x, true)),
+        ...SPEEDS.map((s) => row(s === 1 ? "Normal" : s + "×", null, () => { this.setSpeed(s); this.openPanel("speed"); }, { radio: true, on: Math.abs(this.baseRate - s) < 0.01 })),
+        row("Use this speed by default", null, () => { this.prefs.set("speed", this.baseRate); this.flash("speed", "Default speed " + this.baseRate + "×"); }, { icon: "check" }),
+        row("Remember the speed of each video", this.prefs.get("rememberSpeed") ? "On" : "Off", () => { this.prefs.set("rememberSpeed", !this.prefs.get("rememberSpeed")); this.openPanel("speed"); }, { icon: "history" }),
+        !this.isLive() ? row("Skip silence", this.silence ? "On" : "Off", () => { this.setSkipSilence(!this.silence); this.openPanel("speed"); }, { icon: "speed" }) : null,
+        h("p.vp-note", "Each video (and every episode of a series or course) keeps the speed you pick. Skip silence plays the quiet parts of lectures fast.")];
     } else if (page === "quality") {
       const lv = this.hlsCtl ? this.hlsCtl.levels() : [];
       body = [head("Quality"), ...(m.qualities.length > 1 ? m.qualities.map((q, i) => row(q.label, q.size ? fmt.bytes(q.size) : null, () => { this.closePanel(); this.setQuality(i); }, { radio: true, on: i === this.qi && (!lv.length || m.qualities.length > 1) })) : []),
@@ -1177,8 +1269,10 @@ export class Player {
         row("Night mode", this.night ? "On" : "Off", () => { this.setNight(!this.night); this.openPanel("sound"); }, { icon: "moon" }),
         h("p.vp-note", "Night mode evens out the volume: quiet dialogue gets louder, explosions quieter."),
         row("Normalise loudness", this.norm ? "On" : "Off", () => { this.setNorm(!this.norm); this.openPanel("sound"); }, { icon: "equalizer" }),
+        row("Mono audio", this.prefs.get("mono") ? "On" : "Off", () => { this.setMono(!this.prefs.get("mono")); this.openPanel("sound"); }, { icon: "audiotrack" }),
+        h("p.vp-note", "Mixes left and right together, for one earbud or hearing on one side."),
         h("p.vp-note", "Keeps every video at a similar loudness, so you don't reach for the volume between a quiet film and a loud one."),
-        row("Reset", null, () => { this.boost = 1; this.setNight(false); if (this.norm) this.setNorm(false); this.openPanel("sound"); }, { icon: "refresh" })].filter(Boolean);
+        row("Reset", null, () => { this.boost = 1; this.setNight(false); if (this.norm) this.setNorm(false); if (this.prefs.get("mono")) this.setMono(false); this.openPanel("sound"); }, { icon: "refresh" })].filter(Boolean);
     } else if (page === "picture") {
       const a = this.adj;
       const cur = presetOf(a);
@@ -1206,14 +1300,24 @@ export class Player {
           c.marker ? btn("close", "Delete marker", () => { this.o.marks.removeMarker(m.key, c.start); this.drawTicks(); this.openPanel("chapters"); }, "sm") : null)),
         ch.length ? null : h("p.vp-note", "No chapters for this video. Add your own markers to jump back to favourite moments."),
         this.o.marks ? row("Add marker at " + fmt.time(this.time), null, () => { this.addMarker(); this.openPanel("chapters"); }, { icon: "add" }) : null,
+        this.o.marks ? row("Load chapters file…", ".vtt .txt ffmetadata", () => { this.closePanel(); this.loadChapterFile(); }, { icon: "upload" }) : null,
+        ch.length ? row("Save chapters (WebVTT)", null, () => { this.closePanel(); this.saveChapterFile(); }, { icon: "download" }) : null,
         this.o.onMarksFile ? row("Share markers & intro (file)…", null, () => { this.closePanel(); this.o.onMarksFile(); }, { icon: "share" }) : null].filter(Boolean);
     } else if (page === "ab") {
       const ab = this.ab;
       body = [head("A–B loop"),
         h("p.vp-note", "Repeat a section: set the start (A) and the end (B). Key: b."),
-        row("Set A (start) here", ab && ab.a != null ? fmt.time(ab.a) : null, () => { this.ab = { a: this.time, b: ab && ab.b > this.time ? ab.b : null }; this.drawTicks(); this.openPanel("ab"); }, { icon: "flag" }),
-        row("Set B (end) here", ab && ab.b != null ? fmt.time(ab.b) : null, () => { if (!ab || ab.a == null || this.time <= ab.a) { this.flash("warning", "Set A first, then B later in the video.", 2000); return; } this.ab = { a: ab.a, b: this.time }; this.drawTicks(); this.openPanel("ab"); }, { icon: "flag" }),
-        ab ? row("Clear loop", null, () => { this.ab = null; this.drawTicks(); this.openPanel("ab"); }, { icon: "close" }) : null].filter(Boolean);
+        row("Set A (start) here", ab && ab.a != null ? fmt.time(ab.a) : null, () => { this.ab = { a: this.time, b: ab && ab.b > this.time ? ab.b : null }; this.abPasses = 0; this.drawTicks(); this.openPanel("ab"); }, { icon: "flag" }),
+        row("Set B (end) here", ab && ab.b != null ? fmt.time(ab.b) : null, () => { if (!ab || ab.a == null || this.time <= ab.a) { this.flash("warning", "Set A first, then B later in the video.", 2000); return; } this.ab = { a: ab.a, b: this.time }; this.abPasses = 0; this.drawTicks(); this.openPanel("ab"); }, { icon: "flag" }),
+        ab && ab.a != null ? this.nudgeRow("A", "a") : null,
+        ab && ab.b != null ? this.nudgeRow("B", "b") : null,
+        sec("Repeats"),
+        h("div.vp-presets", AB_COUNTS.map((n) => h("button.chip" + ((+this.prefs.get("abCount") || 0) === n ? ".on" : ""), { type: "button", "aria-pressed": String((+this.prefs.get("abCount") || 0) === n), onclick: () => { this.prefs.set("abCount", n); this.abPasses = 0; this.openPanel("ab"); } }, n ? n + "×" : "Forever"))),
+        sec("Pause between repeats"),
+        h("div.vp-presets", AB_GAPS.map((n) => h("button.chip" + ((+this.prefs.get("abGap") || 0) === n ? ".on" : ""), { type: "button", "aria-pressed": String((+this.prefs.get("abGap") || 0) === n), onclick: () => { this.prefs.set("abGap", n); this.openPanel("ab"); } }, n ? n + " s" : "None"))),
+        h("p.vp-note", "A pause after each repeat gives you time to say the line yourself (shadowing)."),
+        ab && ab.b != null && this.o.onClip && this.canClip() ? row("Clip this section…", null, () => { this.closePanel(); this.o.onClip(ab.a); }, { icon: "movie" }) : null,
+        ab ? row("Clear loop", null, () => { this.ab = null; this.abPasses = 0; this.drawTicks(); this.openPanel("ab"); }, { icon: "close" }) : null].filter(Boolean);
     } else if (page === "intro") {
       const im = this.introMarks() || {};
       body = [head("Skip intro"),
@@ -1235,6 +1339,35 @@ export class Player {
     const list = [...P.querySelectorAll(FOCUSABLE)];
     if (refresh && focusedIdx >= 0 && list[focusedIdx]) list[focusedIdx].focus({ preventScroll: true });
     else if (!refresh) { const f = P.querySelector(".vp-row.on, .vp-row, button"); f && f.focus({ preventScroll: true }); }
+  }
+  // −/+ buttons that move A or B by a tenth of a second or one frame.
+  nudgeRow(label, which) {
+    const step = (d) => { this.ab = abNudge(this.ab, which, d, this.duration); this.abPasses = 0; this.drawTicks(); this.seekTo(this.ab[which]); this.openPanel("ab"); };
+    const f = 1 / (this.fps || 25);
+    const b = (txt, d, aria) => h("button.btn.sm.ghost", { type: "button", "aria-label": aria, onclick: () => step(d) }, txt);
+    return h("div.vp-offset", h("span.grow", label + " " + fmt.time(this.ab[which]) + "." + String(Math.floor((this.ab[which] % 1) * 10))),
+      b("−0.5", -0.5, `Move ${label} half a second earlier`), b("−1f", -f, `Move ${label} one frame earlier`), b("+1f", f, `Move ${label} one frame later`), b("+0.5", 0.5, `Move ${label} half a second later`));
+  }
+  // Chapters from a file: WebVTT chapter tracks, SRT, FFmetadata, OGM lists or "0:00 Title" lines.
+  async loadChapterFile(file) {
+    if (!this.o.marks || !this.media) return;
+    let f = file;
+    if (!f) { const files = await pickFiles({ accept: ".vtt,.srt,.txt,.chapters,.ffmeta,.ffmetadata,.xml,text/plain,text/vtt", multiple: false }); if (!files.length) return; f = files[0]; }
+    try {
+      const ch = parseChapterFile(await f.text(), f.name);
+      if (!ch.length) throw new Error("No chapters found in that file.");
+      const own = this.o.marks.markers(this.media.key);
+      this.o.marks.setMarkers(this.media.key, [...own, ...ch]);
+      this.drawTicks();
+      this.flash("bookmark", `Loaded ${ch.length} chapter${ch.length === 1 ? "" : "s"}`, 1800);
+    } catch (e) { this.flash("warning", e.message || "That chapters file couldn't be read.", 3500); }
+  }
+  saveChapterFile() {
+    const ch = this.chapters;
+    if (!ch.length) { this.flash("warning", "No chapters to save.", 1500); return; }
+    const name = (this.media.title || "video").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "video";
+    downloadBlob(new Blob([chaptersToVtt(ch, this.duration)], { type: "text/vtt" }), name + ".chapters.vtt");
+    this.flash("download", "Chapters saved", 1400);
   }
   qualityLabel() {
     if (this.hlsCtl && this.hlsCtl.levels().length > 1) { const l = this.hlsCtl.level(); return l < 0 ? "Auto" : (this.hlsCtl.levels()[l] || {}).label || "Auto"; }
@@ -1294,7 +1427,9 @@ export class Player {
       return;
     }
     this.timeEl.hidden = false;
-    this.timeEl.textContent = (this.showRemaining && d ? "-" + fmt.time(d - t) : fmt.time(t)) + " / " + (d ? fmt.time(d) : "--:--");
+    const end = this.timeMode === "endsAt" && d ? endsAt(Date.now(), d - t, this.baseRate) : null;
+    this.timeEl.textContent = end ? "Ends " + new Date(end).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      : (this.timeMode === "remaining" && d ? "-" + fmt.time(d - t) : fmt.time(t)) + " / " + (d ? fmt.time(d) : "--:--");
     const p = d ? clamp(t / d, 0, 1) * 100 : 0;
     this.played.style.width = p + "%";
     this.knob.style.left = p + "%";
@@ -1470,7 +1605,7 @@ export class Player {
     let n = autoplay;
     const count = h("span", String(n));
     const content = [
-      h("div.vp-upnext-label", autoplay ? h("span", "Up next in ", count, "s") : "Up next"),
+      h("div.vp-upnext-label", autoplay ? h("span", next.queued ? "From your queue in " : "Up next in ", count, "s") : next.queued ? "Next in your queue" : "Up next"),
       h("div.vp-upnext", next.poster ? h("img", { src: next.poster, alt: "", referrerpolicy: "no-referrer" }) : null, h("strong", next.title)),
       h("div.row.wrap.center",
         h("button.btn.primary", { type: "button", onclick: () => { this.hideOverlay(); onPlay(); } }, vi("play"), "Play now"),
@@ -1628,7 +1763,9 @@ export class Player {
         artwork: m.poster ? [{ src: m.poster, sizes: "512x512" }] : [],
       });
     } catch {}
-    const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
+    // A TV remote / keyboard media key can reach both the page (remote.js) and
+    // the media session: whichever comes second within half a second is ignored.
+    const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f && ((d) => { const now = performance.now(); if (now - (this._remoteAt || 0) < 500) return; this._msAt = now; f(d); })); } catch {} };
     set("play", () => this.play());
     set("pause", () => this.pause());
     set("stop", () => this.pause());
@@ -1718,6 +1855,8 @@ export class Player {
     if (this._afterMeta) { this.v.removeEventListener("loadedmetadata", this._afterMeta); this._afterMeta = null; }
     if (this.media && this.v.getAttribute("src")) this.o.onProgress && this.o.onProgress(this.time, this.duration, true, true);
     clearInterval(this._countT); clearTimeout(this._idleT); clearTimeout(this._osdT); cancelAnimationFrame(this._raf); clearInterval(this._sleepFade);
+    clearTimeout(this._abGapT); if (this.silence) clearInterval(this.silence.timer);
+    if (this._speedSaveT) { clearTimeout(this._speedSaveT); if (this.media && this.prefs.get("rememberSpeed") && this.o.onSpeed) this.o.onSpeed(this.media, this.baseRate, +this.prefs.get("speed") || 1); }
     document.removeEventListener("fullscreenchange", this.onFs);
     document.removeEventListener("webkitfullscreenchange", this.onFs);
     document.removeEventListener("visibilitychange", this.onVis);
