@@ -20,6 +20,7 @@ html, body { overflow: hidden; overscroll-behavior: none; }
 .fm-scale { position: absolute; left: 12px; bottom: calc(var(--map-bottom) + 10px); height: 18px; padding: 0 5px; min-width: 20px;
   border: 2px solid var(--text); border-top: 0; font: 600 11px/16px var(--font); color: var(--text);
   background: color-mix(in srgb, var(--panel) 75%, transparent); pointer-events: none; transition: bottom .25s, left .2s; white-space: nowrap; }
+.fm-scale:empty { display: none; } /* not measured yet: no empty box in the corner */
 .fm-attrib { position: absolute; right: 0; bottom: var(--map-bottom); max-width: 75%; padding: 2px 8px; border-top-left-radius: 8px;
   font-size: 11px; line-height: 1.35; color: var(--text); background: color-mix(in srgb, var(--panel) 82%, transparent); transition: bottom .25s; z-index: 2; }
 .fm-attrib a { color: var(--accent); text-decoration: none; }
@@ -312,10 +313,12 @@ button.fm-step:hover { background: var(--panel-2); }
   .fm-handle i { width: 40px; height: 5px; border-radius: 3px; background: var(--line); }
   .fm-head { padding-top: 4px; touch-action: none; }
   .fm-homehead { touch-action: none; }
-  .fm-controls { right: 10px; bottom: calc(var(--map-bottom) + 30px); }
+  /* --fc-overlay-b (core): the install / pick banners; controls, scale and credit step clear of them. */
+  .fm-controls { right: 10px; bottom: max(calc(var(--map-bottom) + 30px), calc(var(--fc-overlay-b, 0px) + 10px)); }
+  .fm-attrib { bottom: max(var(--map-bottom), var(--fc-overlay-b, 0px)); }
   .fm[data-sheet="full"] .fm-controls { opacity: 0; pointer-events: none; }
   .fm:not([data-view="home"]) .fm-scale { left: 12px; }
-  .fm-scale { bottom: calc(var(--map-bottom) + 24px); }
+  .fm-scale { bottom: max(calc(var(--map-bottom) + 24px), calc(var(--fc-overlay-b, 0px) + 10px)); }
   .fm[data-view="directions"] .fm-top, .fm[data-view="measure"] .fm-top { display: none; }
   .fm-recpill { top: calc(var(--top-safe) + 112px); }
   .fm[data-view="directions"] .fm-recpill, .fm[data-view="measure"] .fm-recpill { top: calc(var(--top-safe) + 12px); }
@@ -672,7 +675,7 @@ button.fm-step:hover { background: var(--panel-2); }
 
 /* phones */
 @media (max-width: 760px) {
-  .fm-radarbar { left: 8px; right: 8px; width: auto; min-width: 0; transform: none; bottom: calc(var(--map-bottom) + 56px); }
+  .fm-radarbar { left: 8px; right: 8px; width: auto; min-width: 0; transform: none; bottom: max(calc(var(--map-bottom) + 56px), calc(var(--fc-overlay-b, 0px) + 10px)); }
   .fm[data-sheet="full"] .fm-radarbar { display: none; }
   .fm-qr { width: 120px; height: 120px; }
   .fm-share { min-width: 0; }

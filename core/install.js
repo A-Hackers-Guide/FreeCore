@@ -9,6 +9,7 @@
 
 import { device } from "./device.js";
 import { PATHS } from "./icons.js";
+import { syncOverlayInset } from "./messenger.js";
 
 let deferred = null;
 addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferred = e; document.dispatchEvent(new Event("fc:installable")); });
@@ -95,14 +96,39 @@ export function installBanner(meta, ui) {
   const fortnight = 14 * 864e5;
   if (st[key].visits < 2 || Date.now() - st[key].dismissed < fortnight) return;
   if (!installSteps(meta.name).can && !deferred) return;
-  const close = () => { bar.remove(); st[key].dismissed = Date.now(); try { localStorage.setItem("freecore.installBanner", JSON.stringify(st)); } catch {} };
+  // Shown for 15 s in all, then it slides away on its own (it can cover maps
+  // and players). Never over a first-run tour or a dialog: it waits (or steps
+  // aside) while one is open and comes back once it closes. Floating buttons
+  // and map controls lift clear of it via --fc-overlay-b (syncOverlayInset).
+  const SHOW_MS = 15000, blocked = () => !!document.querySelector(".backdrop, .fc-tour-layer");
+  let left = SHOW_MS, since = 0, poll = 0, done = false, clear = 0;
+  const detach = () => {
+    if (bar.isConnected) { left -= Date.now() - since; bar.remove(); }
+    clearTimeout(clear); syncOverlayInset();
+  };
+  const finish = () => { done = true; clearInterval(poll); detach(); };
+  const attach = () => {
+    if (done || bar.isConnected) return;
+    if (device.standalone || left <= 0) return finish();
+    since = Date.now();
+    document.body.append(bar);
+    syncOverlayInset();
+    setTimeout(syncOverlayInset, 300); // again once the slide-in animation has settled
+    clearTimeout(clear); clear = setTimeout(finish, left);
+  };
+  let calm = 0; // poll ticks since the last tour / dialog closed
+  const tick = () => {
+    if (done) return;
+    if (blocked()) { calm = 0; if (bar.isConnected) detach(); return; }
+    if (!bar.isConnected && ++calm >= 2) attach();
+  };
+  const close = () => { finish(); st[key].dismissed = Date.now(); try { localStorage.setItem("freecore.installBanner", JSON.stringify(st)); } catch {} };
   const bar = h("div.install-banner", { role: "region", "aria-label": "Install app" },
     h("span.app-icon.sm", { style: { background: meta.color }, html: icon(meta.icon) }),
     h("div.grow", h("strong", `Get ${meta.name} as an app`), h("div.small.muted", device.mobile ? "Home Screen icon, full screen, offline" : "Own window, Dock/taskbar icon, offline")),
     h("button.btn.primary.sm", { type: "button", onclick: () => { close(); installGuide(meta, ui); } }, deferred ? "Install" : "How"),
     h("button.icon-btn", { type: "button", "aria-label": "Not now", onclick: close, html: icon("close") }));
-  // Shows for 15 s then slides away on its own (it can cover maps and players).
-  setTimeout(() => { if (!device.standalone) { document.body.append(bar); setTimeout(() => bar.remove(), 15000); } }, 4000);
+  setTimeout(() => { if (!blocked()) attach(); poll = setInterval(tick, 600); }, 4000);
 }
 
 // iOS shows a white screen while a home-screen app starts unless the page

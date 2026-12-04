@@ -432,6 +432,24 @@ export function requestPick(appId, { route = "#/", timeoutMs = PICK_TIMEOUT_MS, 
 
 /* --------------------------------------------- pick banner + palette commands */
 
+// The bottom overlays (the install banner and this pick banner) publish how far
+// up from the bottom of the screen they reach as --fc-overlay-b on <html>
+// (unset when none is showing), so apps can lift floating buttons and map
+// controls clear of them: bottom: max(<usual>, calc(var(--fc-overlay-b, 0px) + 12px)).
+export function syncOverlayInset() {
+  if (typeof document === "undefined" || !document.documentElement) return;
+  let top = innerHeight;
+  try {
+    for (const e of document.querySelectorAll(".install-banner, .fc-pick-banner")) {
+      if (e.hidden || !e.isConnected) continue;
+      const r = e.getBoundingClientRect();
+      if (r.height > 0) top = Math.min(top, r.top);
+    }
+  } catch {}
+  const v = Math.max(0, Math.ceil(innerHeight - top)), st = document.documentElement.style;
+  if (v) st.setProperty("--fc-overlay-b", v + "px"); else st.removeProperty("--fc-overlay-b");
+}
+
 let banner = null;
 let bannerTimer = 0;
 function removeBanner() {
@@ -441,6 +459,7 @@ function removeBanner() {
   try { removeEventListener("resize", placeBanner); } catch {}
   const m = typeof document !== "undefined" && document.querySelector(".shell > main");
   if (m) m.style.paddingBottom = "";
+  syncOverlayInset();
 }
 function showBanner() {
   if (banner || typeof document === "undefined" || !document.body) return;
@@ -488,6 +507,7 @@ function placeBanner() {
   // Room to scroll the end of the screen out from under it.
   const m = document.querySelector(".shell > main");
   if (m) m.style.paddingBottom = `${Math.ceil(banner.getBoundingClientRect().height) + 24}px`;
+  syncOverlayInset();
 }
 
 // Called once by boot(): `for (const c of initMessenger()) registerCommand(c)`.

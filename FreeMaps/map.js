@@ -214,6 +214,7 @@ export class MapView {
     for (const o of this.extraTiles) if (!o.hidden) fading = this._renderTiles(now, o, true) || fading;
     this._renderOverlays();
     this._placeMarkers();
+    if (!this.scaleEl.textContent) this._updateScale(); // first frame: the opening view never "moved"
     if (this._moved) {
       this._moved = false;
       this._updateScale();
