@@ -6,9 +6,21 @@ import { parseFEN, search, analyse, mulberryLite, uci, mateIn } from "./chess.js
 
 const pack = (r) => ({ depth: r.depth, nodes: r.nodes, lines: r.lines.map((l) => ({ uci: uci(l.move), score: l.score, mate: mateIn(l.score), pv: l.pv.slice(0, 10).map(uci) })) });
 
+// Options are clamped (a position from a restored save or a pasted game must not start an
+// unbounded search): depth 1..20, time 10..5000 ms, noise 0..1, 1..5 lines.
+const fin = (v, lo, hi, d) => (typeof v === "number" && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+function cleanOpts(o) {
+  o = o && typeof o === "object" ? o : {};
+  return { depth: Math.round(fin(o.depth, 1, 20, 4)), time: fin(o.time, 10, 5000, 1000), random: fin(o.random, 0, 1, 0), multi: Math.round(fin(o.multi, 1, 5, 1)), seed: fin(o.seed, 0, 0xffffffff, 1) >>> 0 };
+}
+
 self.onmessage = (e) => {
-  const { id, fen, opts = {}, type } = e.data;
+  const d = e.data && typeof e.data === "object" ? e.data : {};
+  const { id, type } = d;
   try {
+    const fen = d.fen;
+    if (typeof fen !== "string" || fen.length > 120) throw new Error("bad position");
+    const opts = cleanOpts(d.opts);
     if (type === "analyse") {
       const r = analyse(parseFEN(fen), { ...opts, onDepth: (p) => self.postMessage({ id, partial: true, ...pack(p) }) });
       self.postMessage({ id, done: true, ...pack(r) });

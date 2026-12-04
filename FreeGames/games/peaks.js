@@ -40,7 +40,9 @@ export default {
     // editor state
     let slots = loadSlots(), slot = saved?.slot ?? 0, ed = null, slotSel = slot, paintDown = false, lastCell = null;
 
-    function loadSlots() { const s = lsGet(LEVELS_KEY, []); const out = Array.from({ length: SLOTS }, (_, i) => (s[i] && Array.isArray(s[i].rows) ? s[i] : null)); return out; }
+    // Slots come back from a restored backup too: only well-formed levels within the editor's size limits.
+    function slotOk(v) { return v && typeof v === "object" && Array.isArray(v.rows) && v.rows.length >= 8 && v.rows.length <= 60 && v.rows.every((r) => typeof r === "string" && r.length >= 8 && r.length <= 200) && !validateRows(v.rows).length; }
+    function loadSlots() { const s = lsGet(LEVELS_KEY, []); const out = Array.from({ length: SLOTS }, (_, i) => (Array.isArray(s) && slotOk(s[i]) ? { name: `Custom ${i + 1}`, theme: THEMES.includes(s[i].theme) ? s[i].theme : THEMES[0], rows: s[i].rows.slice(), saved: Number(s[i].saved) || 0 } : null)); return out; }
     function saveSlots() { lsSet(LEVELS_KEY, slots); }
     function saveProg() { lsSet(PROG_KEY, prog); }
 

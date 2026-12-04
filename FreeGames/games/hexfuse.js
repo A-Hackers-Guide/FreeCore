@@ -4,6 +4,7 @@
 import * as H from "../logic/hexfuse.js";
 import { text, rr, particles, shaker, ease, lerp, TAU, shade, alpha } from "../lib/draw.js";
 
+import { V } from "../lib/safe.js";
 const RADII = [2, 2, 3];
 const OPTS = [{ prisms: true, prismRate: 0.07, cracks: false }, { prisms: true, prismRate: 0.045, cracks: true }, { prisms: true, prismRate: 0.045, cracks: true }];
 const RANK = ["#4dabf7", "#38d9a9", "#94d82d", "#fcc419", "#ff922b", "#ff6b6b", "#f06595", "#cc5de8", "#845ef7", "#5c7cfa", "#22b8cf", "#e9ecef"];
@@ -14,6 +15,13 @@ const UNDOS = 3;
 export default {
   size: (aspect) => (aspect > 1.15 ? [Math.round(Math.min(1300, Math.max(1000, 760 * aspect))), 760] : [640, Math.round(Math.min(1300, Math.max(940, 640 / aspect)))]),
   touch: "none",
+  // A restored save is checked before create() (lib/safe.js): the board radius must be this difficulty's.
+  validate(s, ctx) {
+    const r = RADII[ctx.diff] ?? 2, cells = 3 * r * (r + 1) + 1;
+    const tile = (t) => t === null || (V.obj(t) && V.int(t.id, 0, 1e9) && typeof t.k === "string" && t.k.length < 8 && V.int(t.v, 0, 64));
+    const ok = (st) => V.obj(st) && st.radius === r && V.arr(st.tiles, cells, cells) && st.tiles.every(tile) && V.int(st.nextId, 0, 1e9) && V.num(st.score, 0, 1e12);
+    return ok(s.st) && V.arr(s.undo ?? [], 0, 50) && (s.undo ?? []).every(ok) && V.int(s.undosLeft ?? 0, 0, 99) && V.int(s.aim ?? 0, 0, 999);
+  },
   create(ctx, saved) {
     const W = ctx.W, Hh = ctx.H, wide = W > Hh;
     const opts = OPTS[ctx.diff] || OPTS[1];

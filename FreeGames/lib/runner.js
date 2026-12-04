@@ -48,6 +48,7 @@ import { sfx, music } from "./audio.js";
 import { createInput, touchControls } from "./input.js";
 import { palette } from "./palette.js";
 import { cancelCompute } from "./worker.js";
+import { cleanSave, restoreState, guardRestored } from "./safe.js";
 
 // Developer mode (localStorage "freegames.dev" = "1", or ?dev=1 in the URL): keeps the games'
 // test hooks (debug / dbg / _solve / _auto …) on the instance for automated tests. Off for players.
@@ -76,14 +77,21 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
   stopGame();
   const mod = await meta.load();
   const def = mod.default;
-  const saved = opts.resume ? data.getSave(meta.id) : null;
-  const modeId = saved?.mode || opts.mode || meta.modes?.[0]?.id || "solo";
+  const dropSave = (why) => dropSaveFor(meta, why);
+  // A save (or a link) can come from anywhere (a restored backup, a hand-edited file): the envelope
+  // is checked here and the state in create() (lib/safe.js); anything wrong starts a fresh game.
+  const rawSave = opts.resume ? data.getSave(meta.id) : null;
+  const saved = rawSave ? cleanSave(rawSave, meta) : null;
+  if (rawSave && !saved) dropSave("bad envelope");
+  const okMode = (m) => typeof m === "string" && (meta.modes?.length ? meta.modes.some((x) => x.id === m) : m === "solo");
+  const modeId = saved?.mode || (okMode(opts.mode) ? opts.mode : null) || meta.modes?.[0]?.id || "solo";
   const modeDef = meta.modes?.find((m) => m.id === modeId) || { id: modeId, label: "", players: 1 };
-  const diff = saved?.diff ?? opts.diff ?? (meta.diffs ? 1 : 0);
+  const okDiff = (d) => Number.isInteger(d) && d >= 0 && d < (meta.diffs?.length || 1);
+  const diff = saved ? saved.diff : okDiff(opts.diff) ? opts.diff : meta.diffs ? Math.min(1, meta.diffs.length - 1) : 0;
   const daily = saved ? !!saved.daily : !!opts.daily;
-  const seed = saved?.seed ?? (daily ? dailySeed(meta.id) : opts.seed != null ? Number(opts.seed) >>> 0 : randomSeed());
+  const seed = saved?.seed ?? (daily ? dailySeed(meta.id) : opts.seed != null && isFinite(Number(opts.seed)) ? Number(opts.seed) >>> 0 : randomSeed());
   const challenge = opts.seed != null && !daily;
-  const beat = !daily && opts.beat != null && isFinite(Number(opts.beat)) ? Number(opts.beat) : null;
+  const beat = !daily && opts.beat != null && opts.beat !== "" && isFinite(Number(opts.beat)) && Math.abs(Number(opts.beat)) <= 1e12 ? Number(opts.beat) : null;
   const beatFrom = opts.from ? String(opts.from).slice(0, 24) : "";
   data.touchRecent(meta.id);
   data.rememberChoice(meta.id, modeId, meta.diffs ? diff : null);
@@ -112,6 +120,7 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
 
   /* ------------------------------------------------------------- state */
   let inst = null, raf = 0, last = 0, paused = false, over = false, alive = true, dirtyF = true, W = 100, H = 100, saveTimer = 0;
+  let guarded = false; // true while the instance came from a saved state (see restoredFailed)
   const seedRef = { v: seed };
   const curSeed = () => seedRef.v;
   const timers = new Set();
@@ -163,7 +172,8 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     end: (r) => finish(r || {}),
     badge: (id) => { const b = data.unlockBadge(meta, id); if (b) { toast("Badge unlocked: " + b.label); sfx("power"); } return b; },
     toast: (m, o) => { const now = performance.now(); if (m === lastToast.m && now - lastToast.t < 2500) return; lastToast.m = m; lastToast.t = now; toast(m, o); }, // same message twice in a row is dropped
-    later: (fn, ms) => { const t = setTimeout(() => { timers.delete(t); if (alive) fn(); }, ms); timers.add(t); return t; },
+    // (timers of a replaced instance are always cleared, so `guarded` here means "this restored game")
+    later: (fn, ms) => { const t = setTimeout(() => { timers.delete(t); if (!alive) return; if (guarded) { try { fn(); } catch (err) { restoredFailed(err); } } else fn(); }, ms); timers.add(t); return t; },
     paused: () => paused,
     over: () => over,
     restart: () => restart(),
@@ -237,7 +247,11 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     const keepTime = ctx.time;
     W = s[0]; H = s[1];
     layout();
-    try { inst = def.create(ctx, state); } catch (err) { console.warn("FreeGames: reflow failed", err); inst = def.create(ctx, null); }
+    g.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+    const rs = restoreState(def, ctx, state, { onDrop: (why) => console.warn("FreeGames: reflow failed", why) });
+    inst = rs.inst;
+    guarded = rs.restored;
+    if (guarded) guardRestored(inst, restoredFailed);
     stripTestHooks(inst);
     ctx.time = keepTime;
     if (paused && inst.pause) inst.pause();
@@ -400,29 +414,49 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     ctx.time = state ? saved?.time || 0 : 0;
     computeSize();
     layout();
-    try { inst = def.create(ctx, state || null); }
-    catch (err) {
-      // A save that no longer loads (corrupt, or from an incompatible version): start fresh instead of a dead screen.
-      if (!state) throw err;
-      console.warn("FreeGames: saved game could not be restored", err);
-      data.clearSave(meta.id);
-      toast("That saved game couldn't be restored, so a new one has started.");
+    g.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+    // A save that doesn't load (corrupt, hand-edited, or from an incompatible version) is checked
+    // (generic guard + the game's validate()), created and drawn once in lib/safe.js restoreState();
+    // anything that fails starts a fresh game instead of a dead screen.
+    const r = restoreState(def, ctx, state || null, { onDrop: (why) => {
       for (const t of timers) clearTimeout(t);
       timers.clear();
+      cancelCompute();
       ctx.rng = mulberry32(curSeed()); ctx.time = 0;
-      inst = def.create(ctx, null);
-    }
+      dropSave(why);
+    } });
+    inst = r.inst;
+    guarded = r.restored;
+    if (guarded) guardRestored(inst, restoredFailed);
     stripTestHooks(inst);
     announce(meta.name + (state ? " resumed" : " started") + (modeDef.label && meta.modes?.length > 1 ? ", " + modeDef.label : "") + (meta.diffs ? ", " + meta.diffs[diff] : ""));
     dirtyF = true;
     startMusic();
     keepAwake(true, "game");
   }
+  // The restored game threw while playing (a state it didn't expect): drop the save, start fresh.
+  function restoredFailed(err) {
+    if (!guarded || !alive) return;
+    guarded = false;
+    cancelCompute();
+    try { inst && inst.destroy && inst.destroy(); } catch {}
+    for (const t of timers) clearTimeout(t);
+    timers.clear();
+    inst = null;
+    dropSave(err);
+    hideOverlay(); paused = false; over = false;
+    pauseBtn.innerHTML = icon("pause");
+    ctx.rng = mulberry32(curSeed()); ctx.time = 0;
+    inst = def.create(ctx, null);
+    stripTestHooks(inst);
+    dirtyF = true;
+  }
   function restart(fresh) {
     cancelCompute();
     try { inst && inst.destroy && inst.destroy(); } catch {}
     for (const t of timers) clearTimeout(t);
     timers.clear();
+    guarded = false;
     data.clearSave(meta.id);
     hideOverlay();
     pauseBtn.innerHTML = icon("pause");
@@ -510,6 +544,15 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
   function challengeLinkLive() { return challengeLink(meta, curSeed(), diff, daily, { mode: meta.modes?.length > 1 ? modeId : undefined }); }
   current.link = challengeLinkLive;
   return root;
+}
+
+// A saved game that can't be restored: forget it and say so (once per game screen).
+let droppedToastAt = 0;
+function dropSaveFor(meta, why) {
+  console.warn("FreeGames: saved game could not be restored", meta.id, why);
+  data.clearSave(meta.id);
+  const now = Date.now();
+  if (now - droppedToastAt > 3000) { droppedToastAt = now; toast("That saved game couldn't be restored, so a new one has started."); }
 }
 
 export function challengeLink(meta, seed, diff, daily, { beat, from, mode } = {}) {

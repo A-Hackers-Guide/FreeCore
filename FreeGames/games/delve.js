@@ -3,6 +3,7 @@ import * as D from "../logic/delve.js";
 import { themeFor, drawFloor, drawWall, drawStairs, drawItem, drawMonster, drawHero } from "../logic/delve-art.js";
 import { text, rr, particles, shaker, clamp, focusRing } from "../lib/draw.js";
 
+import { V } from "../lib/safe.js";
 const { MW, MH, idx, ITEMS, MONSTERS } = D;
 const DIR = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 const SHOT = { archer: "#efe6cc", imp: "#ff7a3d", warden: "#c48cff" };
@@ -18,6 +19,16 @@ const DESC = {
 export default {
   size: (aspect) => (aspect < 1 ? [480, clamp(Math.round(480 / aspect), 760, 1000)] : [clamp(Math.round(720 * aspect), 1100, 1400), 720]),
   touch: "none",
+  // A restored save is checked before create() (lib/safe.js): positions and the map drive the field of view and paths.
+  validate(s) {
+    if (!s.tiles) return true; // the start screen (no dungeon yet)
+    const cells = D.MW * D.MH, inMap = (o) => V.obj(o) && V.int(o.x, 0, D.MW - 1) && V.int(o.y, 0, D.MH - 1);
+    const p = s.player;
+    return typeof s.tiles === "string" && s.tiles.length === cells && /^[0-2]+$/.test(s.tiles) && typeof s.seen === "string" && s.seen.length === cells && /^[01]+$/.test(s.seen)
+      && V.int(s.depth, 1, D.LAST) && V.int(s.turn, 0, 1e7) && V.int(s.rngState, 0, 0xffffffff)
+      && inMap(p) && ["hp", "maxHp", "atk", "def", "lvl", "xp", "gold", "kills", "fury", "stone", "poison"].every((k) => V.num(p[k] ?? 0, -1e6, 1e6)) && V.arr(p.bag, 0, D.BAG)
+      && V.arr(s.monsters, 0, 300) && s.monsters.every((m) => inMap(m) && V.num(m.hp, -1e6, 1e6)) && V.arr(s.items, 0, 300) && s.items.every(inMap) && V.arr(s.log, 0, 200);
+  },
   create(ctx, saved) {
     const W = ctx.W, H = ctx.H, big = ctx.bigUI, portrait = W < H;
     let s;

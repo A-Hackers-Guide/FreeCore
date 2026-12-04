@@ -4,12 +4,20 @@
 import { generate, puzzleRuns, cellRuns, fitCombos, isSolved, runState, maskDigits, SIZES } from "../logic/crosssums.js";
 import { text, rr, focusRing, particles, alpha, clamp } from "../lib/draw.js";
 
+import { V } from "../lib/safe.js";
 const fmt = (s) => { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const INK = "#1d3a6e", PAPER = "#fbf3e0", NAVY = "#22304a", BRASS = "#f1c96b";
 
 export default {
   size: (aspect) => (aspect > 1.15 ? [Math.round(Math.min(1500, Math.max(1000, 720 * aspect))), 720] : [600, Math.round(Math.min(1100, Math.max(760, 600 / aspect)))]),
   touch: "none",
+  // A restored save is checked before create() (lib/safe.js): the board size drives every loop.
+  validate(s) {
+    const p = s.p;
+    if (!V.obj(p) || !V.int(p.n, 4, 14)) return false;
+    const N = p.n * p.n;
+    return V.ints(p.sol, N, 0, 9) && V.ints(p.across, N, 0, 45) && V.ints(p.down, N, 0, 45) && V.ints(s.grid, N, 0, 9) && V.ints(s.notes, N, 0, 1023);
+  },
   create(ctx, saved) {
     const W = ctx.W, H = ctx.H, wide = W > H;
     const showMistakes = ctx.opt("mistakes") !== "off";

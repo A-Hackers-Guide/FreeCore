@@ -2,12 +2,20 @@
 import { generate, edgesOf, crossingsOf, neighbourIn, degrees, check, cycle } from "../logic/bridgewise.js";
 import { text, rr, focusRing, particles, circle, TAU, ease, alpha, shade } from "../lib/draw.js";
 
+import { V } from "../lib/safe.js";
 const SIZES = [7, 9, 12];
 const fmt = (s) => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 
 export default {
   size: (aspect) => (aspect > 1.15 ? [Math.round(Math.min(1500, Math.max(1000, 720 * aspect))), 720] : [600, Math.round(Math.min(1100, Math.max(760, 600 / aspect)))]),
   touch: "none",
+  // A restored save is checked before create() (lib/safe.js): the grid size and island positions drive every loop.
+  validate(s) {
+    const p = s.puz;
+    if (!V.obj(p) || !V.int(p.n, 5, 15) || !V.arr(p.islands, 2, p.n * p.n)) return false;
+    if (!p.islands.every((i) => V.obj(i) && V.int(i.x, 0, p.n - 1) && V.int(i.y, 0, p.n - 1) && V.int(i.need, 1, 8))) return false;
+    return V.ints(p.sol, null, 0, 2) && p.sol.length <= 2 * p.n * p.n && V.ints(s.counts, p.sol.length, 0, 2) && V.arr(s.hist ?? [], 0, 10000) && (s.hints == null || V.int(s.hints, 0, 1e6));
+  },
   create(ctx, saved) {
     const n = saved?.puz?.n || SIZES[ctx.diff] || 9;
     const st = saved && saved.puz ? saved : (() => { const puz = generate(ctx.rng, n); return { puz, counts: puz.sol.map(() => 0), hist: [], hints: 0 }; })();

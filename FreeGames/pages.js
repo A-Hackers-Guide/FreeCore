@@ -283,7 +283,7 @@ function rankPoints(round) {
 }
 
 export async function partyPlay(round, turn) {
-  if (!party || round >= party.games.length || turn >= party.players.length) { location.hash = "#/party"; return h("div"); }
+  if (!party || !Number.isInteger(round) || !Number.isInteger(turn) || round < 0 || turn < 0 || round >= party.games.length || turn >= party.players.length) { location.hash = "#/party"; return h("div"); }
   party.round = round; party.turn = turn;
   const g = byId[party.games[round]];
   const mode = soloMode(g);

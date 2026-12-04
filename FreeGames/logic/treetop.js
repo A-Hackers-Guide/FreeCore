@@ -113,12 +113,12 @@ export function cleanState(s, players) {
   if (checkLayout(s.layout).length) return null;
   const ps = s.players.map((p) => ({
     pos: Number.isInteger(p?.pos) && p.pos >= 0 && p.pos <= LAST ? p.pos : 0,
-    slid: Math.max(0, Number(p?.slid) | 0), sixes: Math.max(0, Number(p?.sixes) | 0), big: !!p?.big, rolls: Math.max(0, Number(p?.rolls) | 0),
+    slid: Math.max(0, Number(p?.slid) | 0), sixes: Math.max(0, Number(p?.sixes) | 0), big: !!p?.big, rolls: Math.min(1e5, Math.max(0, Number(p?.rolls) | 0)),
   }));
   if (ps.some((p) => p.pos === LAST)) return null; // a finished game isn't resumed
   return {
     layout: { ladders: s.layout.ladders.map((p) => p.slice()), vines: s.layout.vines.map((p) => p.slice()) },
     players: ps, turn: Number.isInteger(s.turn) && s.turn >= 0 && s.turn < players ? s.turn : 0,
-    rolls: Math.max(0, Number(s.rolls) | 0), last: Number.isInteger(s.last) && s.last >= 1 && s.last <= 6 ? s.last : 0,
+    rolls: Math.min(1e5, Math.max(0, Number(s.rolls) | 0)), last: Number.isInteger(s.last) && s.last >= 1 && s.last <= 6 ? s.last : 0,
   };
 }

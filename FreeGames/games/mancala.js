@@ -3,6 +3,7 @@
 import { newBoard, sow, legal, pitsOf, STORE, winner, bestMove } from "../logic/mancala.js";
 import { text, circle, rr, focusRing, TAU } from "../lib/draw.js";
 
+import { V } from "../lib/safe.js";
 const PEBBLES = ["#7fe0d4", "#ff9ec4", "#ffd36b", "#a7c7ff", "#c7f08a", "#ffb08a", "#e0b3ff", "#f4f1e8"];
 const LW = 960, LH = 440;
 
@@ -10,6 +11,11 @@ export default {
   size: (aspect) => (aspect < 0.85 ? [LH + 20, LW] : [LW, LH + 20]),
   touch: "none", // tap the board directly; keys / controller / remote drive a cursor
   labels: { a: "Sow", b: "Undo" },
+  // A restored save is checked before create() (lib/safe.js): seed counts drive the sowing loops.
+  validate(s) {
+    const pos = (b) => V.ints(b, 14, 0, 200) && b.reduce((a, x) => a + x, 0) <= 200;
+    return pos(s.board) && V.int(s.turn ?? 0, 0, 1) && V.int(s.cursor ?? 2, 0, 5) && V.arr(s.undo ?? [], 0, 40) && (s.undo ?? []).every((u) => V.obj(u) && pos(u.board) && V.int(u.turn ?? 0, 0, 1));
+  },
   create(ctx, saved) {
     const ai = ctx.mode === "ai";
     const vertical = ctx.W < ctx.H;

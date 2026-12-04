@@ -7,6 +7,10 @@
 // main thread after a frame, so games keep working everywhere.
 // cancelCompute() terminates a running job (used when a game is closed or restarted):
 // pending promises resolve to `undefined`, which callers treat as "stale, ignore".
+// Arguments are checked (lib/safe.js checkJob) on both paths, and a job that runs past its
+// timeout is terminated and resolves to `undefined`: it is never re-run on the main thread,
+// where an unbounded search would freeze the page.
+import { checkJob } from "./safe.js";
 
 const MODS = {
   go: () => import("../logic/go.js"),
@@ -50,17 +54,19 @@ function getWorker() {
 async function inline(mod, fn, args) {
   const m = await MODS[mod]();
   await new Promise((r) => setTimeout(r, 16)); // let the "thinking" frame paint first
-  return m.workerApi[fn](...args);
+  return m.workerApi[fn](...checkJob(mod, fn, args));
 }
 
 export function compute(mod, fn, args = [], { timeout = 20000 } = {}) {
-  if (!MODS[mod]) return Promise.reject(new Error("unknown module " + mod));
+  if (!Object.prototype.hasOwnProperty.call(MODS, mod)) return Promise.reject(new Error("unknown module " + mod));
+  // bad arguments (a corrupted position): resolve as "no answer", like a cancelled job
+  try { checkJob(mod, fn, args); } catch (e) { console.warn("FreeGames: refused a computer-player job", mod, fn, e.message); return Promise.resolve(undefined); }
   const w = getWorker();
-  if (!w) return inline(mod, fn, args);
+  if (!w) return inline(mod, fn, args).catch(() => undefined);
   return new Promise((resolve) => {
     const id = ++seq;
     const fallback = () => { inline(mod, fn, args).then(resolve, () => resolve(undefined)); };
-    const timer = setTimeout(() => { if (pending.delete(id)) { cancelCompute(); fallback(); } }, timeout);
+    const timer = setTimeout(() => { if (pending.has(id)) cancelCompute(); }, timeout); // resolves undefined; never re-run inline
     pending.set(id, { resolve, fallback, timer });
     try { w.postMessage({ id, mod, fn, args }); } catch { pending.delete(id); clearTimeout(timer); fallback(); }
   });

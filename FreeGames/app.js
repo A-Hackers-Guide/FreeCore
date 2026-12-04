@@ -9,6 +9,7 @@ import { todayKey, addDays, dailySeed } from "./lib/rng.js";
 import { setVolume, sfx, music } from "./lib/audio.js";
 import { PALETTES } from "./lib/palette.js";
 import { featuredDaily as pickDaily, msToNextDay, dailyHistory } from "./lib/progress.js";
+import { linkOpts } from "./lib/safe.js";
 import { levelCard, weeklyCard, achievementsPage, historyChart, leaderboard, gameSettingsCard, profilesDialog, partyPage, partyPlay, personalBests, bestsPage } from "./pages.js";
 
 const { main } = shell({
@@ -172,7 +173,9 @@ async function playPage(id, q) {
   const g = byId[id];
   if (!g) return notFound();
   document.documentElement.dataset.route = "play";
-  const opts = { mode: q.mode, diff: q.diff != null ? Number(q.diff) : undefined, daily: q.daily === "1" || q.mode === "daily", seed: q.seed, resume: q.resume === "1", beat: q.beat, from: q.from };
+  // Link parameters are checked against the game (lib/safe.js): a link can't ask for an unknown
+  // mode, a difficulty that doesn't exist, a non-numeric seed or a huge "beat" value.
+  const opts = linkOpts(g, q);
   if (opts.resume && !data.getSave(id)) opts.resume = false;
   // A saved daily from an earlier day can't continue as today's daily.
   const s = data.getSave(id);
@@ -268,7 +271,7 @@ router
   .add("/achievements/:id", (p) => achievementsPage(p.id))
   .add("/bests", () => bestsPage())
   .add("/party", () => partyPage())
-  .add("/party/play/:round/:turn", (p) => partyPlay(Number(p.round), Number(p.turn)))
+  .add("/party/play/:round/:turn", (p) => partyPlay(/^\d{1,3}$/.test(p.round) ? Number(p.round) : -1, /^\d{1,2}$/.test(p.turn) ? Number(p.turn) : -1))
   .add("/stats", () => statsPage());
 router.onChange((path) => {
   const parts = path.split("/");

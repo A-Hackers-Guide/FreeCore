@@ -3,12 +3,20 @@
 import { newPuzzle, flow, isSolved, rot, hintCell, turnsTo, bits, DIRS } from "../logic/waterworks.js";
 import { text, rr, focusRing, particles, circle, clamp, alpha, TAU } from "../lib/draw.js";
 
+import { V } from "../lib/safe.js";
 const SIZES = [5, 7, 9, 11];
 const fmt = (s) => { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 export default {
   size: (aspect) => (aspect > 1.15 ? [Math.round(Math.min(1500, Math.max(1000, 720 * aspect))), 720] : [600, Math.round(Math.min(1100, Math.max(760, 600 / aspect)))]),
   touch: "none",
+  // A restored save is checked before create() (lib/safe.js): the grid size drives every loop.
+  validate(s) {
+    if (!V.int(s.n, 3, 12)) return false;
+    const N = s.n * s.n;
+    return V.int(s.src, 0, N - 1) && V.ints(s.sol, N, 0, 15) && V.ints(s.cur, N, 0, 15) && (s.start == null || V.ints(s.start, N, 0, 15))
+      && V.arr(s.hist ?? [], 0, 1e5) && V.int(s.moves ?? 0, 0, 1e7) && V.int(s.hints ?? 0, 0, 1e6);
+  },
   create(ctx, saved) {
     const st = saved && saved.cur ? saved : (() => {
       const n = SIZES[ctx.diff] ?? 7, wrap = ctx.opt("wrap") === "on";

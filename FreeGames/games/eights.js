@@ -4,6 +4,7 @@ import * as E from "../logic/eights.js";
 import { drawCard, drawFelt, suitPath, cardName, makeFlyer, RANKS } from "../logic/cards.js";
 import { text, rr, fillRR, circle, alpha, particles, ease, clamp, TAU } from "../lib/draw.js";
 
+import { V } from "../lib/safe.js";
 const AI_NAMES = ["Juniper", "Basil", "Clove"];
 const SUIT_COL = ["#1e2430", "#c8323c", "#c8323c", "#1e2430"];
 const SUIT_CH = ["♠", "♥", "♦", "♣"];
@@ -12,6 +13,12 @@ const label = (c) => RANKS[c.r] + SUIT_CH[c.s];
 export default {
   size: (aspect) => (aspect >= 1 ? [1200, clamp(Math.round(1200 / aspect), 640, 900)] : [720, clamp(Math.round(720 / aspect), 1040, 1500)]),
   touch: "none",
+  // A restored save is checked before create() (lib/safe.js): hand / stock sizes and the draw-two stack drive loops.
+  validate(s) {
+    const st = s.st, card = (c) => V.obj(c) && V.int(c.s, 0, 3) && V.int(c.r, 1, 13), cards = (a, max) => V.arr(a, 0, max) && a.every(card);
+    return V.obj(st) && V.int(st.n, 2, 6) && V.arr(st.hands, st.n, st.n) && st.hands.every((h) => cards(h, 110)) && cards(st.stock, 110) && cards(st.discard, 110)
+      && V.int(st.turn, 0, st.n - 1) && V.int(st.pending ?? 0, 0, 60) && (s.round == null || V.int(s.round, 0, 1e5));
+  },
   create(ctx, saved) {
     const W = ctx.W, H = ctx.H, wide = W > H;
     const pass = ctx.mode !== "ai";

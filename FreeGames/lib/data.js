@@ -7,8 +7,11 @@ import { openDB } from "../../core/core.js";
 import { todayKey, streakOf, weekKey, mulberry32, hashStr, addDays } from "./rng.js";
 import { snapshot, newUnlocks } from "./progress.js";
 import { GAMES } from "../games/index.js";
+import { cleanMem, cleanState } from "./safe.js";
+import { PALETTE_IDS } from "./palette.js";
 
 const STORES = ["meta", "stats", "scores", "saves", "hist", "ghosts"];
+const META_KEYS = ["settings", "recent", "favs", "daily", "dailyLog", "badges", "ach", "profiles", "profile", "xp", "weekly"];
 const db = openDB("freegames", STORES, 2);
 const DEFAULT_SETTINGS = { sound: true, music: false, volume: 0.7, effects: "auto", touch: "auto", palette: "standard", lefty: false, bigUI: false, lastDiff: {}, lastMode: {}, opts: {} };
 const FRESH = () => ({ settings: { ...DEFAULT_SETTINGS }, recent: [], favs: [], daily: {}, dailyLog: {}, badges: {}, ach: {}, stats: {}, scores: {}, saves: {}, hist: {}, profiles: [{ id: "p1", name: "Player 1", color: 0 }], profile: "p1", xp: 0, weekly: null });
@@ -21,13 +24,16 @@ const put = (store, key, val) => db.put(store, key, val).catch(() => {});
 export async function load() {
   try {
     const [meta, stats, scores, saves, hist] = await Promise.all(["meta", "stats", "scores", "saves", "hist"].map((s) => db.entries(s)));
-    for (const [k, v] of meta) if (k in mem) mem[k] = k === "settings" ? { ...DEFAULT_SETTINGS, ...v } : v;
-    for (const [k, v] of stats) mem.stats[k] = v;
-    for (const [k, v] of scores) mem.scores[k] = v;
-    for (const [k, v] of saves) mem.saves[k] = v;
-    for (const [k, v] of hist) mem.hist[k] = v;
-    if (!Array.isArray(mem.profiles) || !mem.profiles.length) mem.profiles = FRESH().profiles;
-    if (!mem.profiles.some((p) => p.id === mem.profile)) mem.profile = mem.profiles[0].id;
+    // Everything here may come from a restored backup: shapes, numbers, names and saved games are
+    // checked (lib/safe.js) before any page reads them. Invalid saved games are left out.
+    const raw = { stats: {}, scores: {}, saves: {}, hist: {} };
+    const keyOk = (k) => typeof k === "string" && k !== "__proto__";
+    for (const [k, v] of meta) if (META_KEYS.includes(k)) raw[k] = v;
+    for (const [k, v] of stats) if (keyOk(k)) raw.stats[k] = v;
+    for (const [k, v] of scores) if (keyOk(k)) raw.scores[k] = v;
+    for (const [k, v] of saves) if (keyOk(k)) raw.saves[k] = v;
+    for (const [k, v] of hist) if (keyOk(k)) raw.hist[k] = v;
+    Object.assign(mem, cleanMem(raw, { defaults: DEFAULT_SETTINGS, games: GAMES, palettes: PALETTE_IDS }));
   } catch { /* private mode etc.: run from memory */ }
 }
 
@@ -74,14 +80,17 @@ export function removeProfile(id) {
 
 /* ------------------------------------------------------------------ ghosts */
 // Best-run replays for time-based games (racing, mazes, platformer levels). Loaded on demand.
-export const loadGhost = (id, key) => db.get("ghosts", id + ":" + key).catch(() => null);
+// (plain JSON only, size-capped: a ghost can come back from a restored backup too)
+const GHOST_LIMITS = { depth: 12, nodes: 300000, array: 200000, string: 20000, chars: 200000 };
+export const loadGhost = (id, key) => db.get("ghosts", id + ":" + key).then((v) => { const c = cleanState(v, GHOST_LIMITS); return c.ok ? c.value : null; }, () => null);
 export const saveGhost = (id, key, v) => db.put("ghosts", id + ":" + key, v).catch(() => {});
 
 /* -------------------------------------------------------------- XP & level */
 // XP for every finished game; level n needs 60·n·(n+1)/2 XP in total.
 export const xpForLevel = (n) => 30 * n * (n + 1);
 export function levelInfo(xp = mem.xp) {
-  let lv = 0;
+  xp = typeof xp === "number" && isFinite(xp) ? Math.min(1e9, Math.max(0, Math.floor(xp))) : 0; // a restored 1e300 / Infinity can't spin this loop
+  let lv = Math.max(0, Math.floor((Math.sqrt(1 + (4 * xp) / 30) - 1) / 2) - 1);
   while (xp >= xpForLevel(lv + 1)) lv++;
   const from = xpForLevel(lv), to = xpForLevel(lv + 1);
   return { level: lv + 1, xp, into: xp - from, need: to - from, pct: (xp - from) / (to - from) };

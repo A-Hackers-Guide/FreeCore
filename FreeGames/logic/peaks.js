@@ -592,6 +592,8 @@ export function decodeLevel(code) {
     while (/\d/.test(body[i])) n += body[i++];
     const c = body[i++];
     if (!c || !TILE_CHARS.includes(c)) throw new Error("Bad tile");
+    // a pasted code can say "999999999#": check the run length before building the string
+    if (n.length > 6 || s.length + (n ? +n : 1) > w * h) throw new Error("Too long");
     s += c.repeat(n ? +n : 1);
     if (s.length > w * h) throw new Error("Too long");
   }

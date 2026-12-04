@@ -2,12 +2,15 @@
 import { particles, shaker, text, rr, shade, alpha, TAU, clamp } from "../lib/draw.js";
 import { COLS, DEATH, ROW_H, fillField, cellXY, traceShot, resolve, colorsLeft, isLost, count } from "../logic/fizzpop.js";
 
+import { V } from "../lib/safe.js";
 const R = 20, FW = COLS * 2 * R, SHOOT = R + DEATH * ROW_H * R + 2.4 * R, FIELD_H = SHOOT + 2 * R, MAXA = 1.35;
 
 export default {
   size: (aspect) => (aspect < 1.1 ? [FW + 40, Math.round(clamp((FW + 40) / Math.max(aspect, 0.45), FIELD_H + 190, FIELD_H + 330))] : [Math.round(clamp(700 * aspect, 1000, 1300)), Math.round(FIELD_H + 40)]),
   realtime: true,
   touch: "none",
+  // A restored save is checked before create() (lib/safe.js): the grid and ceiling drop drive the shot tracing.
+  validate: (s) => V.arr(s.grid, 1, 16) && s.grid.every((r) => V.ints(r, null, -1, 9) && r.length <= 11) && V.int(s.drop, 0, 16) && V.int(s.shots, 0, 1e6) && V.num(s.score, 0, 1e12) && V.int(s.cur, 0, 9) && V.int(s.next, 0, 9) && V.int(s.level, 1, 1e4),
   create(ctx, saved) {
     const W = ctx.W, H = ctx.H, D = ctx.diff, wide = W > H;
     const NCOL = [4, 5, 6][D], EVERY = [10, 8, 6][D], START_ROWS = [5, 6, 7][D];

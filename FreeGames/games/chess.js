@@ -469,6 +469,8 @@ export default {
     function loadGame(text, quiet = false) {
       const t = String(text || "").trim();
       if (!t) return false;
+      // pasted text, or a "last game" from a restored backup: a very long one would freeze the replay
+      if (t.length > 100000) { if (!quiet) ctx.toast("That game is too long to import"); return false; }
       if (validFEN(t)) { startFen = t; line = []; rebuild(0); if (!quiet) ctx.toast("Position loaded"); ctx.save(); hud(); return true; }
       const r = parsePGN(t);
       if (r.error && !r.moves.length) { ctx.toast(r.error); sfx("error"); return false; }

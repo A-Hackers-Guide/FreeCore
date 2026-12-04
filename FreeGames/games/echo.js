@@ -6,6 +6,7 @@ import { rr, text, circle, particles, shaker, clamp, shade, alpha, TAU } from ".
 import { tone } from "../lib/audio.js";
 import { mem } from "../lib/data.js";
 
+import { V } from "../lib/safe.js";
 const DIRS = ["up", "left", "right", "down"];
 const NOTES = [659.3, 523.3, 392, 261.6]; // E5 C5 G4 C4: a bright, easy-to-tell-apart chord
 const WAVES = ["triangle", "sine", "triangle", "sine"];
@@ -16,6 +17,11 @@ const ADD_TIMEOUT = 8;
 export default {
   size: (aspect) => (aspect > 1.15 ? [Math.round(640 * clamp(aspect, 1.3, 2)), 640] : [600, Math.round(clamp(600 / aspect, 900, 1300))]),
   touch: "none",
+  // A restored save is checked before create() (lib/safe.js): the pattern length drives the sequence.
+  validate(s, ctx) {
+    if (s.match != null) { const m = s.match; return V.obj(m) && V.int(m.players, 2, 6) && V.arr(m.alive, m.players, m.players) && V.int(m.turn, 0, m.players - 1) && V.ints(m.seq, null, 0, 3) && m.seq.length <= 1000 && V.arr(m.out ?? [], 0, 6); }
+    return V.int(s.len, 1, 1000) && V.int(s.best ?? 0, 0, 1000);
+  },
   create(ctx, saved) {
     const pass = ctx.players > 1;
     const speed = ctx.mode === "speed";

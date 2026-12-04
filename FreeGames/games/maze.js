@@ -2,9 +2,10 @@
 // fireflies (each takes 3 s off your time) and find the glowing exit.
 // Mazes come from three generators (logic/maze.js); your best path for a
 // seed + size is kept as a ghost to race next time.
-import { makeLevel, ALGO_NAMES, solve, canMove, step } from "../logic/maze.js";
+import { makeLevel, ALGO_NAMES, solve, canMove, step, SIZES } from "../logic/maze.js";
 import { particles, shaker, text, rr, circle, shade, alpha, clamp, lerp, TAU } from "../lib/draw.js";
 
+import { V } from "../lib/safe.js";
 const DIR_NAMES = ["up", "right", "down", "left"];
 const OPP = { up: "down", down: "up", left: "right", right: "left" };
 const FLY_BONUS = 3, HINT_COST = 10;
@@ -17,6 +18,12 @@ export default {
   touch: "dpad+ab",
   labels: { a: "Hint", b: "Map" },
   swipe: true,
+  // A restored save is checked before create() (lib/safe.js): positions must be cells of this maze.
+  validate(s, ctx) {
+    const n = SIZES[Math.min(2, Math.max(0, ctx.diff | 0))] ?? SIZES[1], N = n * n;
+    return V.int(s.pos ?? 0, 0, N - 1) && V.ints(s.got ?? [], null, 0, N - 1) && (s.got ?? []).length <= N && V.ints(s.explored ?? [], null, 0, N - 1) && (s.explored ?? []).length <= N
+      && V.int(s.hints ?? 0, 0, 1e6) && V.int(s.steps ?? 0, 0, 1e7) && V.arr(s.samples ?? [], 0, 6000) && (s.samples ?? []).every((x) => V.num(x, -1e6, 1e6));
+  },
   create(ctx, saved) {
     const W = ctx.W, H = ctx.H;
     const diff = clamp(ctx.diff | 0, 0, 2);

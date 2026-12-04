@@ -2,6 +2,7 @@
 import { generate, fromSolution, isComplete, isFull } from "../logic/inkwell.js";
 import { rr, text, circle, focusRing, particles, clamp, ease } from "../lib/draw.js";
 
+import { V } from "../lib/safe.js";
 const BG = "#14213a", PAPER = "#fbf6ea", INKC = "#1d2a44", BLACK = "#0d1628", ACCENT = "#5aa9ff", WORD = "#cfe4ff", CUR = "#ffd97a", MUTED = "#8fa3c4";
 const ROWS = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM-"]; // "-" = backspace
 const ACTIONS = [["dir", "⇄ Direction"], ["check", "Check word"], ["reveal", "Reveal letter"]];
@@ -12,6 +13,12 @@ export default {
   size: (aspect) => (aspect > 1.15 ? [1100, 690] : [600, Math.round(clamp(600 / aspect, 1020, 1330))]),
   touch: "none",
   textInput: true,
+  // A restored save is checked before create() (lib/safe.js): the grid size drives every loop.
+  validate(s) {
+    if (!V.int(s.n, 3, 9) || typeof s.sol !== "string" || s.sol.length !== s.n * s.n || !/^[A-Z#]+$/.test(s.sol)) return false;
+    const N = s.n * s.n, bools = (a) => a == null || (V.arr(a, N, N) && a.every((b) => typeof b === "boolean"));
+    return (s.letters == null || (V.arr(s.letters, N, N) && s.letters.every((l) => typeof l === "string" && l.length <= 1))) && bools(s.rev) && bools(s.bad) && (s.cur == null || V.int(s.cur, 0, N - 1));
+  },
   create(ctx, saved) {
     const W = ctx.W, H = ctx.H, wide = W > H;
     const puz = saved && saved.sol ? fromSolution(saved.sol, saved.n) : generate(ctx.rng, ctx.diff);

@@ -6,11 +6,22 @@ import { paint, STYLE_NAMES } from "../logic/jigsaw-art.js";
 import { mulberry32 } from "../lib/rng.js";
 import { text, rr, particles, clamp, TAU } from "../lib/draw.js";
 
+import { V } from "../lib/safe.js";
 const PHOTO_MAX = 1600, SAVE_LIMIT = 400 * 1024;
 
 export default {
   size: (aspect) => (aspect > 1.1 ? [Math.round(Math.min(1500, Math.max(1100, 800 * aspect))), 800] : [560, Math.round(Math.min(1250, Math.max(860, 560 / aspect)))]),
   touch: "none",
+  // A restored save is checked before create() (lib/safe.js): piece counts drive every loop, and a saved
+  // photo must be an image held in the save itself (a data: URL), never an address to fetch.
+  validate(s) {
+    if (s.pieces == null) return true;
+    if (!V.int(s.cols, 2, 40) || !V.int(s.rows, 2, 40) || s.cols * s.rows > 400 || !V.num(s.ph, 0.1, 10)) return false;
+    if (s.photo != null && !(typeof s.photo === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s.photo))) return false;
+    const n = s.cols * s.rows;
+    return V.arr(s.pieces, n, n) && s.pieces.every((p) => Array.isArray(p) && V.int(p[0], 0, s.cols - 1) && V.int(p[1], 0, s.rows - 1) && V.num(p[2], -1e4, 1e4) && V.num(p[3], -1e4, 1e4) && V.int(p[4] ?? 0, 0, 3) && V.int(p[5] ?? 0, -1, 1e6))
+      && (s.order == null || V.ints(s.order, n, 0, n - 1)) && V.obj(s.E);
+  },
   create(ctx, saved) {
     const W = ctx.W, H = ctx.H, wide = W > H;
     const count = J.COUNTS[ctx.diff] ?? 35;

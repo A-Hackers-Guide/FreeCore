@@ -3,6 +3,7 @@ import { makeField, makeSafe, reveal, chord, isWon, neighbours } from "../logic/
 import { rr, text, focusRing, particles, shaker, circle, TAU, shade } from "../lib/draw.js";
 import { fmtTime } from "../lib/runner.js";
 
+import { V } from "../lib/safe.js";
 const NUM = ["", "#2f6fed", "#2e9e4f", "#e5484d", "#6c3fc4", "#b35a00", "#00898a", "#333", "#888"];
 // [cols, rows, mines]; Large flips to portrait on tall screens.
 const LEVELS = [[9, 9, 10], [16, 16, 40], [24, 16, 80]];
@@ -10,6 +11,8 @@ const LEVELS = [[9, 9, 10], [16, 16, 40], [24, 16, 80]];
 export default {
   size: (aspect) => (aspect > 1.15 ? [920, 640] : aspect < 0.8 ? [600, Math.round(Math.min(1100, Math.max(760, 600 / aspect)))] : [700, 720]),
   touch: "none",
+  // A restored save is checked before create() (lib/safe.js): sizes drive every loop here.
+  validate: (s) => V.int(s.w, 5, 40) && V.int(s.h, 5, 40) && V.int(s.n, 1, s.w * s.h - 1) && V.ints(s.mine, s.w * s.h, 0, 1) && V.ints(s.near, s.w * s.h, 0, 8) && V.ints(s.state, s.w * s.h, 0, 255) && (s.start == null || V.int(s.start, 0, s.w * s.h - 1)),
   create(ctx, saved) {
     // Colour-blind palettes: number colours from the safe series (darkened to read on the sand),
     // plain black digits in high contrast; flags / the mine hit use pal.bad.

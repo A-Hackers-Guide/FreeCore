@@ -3,6 +3,7 @@
 import { DIFFS, generate, checkStep, hint, scoreOf, distance, changedAt } from "../logic/rungs.js";
 import { rr, text, circle, particles, clamp, lerp, ease, TAU } from "../lib/draw.js";
 
+import { V } from "../lib/safe.js";
 const ABC = ["ABCDEFG", "HIJKLMN", "OPQRSTU", "VWXYZ"];
 const WOOD = "#b7804a", WOOD2 = "#8a5a2e", SKY1 = "#123a2e", SKY2 = "#0a1f19", CREAM = "#fff6e4", INK = "#24170b", GOLD = "#ffd43b";
 
@@ -10,6 +11,12 @@ export default {
   size: (aspect) => (aspect > 1.15 ? [Math.round(640 * clamp(aspect, 1.4, 2)), 640] : [600, Math.round(clamp(600 / aspect, 940, 1300))]),
   touch: "none",
   textInput: true,
+  // A restored save is checked before create() (lib/safe.js): word length drives the letter grid.
+  validate(s) {
+    const p = s.pz, word = (w) => typeof w === "string" && /^[A-Z]+$/.test(w) && w.length === p.len;
+    return V.obj(p) && V.int(p.len, 3, 7) && word(p.start) && word(p.goal) && V.arr(p.path, 1, 60) && p.path.every(word)
+      && (s.chain == null || (V.arr(s.chain, 0, 500) && s.chain.every(word))) && (s.inp == null || (typeof s.inp === "string" && s.inp.length <= p.len)) && V.int(s.hints ?? 0, 0, 1e4);
+  },
   create(ctx, saved) {
     const st = saved || { pz: generate(ctx.rng, ctx.diff), hints: 0, inp: "" };
     if (!st.chain) st.chain = [st.pz.start];

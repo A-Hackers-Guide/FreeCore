@@ -2,11 +2,17 @@
 import { GRID, ADJ, EDGES, newGame, clone, legalMoves, apply, winner, total, count, phaseOf, millsAt, aiMove } from "../logic/mill.js";
 import { text, rr, circle, shade, alpha, particles, focusRing, clamp, lerp, ease, TAU } from "../lib/draw.js";
 
+import { V } from "../lib/safe.js";
 const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 
 export default {
   size: (aspect) => (aspect < 0.9 ? [600, clamp(Math.round(600 / aspect), 880, 1200)] : [clamp(Math.round(700 * aspect), 1100, 1500), 700]),
   touch: "none",
+  // A restored save is checked before create() (lib/safe.js): men in hand drive the move generation.
+  validate(s) {
+    const ok = (p) => V.obj(p) && V.ints(p.board, 24, 0, 2) && V.int(p.turn, 1, 2) && V.ints(p.hand, 3, 0, 9) && V.int(p.quiet ?? 0, 0, 1e5) && V.int(p.ply ?? 0, 0, 1e6);
+    return ok(s.s) && V.arr(s.undo ?? [], 0, 60) && (s.undo ?? []).every(ok);
+  },
   create(ctx, saved) {
     const W = ctx.W, H = ctx.H, portrait = W < H, ai = ctx.mode === "ai";
     const col = (p) => ctx.pal.players[p - 1];

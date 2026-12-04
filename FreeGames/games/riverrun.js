@@ -3,6 +3,7 @@
 import { BAR, OFF, newPosition, clonePos, sequences, nextMoves, remaining, applyMove, pips, winnerOf, resultKind, evaluate, chooseSequence, shouldDouble, shouldTake, ownAt } from "../logic/riverrun.js";
 import { text, rr, fillRR, circle, shade, alpha, particles, focusRing, ease, lerp, TAU } from "../lib/draw.js";
 
+import { V } from "../lib/safe.js";
 // Canonical (landscape) board geometry. Portrait draws the same board rotated 90°.
 const P = 70, BARW = 64, TRAY = 78, F = 18, D = 62, MID = 64;
 const FIELDW = F * 2 + 12 * P + BARW, BW = FIELDW + TRAY, BH = 720;
@@ -17,6 +18,14 @@ const POINT_COL = [["#d79a55", "#a8682e"], ["#5aa58c", "#2f6f5c"]];
 export default {
   size: (aspect) => (aspect >= 1.15 ? [1280, 780] : [760, Math.round(Math.min(1720, Math.max(1320, 760 / aspect)))]),
   touch: "none",
+  // A restored save is checked before create() (lib/safe.js): checker counts drive the move generation.
+  validate(s) {
+    const pos = (p) => V.obj(p) && V.ints(p.pts, 24, -15, 15) && V.ints(p.bar, 2, 0, 15) && V.ints(p.off, 2, 0, 15);
+    const m = s.match;
+    return pos(s.pos) && (s.turnStart == null || pos(s.turnStart)) && V.int(s.turn, 0, 1) && (s.dice == null || (V.ints(s.dice, null, 1, 6) && s.dice.length <= 4))
+      && V.obj(m) && V.int(m.target, 1, 99) && V.ints(m.score, 2, 0, 999) && V.arr(s.played ?? [], 0, 8) && V.arr(s.lastMoves ?? [], 0, 8)
+      && (s.cube == null || (V.obj(s.cube) && V.int(s.cube.value, 1, 64) && V.int(s.cube.owner, -1, 1))) && V.int(s.firstMoves ?? 0, 0, 1e4);
+  },
   create(ctx, saved) {
     const W = ctx.W, H = ctx.H, wide = W > H;
     const ai = ctx.mode !== "pvp";
