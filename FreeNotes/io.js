@@ -8,13 +8,13 @@ import { bodyOf } from "./lock.js";
 import { parseICS, generateICS } from "./ics.js";
 import { todayYmd } from "./dates.js";
 // sync.js (encryption, peer-to-peer) and vault.js + zip.js load only when used.
-const isEncryptedExport = (d) => d && d.app === "FreeNotes" && d.format === "encrypted" && d.box && d.box.ct;
 const isZip = (f) => /\.zip$/i.test(f.name || "") || f.type === "application/zip" || f.type === "application/x-zip-compressed";
 const encryptedExport = (...a) => import("./sync.js").then((m) => m.encryptedExport(...a));
 const importEncrypted = (...a) => import("./sync.js").then((m) => m.importEncrypted(...a));
 export const exportVault = (...a) => import("./vault.js").then((m) => m.exportVault(...a));
 const importZip = (...a) => import("./vault.js").then((m) => m.importZip(...a));
 import { parseFrontMatter } from "./frontmatter.js";
+import { importKind } from "./securecore.js";
 export { parseFrontMatter };
 
 const safeName = (s) => (String(s || "note").replace(/[\\/:*?"<>|#^[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "note");
@@ -46,6 +46,13 @@ export function exportNoteTxt(n) {
 }
 export async function shareNote(n) {
   const text = noteToMarkdown(n, { frontMatter: false });
+  // Round 7: a locked note's text never goes into a link (it would stay in the
+  // browser history); share sheet or clipboard only.
+  if (n.locked) {
+    if (navigator.share) { try { await navigator.share({ title: noteTitle(n), text }); return; } catch (e) { if (e.name === "AbortError") return; } }
+    try { await navigator.clipboard.writeText(text); toast("Copied the note."); } catch { toast("Couldn't copy."); }
+    return;
+  }
   if (navigator.share) {
     try { await navigator.share({ title: noteTitle(n), text }); return; } catch (e) { if (e.name === "AbortError") return; }
   }
@@ -181,10 +188,12 @@ async function importFilesInner(files) {
         other += r.events + r.todos;
       } else if (/\.json$/i.test(name) || /^\s*[[{]/.test(text)) {
         const data = JSON.parse(text);
-        if (isEncryptedExport(data)) { other += await importEncrypted(data); msgs.push("encrypted FreeNotes export"); }
-        if (data && data.app === "FreeNotes") { other += await importAll(data); msgs.push("FreeNotes backup"); }
-        else if (isKeepNote(data)) { last = await importKeep(data); notes++; }
-        else if (Array.isArray(data) && data.some(isKeepNote)) { for (const o of data.filter(isKeepNote)) { last = await importKeep(o); notes++; } }
+        // Round 7: an encrypted export is only merged (it used to fall through to importAll too)
+        const kind = importKind(data);
+        if (kind === "encrypted") { other += await importEncrypted(data); msgs.push("encrypted FreeNotes export"); }
+        else if (kind === "backup") { other += await importAll(data); msgs.push("FreeNotes backup"); }
+        else if (kind === "keep") { last = await importKeep(data); notes++; }
+        else if (kind === "keep-list") { for (const o of data.filter(isKeepNote)) { last = await importKeep(o); notes++; } }
         else msgs.push(`${name}: not a FreeNotes or Google Keep file`);
       } else {
         last = await importMarkdown(text, name);

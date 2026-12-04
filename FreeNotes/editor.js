@@ -8,7 +8,8 @@ import { h, toast, menu, dialog, promptDialog, debounce, pickFiles, sendToMessen
 import { render, toggleTask, countWords, readingMinutes, headings, stripMarkdown, taskStats, upgradeLazy, loadRenderers, renderersReady } from "./md.js";
 import { state, prefs, saveNote, noteTitle, trashNote, findNoteByTitle, backlinks, snapshot, versions, putFile, fileURL, allFolders, unlocked, on, newNote, blockIndex, getFile } from "./store.js";
 import { ico, ibtn, btn, go, colorDots, plural, popover } from "./ui.js";
-import { setLock, unlockNote, bodyOf, saveLockedBody, removeLock } from "./lock.js";
+import { setLock, unlockNote, bodyOf, saveLockedBody, removeLock, beforeLockAll, changePasscode } from "./lock.js";
+import { opensDirectly } from "./storecore.js";
 import { openSketch, recordVoice, canRecord } from "./media.js";
 import { saveAsTemplate } from "./templates.js";
 import { lineDiff, compact, diffStats } from "./diff.js";
@@ -16,7 +17,8 @@ import { exportNoteMd, exportNoteTxt, printNote, shareNote, noteToMarkdown } fro
 import { slashMenu } from "./slash.js";
 import { outliner } from "./outliner.js";
 import { linkFirstMention, moveBlockLines } from "./outline.js";
-import { goalProgress } from "./writing.js";
+import { goalProgress, addDailyWords, dailyProgress } from "./writing.js";
+import { todayYmd } from "./dates.js";
 import { findBar, canDictate, dictate, prepareRecognizer, stopDictation, writingPanel, mentionsPanel, localGraph, sortableTables, blockHandles, annotateAttachment, exportHtml } from "./edtools.js";
 
 import { hydrateLive } from "./queries.js";
@@ -403,7 +405,13 @@ export function noteEditor(note, { onBack } = {}) {
             ta.value = body; changed(); renderPreview();
             toast("Annotated copy saved in the note. The original image is kept in older versions.");
           } },
-          { label: "Open full size", icon: "image", onclick: async () => { const f = await fileURL(att); if (f) window.open(f.url, "_blank", "noopener"); } },
+          // Round 7: only raster images open in their own tab; an SVG opened as a page could run scripts as FreeNotes
+          { label: "Open full size", icon: "image", onclick: async () => {
+            const f = await fileURL(att);
+            if (!f) return;
+            if (opensDirectly(f.type)) { window.open(f.url, "_blank", "noopener"); return; }
+            dialog({ title: f.name || "Image", wide: true, body: h("div.att-full", h("img", { src: f.url, alt: f.name || "Image" })), actions: [{ label: "Close", value: null, primary: true }] });
+          } },
           ocrAvailable() ? { label: "Copy text from image (on this device)", icon: "copy", onclick: async () => {
             try {
               const rec = await getFile(att);
@@ -428,11 +436,17 @@ export function noteEditor(note, { onBack } = {}) {
       });
     } else hydrateAtts(preview);
   };
+  let lastWords = null; // round 7: daily writing goal counts the words added here
   const updateStats = () => {
     const words = countWords(body);
     const chars = body.length;
     const ts = taskStats(body);
-    stats.textContent = `${plural(words, "word")} · ${plural(chars, "character")} · ${readingMinutes(words)} min read` + (ts.total ? ` · ${ts.done}/${ts.total} done` : "");
+    const today = todayYmd();
+    if (lastWords != null && words > lastWords && !note.trashed) prefs.set("wordsDay", addDailyWords(prefs.get("wordsDay", null), today, words - lastWords));
+    lastWords = words;
+    const daily = dailyProgress(prefs.get("wordsDay", null), today, +prefs.get("dailyWords", 0) || 0);
+    stats.textContent = `${plural(words, "word")} · ${plural(chars, "character")} · ${readingMinutes(words)} min read` + (ts.total ? ` · ${ts.done}/${ts.total} done` : "") +
+      (daily ? ` · today ${daily.n}/${daily.goal} words${daily.done ? " ✓" : ""}` : "");
     const g = goalProgress(words, note.goal);
     goalBox.hidden = !g;
     if (g) goalBox.replaceChildren(h("div.meter", { role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(g.pct), "aria-label": "Word goal" }, h("i", { style: { width: g.pct + "%" }, class: g.done ? "done" : "" })),
@@ -720,6 +734,7 @@ export function noteEditor(note, { onBack } = {}) {
     if (!note.locked) { flush().then(() => setLock(note)).then((ok) => { if (ok) { const ed = noteEditor(note, { onBack }); root.replaceWith(ed); } }); return; }
     menu(e, [
       { label: "Lock now", icon: "lock", onclick: () => { flush().then(() => { unlocked.delete(note.id); const ed = noteEditor(note, { onBack }); root.replaceWith(ed); }); } },
+      { label: "Change passcode…", icon: "lock", onclick: () => flush().then(() => changePasscode(note)) },
       { label: "Remove lock", icon: "unlock", onclick: () => flush().then(() => removeLock(note)).then((ok) => { if (ok) { const ed = noteEditor(note, { onBack }); root.replaceWith(ed); } }) },
     ]);
   }, note.locked ? "on" : "");
@@ -749,7 +764,11 @@ export function noteEditor(note, { onBack } = {}) {
     { label: mode === "outline" ? "Leave outline mode" : "Outline mode", icon: "outline", onclick: () => setMode(mode === "outline" ? prefs.get("mode", "edit") : "outline") },
     "-",
     { label: "Share…", icon: "share", onclick: () => flush().then(() => shareNote(note)) },
-    { label: "Send in FreeMessenger", icon: "chat", onclick: () => flush().then(() => sendToMessenger({ text: noteToMarkdown(note, { frontMatter: false }).slice(0, 6000) })) },
+    { label: "Send in FreeMessenger", icon: "chat", onclick: () => {
+      // Round 7: the text would travel in a link and stay in the browser history
+      if (note.locked) { toast("A locked note's text isn't sent as a link. Use Share or Copy as Markdown instead."); return; }
+      flush().then(() => sendToMessenger({ text: noteToMarkdown(note, { frontMatter: false }).slice(0, 6000) }));
+    } },
     { label: "Copy as Markdown", icon: "copy", onclick: () => navigator.clipboard.writeText(noteToMarkdown(note, { frontMatter: false })).then(() => toast("Copied."), () => toast("Couldn't copy.")) },
     { label: "Download .md", icon: "download", onclick: () => flush().then(() => exportNoteMd(note)) },
     { label: "Download .txt", icon: "download", onclick: () => flush().then(() => exportNoteTxt(note)) },
@@ -783,7 +802,7 @@ export function noteEditor(note, { onBack } = {}) {
       return;
     }
     const s0 = ta.selectionStart, e0 = ta.selectionEnd, had = document.activeElement === ta;
-    body = theirs; ta.value = theirs;
+    body = theirs; ta.value = theirs; lastWords = null; // another tab's words aren't counted twice
     if (document.activeElement !== title) title.value = note.title || "";
     if (had) ta.setSelectionRange(Math.min(s0, theirs.length), Math.min(e0, theirs.length));
     if (ol && mode === "outline") ol.reload();
@@ -791,6 +810,17 @@ export function noteEditor(note, { onBack } = {}) {
     saved.textContent = "Updated from another tab";
     announce("This note was updated from another tab.");
   }));
+
+  // Round 7: "Lock all", the app lock, re-locking after being away or another
+  // tab locking: save what was typed, then swap the open text for the lock screen.
+  if (note.locked) {
+    offs.push(beforeLockAll(() => { if (ol) ol.flush(); return flush(); }));
+    offs.push(on("locked-all", () => {
+      if (unlocked.has(note.id) || !root.isConnected) return;
+      dirty = false; body = ""; ta.value = ""; preview.replaceChildren();
+      root.replaceWith(noteEditor(note, { onBack }));
+    }));
+  }
 
   const top = h("div.editor-top",
     onBack ? ibtn("back", "Back to list", () => { flush(); onBack(); }, "editor-back") : null,

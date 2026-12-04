@@ -5,10 +5,12 @@
 // individual notes (AES-256) or use an encrypted export.
 //
 // The passcode itself is never stored: we keep an AES-GCM box of a fixed
-// text encrypted with a PBKDF2 key from it, and check by decrypting.
+// text encrypted with a PBKDF2 key from it, and check by decrypting. Round 7:
+// a box made with the old key-derivation settings is replaced with one using
+// the current settings after the next correct passcode (crypto.js).
 import { h, toast, dialog } from "../core/core.js";
 import { prefs } from "./store.js";
-import { encrypt, decrypt, b64, unb64, randomBytes } from "./crypto.js";
+import { encrypt, decrypt, b64, unb64, randomBytes, openAndUpgrade } from "./crypto.js";
 import { lockAll } from "./lock.js";
 import { ico } from "./ui.js";
 
@@ -68,7 +70,15 @@ function showOverlay() {
   const tryPass = async (e) => {
     e && e.preventDefault();
     if (!input.value) return;
-    try { if ((await decrypt(input.value, cfg().box)) === MAGIC) { unlocked(); return; } } catch {}
+    try {
+      const r = await openAndUpgrade(input.value, cfg().box);
+      if (r.text === MAGIC) {
+        if (r.box) prefs.set(KEY, { ...cfg(), box: r.box });
+        input.value = "";
+        unlocked();
+        return;
+      }
+    } catch {}
     msg.textContent = "Wrong passcode."; input.select();
   };
   const bio = c.cred && canBiometric() ? h("button.btn.ghost", { type: "button", onclick: () => tryBio(msg) }, h("span", { html: ico("shield"), style: "display:contents" }), "Use this device's unlock") : null;

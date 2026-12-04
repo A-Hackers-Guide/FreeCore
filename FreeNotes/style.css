@@ -1191,3 +1191,14 @@ details.callout[open] > summary.callout-title::after { transform: rotate(90deg);
   html.printing .md .toc { border-color: #999; background: none; }
   html.printing .md .fn-back { display: none; }
 }
+
+/* Round 7: in-app full-size view for images that must not open as a page (SVG) */
+.att-full img { display: block; max-width: 100%; max-height: 75vh; height: auto; margin: 0 auto; }
+/* Round 7: security check-up */
+.sec-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.sec-row { display: flex; gap: 10px; align-items: flex-start; line-height: 1.4; }
+.sec-ic { flex: none; width: 22px; height: 22px; display: inline-flex; }
+.sec-ic svg { width: 22px; height: 22px; fill: currentColor; }
+.sec-ok .sec-ic { color: #2e9d57; }
+.sec-warn .sec-ic { color: #d98a00; }
+.sec-info .sec-ic { color: var(--muted, #888); }

@@ -1,6 +1,7 @@
 // Sync without a server.
 //  1. Encrypted export / import: one file, AES-256-GCM with a key from your
-//     passphrase (PBKDF2, 310k rounds). Move it any way you like.
+//     passphrase (PBKDF2-SHA-256, 600k rounds since round 7; older files made
+//     with 310k still open). Move it any way you like.
 //  2. Merge from a file: bring another device's export in; for every note,
 //     task and event the newer copy wins and nothing is deleted.
 //  3. Direct device-to-device (WebRTC): copy a code from one device to the
@@ -13,6 +14,7 @@ import { h, toast, dialog, downloadBlob, pickFiles, fmt } from "../core/core.js"
 import { prefs, exportAll, mergeAll } from "./store.js";
 import { encrypt, decrypt } from "./crypto.js";
 import { btn, go, plural } from "./ui.js";
+import { chunkFits } from "./securecore.js";
 
 const STUN = [{ urls: "stun:stun.l.google.com:19302" }];
 const MAX_BYTES = 150 * 1024 * 1024; // larger than this: skip and report
@@ -37,6 +39,7 @@ export async function encryptedExport({ versions = false } = {}) {
   const box = await encrypt(pass, JSON.stringify(data));
   const blob = new Blob([JSON.stringify({ app: "FreeNotes", format: "encrypted", exported: new Date().toISOString(), box })], { type: "application/json" });
   downloadBlob(blob, `freenotes-encrypted-${new Date().toISOString().slice(0, 10)}.json`);
+  prefs.set("lastEncExport", Date.now()); // for the security check-up (round 7)
   toast(`Saved an encrypted copy (${fmt.bytes(blob.size)}). Attachments (images, audio) aren't included.`, { ms: 6000 });
 }
 export const isEncryptedExport = (d) => d && d.app === "FreeNotes" && d.format === "encrypted" && d.box && d.box.ct;
@@ -145,7 +148,7 @@ export function syncPage() {
     ch.addEventListener("message", async (e) => {
       if (typeof e.data === "string") {
         const m = JSON.parse(e.data);
-        if (m.t === "start") { expect = m.size; incoming = []; got = 0; }
+        if (m.t === "start") { expect = Math.min(+m.size || 0, MAX_BYTES); incoming = []; got = 0; }
         else if (m.t === "skip") { theirDone = true; say(`The other device's data (${fmt.bytes(m.size)}) is too big for direct sync — skipped. Use an export file.`); finish(); }
         else if (m.t === "end") {
           const all = new Uint8Array(got); let o = 0; for (const c of incoming) { all.set(new Uint8Array(c), o); o += c.byteLength; }
@@ -157,7 +160,11 @@ export function syncPage() {
           } catch (err) { say("Couldn't merge what arrived: " + err.message); }
           theirDone = true; finish();
         }
-      } else { incoming.push(e.data); got += e.data.byteLength; if (expect) say(`Receiving… ${Math.round((got / expect) * 100)}%`); }
+      } else {
+        // Round 7: never buffer more than the announced size (capped), so a bad peer can't fill memory
+        if (!chunkFits(got, e.data.byteLength, expect, MAX_BYTES, CHUNK)) { say("The other device sent more than it announced — stopped."); incoming = []; got = 0; close(); return; }
+        incoming.push(e.data); got += e.data.byteLength; if (expect) say(`Receiving… ${Math.round((got / expect) * 100)}%`);
+      }
     });
   };
   const startHost = async () => {

@@ -50,3 +50,22 @@ export function assignInPlace(target, src) {
   for (const k of Object.keys(target)) if (!(k in src)) delete target[k];
   return Object.assign(target, src);
 }
+
+/* -------------------------------------------- attachment types (round 7) */
+// Attachments keep their type only when it's an image or audio type; anything
+// else (text/html, application/xhtml+xml, text/xml, an empty type…) becomes
+// opaque bytes so a stored file can never be opened as a page of this site.
+// A missing type is filled in from the file extension for the known kinds.
+const SAFE_BASE = /^(image\/(png|jpeg|gif|webp|bmp|avif|svg\+xml|x-icon|vnd\.microsoft\.icon|heic|heif)|audio\/[a-z0-9.+-]+|video\/(webm|mp4|ogg|quicktime))$/;
+const BY_EXT = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", avif: "image/avif", svg: "image/svg+xml",
+  mp3: "audio/mpeg", m4a: "audio/mp4", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", wav: "audio/wav", webm: "audio/webm" };
+export function safeAttachmentType(type, name = "") {
+  const t = String(type || "").toLowerCase().trim();
+  const base = t.split(";")[0].trim();
+  if (base && SAFE_BASE.test(base)) return t;
+  if (!base) { const ext = (/\.([a-z0-9]+)$/i.exec(String(name)) || [])[1]; const g = ext && BY_EXT[ext.toLowerCase()]; if (g) return g; }
+  return "application/octet-stream";
+}
+// May this attachment be opened in its own tab? Only raster images and audio:
+// an SVG opened as a page can run scripts as this site (shown in-app instead).
+export const opensDirectly = (type) => /^(image\/(png|jpeg|gif|webp|bmp|avif)|audio\/)/i.test(String(type || ""));

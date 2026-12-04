@@ -9,7 +9,8 @@ import { nextOccurrence } from "./recur.js";
 import { extractBlocks } from "./outline.js";
 import { mergeRecords, mergeMeta } from "./merge.js";
 import { decryptWith } from "./crypto.js";
-import { nextVersions, writeErrorMessage, assignInPlace, mergeVersionLists } from "./storecore.js";
+import { lockedWithHistory } from "./securecore.js";
+import { nextVersions, writeErrorMessage, assignInPlace, mergeVersionLists, safeAttachmentType } from "./storecore.js";
 export { nextVersions, writeErrorMessage, assignInPlace };
 
 const rawDB = openDB("freenotes", ["notes", "tasks", "events", "versions", "meta"]);
@@ -72,6 +73,7 @@ export async function load() {
   if (!state.lists.includes("Inbox")) state.lists.unshift("Inbox");
   state.loaded = true;
   await purgeTrash();
+  await purgeLockedHistory();
   emit("loaded");
 }
 export const saveMeta = (k) => { emit("meta:" + k, state[k]); return db.put("meta", k, state[k]).then((r) => { announce("meta", k); return r; }); };
@@ -85,7 +87,7 @@ export const TAB_ID = uid();
 const bc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("freenotes-data") : null;
 let muted = 0; // bulk imports announce once ("all") at the end
 export function announce(kind, id, extra = {}) {
-  if (!bc || (muted && kind !== "all")) return;
+  if (!bc || (muted && kind !== "all" && kind !== "lock")) return;
   try { bc.postMessage({ from: TAB_ID, kind, id, ...extra }); } catch {}
 }
 async function refreshLockedCopy(n) {
@@ -115,6 +117,9 @@ export async function applyRemote(msg) {
     emit("meta:" + id, state[id]);
     emit("remote", { kind, id });
     if (id === "lists") emit("tasks"); else if (id === "categories") emit("events"); else if (id === "folders" || id === "smart" || id === "templates") emit("notes");
+  } else if (kind === "lock") {
+    // "Lock all" (or the app lock) in another tab locks this tab's notes too (round 7)
+    if (unlocked.size) (await import("./lock.js")).forgetUnlocked();
   } else if (kind === "all") {
     await reloadAll();
     emit("remote", { kind });
@@ -239,7 +244,9 @@ const snapQueue = new Map(); // one snapshot write per note at a time
 export function snapshot(n, force = false) {
   if (n.locked) return Promise.resolve();
   const run = async () => {
+    if (n.locked) return; // locked while this snapshot waited
     const list = (await db.get("versions", n.id)) || [];
+    if (n.locked) return;
     const next = nextVersions(list, n, force);
     if (next.length === list.length && next[next.length - 1] === list[list.length - 1]) return;
     await db.put("versions", n.id, next);
@@ -248,12 +255,29 @@ export function snapshot(n, force = false) {
   snapQueue.set(n.id, p.catch(() => {}));
   return p;
 }
+// Round 7: notes locked before this round kept their plain-text version
+// history; drop it once (and whenever a locked note arrives from a merge).
+export async function purgeLockedHistory(ids = null) {
+  const list = ids || [...state.notes.values()].filter((n) => n.locked).map((n) => n.id);
+  if (!list.length) return 0;
+  let k = 0;
+  const todo = ids ? list : lockedWithHistory([...state.notes.values()], await db.keys("versions").catch(() => []));
+  for (const id of todo) {
+    try { await rawDB.del("versions", id); k++; } catch {}
+  }
+  return k;
+}
 export const versions = async (id) => ((await db.get("versions", id)) || []).slice().reverse();
 
 /* -------------------------------------------------------------- attachments */
+// Round 7: only image and audio types are kept as they are; anything else is
+// stored as opaque bytes, so an attachment can never be opened as a web page
+// (an .html or .xhtml file would run its scripts as FreeNotes).
 export async function putFile(blob, name = "") {
   const id = uid();
-  await filesDB.put("files", id, { blob, name, type: blob.type, size: blob.size, t: Date.now() });
+  const type = safeAttachmentType(blob.type, name);
+  if (type !== blob.type) blob = new Blob([blob], { type });
+  await filesDB.put("files", id, { blob, name, type, size: blob.size, t: Date.now() });
   return id;
 }
 const urlCache = new Map();
@@ -360,7 +384,9 @@ export async function importAll(data) {
 }
 async function importAllInner(data) {
   let n = 0;
-  for (const x of data.notes || []) { if (!x.id) continue; await saveNote(x, { touch: false, quiet: true }); n++; }
+  const lockedIn = [];
+  for (const x of data.notes || []) { if (!x.id) continue; await saveNote(x, { touch: false, quiet: true }); n++; if (x.locked) lockedIn.push(x.id); }
+  await purgeLockedHistory(lockedIn);
   for (const x of data.tasks || []) { if (!x.id) continue; await saveTask(x, true); n++; }
   for (const x of data.events || []) { if (!x.id) continue; state.events.set(x.id, x); await db.put("events", x.id, x); n++; }
   for (const k of ["folders", "templates", "lists", "categories"]) if (Array.isArray(data[k])) {
@@ -381,6 +407,7 @@ async function mergeAllInner(data) {
   const res = { notes: 0, tasks: 0, events: 0, meta: 0, skipped: 0 };
   const n = mergeRecords(state.notes, data.notes);
   for (const x of n.write) { derive(x); state.notes.set(x.id, x); await db.put("notes", x.id, x); }
+  await purgeLockedHistory(n.write.filter((x) => x.locked).map((x) => x.id));
   const t = mergeRecords(state.tasks, data.tasks);
   for (const x of t.write) { state.tasks.set(x.id, x); await db.put("tasks", x.id, x); }
   const e = mergeRecords(state.events, data.events);
@@ -403,7 +430,7 @@ async function importVersions(hist) {
   if (!hist || typeof hist !== "object") return 0;
   let k = 0;
   for (const [id, list] of Object.entries(hist)) {
-    if (!state.notes.has(id) || !Array.isArray(list)) continue;
+    if (!state.notes.has(id) || state.notes.get(id).locked || !Array.isArray(list)) continue;
     const merged = mergeVersionLists(await db.get("versions", id), list);
     if (merged.length) { await db.put("versions", id, merged); k++; }
   }

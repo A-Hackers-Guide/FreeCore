@@ -77,3 +77,17 @@ export function htmlDocument(title, md, { word = false, resolveWiki } = {}) {
   const head = word ? `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">` : `<!doctype html><html lang="en">`;
   return `${head}<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${DOC_CSS}</style></head><body><h1>${escapeHtml(title)}</h1>\n${body}\n</body></html>`;
 }
+
+/* ------------------------------------------- daily writing goal (round 7) */
+// Words added today across all notes: each save adds what the note grew by
+// (deleting text never takes away from today's count). log = { d, n }.
+export function addDailyWords(log, today, delta) {
+  const cur = log && log.d === today ? log : { d: today, n: 0 };
+  return delta > 0 ? { d: today, n: cur.n + Math.round(delta) } : cur;
+}
+// → null (no goal) or { n, goal, pct, done }
+export function dailyProgress(log, today, goal) {
+  if (!goal || goal <= 0) return null;
+  const n = log && log.d === today ? log.n : 0;
+  return { n, goal, pct: Math.min(100, Math.round((n / goal) * 100)), done: n >= goal };
+}

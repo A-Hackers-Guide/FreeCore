@@ -63,8 +63,11 @@ export function upgradeLazy(root) {
 export const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const escAttr = escapeHtml;
 
+// Round 7: browsers drop control characters and spaces around a URL (and tabs /
+// newlines inside it), so "\u0001javascript:…" ran script on click. They're
+// removed before the scheme is checked, and the cleaned URL is what we emit.
 export function safeUrl(url) {
-  const u = String(url || "").trim();
+  const u = String(url || "").replace(/[\u0000-\u0020\u007f-\u009f]+/g, "");
   if (/^(https?:|mailto:|tel:|att:|#)/i.test(u)) return u;
   if (/^data:image\/(png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(u)) return u;
   if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) return u; // relative
@@ -76,9 +79,24 @@ const TAG_RE = /(^|[\s(])#([\p{L}_][\p{L}\p{N}_\-/]*)/gu;
 const URL_RE = /(^|[\s(])(https?:\/\/[^\s<]*[^\s<.,:;"')\]!?*_~])/g;
 
 // ---------------------------------------------------------------- inline
+// Finished HTML pieces are parked in a stash and stand in the text as
+// \u0000N\u0001 markers until the end. Round 7 (XSS fix): a marker that ends up
+// inside an attribute (a link's URL or title, a wiki target, an image's alt…)
+// used to be swapped for the parked HTML, whose quotes then closed the
+// attribute and let the rest become new attributes, e.g. an event handler.
+// Attribute values now get the marker's plain text instead (attr()), nested
+// inline() calls share one stash (they used to print "undefined"), and
+// control markers typed into a note are replaced before rendering (render()).
+const MARK = /\u0000(\d+)\u0001/g;
+const unescapeHtml = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]);
+const htmlText = (html) => unescapeHtml(String(html).replace(/<[^>]*>/g, ""));
+export const cleanControls = (s) => String(s ?? "").replace(/[\u0000\u0001]/g, "\uFFFD");
 function inline(src, ctx) {
-  const stash = [];
+  const stash = ctx.stash || [];
+  if (!ctx.stash) ctx = { ...ctx, stash };
   const put = (html) => "\u0000" + (stash.push(html) - 1) + "\u0001";
+  const plain = (v) => { let x = String(v ?? ""); for (let k = 0; k < 5 && x.includes("\u0000"); k++) x = x.replace(MARK, (_, i) => htmlText(stash[+i] ?? "")); return x.replace(/[\u0000\u0001]/g, ""); };
+  const attr = (v) => escAttr(plain(v));
   let s = String(src);
   // One left-to-right pass for code spans and $inline math$ BEFORE backslash
   // escapes, so "\\" (a matrix row break) and "\{" reach the maths renderer
@@ -90,44 +108,44 @@ function inline(src, ctx) {
   s = s.replace(first, (m, b, c, tex) => (b ? codeHtml(c) : tex != null ? put(renderMath(tex, false)) : m));
   s = s.replace(/\\([\\`*_{}[\]()#+\-.!~=|<>$])/g, (_, c) => put(escapeHtml(c)));
   // block id marker at the end of a line: hidden anchor
-  s = s.replace(/\s\^([a-z0-9][a-z0-9-]{3,31})\s*$/i, (_, id) => put(`<span class="block-id" id="blk-${escAttr(id)}" data-block="${escAttr(id)}"></span>`));
+  s = s.replace(/\s\^([a-z0-9][a-z0-9-]{3,31})\s*$/i, (_, id) => put(`<span class="block-id" id="blk-${attr(id)}" data-block="${attr(id)}"></span>`));
   // block references ((id))
   s = s.replace(/\(\(([a-z0-9][a-z0-9-]{3,31})\)\)/gi, (m, id) => {
     const b = ctx.resolveBlock ? ctx.resolveBlock(id) : null;
     if (!b) return put(`<span class="blockref missing" title="Block not found">((${escapeHtml(id)}))</span>`);
-    return put(`<a class="blockref" href="${escAttr(b.href)}" data-block="${escAttr(id)}" title="${escAttr(b.from || "")}">${inline(b.text, { ...ctx, resolveBlock: null, wikiLinks: null })}</a>`);
+    return put(`<a class="blockref" href="${attr(b.href)}" data-block="${attr(id)}" title="${attr(b.from || "")}">${inline(cleanControls(b.text), { ...ctx, resolveBlock: null, wikiLinks: null })}</a>`);
   });
   // images ![alt](src "title")
-  s = s.replace(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"([^"]*)")?\s*\)/g, (_, alt, url, title) => put(image(alt, url, title)));
+  s = s.replace(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"([^"]*)")?\s*\)/g, (_, alt, url, title) => put(image(plain(alt), plain(url), title == null ? title : plain(title))));
   // footnote references [^id] (only when the note defines that footnote; round 6)
   if (ctx.fn) s = s.replace(/\[\^([^\]\s]{1,40})\]/g, (m, id) => {
     if (!ctx.fn.defs.has(id)) return m;
     let k = ctx.fn.order.indexOf(id);
     const first = k < 0;
     if (first) k = ctx.fn.order.push(id) - 1;
-    const p = escAttr(ctx.fn.prefix);
-    return put(`<sup class="fn-ref"><a href="#${p}fn-${escAttr(id)}"${first ? ` id="${p}fnref-${escAttr(id)}"` : ""} data-fn="${p}fn-${escAttr(id)}" aria-label="Footnote ${k + 1}">${k + 1}</a></sup>`);
+    const p = attr(ctx.fn.prefix);
+    return put(`<sup class="fn-ref"><a href="#${p}fn-${attr(id)}"${first ? ` id="${p}fnref-${attr(id)}"` : ""} data-fn="${p}fn-${attr(id)}" aria-label="Footnote ${k + 1}">${k + 1}</a></sup>`);
   });
   // wiki links [[Target#heading|alias]]
   s = s.replace(/\[\[([^\]|#\n]+)(?:#([^\]|\n]+))?(?:\|([^\]\n]+))?\]\]/g, (_, target, head, alias) => {
-    target = target.trim();
+    target = plain(target).trim();
     const r = ctx.resolveWiki ? ctx.resolveWiki(target) : null;
     const label = escapeHtml((alias || target + (head ? " › " + head : "")).trim());
     const href = r && r.href ? r.href : "#/wiki/" + encodeURIComponent(target);
     ctx.wikiLinks && ctx.wikiLinks.push(target);
-    return put(`<a class="wiki${r ? "" : " missing"}" data-wiki="${escAttr(target)}" href="${escAttr(href)}">${label}</a>`);
+    return put(`<a class="wiki${r ? "" : " missing"}" data-wiki="${attr(target)}" href="${attr(href)}">${label}</a>`);
   });
   // links [text](url "title")
   s = s.replace(/\[((?:[^\]\\]|\\.)+)\]\(\s*<?([^)\s>]+)>?(?:\s+"([^"]*)")?\s*\)/g, (_, text, url, title) => {
-    const href = safeUrl(url);
-    const ext = /^https?:/i.test(href);
-    return put(`<a href="${escAttr(href)}"${title ? ` title="${escAttr(title)}"` : ""}${ext ? ' target="_blank" rel="noopener noreferrer"' : ""}>${inline(text, { ...ctx, wikiLinks: null })}</a>`);
+    const href = safeUrl(plain(url));
+    const ext = /^(https?:)?\/\//i.test(href); // web links (also "//host/…") open in a new tab, without opener or referrer
+    return put(`<a href="${attr(href)}"${title ? ` title="${attr(title)}"` : ""}${ext ? ' target="_blank" rel="noopener noreferrer"' : ""}>${inline(text, { ...ctx, wikiLinks: null })}</a>`);
   });
   // autolinks <https://…> and bare URLs
-  s = s.replace(/<(https?:\/\/[^>\s]+)>/g, (_, u) => put(`<a href="${escAttr(u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(u)}</a>`));
-  s = s.replace(URL_RE, (_, pre, u) => pre + put(`<a href="${escAttr(u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(u)}</a>`));
+  s = s.replace(/<(https?:\/\/[^>\s]+)>/g, (_, u) => put(`<a href="${attr(u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(plain(u))}</a>`));
+  s = s.replace(URL_RE, (_, pre, u) => pre + put(`<a href="${attr(u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(plain(u))}</a>`));
   // #tags
-  if (ctx.tags !== false) s = s.replace(TAG_RE, (_, pre, t) => pre + put(`<a class="tag" data-tag="${escAttr(t.toLowerCase())}" href="#/notes?tag=${encodeURIComponent(t.toLowerCase())}">#${escapeHtml(t)}</a>`));
+  if (ctx.tags !== false) s = s.replace(TAG_RE, (_, pre, t) => pre + put(`<a class="tag" data-tag="${attr(t.toLowerCase())}" href="#/notes?tag=${encodeURIComponent(t.toLowerCase())}">#${escapeHtml(t)}</a>`));
   s = escapeHtml(s);
   // emphasis (on escaped text; placeholders are untouched)
   s = s.replace(/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/g, "<strong><em>$1</em></strong>");
@@ -358,8 +376,8 @@ function list(lines, start, ctx) {
 // renderMarkdown(src, { resolveWiki(target) → { href } | null, tags: true, readOnly })
 // Returns { html, wikiLinks } (wikiLinks: targets in the order they appear).
 export function render(src, opts = {}) {
-  const ctx = { ...opts, wikiLinks: [] };
-  let lines = String(src || "").replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n").map((t, ln) => ({ t, ln }));
+  const ctx = { ...opts, wikiLinks: [], stash: null };
+  let lines = cleanControls(src || "").replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n").map((t, ln) => ({ t, ln }));
   // Round 6: footnote definitions ("[^id]: text", continued by indented lines)
   // and the headings a [TOC] block lists, both found outside code fences.
   const fn = { defs: new Map(), order: [], prefix: String(opts.idPrefix || "") };

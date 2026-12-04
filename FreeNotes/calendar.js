@@ -11,7 +11,7 @@ import { importDialog, exportICS } from "./io.js";
 import { parseQuickAdd } from "./nlp.js";
 import { subEvents, manageSubscriptions, showSubEvent } from "./subs.js";
 import { freeSlots, slotText } from "./track.js";
-import { tzOccurrence } from "./ics.js";
+import { tzOccurrence, detachOccurrence } from "./ics.js";
 
 const HOUR = 48; // px per hour in week/day views
 const weekStart = () => prefs.get("weekStart", 1);
@@ -119,9 +119,9 @@ function evChip(x, d) {
   const e = x.ev;
   const multi = x.date !== x.end;
   const c = h("button.chip-ev", { type: "button", style: { "--ec": colorOf(e) }, class: e.allDay || multi ? "allday" : "", title: e.title + (e.location ? " · " + e.location : ""), draggable: device.touch ? null : "true",
-    onclick: (ev) => { ev.stopPropagation(); editEvent(e, x.date); } },
+    onclick: (ev) => { ev.stopPropagation(); editEvent(e, x.date, x.rdate); } },
     !e.allDay && e.startTime && d === x.date ? h("span.ev-time", fmtTime(e.startTime)) : null, h("span.ellipsis", e.title || "(No title)"), e.recur ? h("span.ev-rep", { html: ico("repeat") }) : null);
-  c.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/x-freeevent", JSON.stringify({ id: e.id, date: x.date })); ev.dataTransfer.effectAllowed = "move"; });
+  c.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/x-freeevent", JSON.stringify({ id: e.id, date: x.date, rdate: x.rdate || x.date })); ev.dataTransfer.effectAllowed = "move"; });
   return c;
 }
 function taskChip(t) {
@@ -145,8 +145,10 @@ function dropTarget(el, onEvent, time) {
     }
   });
 }
-// Move one occurrence (or a whole single event) to a new date/time.
-async function moveInstance({ id, date }, toDate, toTime) {
+// Move one occurrence (or a whole single event) to a new date/time. `date` is
+// the day the occurrence is shown on, `rdate` the day its rule gives (they
+// differ for a time-zone event in a DST week; round 7).
+async function moveInstance({ id, date, rdate }, toDate, toTime) {
   const e = state.events.get(id);
   if (!e) return;
   const delta = daysBetween(date, toDate);
@@ -165,10 +167,10 @@ async function moveInstance({ id, date }, toDate, toTime) {
     const which = await dialog({ title: "Move repeating event", body: "Move only this occurrence, or the whole series?", actions: [{ label: "Cancel", value: null }, { label: "Whole series", value: "all" }, { label: "Only this one", value: "one", primary: true }] });
     if (!which) return;
     if (which === "one") {
-      e.exdates = [...(e.exdates || []), date];
+      const { exdate, single } = detachOccurrence(e, rdate || date, toDate, toTime);
+      e.exdates = [...new Set([...(e.exdates || []), exdate])];
       await saveEvent(e);
-      const single = { ...e, id: uid(), uid: null, recur: null, exdates: [], start: date, end: addDays(date, daysBetween(e.start, e.end || e.start)) };
-      apply(single, { start: date, end: single.end });
+      single.id = uid();
       await saveEvent(single);
       haptic("success");
       return;
@@ -215,7 +217,7 @@ function timeGrid(days) {
     for (const it of layoutColumns(timed)) {
       const e = it.x.ev;
       const block = h("button.tg-ev", { type: "button", style: { top: (it.s / 60) * HOUR + "px", height: Math.max(20, ((it.e - it.s) / 60) * HOUR - 2) + "px", left: `calc(${(it.col / it.cols) * 100}% + 2px)`, width: `calc(${100 / it.cols}% - 4px)`, "--ec": colorOf(e) },
-        title: `${e.title} · ${fmtTime(e.startTime)}–${fmtTime(e.endTime)}`, onclick: (ev) => { if (block.dataset.dragged) { delete block.dataset.dragged; return; } ev.stopPropagation(); editEvent(e, it.x.date); } },
+        title: `${e.title} · ${fmtTime(e.startTime)}–${fmtTime(e.endTime)}`, onclick: (ev) => { if (block.dataset.dragged) { delete block.dataset.dragged; return; } ev.stopPropagation(); editEvent(e, it.x.date, it.x.rdate); } },
         h("b.ellipsis", e.title || "(No title)"), h("span.small", `${fmtTime(e.startTime)} – ${fmtTime(e.endTime)}`), e.location ? h("span.small.ellipsis", e.location) : null);
       if (!device.touch) dragBlock(block, it.x, it.s);
       col.append(block);
@@ -264,7 +266,7 @@ function dragBlock(block, x, startMin) {
       grid.querySelectorAll(".drop").forEach((c) => c.classList.remove("drop"));
       if (!moved) return;
       block.dataset.dragged = "1";
-      moveInstance({ id: x.ev.id, date: x.rdate || x.date }, target ? target.dataset.date : x.date, hhmm(newMin));
+      moveInstance({ id: x.ev.id, date: x.date, rdate: x.rdate || x.date }, target ? target.dataset.date : x.date, hhmm(newMin));
     };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
@@ -389,7 +391,7 @@ function agendaView(from) {
       h("h2.group-title", relDay(d), h("span.small.muted", " " + fmtDate(d, { weekday: "short", month: "short", day: "numeric" }))),
       h("div.list", evs.map((x) => {
         const e = x.ev;
-        return h("button.item.ag-item", { type: "button", onclick: () => editEvent(e, x.date), style: { "--ec": colorOf(e) } },
+        return h("button.item.ag-item", { type: "button", onclick: () => editEvent(e, x.date, x.rdate), style: { "--ec": colorOf(e) } },
           h("span.ag-bar"),
           h("div.meta", h("div.title", e.title || "(No title)"), h("div.sub", (e.allDay || !e.startTime ? "All day" : `${fmtTime(e.startTime)} – ${fmtTime(e.endTime)}`) + (e.location ? " · " + e.location : "") + (e.recur ? " · " + describeRule(e.recur) : ""))),
           h("span.small.muted", e.category || ""));
@@ -402,7 +404,8 @@ function agendaView(from) {
 }
 
 /* ------------------------------------------------------------ event editor */
-export async function editEvent(e, occurrence) {
+// `occurrence` = the day shown, `rdate` = the rule's day for it (EXDATE; round 7).
+export async function editEvent(e, occurrence, rdate) {
   if (e && e._src) e = e._src; // an occurrence copy (see instances)
   if (e.readOnly) return showSubEvent(e);
   const isNew = !state.events.has(e.id);
@@ -459,7 +462,7 @@ export async function editEvent(e, occurrence) {
     if (e.recur && occurrence) {
       const which = await dialog({ title: "Delete repeating event", body: "Delete only this occurrence, or every occurrence?", actions: [{ label: "Cancel", value: null }, { label: "All", value: "all", danger: true }, { label: "Only this one", value: "one", primary: true }] });
       if (!which) return;
-      if (which === "one") { e.exdates = [...(e.exdates || []), occurrence]; await saveEvent(e); toast("Occurrence deleted."); return; }
+      if (which === "one") { e.exdates = [...new Set([...(e.exdates || []), rdate || occurrence])]; await saveEvent(e); toast("Occurrence deleted."); return; }
     }
     await deleteEvent(e);
     toast(`Deleted “${e.title}”`, { action: "Undo", onAction: () => saveEvent(e) });

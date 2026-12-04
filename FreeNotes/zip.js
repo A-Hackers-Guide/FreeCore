@@ -27,7 +27,26 @@ async function pump(u8, Kind) {
   return new Uint8Array(await new Response(s).arrayBuffer());
 }
 export const deflateRaw = (u8) => pump(u8, globalThis.CompressionStream);
-export const inflateRaw = (u8) => pump(u8, globalThis.DecompressionStream);
+// Round 7: unpacking stops once `max` bytes come out, so a tiny "zip bomb"
+// can't fill the memory of the tab.
+export async function inflateRaw(u8, max = Infinity) {
+  if (!Number.isFinite(max)) return pump(u8, globalThis.DecompressionStream);
+  const reader = new Blob([u8]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+  const parts = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) { reader.cancel().catch(() => {}); throw new Error("A file in the zip is too big to unpack"); }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+export const ZIP_LIMITS = { entry: 256 * 1024 * 1024, total: 1024 * 1024 * 1024 };
 
 // MS-DOS date/time
 function dosTime(d) {
@@ -73,7 +92,8 @@ export async function makeZip(entries, { deflate = true } = {}) {
   return out;
 }
 
-export async function readZip(input) {
+export async function readZip(input, { maxEntry = ZIP_LIMITS.entry, maxTotal = ZIP_LIMITS.total } = {}) {
+  let total = 0;
   const u8 = input instanceof Uint8Array ? input : new Uint8Array(input);
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   // find the end-of-central-directory record (scan back over a possible comment)
@@ -99,8 +119,10 @@ export async function readZip(input) {
     if (method === 0) data = comp.slice();
     else if (method === 8) {
       if (!canStream("DecompressionStream")) throw new Error("This browser can't unzip compressed files");
-      data = await inflateRaw(comp);
+      data = await inflateRaw(comp, Math.min(maxEntry, maxTotal - total));
     } else continue; // unsupported method: skip the entry
+    total += data.length;
+    if (total > maxTotal) throw new Error("The zip unpacks to more than " + Math.round(maxTotal / 1048576) + " MB");
     out.push({ name, data });
   }
   return out;

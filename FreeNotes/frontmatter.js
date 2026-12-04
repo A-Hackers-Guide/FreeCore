@@ -23,6 +23,7 @@ export function parseFrontMatter(text) {
   for (let i = 0; i < lines.length; i++) {
     const k = /^(\w[\w-]*):\s*(.*)$/.exec(lines[i]);
     if (!k) continue;
+    if (/^(__proto__|constructor|prototype)$/i.test(k[1])) continue; // round 7: never touch the object's prototype
     let v = k[2].trim();
     if (/^\{.*\}$/.test(v)) { try { v = JSON.parse(v); } catch {} }
     else if (/^\[.*\]$/.test(v)) v = yamlList(v.slice(1, -1));

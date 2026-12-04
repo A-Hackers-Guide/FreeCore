@@ -126,6 +126,32 @@ export function tzOccurrence(ev, d) {
   const total = minutes(loc.time) + (ev.tzDur ?? 60);
   return { date: loc.date, startTime: loc.time, end: addDays(loc.date, Math.floor(total / 1440)), endTime: hhmm(total) };
 }
+// Round 7: "move only this occurrence" of a repeating event. `rdate` is the
+// day the rule produced (what EXDATE must name); with a time zone the
+// occurrence can show on another local day and at another local time than the
+// first one (a DST week), so the stand-alone copy starts from where that
+// occurrence really is, and `toDate` (the day it was dropped on) is measured
+// from the day it was shown on. Before, the series kept the occurrence (the
+// shown day was excluded instead of the rule's day) or the copy landed a day
+// off / at the first occurrence's time.
+// → { exdate, single } (single has no id, rule or time-zone fields)
+export function detachOccurrence(e, rdate, toDate = null, toTime = null) {
+  const span = daysBetweenYmd(e.start, e.end || e.start);
+  const z = e.tz && e.recur ? tzOccurrence(e, rdate) : null;
+  const occ = z ? { start: z.date, end: z.end, startTime: z.startTime, endTime: z.endTime }
+    : { start: rdate, end: addDays(rdate, span), startTime: e.startTime || null, endTime: e.endTime || null };
+  const delta = toDate ? daysBetweenYmd(occ.start, toDate) : 0;
+  const single = { ...e, uid: null, recur: null, exdates: [], ...occ, start: addDays(occ.start, delta), end: addDays(occ.end, delta) };
+  delete single.id; delete single.tz; delete single.tzTime; delete single.tzShift; delete single.tzDur; delete single._src;
+  if (toTime && !single.allDay) {
+    const dur = occ.startTime && occ.endTime ? minutes(occ.endTime) - minutes(occ.startTime) + daysBetweenYmd(occ.start, occ.end) * 1440 : 60;
+    const endM = minutes(toTime) + dur;
+    single.startTime = toTime;
+    single.end = addDays(single.start, Math.floor(endM / 1440));
+    single.endTime = hhmm(endM);
+  }
+  return { exdate: rdate, single };
+}
 const utcDay = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
 const daysBetweenYmd = (a, b) => Math.round((utcDay(b) - utcDay(a)) / 864e5);
 // ISO 8601 duration → minutes ("P1D", "PT1H30M", "-PT15M")

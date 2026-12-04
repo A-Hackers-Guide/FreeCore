@@ -9,6 +9,7 @@ import { h, toast, menu, uid, confirmDialog, promptDialog, dialog, device, debou
 import { groupMembers, boundsOf, toJSONCanvas, fromJSONCanvas, canvasSVG, safeColor } from "./canvascore.js";
 import { state, saveMeta, noteTitle, liveNotes, newNote, saveNote, on } from "./store.js";
 import { stripMarkdown } from "./md.js";
+import { isWebUrl } from "./securecore.js";
 import { renderNote } from "./editor.js";
 import { ico, ibtn, btn, go, emptyState, plural } from "./ui.js";
 
@@ -100,6 +101,8 @@ export function canvasPage(params) {
     if (it.type === "link") {
       if (!it.url) return '<p class="muted">Double-click to add a link</p>';
       let host = it.url; try { host = new URL(it.url).hostname.replace(/^www\./, ""); } catch {}
+      // Round 7: canvases also arrive from backups / other devices; only web links become links
+      if (!isWebUrl(it.url)) return `<p>${escape(it.title || it.url)}</p>`;
       return `<p class="cv-linkhost">${escape(host)}</p><p><a href="${escape(it.url)}" target="_blank" rel="noopener noreferrer">${escape(it.title || it.url)}</a></p>`;
     }
     return it.text ? renderNote(it.text, { readOnly: true, lines: false }).html : '<p class="muted">Double-click to write</p>';

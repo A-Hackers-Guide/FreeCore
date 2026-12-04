@@ -5,7 +5,7 @@
 //
 // Everything is stored on this device only (IndexedDB "freenotes" +
 // "freenotes-files", localStorage "freenotes.*"). Nothing is uploaded.
-import { h, shell, makeRouter, boot, shortcut, extraSettings, registerCommand, toast, confirmDialog, device, gamepadMap, storageInfo, fmt, persistStorage, openPalette } from "../core/core.js";
+import { h, shell, makeRouter, boot, shortcut, extraSettings, registerCommand, toast, confirmDialog, promptDialog, device, gamepadMap, storageInfo, fmt, persistStorage, openPalette } from "../core/core.js";
 import { state, prefs, load, on, newNote, saveNote, wipeAll, newTask } from "./store.js";
 import { notesPage, notesView, notesMounted } from "./notes.js";
 import { tasksPage, openTask, VIEWS, deleteListDialog } from "./tasks.js";
@@ -262,7 +262,7 @@ cmd("calendar", "Calendar", "history", () => go("#/calendar"), { key: "G C" });
 cmd("import", "Import notes (.md, .txt, Google Keep, .json, .ics)", "upload", importDialog, { keywords: ["keep", "markdown", "ical"] });
 cmd("export", "Export notes, tasks and calendar", "download", exportDialog, { keywords: ["markdown", "json", "ics", "backup"] });
 cmd("export-ics", "Export calendar as .ics", "download", () => exportICS(), { keywords: ["ical", "google calendar", "outlook"] });
-cmd("lock-all", "Lock all unlocked notes", "settings", () => toast(lockAll() ? "All notes locked." : "No notes were unlocked."), { keywords: ["passcode", "secure"] });
+cmd("lock-all", "Lock all unlocked notes", "settings", async () => toast((await lockAll()) ? "All notes locked." : "No notes were unlocked."), { keywords: ["passcode", "secure"] });
 cmd("notify", "Turn on reminder notifications", "info", askNotifications, { keywords: ["notifications", "alerts", "reminders"] });
 cmd("focus", "Focus mode (current note)", "edit", () => currentEditor()?.toggleFocus?.(), { keywords: ["zen", "distraction free", "typewriter"] });
 cmd("read", "Read view (current note)", "edit", () => currentEditor()?.setMode?.("read"));
@@ -298,6 +298,16 @@ cmd("sync", "Sync & move between devices", "backup", () => go("#/sync"), { keywo
 cmd("enc-export", "Encrypted export", "download", encryptedExport, { keywords: ["password", "backup", "secure"] });
 cmd("merge", "Merge from another device's export", "upload", mergeFromFile, { keywords: ["sync", "import"] });
 cmd("app-lock", "App lock (passcode / fingerprint)", "settings", appLockSettings, { keywords: ["security", "pin", "biometric", "webauthn"] });
+// Round 7
+cmd("security", "Security check-up", "shield", () => import("./security.js").then((m) => m.securityCheckup()), { keywords: ["privacy", "encryption", "locked notes", "passcode", "audit"] });
+cmd("lock-everything", "Lock everything now (notes + app lock)", "shield", () => import("./security.js").then((m) => m.lockEverything()).then((n) => toast(n ? "Everything locked." : "Locked.")), { keywords: ["panic", "hide", "privacy", "secure"] });
+cmd("daily-words", "Set a daily writing goal", "edit", async () => {
+  const v = await promptDialog("Daily writing goal", { label: "Words a day across all notes (0 = off)", value: String(prefs.get("dailyWords", 0) || 500), type: "number", okLabel: "Set goal" });
+  if (v == null) return;
+  const n = Math.max(0, Math.min(100000, Math.round(+v || 0)));
+  prefs.set("dailyWords", n);
+  toast(n ? `Daily goal: ${n} words. Progress shows under each note.` : "Daily writing goal off.");
+}, { keywords: ["word count", "writing", "target", "streak"] });
 cmd("lock-now", "Lock FreeNotes now", "settings", () => lockNow(), { when: appLockOn, keywords: ["app lock"] });
 cmd("plan-day", "Plan your day (time-block tasks)", "timer", () => go("#/tasks/plan"), { key: "Shift+P", keywords: ["time blocking", "schedule", "timebox", "day planner", "agenda"] });
 cmd("matrix", "Eisenhower matrix (urgent / important)", "grid", () => go("#/tasks/matrix"), { key: "Shift+M", keywords: ["priority", "quadrant", "prioritise"] });
@@ -430,10 +440,13 @@ extraSettings.notes = () => {
       sel("Voice dictation", "cloudDictation", prefs.get("cloudDictation", "") === true ? "yes" : "", [["", "Ask first"], ["no", "On-device only (never online)"], ["yes", "Allow online recognition"]]),
       sel("Schedule on Today", "todayAgenda", true, [[true, "Show"], [false, "Hide"]], (v) => v === "true"),
       sel("Journal to-dos", "rollover", true, [[true, "Carry unfinished ones to the next entry"], [false, "Leave them where they are"]], (v) => v === "true"),
+      sel("Daily writing goal", "dailyWords", 0, [[0, "Off"], [250, "250 words"], [500, "500 words"], [1000, "1,000 words"], [1667, "1,667 words (a novel in a month)"]], (v) => +v),
+      sel("Unlocked notes lock again", "relockMins", 15, [[5, "After 5 minutes away"], [15, "After 15 minutes away"], [60, "After an hour away"], [0, "Only when I lock them"]], (v) => +v),
       sel("Run JavaScript code blocks", "runCode", false, [[false, "Off"], [true, "On (sandboxed, no network)"]], (v) => v === "true"),
       sel("Transcribe voice memos", "voiceTranscribe", true, [[true, "When speech recognition is available"], [false, "Never"]], (v) => v === "true")),
     h("div.row.wrap",
       h("button.btn.ghost.sm", { type: "button", onclick: appLockSettings }, appLockOn() ? "App lock settings" : "Turn on app lock"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => import("./security.js").then((m) => m.securityCheckup()) }, "Security check-up"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => go("#/sync") }, "Sync & move"),
       h("button.btn.ghost.sm", { type: "button", onclick: encryptedExport }, "Encrypted export"),
       h("button.btn.ghost.sm", { type: "button", onclick: manageSubscriptions }, "Calendar subscriptions")),
@@ -446,7 +459,7 @@ extraSettings.notes = () => {
       h("button.btn.ghost.sm", { type: "button", onclick: printNotesDialog }, "Print / PDF"),
       h("button.btn.ghost.sm", { type: "button", onclick: exportDialog }, "Export"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => exportVault() }, "Markdown .zip"),
-      h("button.btn.ghost.sm", { type: "button", onclick: () => toast(lockAll() ? "All notes locked." : "No notes were unlocked.") }, "Lock all notes"),
+      h("button.btn.ghost.sm", { type: "button", onclick: async () => toast((await lockAll()) ? "All notes locked." : "No notes were unlocked.") }, "Lock all notes"),
       h("button.btn.danger.sm", { type: "button", onclick: async () => {
         if (await confirmDialog("Erase all FreeNotes data?", "Every note, task, event, attachment and version on this device will be deleted. Export first if you want a copy. This can't be undone.", "Erase everything", true)) { await wipeAll(); toast("FreeNotes data erased."); go("#/notes"); }
       } }, "Erase FreeNotes data")),
