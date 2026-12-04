@@ -48,6 +48,4 @@
 .hub .card.row svg { width: 28px; height: 28px; fill: var(--accent); flex: none; }
 .hub .card.row p { margin: 0; min-width: 220px; }
 
-.app-card.soon { cursor: default; opacity: .85; }
-.app-card.soon:hover { transform: none; box-shadow: none; border-color: var(--line); }
-.app-card.soon h3 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.app-card h3 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

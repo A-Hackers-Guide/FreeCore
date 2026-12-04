@@ -4,7 +4,7 @@
 // local dev server (tools/serve.mjs mirrors the layout).
 export const ORIGIN = "https://a-hackers-guide.github.io";
 
-// `soon: true` keeps an app out of every menu until it ships.
+// `soon: true` marks an app that is still being built (shown with a "Being built" badge on the hub).
 export const ALL_APPS = [
   { id: "hub", name: "FreeCore", path: "/FreeCore/", color: "#2f6fed", icon: "apps", desc: "Every Free app in one place." },
   { id: "messenger", name: "FreeMessenger", path: "/FreeMessenger/", color: "#2f6fed", icon: "chat", desc: "Free texting, voice and video calls. Your username works like a phone number." },
@@ -19,4 +19,4 @@ export const ALL_APPS = [
   { id: "math", soon: true, name: "FreeArithmetic", path: "/FreeCore/FreeArithmetic/", color: "#65a30d", icon: "calc", desc: "Every school subject for every grade, Pre-K to college: maths, science, English, history, languages and more, with lessons, simulations, practice, tests and games. Progress stays in your browser." },
   { id: "tools", name: "FreeTools", path: "/FreeCore/FreeTools/", color: "#5b6b7f", icon: "build", desc: "Calculator, unit and currency converter, timers, QR codes, PDF and image tools, and dozens more utilities." },
 ];
-export const APPS = ALL_APPS.filter((a) => !a.soon);
+export const APPS = ALL_APPS;
