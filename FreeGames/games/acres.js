@@ -1,7 +1,7 @@
 // Sprout Acres — a little farm on a timer. Till, plant, water, harvest and sell
 // until the coin box holds 10,000. Fewer days is better. The farm keeps ticking
 // slowly while you're away (capped at 8 hours).
-import { newGame, act, tick, sell, buy, price, basketCount, basketValue, catchUp, seasonOf, inSeason, ripe, upCost, clock,
+import { newGame, act, tick, sell, buy, price, basketCount, basketValue, catchUp, playDays, seasonOf, inSeason, ripe, upCost, clock,
   CROPS, UPGRADES, SEASONS, GOAL, DAY_TICKS, TICK_SEC } from "../logic/acres.js";
 import { text, rr, focusRing, particles, circle, shade, alpha, clamp, TAU } from "../lib/draw.js";
 
@@ -102,8 +102,9 @@ export default {
       if (st.won && !ended) {
         ended = true;
         ctx.sfx("combo");
-        if (st.wonDay <= 24) ctx.badge("speedy");
-        ctx.later(() => ctx.end({ won: true, score: st.wonDay, title: "10,000 coins!", detail: `Goal reached on day ${st.wonDay} (${SEASONS[seasonOf(st.wonDay)]}) · ${st.stats.harvested} crops harvested` }), 1600);
+        const days = playDays(st);
+        if (days <= 24) ctx.badge("speedy");
+        ctx.later(() => ctx.end({ won: true, score: days, title: "10,000 coins!", detail: `Goal reached in ${days} farming day${days === 1 ? "" : "s"}${st.awayDays ? ` (day ${st.wonDay}, ${st.awayDays} away)` : ""} · ${SEASONS[seasonOf(st.wonDay)]} · ${st.stats.harvested} crops harvested` }), 1600);
       }
     }
     function handle(evs, quiet) {
@@ -229,7 +230,7 @@ export default {
         if (banner) drawBanner(g);
         if (modal === "shop") drawShop(g, t);
         else if (modal === "intro") drawCard(g, "Sprout Acres", [`Goal: ${GOAL.toLocaleString()} coins. Fewer days is better.`, "Tap a plot: grass → till → plant the chosen seed → water → harvest.", "Unwatered crops don't grow. Sell your basket at the stand.", "Crops grow fastest in their season (marked ★).", "The shop has sprinklers, compost, farmhands, a bigger field…"], "Start farming");
-        else if (modal === "away") drawCard(g, "While you were away", [`${fmtDur(away.ms)}${away.capped ? " (capped at 8 h)" : ""} passed at a slow idle pace.`, `${away.days} day${away.days === 1 ? "" : "s"} went by · now day ${st.day}`, `${away.ripened} crops ripened · ${away.harvested} harvested by helpers`, `Coins ${away.coins >= 0 ? "+" : ""}${away.coins.toLocaleString()}`], "Back to work");
+        else if (modal === "away") drawCard(g, "While you were away", [`${fmtDur(away.ms)}${away.capped ? " (capped at 8 h)" : ""} passed at a slow idle pace.`, `${away.days} day${away.days === 1 ? "" : "s"} went by · now day ${st.day}${away.days ? " (away days don't count against your score)" : ""}`, `${away.ripened} crops ripened · ${away.harvested} harvested by helpers`, `Coins ${away.coins >= 0 ? "+" : ""}${away.coins.toLocaleString()}`], "Back to work");
       },
     };
 

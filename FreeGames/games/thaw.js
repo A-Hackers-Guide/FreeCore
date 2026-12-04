@@ -97,7 +97,7 @@ export default {
       if (pvp) ctx.hud({ [`P1`]: st.points[0], [`P2`]: st.points[1], Snow: st.phase === "guess" ? `${melts - st.round.misses}/${melts}` : "" });
       else ctx.hud({ ...(ctx.daily ? {} : { Streak: st.streak }), Snow: st.round ? `${melts - st.round.misses}/${melts}` : "", ...(ctx.daily ? { Word: "Today's" } : {}), ...(ctx.beat != null ? { Beat: ctx.beat } : {}) });
     };
-    const say = (m, t = 1.8) => { msg = m; msgT = t; };
+    const say = (m, t = 1.8) => { msg = m; msgT = t; if (ctx.announce) ctx.announce(m); };
     hud();
     if (!saved) say(pvp ? `Player ${st.setter + 1}: type a secret word or phrase` : ctx.daily ? "Today's word: the same for everyone" : "Guess letters before the snowman melts!", 3.5);
 

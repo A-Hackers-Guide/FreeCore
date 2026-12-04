@@ -2,7 +2,7 @@
 import { newGame, clone, play, over, score, aiMove, boxesOf, sidesOf } from "../logic/dots.js";
 import { text, circle, rr, focusRing } from "../lib/draw.js";
 
-const COL = { 1: "#e5484d", 2: "#2f6fed" };
+const BASE = { 1: "#e5484d", 2: "#2f6fed" };
 const SIZE = 640, M = 64;
 
 export default {
@@ -10,6 +10,8 @@ export default {
   touch: "none", // tap the board directly; keys / controller / remote drive a cursor
   labels: { a: "Draw", b: "Undo" },
   create(ctx, saved) {
+    const pid = (ctx.pal && ctx.pal.id) || "standard"; // colour-blind palettes (light paper, so dark inks)
+    const COL = pid === "safe" ? { 1: "#d55e00", 2: "#0072b2" } : pid === "contrast" ? { 1: "#c00070", 2: "#0038ff" } : BASE;
     const ai = ctx.mode === "ai";
     const n = [3, 4, 6][ctx.diff] ?? 4;
     let s = saved ? Object.assign(newGame(n), saved.s) : newGame(n);
@@ -43,6 +45,7 @@ export default {
       for (const b of done) born.set("b" + b, now);
       if (done.length) { ctx.sfx("coin", { pitch: 1 + done.length * 0.1 }); ctx.haptic("success"); } else ctx.sfx("place", { pitch: mover === 1 ? 1.1 : 0.9 });
       hud(); ctx.save(); ctx.dirty();
+      ctx.announce(`${name(mover)} drew a line${done.length ? ` and took ${done.length === 1 ? "a box" : done.length + " boxes"}, goes again` : ""}`);
       if (over(s)) return finish();
       if (ai && s.turn === 2) think();
     }

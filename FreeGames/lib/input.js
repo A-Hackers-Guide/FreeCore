@@ -58,6 +58,12 @@ export function createInput({ split = false, onPress, onRelease, onKey }) {
   const prev = new Map(), rep = new Map();
   function pollPads(t, active = true) {
     const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter((p) => p && p.connected) : [];
+    // A pad that vanished (unplugged / Bluetooth dropped) releases whatever it was holding.
+    if (prev.size) for (const [index, was] of prev) {
+      if (pads.some((p) => p.index === index)) continue;
+      for (const b of Object.keys(was)) if (b !== "_p" && was[b]) release(b, was._p || 0);
+      prev.delete(index);
+    }
     pads.forEach((pad, idx) => {
       const player = split ? (pads.length === 1 ? 1 : Math.min(idx, 1)) : 0;
       const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
@@ -70,11 +76,13 @@ export function createInput({ split = false, onPress, onRelease, onKey }) {
       const was = prev.get(pad.index) || {};
       if (Object.values(now).some(Boolean)) lastPad = performance.now();
       for (const b of Object.keys(now)) {
+        if (b === "_p") continue;
         const key = pad.index + b;
         if (now[b] && !was[b]) { if (active) press(b, player, false, "pad"); rep.set(key, t + 380); }
         else if (now[b] && was[b] && DIRS.includes(b) && t > (rep.get(key) || 0)) { if (active) onPress && onPress(b, player, true, "pad"); rep.set(key, t + 110); }
         else if (!now[b] && was[b]) release(b, player);
       }
+      now._p = player;
       prev.set(pad.index, now);
     });
   }
@@ -84,7 +92,7 @@ export function createInput({ split = false, onPress, onRelease, onKey }) {
   addEventListener("blur", blur);
   return {
     held: (b, p = 0) => held[p].has(b),
-    press, release, pollPads,
+    press, release, pollPads, releaseAll: blur,
     padRecently: () => performance.now() - lastPad < 4000,
     detach() { removeEventListener("keydown", keydown); removeEventListener("keyup", keyup); removeEventListener("blur", blur); },
   };

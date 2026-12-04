@@ -148,8 +148,17 @@ export function checkLoop(n, clues, lines) {
 // st: Int8Array(E): -1 unknown, 0 no line, 1 line. Returns false on contradiction.
 function propagate(t, clues, st, queue) {
   const { V, vertEdges, cellEdges, edgeCells, ea, eb, n } = t;
-  const inQ = new Uint8Array(V + n * n);
-  const q = [];
+  // Scratch queue + membership flags are reused between calls (cleared again on exit).
+  const inQ = t.inQ || (t.inQ = new Uint8Array(V + n * n));
+  const q = t.q || (t.q = []);
+  q.length = 0;
+  const r = propagateIn(t, clues, st, queue, inQ, q);
+  for (let i = 0; i < q.length; i++) inQ[q[i]] = 0;
+  q.length = 0;
+  return r;
+}
+function propagateIn(t, clues, st, queue, inQ, q) {
+  const { V, vertEdges, cellEdges, edgeCells, ea, eb, n } = t;
   const push = (k) => { if (!inQ[k]) { inQ[k] = 1; q.push(k); } };
   if (queue === "all") { for (let i = 0; i < V + n * n; i++) push(i); }
   else if (typeof queue === "number") { push(ea[queue]); push(eb[queue]); for (const c of edgeCells[queue]) push(V + c); }
@@ -166,6 +175,7 @@ function propagate(t, clues, st, queue) {
     while (qi < q.length) {
       const k = q[qi++];
       inQ[k] = 0;
+      if (qi > 4096) { q.splice(0, qi); qi = 0; }
       if (k < V) {
         const es = vertEdges[k];
         let L = 0, U = 0;
@@ -240,7 +250,9 @@ function loopRule(t, st, set) {
   return true;
 }
 // Count solutions (up to limit). Returns { count, solution (Uint8Array lines), nodes, aborted }.
-export function solve(n, clues, { limit = 2, maxNodes = 30000, start } = {}) {
+// With `avoid` (a known solution's lines), only solutions different from it are counted and the
+// search tries the other value first, so "is it unique?" = solve(..., { avoid: sol, limit: 1 }).count === 0.
+export function solve(n, clues, { limit = 2, maxNodes = 30000, start, avoid = null } = {}) {
   const t = topo(n);
   const st = new Int8Array(t.E).fill(-1);
   if (start) for (let e = 0; e < t.E; e++) st[e] = start[e];
@@ -257,10 +269,11 @@ export function solve(n, clues, { limit = 2, maxNodes = 30000, start } = {}) {
     if (pick < 0) for (let e = 0; e < t.E; e++) if (s[e] === -1) { pick = e; break; }
     if (pick < 0) {
       const lines = Uint8Array.from(s, (x) => (x === 1 ? 1 : 0));
+      if (avoid) { let same = true; for (let e = 0; e < lines.length; e++) if (lines[e] !== avoid[e]) { same = false; break; } if (same) return; }
       if (checkLoop(n, clues, lines).ok) { count++; if (!solution) solution = lines; }
       return;
     }
-    for (const val of [1, 0]) {
+    for (const val of avoid ? (avoid[pick] ? [0, 1] : [1, 0]) : [1, 0]) {
       const c = Int8Array.from(s);
       c[pick] = val;
       dfs(c, pick);
@@ -278,7 +291,7 @@ const KEEP = [0.55, 0.42, 0.34]; // stop removing clues below this share (easier
 export function generate(rng, n, { keep } = {}) {
   const di = SIZES.indexOf(n);
   const minKeep = Math.ceil(n * n * (keep ?? KEEP[di < 0 ? 1 : di]));
-  const maxNodes = n <= 5 ? 4000 : n <= 7 ? 5000 : 4000;
+  const maxNodes = n <= 5 ? 4000 : n <= 7 ? 5000 : 1500; // 10×10: a smaller budget keeps generation ~4× faster (a clue or two more)
   for (let attempt = 0; attempt < 30; attempt++) {
     const target = Math.round(n * n * (0.42 + rng() * 0.16));
     const region = growRegion(rng, n, target);
@@ -287,15 +300,15 @@ export function generate(rng, n, { keep } = {}) {
     if (size < n * n * 0.3) continue;
     const sol = regionEdges(n, region);
     const clues = cluesFor(n, sol);
-    if (solve(n, clues, { limit: 2, maxNodes }).count !== 1) continue;
+    { const r0 = solve(n, clues, { limit: 1, maxNodes, avoid: sol }); if (r0.count !== 0 || r0.aborted) continue; }
     const order = rng.shuffle([...Array(n * n).keys()]);
     let have = n * n;
     for (const c of order) {
       if (have <= minKeep) break;
       const saved = clues[c];
       clues[c] = -1;
-      const r = solve(n, clues, { limit: 2, maxNodes });
-      if (r.count !== 1 || r.aborted) clues[c] = saved;
+      const r = solve(n, clues, { limit: 1, maxNodes, avoid: sol });
+      if (r.count !== 0 || r.aborted) clues[c] = saved;
       else have--;
     }
     return { n, clues: Array.from(clues), sol: Array.from(sol) };

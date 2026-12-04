@@ -2,6 +2,9 @@
 export const TAU = Math.PI * 2;
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+// Reduced motion (Settings → This device → Animations, or the OS setting; core sets
+// data-reducemotion on <html>): screen shake is skipped and particle bursts are small and slow.
+export const reducedMotion = () => typeof document !== "undefined" && document.documentElement.hasAttribute("data-reducemotion");
 export const ease = { out: (t) => 1 - (1 - t) * (1 - t), inOut: (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2), back: (t) => 1 + 2.7 * Math.pow(t - 1, 3) + 1.7 * Math.pow(t - 1, 2) };
 
 export function rr(g, x, y, w, h, r = 8) {
@@ -42,6 +45,7 @@ export function particles(max = 400) {
   return {
     list,
     burst(x, y, { n = 12, color = "#fff", speed = 120, life = 0.6, size = 3, gravity = 0, spread = TAU, angle = 0, shrink = true } = {}) {
+      if (reducedMotion()) { n = Math.min(4, Math.ceil(n / 4)); speed *= 0.35; life = Math.min(life, 0.45); }
       for (let i = 0; i < n && list.length < max; i++) {
         const a = angle + (Math.random() - 0.5) * spread, v = speed * (0.35 + Math.random() * 0.65);
         list.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life, max: life, size: size * (0.6 + Math.random() * 0.8), color: Array.isArray(color) ? color[(Math.random() * color.length) | 0] : color, gravity, shrink });
@@ -72,7 +76,7 @@ export function particles(max = 400) {
 export function shaker() {
   let mag = 0;
   return {
-    add(m) { mag = Math.max(mag, m); },
+    add(m) { if (!reducedMotion()) mag = Math.max(mag, m); },
     update(dt) { mag = Math.max(0, mag - dt * 40); },
     apply(g) { if (mag > 0.1) g.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag); },
   };

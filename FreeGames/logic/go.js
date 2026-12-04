@@ -162,8 +162,30 @@ export function score(b, komi = 6.5, dead = new Set()) {
 }
 
 /* ------------------------------------------------------------ playouts */
-// Light playout policy: capture a group the last move left in atari, save our own groups the
-// last move put in atari, otherwise a random legal move that does not fill an eye-like point.
+// Playout policy: capture a group the last move left in atari, save our own groups the last move
+// put in atari, often answer next to the last move (local shape), otherwise a random legal move that
+// does not fill an eye-like point and (on bigger boards) is not a self-atari of a real group.
+function selfAtari(b, p, c) {
+  const col = b.color, d = b.dirs;
+  let free = 0;
+  for (let k = 0; k < 4; k++) if (col[p + d[k]] === EMPTY) { free++; if (free >= 2) return false; }
+  // captures make it safe enough
+  for (let k = 0; k < 4; k++) { const q = p + d[k]; if (col[q] === 3 - c && b.liberties(q, 2) === 1) return false; }
+  let size = 1, libs = free;
+  const st = ++b.st, stamp = b.stamp;
+  for (let k = 0; k < 4; k++) { const q = p + d[k]; if (col[q] === EMPTY) stamp[q] = st; }
+  for (let k = 0; k < 4; k++) {
+    const q = p + d[k];
+    if (col[q] !== c) continue;
+    const g = b.head[q]; size += b.sz[g];
+    let s0 = q;
+    do {
+      for (let j = 0; j < 4; j++) { const r = s0 + d[j]; if (col[r] === EMPTY && r !== p && stamp[r] !== st) { stamp[r] = st; libs++; if (libs >= 2) return false; } }
+      s0 = b.next[s0];
+    } while (s0 !== q);
+  }
+  return libs < 2 && size >= 3;
+}
 function chooseMove(b, rng) {
   const c = b.toMove, col = b.color, d = b.dirs;
   const last = b.last;
@@ -180,14 +202,23 @@ function chooseMove(b, rng) {
         if (free >= 2) return l2;
       }
     }
+    // local reply: one of the 8 points around the last move
+    if (b.n >= 13 && rng() < 0.5) {
+      const M = b.M, ring = [1, -1, M, -M, M + 1, M - 1, -M + 1, -M - 1], o = (rng() * 8) | 0;
+      for (let k = 0; k < 8; k++) {
+        const p = last + ring[(o + k) & 7];
+        if (col[p] === EMPTY && !b.eyeLike(p, c) && b.isLegal(p, c) && !selfAtari(b, p, c)) return p;
+      }
+    }
   }
   const ne = b.ne;
   if (!ne) return PASS;
-  const start = (rng() * ne) | 0;
+  const start = (rng() * ne) | 0, careful = b.n >= 13;
   for (let i = 0; i < ne; i++) {
     const p = b.empt[(start + i) % ne];
-    if (!b.eyeLike(p, c) && b.isLegal(p, c)) return p;
+    if (!b.eyeLike(p, c) && b.isLegal(p, c) && !(careful && selfAtari(b, p, c))) return p;
   }
+  for (let i = 0; i < ne; i++) { const p = b.empt[(start + i) % ne]; if (!b.eyeLike(p, c) && b.isLegal(p, c)) return p; }
   return PASS;
 }
 // Plays to the end; returns final area margin (black - white - komi) and fills `firstMove`
@@ -254,14 +285,72 @@ export function candidates(b, c = b.toMove) {
   return b.legalMoves(c).filter((p) => !b.trueEye(p, c));
 }
 
-// MCTS (UCT + RAVE) with light playouts. Returns { move, winrate, ownership }.
-// opts: { ms, playouts, komi, noise }
+// Heuristic prior (0..1) for playing p as c: urgent tactics (captures, escapes from atari) first,
+// then shape near the last move and the 3rd/4th lines in the opening; edge crawls and
+// self-ataris low. Used to seed MCTS statistics and to prune the root on 13×13 / 19×19.
+export function prior(b, p, c, last = b.last) {
+  const n = b.n, M = b.M, col = b.color, d = b.dirs;
+  const x = (p % M) - 1, y = ((p / M) | 0) - 1;
+  const line = Math.min(x, y, n - 1 - x, n - 1 - y); // 0 = edge
+  const stones = n * n - b.ne;
+  const opening = stones < n * n * 0.12;
+  let v = 0.45;
+  if (n >= 13) {
+    if (line === 0) v = opening ? 0.08 : 0.25;
+    else if (line === 1) v = opening ? 0.22 : 0.38;
+    else if (line === 2 || line === 3) v = opening ? 0.62 : 0.48;
+    else v = opening ? 0.42 : 0.45;
+  } else if (line === 0) v = 0.3;
+  // tactics
+  for (let k = 0; k < 4; k++) {
+    const q = p + d[k], v2 = col[q];
+    if (v2 === 3 - c) { const L = b.liberties(q, 3); if (L === 1) v = Math.max(v, 0.92); else if (L === 2) v = Math.max(v, 0.6); }
+    else if (v2 === c) { if (b.liberties(q, 2) === 1) v = Math.max(v, 0.85); }
+  }
+  // near the last move (and near any stone at all on big boards: empty-area tenuki is rarer)
+  if (last > 0) {
+    const lx = (last % M) - 1, ly = ((last / M) | 0) - 1, dist = Math.abs(lx - x) + Math.abs(ly - y);
+    if (dist <= 2) v += 0.12; else if (dist <= 3) v += 0.05;
+  }
+  if (n >= 13 && !opening) {
+    let near = false;
+    for (let dy = -2; dy <= 2 && !near; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= n || yy >= n) continue;
+      const q = (yy + 1) * M + xx + 1;
+      if (col[q] === BLACK || col[q] === WHITE) { near = true; break; }
+    }
+    if (!near) v -= 0.1;
+  }
+  if (selfAtari(b, p, c)) v = Math.min(v, 0.08);
+  return Math.max(0.02, Math.min(0.97, v));
+}
+
+// MCTS (UCT + RAVE) with heuristic priors (virtual wins), root pruning on big boards and
+// pattern-aware light playouts. Returns { move, winrate, ownership, sims }.
+// opts: { ms, playouts, komi }
 export function think(b0, rng, { ms = 250, playouts = 1e9, komi = 6.5 } = {}) {
   const me = b0.toMove;
-  const rootMoves = candidates(b0, me);
+  let rootMoves = candidates(b0, me);
   if (!rootMoves.length) return { move: PASS, winrate: 0.5, ownership: null, sims: 0 };
-  const mk = (moves) => { const k = moves.length; return { moves, N: new Float32Array(k), W: new Float32Array(k), AN: new Float32Array(k), AW: new Float32Array(k), kids: new Array(k).fill(null), visits: 0 }; };
-  const root = mk(rootMoves);
+  const PRIOR_N = b0.n >= 13 ? 12 : 6;
+  const big = b0.n >= 13;
+  // root: score every candidate, keep the best ones on big boards (always keep urgent tactics)
+  let rootPri = rootMoves.map((p) => prior(b0, p, me));
+  if (big) {
+    const keep = b0.n >= 19 ? 48 : 36;
+    if (rootMoves.length > keep) {
+      const idx = rootMoves.map((_, i) => i).sort((a, c) => rootPri[c] - rootPri[a]);
+      const sel = idx.filter((i, k) => k < keep || rootPri[i] >= 0.8);
+      rootMoves = sel.map((i) => rootMoves[i]); rootPri = sel.map((i) => rootPri[i]);
+    }
+  }
+  const mk = (moves, pri) => {
+    const k = moves.length, nd = { moves, N: new Float32Array(k), W: new Float32Array(k), AN: new Float32Array(k), AW: new Float32Array(k), kids: new Array(k).fill(null), visits: 0 };
+    if (pri) for (let j = 0; j < k; j++) { nd.N[j] = PRIOR_N; nd.W[j] = PRIOR_N * pri[j]; nd.visits += PRIOR_N; }
+    return nd;
+  };
+  const root = mk(rootMoves, rootPri);
   const S = b0.color.length;
   const firstT = new Int32Array(S), firstC = new Int8Array(S), own = new Float64Array(S);
   const b = b0.clone();
@@ -270,7 +359,7 @@ export function think(b0, rng, { ms = 250, playouts = 1e9, komi = 6.5 } = {}) {
   const t0 = now();
   let sims = 0, depth = 0;
   const onMove = (p, c) => { if (!firstC[p]) { firstC[p] = c; firstT[p] = depth; } depth++; };
-  while (sims < playouts && (sims < 16 || now() - t0 < ms)) {
+  while (sims < playouts && (sims < 16 || ((sims & 7) !== 0 || now() - t0 < ms))) {
     sims++;
     b.copyFrom(b0); b.passes = 0;
     firstC.fill(0); depth = 0;
@@ -288,13 +377,21 @@ export function think(b0, rng, { ms = 250, playouts = 1e9, komi = 6.5 } = {}) {
       }
       if (best < 0) break;
       const mv = node.moves[best], c = b.toMove;
-      if (!b.isLegal(mv, c)) { node.N[best] += 1; break; } // should not happen
+      if (!b.isLegal(mv, c)) { node.N[best] += 1; break; } // (a stale child after a capture; rare)
       path.push(node); idx.push(best); movers.push(c);
       onMove(mv, c); b.play(mv);
       if (!node.kids[best]) {
-        if (node.N[best] >= 3) {
-          const ms2 = []; for (let i = 0; i < b.ne; i++) { const p = b.empt[i]; if (!b.eyeLike(p, b.toMove) && b.isLegal(p)) ms2.push(p); }
-          if (ms2.length) node.kids[best] = mk(ms2);
+        if (node.N[best] >= (big ? PRIOR_N + 4 : 3)) {
+          const ms2 = [], pr2 = [], tm = b.toMove;
+          for (let i = 0; i < b.ne; i++) { const p = b.empt[i]; if (!b.eyeLike(p, tm) && b.isLegal(p)) ms2.push(p); }
+          if (ms2.length) {
+            let mvz = ms2, pz = ms2.map((p) => prior(b, p, tm));
+            if (big && mvz.length > 30) {
+              const o = mvz.map((_, i) => i).sort((a, c2) => pz[c2] - pz[a]).slice(0, 30);
+              mvz = o.map((i) => ms2[i]); pz = o.map((i) => pz[i]);
+            }
+            node.kids[best] = mk(mvz, pz);
+          }
         }
         break;
       }
@@ -312,7 +409,8 @@ export function think(b0, rng, { ms = 250, playouts = 1e9, komi = 6.5 } = {}) {
   let best = 0;
   for (let j = 1; j < root.moves.length; j++) if (root.N[j] > root.N[best]) best = j;
   for (let i = 0; i < S; i++) own[i] /= sims;
-  return { move: root.moves[best], winrate: root.N[best] ? root.W[best] / root.N[best] : 0.5, ownership: own, sims };
+  const realN = root.N[best] - PRIOR_N, realW = root.W[best] - PRIOR_N * rootPri[best];
+  return { move: root.moves[best], winrate: realN > 0 ? realW / realN : 0.5, ownership: own, sims };
 }
 
 // Decide a move for the side to move. level 0 easy, 1 normal, 2 hard.
@@ -321,7 +419,7 @@ export function aiMove(b, rng, level = 1, { komi = 6.5, ms } = {}) {
   const me = b.toMove;
   const cands = candidates(b, me);
   if (!cands.length) return PASS;
-  const budget = ms ?? [60, 180, 300][level];
+  const budget = ms ?? thinkTime(b.n, level);
   const res = think(b, rng, { ms: budget, komi, playouts: level === 0 ? 120 : 1e9 });
   const own = res.ownership;
   const sign = me === BLACK ? 1 : -1;
@@ -338,4 +436,28 @@ export function aiMove(b, rng, level = 1, { komi = 6.5, ms } = {}) {
     if (open.length) return open[(rng() * open.length) | 0];
   }
   return res.move;
+}
+
+// Thinking time (ms) per move by board size and level (the worker keeps the board responsive).
+export function thinkTime(n, level) {
+  const t = n >= 19 ? [450, 1500, 3000] : n >= 13 ? [350, 1200, 2400] : [200, 700, 1400];
+  return t[Math.max(0, Math.min(2, level))];
+}
+
+// Entry points for the shared worker (lib/worker.js): plain data in, plain data out.
+export const workerApi = {
+  aiMove(n, handicap, moves, seed, level, { komi = 6.5, ms } = {}) {
+    const b = replay(n, handicap, moves);
+    if (!b) return PASS;
+    return aiMove(b, mulberry(seed), level, { komi, ms });
+  },
+  deadStones(n, handicap, moves, seed, { komi = 6.5, ms = 400, playouts = 800 } = {}) {
+    const b = replay(n, handicap, moves);
+    if (!b) return [];
+    return [...suggestDead(b, ownership(b, mulberry(seed), { ms, playouts, komi }))];
+  },
+};
+function mulberry(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }

@@ -44,6 +44,15 @@ export default {
       L.side = { x: 12, y: H - BP - 10, w: W - 24, h: BP };
     }
     const P = L.paper, S = L.side;
+    // Strokes are stored 0..1 inside a drawing box with a fixed aspect ratio (st.ar), letterboxed
+    // into the paper, so a drawing resumed on a rotated / resized screen keeps its shape.
+    if (!(st.ar > 0.2 && st.ar < 5)) st.ar = P.w / P.h;
+    const box = () => {
+      let w = P.w, h = P.w / st.ar;
+      if (h > P.h) { h = P.h; w = P.h * st.ar; }
+      return { x: P.x + (P.w - w) / 2, y: P.y + (P.h - h) / 2, w, h };
+    };
+    let B = box();
 
     function toolButtons() {
       const out = [];
@@ -138,6 +147,7 @@ export default {
     }
     function startDrawing() {
       strokes = []; cleared = null; cur = null; st.timeLeft = DRAW_TIME; lastTick = DRAW_TIME;
+      st.ar = P.w / P.h; B = box();
       pen.x = 0.5; pen.y = 0.5; pen.down = false;
       ctx.sfx("whoosh");
       setPhase("draw");
@@ -195,7 +205,7 @@ export default {
     }
 
     /* ------------------------------------------------------------ strokes */
-    const norm = (x, y) => [clamp((x - P.x) / P.w, 0, 1), clamp((y - P.y) / P.h, 0, 1)];
+    const norm = (x, y) => [clamp((x - B.x) / B.w, 0, 1), clamp((y - B.y) / B.h, 0, 1)];
     const inPaper = (x, y) => x >= P.x && x <= P.x + P.w && y >= P.y && y <= P.y + P.h;
     function beginStroke(nx, ny) {
       cleared = null;
@@ -205,7 +215,7 @@ export default {
     function addPoint(nx, ny) {
       if (!cur) return;
       const p = cur.p, lx = p[p.length - 2], ly = p[p.length - 1];
-      if (Math.hypot((nx - lx) * P.w, (ny - ly) * P.h) < 2) return;
+      if (Math.hypot((nx - lx) * B.w, (ny - ly) * B.h) < 2) return;
       if (p.length > 4000) return;
       p.push(round(nx), round(ny));
     }
@@ -218,8 +228,8 @@ export default {
       g.beginPath(); g.rect(P.x, P.y, P.w, P.h); g.clip();
       g.lineCap = "round"; g.lineJoin = "round";
       for (const s of list) {
-        const col = s.e ? PAPER : INKS[s.c] || INKS[0], lw = s.s * P.w, p = s.p;
-        const X = (i) => P.x + p[i] * P.w, Y = (i) => P.y + p[i + 1] * P.h;
+        const col = s.e ? PAPER : INKS[s.c] || INKS[0], lw = s.s * B.w, p = s.p;
+        const X = (i) => B.x + p[i] * B.w, Y = (i) => B.y + p[i + 1] * B.h;
         if (p.length <= 2) { circle(g, X(0), Y(0), lw / 2, col); continue; }
         g.strokeStyle = col; g.lineWidth = lw;
         g.beginPath(); g.moveTo(X(0), Y(0));
@@ -280,6 +290,7 @@ export default {
       g.fillStyle = PAPER; rr(g, P.x, P.y, P.w, P.h, 10).fill();
       g.strokeStyle = "rgba(90,120,200,.08)"; g.lineWidth = 1;
       for (let y = P.y + 32; y < P.y + P.h; y += 32) { g.beginPath(); g.moveTo(P.x + 6, y); g.lineTo(P.x + P.w - 6, y); g.stroke(); }
+      if (B.w < P.w - 4 || B.h < P.h - 4) { g.save(); g.setLineDash([6, 6]); g.strokeStyle = "rgba(90,120,200,.35)"; g.lineWidth = 1.5; g.strokeRect(B.x + 1, B.y + 1, B.w - 2, B.h - 2); g.restore(); }
       drawStrokes(g, strokes);
       // tape corners
       g.fillStyle = "rgba(255,212,120,.7)";
@@ -389,7 +400,7 @@ export default {
           if (vx || vy) {
             pen.hold += dt;
             const sp = (180 + Math.min(1, pen.hold / 0.8) * 340) * dt, k = vx && vy ? Math.SQRT1_2 : 1;
-            pen.x = clamp(pen.x + (vx * sp * k) / P.w, 0, 1); pen.y = clamp(pen.y + (vy * sp * k) / P.h, 0, 1);
+            pen.x = clamp(pen.x + (vx * sp * k) / B.w, 0, 1); pen.y = clamp(pen.y + (vy * sp * k) / B.h, 0, 1);
             if (pen.down) addPoint(pen.x, pen.y);
           } else pen.hold = 0;
         }
@@ -485,7 +496,7 @@ export default {
             drawToolbar(g, t);
             timerUI(g, t);
             if (pen.visible && focus.id === "paper") {
-              const px = P.x + pen.x * P.w, py = P.y + pen.y * P.h, r = Math.max(6, (st.eraser ? Math.max(SIZES[st.size] * 2, 0.04) : SIZES[st.size]) * P.w / 2);
+              const px = B.x + pen.x * B.w, py = B.y + pen.y * B.h, r = Math.max(6, (st.eraser ? Math.max(SIZES[st.size] * 2, 0.04) : SIZES[st.size]) * B.w / 2);
               g.strokeStyle = "#222"; g.lineWidth = 2;
               g.beginPath(); g.arc(px, py, r + 3, 0, TAU); g.stroke();
               if (pen.down) circle(g, px, py, r, st.eraser ? "#ccc" : INKS[st.ink]);

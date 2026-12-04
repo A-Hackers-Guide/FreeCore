@@ -152,13 +152,72 @@ export function applyMove(s, mv) { return mv.kind === "draw" ? !!draw(s) : !!rem
 
 // A new deal. With `solvable`, reroll (deterministically) until the solver finds a
 // solution, up to `tries` deals; node-capped so the same seed gives the same deal everywhere.
+// Single-pass games are winnable only about 1 time in 50 or so and the solver rarely proves
+// one in budget, so with passes = 1 (or when the search fails) a winnable deal is built
+// directly instead: buildSolvable() plays a random winning game with face-down cards and
+// fixes each card's rank the moment it is removed.
 export function newDeal(rng, passes = 3, { solvable = true, tries = 10, maxNodes = 60000 } = {}) {
   let s = null;
+  if (solvable && passes === 1) { const b = buildSolvable(rng, passes); if (b) return b; }
   for (let t = 0; t < (solvable ? tries : 1); t++) {
     s = dealFromDeck(shuffled(rng), passes);
     if (!solvable) break;
     const r = solve(s, { maxNodes });
     if (r.solved) { s.solvable = true; return s; }
   }
+  if (solvable) { const b = buildSolvable(rng, passes); if (b) return b; }
   return s;
+}
+
+// Build a deal that is winnable using only the first pass through the stock. Returns a state
+// (with .solvable = true and .plan = the winning moves, for tests) or null after `tries` failures.
+export function buildSolvable(rng, passes = 1, { tries = 200 } = {}) {
+  const kidsMask = KIDS.map((ks) => ks.reduce((m, c) => m | (1 << c), 0));
+  for (let t = 0; t < tries; t++) {
+    const left = new Array(14).fill(4); left[0] = 0;
+    const pyr = new Array(N).fill(0), stock = new Array(24).fill(0); // ranks; stock in draw order
+    let m = (1 << N) - 1, ptr = 0;
+    const waste = []; // stock indices, top = last
+    const plan = [];
+    const pickPair = () => { // a rank r (1..12) with r and 13 - r both left
+      const ok = []; for (let r = 1; r <= 12; r++) if (left[r] && left[13 - r] && (r !== 13 - r)) ok.push(r);
+      return ok.length ? ok[Math.floor(rng() * ok.length)] : 0;
+    };
+    let fail = false;
+    while (m && !fail) {
+      const exp = []; for (let k = 0; k < N; k++) if ((m >> k) & 1 && !(m & kidsMask[k])) exp.push(k);
+      const opts = [];
+      if (left[13]) for (const k of exp) opts.push(["king", k]);
+      for (let i = 0; i < exp.length; i++) for (let j = i + 1; j < exp.length; j++) opts.push(["pp", exp[i], exp[j]]);
+      if (waste.length) { for (const k of exp) opts.push(["pw", k]); if (left[13]) opts.push(["kw"]); }
+      // draw when the stock lasts, more eagerly early on (keeps deals from looking scripted)
+      const canDraw = ptr < 24 && (24 - ptr) > 0;
+      let o;
+      if (canDraw && (rng() < 0.45 || !opts.length)) o = ["draw"];
+      else if (opts.length) o = opts[Math.floor(rng() * opts.length)];
+      else { fail = true; break; }
+      if (o[0] === "draw") { waste.push(ptr++); plan.push({ kind: "draw" }); continue; }
+      if (o[0] === "king") { pyr[o[1]] = 13; left[13]--; m &= ~(1 << o[1]); plan.push({ kind: "remove", refs: [{ t: "pyr", k: o[1] }] }); continue; }
+      if (o[0] === "kw") { stock[waste.pop()] = 13; left[13]--; plan.push({ kind: "remove", refs: [{ t: "waste" }] }); continue; }
+      const r = pickPair();
+      if (!r) { if (canDraw) { waste.push(ptr++); plan.push({ kind: "draw" }); continue; } fail = true; break; }
+      left[r]--; left[13 - r]--;
+      if (o[0] === "pp") { pyr[o[1]] = r; pyr[o[2]] = 13 - r; m &= ~(1 << o[1]) & ~(1 << o[2]); plan.push({ kind: "remove", refs: [{ t: "pyr", k: o[1] }, { t: "pyr", k: o[2] }] }); }
+      else { pyr[o[1]] = r; stock[waste.pop()] = 13 - r; m &= ~(1 << o[1]); plan.push({ kind: "remove", refs: [{ t: "pyr", k: o[1] }, { t: "waste" }] }); }
+    }
+    if (fail || m) continue;
+    // the stock cards never paired get whatever ranks are left
+    const rest = []; for (let r = 1; r <= 13; r++) for (let k = 0; k < left[r]; k++) rest.push(r);
+    for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+    for (let j = 0; j < 24; j++) if (!stock[j]) stock[j] = rest.pop();
+    // suits: each rank's four cards get the four suits in a random order
+    const suitsLeft = Array.from({ length: 14 }, () => { const a = [0, 1, 2, 3]; for (let i = 3; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; });
+    const card = (r) => ({ s: suitsLeft[r].pop(), r });
+    const deck = [...pyr.map(card), ...stock.map(card).reverse()]; // stock top (drawn first) is last
+    const st = dealFromDeck(deck, passes);
+    st.solvable = true;
+    Object.defineProperty(st, "plan", { value: plan, enumerable: false });
+    return st;
+  }
+  return null;
 }

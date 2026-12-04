@@ -192,6 +192,7 @@ export default {
       sfx(m.captured ? "hit" : m.flag === "K" || m.flag === "Q" ? "deal" : "place");
       if (st.check && !st.over) { sfx("flip", { pitch: 0.7 }); flash = 1; }
       if (!restoring) ctx.haptic("tap");
+      if (!restoring && ctx.announce) ctx.announce((mover === "w" ? "White " : "Black ") + notation + (st.over ? "" : st.check ? ", check" : ""));
       hud();
       if (!restoring) ctx.save();
       requestEval();

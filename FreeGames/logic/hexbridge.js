@@ -128,9 +128,60 @@ function amaf(board, n, p, rng, { playouts = 1e9, ms = 200 } = {}) {
   return empties.map((i) => ({ i, v: plays[i] ? wins[i] / plays[i] : 0 })).sort((a, b) => b.v - a.v);
 }
 
-// MCTS with RAVE. Tree nodes keep per-child statistics in typed arrays.
+// Bridge table for playouts: for each cell x, the bridges it is a carrier of:
+// [a, b, d] = stones a and b (b = -1 / -2: player 1's / player 2's edge) whose other carrier is d.
+const bridgeCache = new Map();
+export function bridges(n) {
+  let T = bridgeCache.get(n);
+  if (T) return T;
+  const nb = neighbors(n), N = n * n;
+  T = Array.from({ length: N }, () => []);
+  for (let a = 0; a < N; a++) {
+    const two = new Set();
+    for (const x of nb[a]) for (const b of nb[x]) if (b !== a && !nb[a].includes(b)) two.add(b);
+    for (const b of two) {
+      if (b < a) continue;
+      const common = nb[a].filter((x) => nb[b].includes(x));
+      if (common.length !== 2) continue;
+      T[common[0]].push([a, b, common[1]]); T[common[1]].push([a, b, common[0]]);
+    }
+    // edge templates: a stone on the second line + its two neighbours on the edge
+    const r = a / n | 0, c = a % n;
+    const edge = (cells, owner) => { if (cells.length === 2 && cells.every((x) => x >= 0)) { T[cells[0]].push([a, owner, cells[1]]); T[cells[1]].push([a, owner, cells[0]]); } };
+    const at = (rr, cc) => (rr >= 0 && rr < n && cc >= 0 && cc < n ? rr * n + cc : -9);
+    if (r === 1) edge([at(0, c), at(0, c + 1)], -1);
+    if (r === n - 2) edge([at(n - 1, c - 1), at(n - 1, c)], -1);
+    if (c === 1) edge([at(r, 0), at(r + 1, 0)], -2);
+    if (c === n - 2) edge([at(r - 1, n - 1), at(r, n - 1)], -2);
+  }
+  bridgeCache.set(n, T);
+  return T;
+}
+// Fill the empty cells `rest[0..m)` alternately starting with `pl`, in random order, except that
+// a stone played into one of the opponent's bridges is answered in the other carrier.
+function fillBridged(work, rest, m, pl, rng, T, pos) {
+  for (let k = m - 1; k > 0; k--) { const j = (rng() * (k + 1)) | 0; const t = rest[k]; rest[k] = rest[j]; rest[j] = t; }
+  for (let k = 0; k < m; k++) pos[rest[k]] = k;
+  for (let k = 0; k < m; k++) {
+    const cell = rest[k], who = k & 1 ? 3 - pl : pl;
+    work[cell] = who;
+    if (k + 1 >= m) break;
+    const y = 3 - who, L = T[cell];
+    for (let q = 0; q < L.length; q++) {
+      const e = L[q], a = e[0], b = e[1], d = e[2];
+      if (work[d] || work[a] !== y) continue;
+      if (b >= 0 ? work[b] !== y : (b === -1 ? y !== 1 : y !== 2)) continue;
+      const pd = pos[d];
+      if (pd > k + 1) { const t = rest[k + 1]; rest[k + 1] = d; rest[pd] = t; pos[t] = pd; pos[d] = k + 1; }
+      break;
+    }
+  }
+}
+
+// MCTS with RAVE. Tree nodes keep per-child statistics in typed arrays. The root is seeded with
+// a quick all-moves-as-first estimate (virtual visits) and playouts keep bridges connected.
 function mcts(board, n, p, rng, ms) {
-  const N = n * n, nb = neighbors(n), seen = new Uint8Array(N), stack = new Int32Array(N);
+  const N = n * n, nb = neighbors(n), seen = new Uint8Array(N), stack = new Int32Array(N), T = bridges(n), pos = new Int32Array(N);
   const work = new Int8Array(N), owner = new Int8Array(N);
   const mk = (b) => {
     const cells = [];
@@ -140,6 +191,10 @@ function mcts(board, n, p, rng, ms) {
   };
   const root = mk(board);
   if (!root.cells.length) return -1;
+  // prior: a slice of the budget on flat AMAF, then 8 virtual visits per cell at that win rate
+  const pri = amaf(board, n, p, rng, { ms: ms * 0.15 });
+  const pv = new Float64Array(N); for (const e of pri) pv[e.i] = e.v;
+  for (let j = 0; j < root.cells.length; j++) { root.N[j] = 8; root.W[j] = 8 * pv[root.cells[j]]; root.visits += 8; }
   const B = 300; // RAVE equivalence parameter
   const t0 = now();
   const path = [], pathIdx = [], pathPlayer = [];
@@ -170,16 +225,15 @@ function mcts(board, n, p, rng, ms) {
       const child = node.kids[best];
       pl = 3 - pl;
       if (!child) {
-        if (node.N[best] >= 2) node.kids[best] = mk(work);
+        if (node.N[best] >= (node === root ? 10 : 2)) node.kids[best] = mk(work);
         break;
       }
       node = child;
     }
-    // playout: fill the rest at random
+    // playout: fill the rest at random, answering bridge intrusions
     let m = 0;
     for (let i = 0; i < N; i++) if (!work[i]) rest[m++] = i;
-    for (let k = m - 1; k > 0; k--) { const j = (rng() * (k + 1)) | 0; const t = rest[k]; rest[k] = rest[j]; rest[j] = t; }
-    for (let k = 0; k < m; k++) work[rest[k]] = k & 1 ? 3 - pl : pl;
+    fillBridged(work, rest, m, pl, rng, T, pos);
     const w = p1Connects(work, n, nb, seen, stack) ? 1 : 2;
     owner.set(work);
     // backpropagate (with AMAF over cells owned by the mover at each level)
@@ -211,6 +265,19 @@ export function bestMove(board, n, p, level, rng, { ms, last } = {}) {
   const br = bridgeReply(board, n, p, last);
   if (br >= 0) return br;
   if (level === 1) return amaf(board, n, p, rng, { ms: ms ?? 220 })[0].i;
-  const m = mcts(board, n, p, rng, ms ?? 300);
+  const m = mcts(board, n, p, rng, ms ?? 1200);
   return m >= 0 ? m : empties[0];
 }
+
+// Thinking time (ms) per level; Hard searches much longer (in the worker) and uses bridge-aware playouts.
+export const thinkTime = (level) => [120, 300, 1400][Math.max(0, Math.min(2, level))];
+
+// Entry point for the shared worker (lib/worker.js).
+export const workerApi = {
+  bestMove(cells, n, p, level, seed, { last, ms } = {}) {
+    const board = Int8Array.from(cells);
+    let a = seed >>> 0;
+    const rng = () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    return bestMove(board, n, p, level, rng, { last, ms: ms ?? thinkTime(level) });
+  },
+};

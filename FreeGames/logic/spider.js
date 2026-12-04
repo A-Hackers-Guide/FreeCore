@@ -161,3 +161,39 @@ export function autoTarget(s, from, idx) {
   }
   return bs >= 0 ? best : -1;
 }
+
+// Auto-finish: once the stock is empty and every card is face up, search for a sequence of moves
+// that lifts every remaining run (depth-first over legalMoves, memoised by position, node-capped).
+// Returns the move list [{ from, idx, to }] or null if none was found within the budget.
+export const canAutoFinish = (s) => !isWon(s) && s.stock.length === 0 && s.tab.every((p) => p.every((c) => c.up));
+export function autoFinish(s, { maxNodes = 20000 } = {}) {
+  if (!canAutoFinish(s)) return null;
+  const seen = new Set(), path = [];
+  let nodes = 0;
+  const allMoves = (t) => {
+    // legalMoves() skips "pointless" shuffles; with everything face up some of those are needed
+    // (e.g. moving a run onto an empty column), so fall back to every legal move.
+    const out = legalMoves(t);
+    if (out.length) return out;
+    const any = [];
+    for (let f = 0; f < COLS; f++) { const p = t.tab[f]; if (!p.length) continue; for (let idx = runStart(t, f); idx < p.length; idx++) for (let to = 0; to < COLS; to++) if (to !== f && canDrop(t, p[idx], to) && !(idx === 0 && !t.tab[to].length)) any.push({ from: f, idx, to }); }
+    return any;
+  };
+  function rec(t) {
+    if (isWon(t)) return true;
+    if (++nodes > maxNodes) return false;
+    const key = stateKey(t);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    for (const m of allMoves(t)) {
+      const u = cloneState(t);
+      if (!move(u, m.from, m.idx, m.to)) continue;
+      path.push({ from: m.from, idx: m.idx, to: m.to });
+      if (rec(u)) return true;
+      path.pop();
+      if (nodes > maxNodes) return false;
+    }
+    return false;
+  }
+  return rec(cloneState(s)) ? path : null;
+}

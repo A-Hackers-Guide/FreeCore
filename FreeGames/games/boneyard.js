@@ -1,5 +1,5 @@
 // Boneyard — double-six dominoes (draw or block game) vs 1–3 computer players or hot-seat.
-import { newRound, legalPlays, play, draw, pass, mustDraw, mustPass, ends, chooseMove, gameWinner, handPips, fitChain, layoutChain, isDouble } from "../logic/boneyard.js";
+import { newRound, legalPlays, play, draw, pass, mustDraw, mustPass, ends, chooseMove, gameWinner, handPips, fitChain, layoutChain, isDouble, clone } from "../logic/boneyard.js";
 import { mulberry32 } from "../lib/rng.js";
 import { text, rr, fillRR, circle, shade, alpha, particles, ease, lerp, clamp, TAU } from "../lib/draw.js";
 
@@ -24,6 +24,10 @@ export default {
     const big = ctx.bigUI ? 1.12 : 1;
 
     let st, scores, round = 1, summary = null, shown = -1, gate = false, sel = -1, choices = null, endPick = 0, hc = 0, curOn = false;
+    // Undo (vs the computer): a snapshot before each of your plays / draws / passes; undoing also
+    // takes back the computer turns that followed. Cleared at the end of a round. `gen` drops any
+    // computer turn that was already scheduled when you undo.
+    let undoStack = [], gen = 0;
     let thinking = false, anim = null, flash = null, msg = null, humanMoves = 0, shakeT = 0, shakeI = -1, focusBtn = false;
     const parts = particles(ctx.lowFx ? 60 : 300);
     const roundRng = (r) => mulberry32((ctx.seed ^ Math.imul(r, 2654435761)) >>> 0);
@@ -79,14 +83,15 @@ export default {
       if (pvp) ctx.hud({ Round: round, P1: scores[0], P2: scores[1], Turn: turn });
       else ctx.hud({ Round: round, You: scores[0], Turn: turn });
     }
-    function say(t) { msg = { t, life: 2.2 }; ctx.dirty(); }
+    function say(t) { msg = { t, life: 2.2 }; ctx.dirty(); if (ctx.announce) ctx.announce(t); }
     function step() {
       hud();
       if (st.over || summary) return;
       const p = st.turn;
       if (isAI(p)) {
         thinking = true; hud();
-        ctx.later(aiTurn, 520 + Math.round(ctx.rng() * 260));
+        const g0 = gen;
+        ctx.later(() => { if (g0 === gen) aiTurn(); }, 520 + Math.round(ctx.rng() * 260));
       } else {
         if (pvp && shown !== p) { gate = true; sel = -1; choices = null; }
         hc = clamp(hc, 0, Math.max(0, st.hands[p].length - 1));
@@ -105,7 +110,8 @@ export default {
         say(`${names[p]} can't play and passes`);
         ctx.save();
         if (st.over) return endRound();
-        hud(); return ctx.later(step, 380);
+        const g0 = gen;
+        hud(); return ctx.later(() => { if (g0 === gen) step(); }, 380);
       }
       const mv = chooseMove(st, p, ctx.diff, ctx.rng);
       doPlay(mv);
@@ -117,13 +123,28 @@ export default {
       if (k >= 0) { const r = oppRect(k, o.length); return [r.x + r.w / 2, r.y + r.h / 2]; }
       return [W / 2, H];
     }
+    function snapshot() { if (!pvp) { undoStack.push({ st: clone(st), scores: scores.slice(), humanMoves }); if (undoStack.length > 60) undoStack.shift(); } }
+    const canUndo = () => !pvp && undoStack.length > 0 && !summary && !anim && !st.over;
+    function undo() {
+      if (!canUndo()) { ctx.sfx("error"); return; }
+      const u = undoStack.pop();
+      gen++;
+      st = u.st; scores = u.scores; humanMoves = u.humanMoves;
+      thinking = false; sel = -1; choices = null; flash = null; focusBtn = false;
+      hc = clamp(hc, 0, Math.max(0, st.hands[0].length - 1));
+      say("Move taken back"); ctx.sfx("flip"); ctx.save(); hud(); ctx.dirty();
+      step();
+    }
+    const undoRect = () => ({ x: R.board.x + R.board.w - 74, y: R.board.y + 6, w: 68, h: 46 });
     function doPlay(mv) {
       const p = st.turn;
+      if (!isAI(p)) snapshot();
       const [fx, fy] = srcFor(p, mv.i);
       const e = play(st, mv);
       anim = { e, fx, fy, t: 0 };
       sel = -1; choices = null;
       if (!isAI(p)) humanMoves++;
+      if (ctx.announce && e) ctx.announce(`${names[p]} played ${e.l}-${e.r}`);
       ctx.sfx("select"); ctx.haptic("tap");
       ctx.save(); hud();
     }
@@ -136,6 +157,7 @@ export default {
       step();
     }
     function endRound() {
+      undoStack = [];
       const o = st.over;
       if (o.winner != null) scores[o.winner] += o.points;
       const gw = gameWinner(scores, target);
@@ -169,12 +191,14 @@ export default {
     function humanDrawOrPass() {
       if (!humanTurn()) return;
       if (mustDraw(st)) {
+        snapshot();
         draw(st); ctx.sfx("deal"); ctx.haptic("tap");
         flash = { i: st.hands[st.turn].length - 1, t: 0.8 };
         hc = st.hands[st.turn].length - 1;
         ctx.save(); hud();
       } else if (mustPass(st)) {
         const who = st.turn;
+        snapshot();
         pass(st); ctx.sfx("click"); say(`${pvp ? names[who] : "You"} passed`);
         focusBtn = false;
         ctx.save();
@@ -227,6 +251,7 @@ export default {
         }
         const stuck = legal().length === 0;
         if (b === "c" && !repeat) return humanDrawOrPass();
+        if (b === "b" && !repeat) return undo();
         if (["left", "right", "up", "down"].includes(b)) {
           if (!curOn) { curOn = true; ctx.sfx("move"); return; }
           const per = handLayout()[0]?.per || 7;
@@ -248,6 +273,7 @@ export default {
         curOn = false;
         if (gate) { gate = false; shown = st.turn; ctx.sfx("flip"); hud(); return; }
         if (summary) { nextRound(); return; }
+        if (canUndo() && hitRect(undoRect(), x, y, 6)) return undo();
         if (!humanTurn()) return;
         for (const g of ghostRects()) if (hitRect(g, x, y, 22)) return doPlay(g.m);
         const L = handLayout();
@@ -255,6 +281,7 @@ export default {
         if (hitRect(btnRect(), x, y) || hitRect(stockRect(), x, y)) return humanDrawOrPass();
         if (choices) { sel = -1; choices = null; }
       },
+      key(e) { if ((e.key === "u" || e.key === "U" || (e.key === "z" && (e.ctrlKey || e.metaKey))) && !pvp) { undo(); return true; } return false; },
       serialize: () => ({ st, scores, round, summary, shown: pvp ? -1 : shown }),
       draw(g) { drawAll(g); },
     };
@@ -393,6 +420,7 @@ export default {
       drawOpponents(g, tt);
       drawHand(g, tt, lp);
       drawSide(g, lp);
+      if (canUndo()) { const r = undoRect(); fillRR(g, r.x, r.y, r.w, r.h, 12, "rgba(8,26,25,.75)"); g.strokeStyle = "rgba(243,234,214,.35)"; g.lineWidth = 1.5; rr(g, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 12).stroke(); text(g, "↶ Undo", r.x + r.w / 2, r.y + r.h / 2 + 1, { size: 15 * big, color: "#f3ead6", weight: 700 }); }
       if (gate) drawGate(g);
       if (summary) drawSummary(g);
     }

@@ -128,7 +128,8 @@ export function isDeadlocked(lv, boxes) {
 // Breadth-first search over pushes (worker position normalised to its reachable area), so the
 // first solution found uses the fewest pushes. Returns { pushes, moves: "lrUD…" } or null.
 // Lower-case letters are walking steps, upper-case letters are pushes.
-export function solve(lv, { player = lv.player, boxes = lv.boxes, maxNodes = 2e6 } = {}) {
+export function solve(lv, { player = lv.player, boxes = lv.boxes, maxNodes = 2e6, timeMs = 0 } = {}) {
+  const t0 = timeMs ? Date.now() : 0;
   const start = boxes.slice().sort((a, b) => a - b);
   if (solved(lv, start)) return { pushes: 0, moves: "" };
   if (isDeadlocked(lv, start)) return null;
@@ -137,6 +138,7 @@ export function solve(lv, { player = lv.player, boxes = lv.boxes, maxNodes = 2e6
   const seen = new Set([keyOf(start, reach(lv, new Set(start), player).min)]);
   for (let qi = 0; qi < S.length; qi++) {
     if (S.length > maxNodes) return null;
+    if (timeMs && (qi & 255) === 0 && Date.now() - t0 > timeMs) return null;
     const s = S[qi], set = new Set(s.boxes), r = reach(lv, set, s.player);
     for (let bi = 0; bi < s.boxes.length; bi++) {
       const b = s.boxes[bi];
@@ -186,3 +188,9 @@ export function replay(lv, moves) {
 
 // Stars for a finished level: 3 at or under the reference moves, 2 within 50 % more, else 1.
 export const starsFor = (moves, par) => (moves <= par ? 3 : moves <= Math.ceil(par * 1.5) ? 2 : 1);
+
+// Entry point for the shared worker (lib/worker.js): hints are solved off the main thread
+// with a time budget, so a hard position never freezes the game.
+export const workerApi = {
+  solve(lv, opts) { return solve(lv, opts); },
+};

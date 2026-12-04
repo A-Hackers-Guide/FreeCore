@@ -149,7 +149,14 @@ export function toggleFav(id) {
 
 /* ------------------------------------------------------------------ saves */
 export const getSave = (id) => mem.saves[id] || null;
-export function setSave(id, save) { mem.saves[id] = { ...save, savedAt: Date.now() }; put("saves", id, mem.saves[id]); }
+// Saves are deep-copied so later changes to a game's live state can't leak into the stored copy.
+export function setSave(id, save) {
+  let copy;
+  try { copy = typeof structuredClone === "function" ? structuredClone(save) : JSON.parse(JSON.stringify(save)); }
+  catch { copy = JSON.parse(JSON.stringify(save)); } // (functions etc. are dropped, like IndexedDB would refuse them)
+  mem.saves[id] = { ...copy, savedAt: Date.now() };
+  put("saves", id, mem.saves[id]);
+}
 export function clearSave(id) { if (!mem.saves[id]) return; delete mem.saves[id]; db.del("saves", id).catch(() => {}); changed("saves"); }
 
 /* ------------------------------------------------------------ stats/scores */

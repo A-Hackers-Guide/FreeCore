@@ -1,7 +1,7 @@
 // Word Hunt — find themed words hidden in a letter grid.
 import { THEMES } from "../logic/words.js";
 import { generate, DIRS_BY_LEVEL, lineCells, matchSelection } from "../logic/wordsearch.js";
-import { rr, text, focusRing, gridCursor, particles } from "../lib/draw.js";
+import { rr, text, focusRing, gridCursor, particles, alpha } from "../lib/draw.js";
 
 const HUES = [8, 32, 145, 200, 265, 320, 55, 175, 290, 100, 230, 350];
 
@@ -9,6 +9,9 @@ export default {
   size: (aspect) => (aspect > 1.05 ? [980, 660] : [660, Math.round(Math.min(1150, Math.max(920, 660 / aspect)))]),
   touch: "none",
   create(ctx, saved) {
+    // Colour-blind palettes: found words cycle pal.series, a wrong drag flashes pal.bad.
+    const std = ctx.pal.id === "standard";
+    const wordCol = (hue, a) => std ? `hsla(${hue},85%,62%,${a})` : alpha(ctx.pal.series[HUES.indexOf(hue) % 8], a);
     const land = ctx.W > ctx.H;
     const lvl = ctx.diff;
     const size = [10, 12, 14][lvl], count = [8, 10, 12][lvl];
@@ -93,8 +96,8 @@ export default {
         g.fillStyle = "#fff6e8"; g.fillRect(0, 0, W, H);
         g.fillStyle = "#fffdf8"; rr(g, GX - 8, GY - 8, GS + 16, GS + 16, 18).fill();
         g.strokeStyle = "#f0d9b5"; g.lineWidth = 2; rr(g, GX - 8, GY - 8, GS + 16, GS + 16, 18).stroke();
-        for (const p of placed) if (found.has(p.word)) capsule(g, wordCells(p), `hsla(${found.get(p.word)},85%,62%,.45)`);
-        if (flash) capsule(g, flash.cells, `rgba(220,60,60,${flash.t * 1.2})`);
+        for (const p of placed) if (found.has(p.word)) capsule(g, wordCells(p), wordCol(found.get(p.word), 0.45));
+        if (flash) capsule(g, flash.cells, std ? `rgba(220,60,60,${flash.t * 1.2})` : alpha(ctx.pal.bad, Math.min(1, flash.t * 1.2)));
         if (sel) capsule(g, sel, "rgba(230,126,34,.55)");
         if (hintCell) { g.fillStyle = `rgba(255,200,0,${0.3 + 0.3 * Math.sin(t * 10)})`; g.beginPath(); g.arc(GX + (hintCell.x + 0.5) * C, GY + (hintCell.y + 0.5) * C, C * 0.48, 0, 7); g.fill(); }
         for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) text(g, grid[y][x], GX + (x + 0.5) * C, GY + (y + 0.5) * C + 1, { size: C * 0.52, color: "#4a3214", weight: 700 });
@@ -105,7 +108,7 @@ export default {
         placed.slice().sort((a, b) => a.word.localeCompare(b.word)).forEach((p, i) => {
           const x = listX + 6 + (i % cols) * colW, y = listY + 66 + Math.floor(i / cols) * rowH;
           const f = found.has(p.word);
-          if (f) { g.fillStyle = `hsla(${found.get(p.word)},85%,62%,.35)`; rr(g, x - 6, y - rowH / 2 + 4, Math.min(colW - 16, p.word.length * (land ? 17 : 14) + 16), rowH - 8, 12).fill(); }
+          if (f) { g.fillStyle = wordCol(found.get(p.word), 0.35); rr(g, x - 6, y - rowH / 2 + 4, Math.min(colW - 16, p.word.length * (land ? 17 : 14) + 16), rowH - 8, 12).fill(); }
           text(g, p.word, x + 2, y, { size: land ? 22 : 19, color: f ? "#9a8a70" : "#4a3214", align: "left", weight: f ? 500 : 700 });
           if (f) { g.strokeStyle = "#9a8a70"; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y); g.lineTo(x + p.word.length * (land ? 15 : 12.5) + 4, y); g.stroke(); }
         });

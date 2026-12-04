@@ -111,8 +111,28 @@ export default {
       if (s.done.length > before) runDone();
       after();
     }
+    // Auto-finish: once the stock is out and every card is face up, offer to play the rest.
+    let autoPlan = null, autoRun = false, announced = false;
+    function checkAuto() {
+      autoPlan = null;
+      if (won || autoRun || !S.canAutoFinish(s)) return;
+      autoPlan = S.autoFinish(s);
+      if (autoPlan && !announced && (announced = true)) ctx.toast("Everything is face up. Press Auto-finish (F) to play it out.", { ms: 2400 });
+    }
+    function runAuto() {
+      if (!autoPlan || won) return;
+      const plan = autoPlan; autoPlan = null; autoRun = true; held = null; hint = null;
+      const step = (k) => {
+        if (won || k >= plan.length) { autoRun = false; return; }
+        const m = plan[k];
+        if (!doMove(m.from, m.idx, m.to)) { autoRun = false; checkAuto(); return; }
+        ctx.later(() => step(k + 1), 170);
+      };
+      step(0);
+    }
     function after() {
       hud(); ctx.save(); ctx.dirty();
+      if (!autoRun) checkAuto();
       if (S.isWon(s)) celebrate();
       else if (!S.legalMoves(s).length && !S.canDeal(s) && !s.stock.length && !S.hint(s)) ctx.toast("No useful moves left. Undo, or start a new deal.", { ms: 2600 });
     }
@@ -122,13 +142,14 @@ export default {
       return doMove(from, idx, to);
     }
     function undo() {
-      if (!undoStack.length || won) return;
+      if (!undoStack.length || won || autoRun) return;
       flyer.snap(layout());
       s = undoStack.pop();
       if (!s.runs) s.runs = [];
       flyer.start(layout());
       held = null; drag = null; hint = null; lastMove = null;
       ctx.sfx("flip"); hud(); ctx.save(); ctx.dirty();
+      checkAuto();
     }
     function showHint() {
       const seen = new Set(undoStack.map(S.stateKey));
@@ -149,12 +170,12 @@ export default {
 
     /* -------------------------------------------------------- toolbar */
     const btns = () => {
-      const list = [{ id: "undo", label: "↶ Undo", on: undoStack.length > 0 }, { id: "hint", label: "Hint", on: true }, { id: "deal", label: `Deal (${S.dealsLeft(s)})`, on: S.canDeal(s) }];
+      const list = [{ id: "undo", label: "↶ Undo", on: undoStack.length > 0 && !autoRun }, { id: "hint", label: "Hint", on: true }, autoPlan ? { id: "auto", label: "Auto-finish", on: true } : { id: "deal", label: `Deal (${S.dealsLeft(s)})`, on: S.canDeal(s) }];
       const bw = portrait ? 132 : 140, total = list.length * bw + (list.length - 1) * 10;
       return list.map((b, i) => ({ ...b, x: W / 2 - total / 2 + i * (bw + 10), y: H - BAR + 8, w: bw, h: BAR - 14 }));
     };
     const btnAt = (x, y) => btns().find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
-    function pressBtn(b) { if (b.id === "undo") undo(); else if (b.id === "hint") showHint(); else if (b.id === "deal") deal(); }
+    function pressBtn(b) { if (autoRun) return; if (b.id === "undo") undo(); else if (b.id === "hint") showHint(); else if (b.id === "deal") deal(); else if (b.id === "auto") runAuto(); }
 
     /* --------------------------------------------------- keyboard cursor */
     function curIdx() {
@@ -203,6 +224,7 @@ export default {
     }
 
     hud();
+    if (saved) checkAuto();
     return {
       get animating() { return !!drag || flyer.active || party.active || hintT > 0 || cursorOn || tip > 0; },
       get dbg() { return { s, layout, colRect, cw, ch, stockX, topY }; }, // for automated tests
@@ -214,7 +236,7 @@ export default {
         if (Math.floor(ctx.time) !== secs && !won) { secs = Math.floor(ctx.time); hud(); }
       },
       button(b, p, repeat) {
-        if (won) return;
+        if (won || autoRun) return;
         if (["up", "down", "left", "right"].includes(b)) return moveCur(b);
         if (repeat) return;
         if (b === "a") actCur();
@@ -226,10 +248,11 @@ export default {
         if (k === "u" || (k === "z" && (e.ctrlKey || e.metaKey))) { undo(); return true; }
         if (k === "n" || k === "d") { deal(); return true; }
         if (k === "h") { showHint(); return true; }
+        if (k === "f" && autoPlan) { runAuto(); return true; }
         return false;
       },
       pointer(type, x, y) {
-        if (won) return;
+        if (won || autoRun) return;
         if (type === "down") {
           cursorOn = false; held = null; tip = 0;
           const b = btnAt(x, y);

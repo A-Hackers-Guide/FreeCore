@@ -10,6 +10,7 @@ export default {
   create(ctx, saved) {
     const C = ctx.colors;
     const USER = "#3d7be0"; // your entries (accent red is kept for mistakes)
+    const BAD = ctx.pal.id === "standard" ? "#e5484d" : ctx.pal.bad; // mistakes follow the colour-blind palette
     const wide = ctx.W > ctx.H;
     const S = 58, B = S * 9, BX = wide ? 28 : (ctx.W - B) / 2, BY = wide ? (ctx.H - B) / 2 : Math.max(20, (ctx.H - B - 172) / 2);
     let st;
@@ -184,10 +185,11 @@ export default {
           if (cv && st.grid[i] === cv) bg = alpha(hexOf(C.accent), 0.2);
           if (i === cur) bg = alpha(hexOf(C.accent), 0.32);
           if (flash && flash.cells.has(i)) bg = alpha("#ffd23f", 0.5 * Math.min(1, flash.t * 2));
-          if (st.check && wrong(i)) bg = "rgba(229,72,77,.22)";
+          if (st.check && wrong(i)) bg = ctx.pal.id === "standard" ? "rgba(229,72,77,.22)" : alpha(BAD, 0.22);
           if (bg) { g.fillStyle = bg; g.fillRect(x, y, S, S); }
           const v = st.grid[i];
-          if (v) text(g, String(v), x + S / 2, y + S / 2 + 2, { size: 32, weight: st.puzzle[i] ? 800 : 600, color: st.puzzle[i] ? C.text : st.check && wrong(i) ? "#e5484d" : USER });
+          if (v) text(g, String(v), x + S / 2, y + S / 2 + 2, { size: 32, weight: st.puzzle[i] ? 800 : 600, color: st.puzzle[i] ? C.text : st.check && wrong(i) ? BAD : USER });
+          if (v && !st.puzzle[i] && st.check && wrong(i) && ctx.pal.shapes) { g.strokeStyle = BAD; g.lineWidth = 3; g.beginPath(); g.moveTo(x + S * 0.3, y + S * 0.82); g.lineTo(x + S * 0.7, y + S * 0.82); g.stroke(); } // underline, not just colour
           else if (st.notes[i]) for (let d = 1; d <= 9; d++) if (st.notes[i] & (1 << d)) text(g, String(d), x + ((d - 1) % 3 + 0.5) * S / 3, y + (Math.floor((d - 1) / 3) + 0.55) * S / 3, { size: 13, weight: 600, color: cv === d ? C.accent : C.muted });
         }
         g.strokeStyle = C.line; g.lineWidth = 1;

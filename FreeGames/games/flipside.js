@@ -32,6 +32,7 @@ export default {
       if (animate) { const r0 = sq >> 3, c0 = sq & 7; for (const i of f) flipAnim.set(i, { t: -Math.max(Math.abs((i >> 3) - r0), Math.abs((i & 7) - c0)) * 0.07, from: 3 - turn }); }
       ctx.sfx("place"); if (f.length >= 5) ctx.sfx("combo"); else ctx.sfx("flip", { pitch: 0.8 + f.length * 0.06 });
       ctx.haptic("tap");
+      { const [d, l] = count(b); ctx.announce(`${ai ? (turn === 1 ? "You" : "Computer") : NAMES[turn]} played ${"abcdefgh"[sq & 7]}${(sq >> 3) + 1}, flipped ${f.length}. Dark ${d}, Light ${l}`); }
       const n = nextTurn(b, turn);
       msg = "";
       if (n.over) { over = n; legal = []; hud(); ctx.save(); return finish(); }

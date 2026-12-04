@@ -9,6 +9,8 @@ export default {
   touch: "ud",
   create(ctx) {
     const versus = !!ctx.modeDef.split;
+    // Side colours follow the colour-blind palette (standard keeps the original cyan / pink).
+    const colors = ctx.pal.id === "standard" ? ["#7ffff0", "#ff9ad5"] : [ctx.pal.players[0], ctx.pal.players[1]];
     const D = ctx.diff;
     const AI = { speed: [250, 360, 500][D], react: [0.22, 0.12, 0.05][D], err: [55, 28, 10][D] };
     const fx = particles(ctx.lowFx ? 60 : 300), shake = shaker();
@@ -93,7 +95,7 @@ export default {
               ball.spin = p.vy * 0.012;
               ball.x = i === 0 ? p.x + PW + BR : p.x - BR;
               ctx.sfx("hit", { pitch: 1 + Math.min(0.6, rally * 0.03) }); ctx.haptic("tap");
-              fx.burst(ball.x, ball.y, { n: ctx.lowFx ? 4 : 12, color: i === 0 ? "#7ff" : "#ff9ad5", speed: 160, angle: i === 0 ? 0 : Math.PI, spread: 1.6, life: 0.4 });
+              fx.burst(ball.x, ball.y, { n: ctx.lowFx ? 4 : 12, color: ctx.pal.id === "standard" ? (i === 0 ? "#7ff" : "#ff9ad5") : colors[i], speed: 160, angle: i === 0 ? 0 : Math.PI, spread: 1.6, life: 0.4 });
             }
           }
           if (ball.x < -BR * 2) { point(1); break; }
@@ -118,7 +120,6 @@ export default {
         g.strokeStyle = "rgba(255,255,255,.08)"; g.beginPath(); g.arc(W / 2, H / 2, 60, 0, Math.PI * 2); g.stroke();
         text(g, String(score[0]), W / 2 - 70, 64, { size: 64, color: "rgba(255,255,255,.22)", weight: 900 });
         text(g, String(score[1]), W / 2 + 70, 64, { size: 64, color: "rgba(255,255,255,.22)", weight: 900 });
-        const colors = ["#7ffff0", "#ff9ad5"];
         pads.forEach((p, i) => {
           if (!ctx.lowFx) { g.shadowBlur = 16; g.shadowColor = colors[i]; }
           g.fillStyle = colors[i]; rr(g, p.x, p.y - PH / 2, PW, PH, 6).fill();

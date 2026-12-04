@@ -4,7 +4,8 @@ import { rr, text, circle, TAU, particles, shade } from "../lib/draw.js";
 
 const UX = 23, UY = 30, DX = 5, DY = 6, M = 28;
 const TW = UX * 2 - 2, TH = UY * 2 - 2;
-const SUITS = [{ name: "moon", color: "#2f5fd0" }, { name: "leaf", color: "#2e9a4a" }, { name: "wave", color: "#0f8a96" }];
+const STD_SUITS = [{ name: "moon", color: "#2f5fd0" }, { name: "leaf", color: "#2e9a4a" }, { name: "wave", color: "#0f8a96" }];
+let SUITS = STD_SUITS; // set per game from ctx.pal (each suit already has its own pip shape)
 const GLYPHS = ["sun", "star", "mountain", "flame", "lantern", "bell", "fan", "kite"];
 const PIPS = { 1: [[0.5, 0.5]], 2: [[0.5, 0.28], [0.5, 0.72]], 3: [[0.5, 0.2], [0.5, 0.5], [0.5, 0.8]], 4: [[0.3, 0.3], [0.7, 0.3], [0.3, 0.7], [0.7, 0.7]], 5: [[0.3, 0.25], [0.7, 0.25], [0.5, 0.5], [0.3, 0.75], [0.7, 0.75]], 6: [[0.3, 0.22], [0.7, 0.22], [0.3, 0.5], [0.7, 0.5], [0.3, 0.78], [0.7, 0.78]], 7: [[0.3, 0.18], [0.7, 0.18], [0.5, 0.38], [0.3, 0.58], [0.7, 0.58], [0.3, 0.82], [0.7, 0.82]], 8: [[0.3, 0.17], [0.7, 0.17], [0.3, 0.39], [0.7, 0.39], [0.3, 0.61], [0.7, 0.61], [0.3, 0.83], [0.7, 0.83]], 9: [[0.22, 0.2], [0.5, 0.2], [0.78, 0.2], [0.22, 0.5], [0.5, 0.5], [0.78, 0.5], [0.22, 0.8], [0.5, 0.8], [0.78, 0.8]] };
 
@@ -21,6 +22,9 @@ export default {
   },
   touch: "none",
   create(ctx, saved) {
+    // Colour-blind palettes: suit colours from pal.series (darkened in high contrast so they read on the ivory tiles).
+    const pal = ctx.pal;
+    SUITS = pal.id === "standard" ? STD_SUITS : STD_SUITS.map((s, i) => ({ name: s.name, color: pal.id === "contrast" ? shade(pal.series[[2, 3, 1][i]], -0.5) : pal.series[[4, 2, 5][i]] }));
     const portrait = ctx.H > ctx.W;
     const L = LAYOUTS[ctx.diff], pos = layoutPos(ctx.diff, portrait), B = bounds(pos);
     let tiles; // Map posIndex -> kind

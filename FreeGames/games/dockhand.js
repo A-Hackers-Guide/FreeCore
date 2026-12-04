@@ -2,6 +2,7 @@
 // Progress (stars / best moves) lives in the saved game and in the runner's ghost store, so it
 // survives finishing a level (ctx.end clears the Continue save).
 import { parse, tryMove, walkPath, solve, solved, isDeadlocked, starsFor, DIRS, DCH, CHD } from "../logic/dockhand.js";
+import { compute } from "../lib/worker.js";
 import { LEVELS, DOCKS } from "../logic/dockhand-levels.js";
 import { text, rr, focusRing, particles, clamp, lerp, alpha, shade, TAU } from "../lib/draw.js";
 
@@ -47,6 +48,7 @@ export default {
     }).catch(() => {});
 
     /* ------------------------------------------------------ level state */
+    let gone = false;
     let lv, player, boxes, facing = "down", queue = [], anim = null, done = false, hintPlan = null, hintT = 0, glow = 0, stepN = 0;
     let T = 40, OX = 0, OY = 0;
     const area = wide ? { x: 24, y: 76, w: W - 24 - 340, h: H - 76 - 24 } : { x: 12, y: 84, w: W - 24, h: H - 84 - 210 };
@@ -134,13 +136,20 @@ export default {
       restartArm = 0;
       loadLevel(st.lvl, false); ctx.sfx("whoosh");
     }
-    function hint() {
-      if (done) return;
+    // Hints are solved in the worker (lib/worker.js) with a time budget: the game keeps running
+    // and a hint for a position that has changed meanwhile is dropped.
+    let hintBusy = false;
+    async function hint() {
+      if (done || hintBusy) return;
       finishAnim();
       if (hintPlan) { queue = hintPlan.split("").map((c) => CHD[c.toLowerCase()]); hintPlan = null; return; }
       if (isDeadlocked(lv, boxes)) { ctx.toast("A crate is stuck against the wall. Undo a few moves."); ctx.sfx("error"); return; }
-      const s = solve(lv, { player, boxes, maxNodes: 160000 });
-      if (!s) { ctx.toast("No way out from here. Try undoing a few moves."); ctx.sfx("error"); return; }
+      const key = st.lvl + "|" + st.hist.length + "|" + player + "|" + boxes.join(",");
+      hintBusy = true; ctx.toast("Thinking…", { ms: 900 }); ctx.dirty();
+      const s = await compute("dockhand", "solve", [lv, { player, boxes: boxes.slice(), maxNodes: 400000, timeMs: 4000 }]);
+      hintBusy = false;
+      if (gone || done || st.scr !== "play" || key !== st.lvl + "|" + st.hist.length + "|" + player + "|" + boxes.join(",")) return;
+      if (!s) { ctx.toast(s === null ? "No way out found from here. Try undoing a few moves." : "Couldn't work out a hint. Try again."); ctx.sfx("error"); return; }
       const k = s.moves.search(/[UDLR]/);
       hintPlan = s.moves.slice(0, k + 1); hintT = 0;
       st.hints++;
@@ -249,6 +258,7 @@ export default {
         fx.draw(g);
       },
       // test hook for the smoke harness: play the reference solution of the current level
+      destroy() { gone = true; },
       _solve() { if (st.scr !== "play") loadLevel(sel, false); const s = solve(lv, { player, boxes }); if (s) queue = s.moves.split("").map((c) => CHD[c.toLowerCase()]); return !!s; },
     };
 

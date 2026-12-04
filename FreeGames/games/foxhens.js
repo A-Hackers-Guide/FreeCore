@@ -86,6 +86,7 @@ export default {
       s = F.apply(s, m);
       last = m;
       anim = null;
+      ctx.announce(`${m.over != null ? "Fox jumped a hen" : "Moved"}, point ${m.from + 1} to ${m.to + 1}`);
       if (m.over != null) {
         turnCaps++;
         if (turnCaps >= 3 && human("fox") && mode !== "pvp") ctx.badge("triple");

@@ -41,6 +41,8 @@ export default {
   touch: "lr+a",
   labels: { a: "Launch" },
   create(ctx) {
+    // Brick colour shows hits left: colour-blind palettes use pal.series, and with shapes on each brick shows one dot per hit left.
+    const HC = ctx.pal.id === "standard" ? HUES : { 1: ctx.pal.series[1], 2: ctx.pal.series[2], 3: ctx.pal.series[3], 4: ctx.pal.series[6] };
     const rng = ctx.rng;
     const baseSpeed = [300, 360, 420][ctx.diff];
     const fx = particles(ctx.lowFx ? 120 : 600), shake = shaker();
@@ -215,13 +217,14 @@ export default {
         for (const [k, c] of [["wide", "#5ce1ff"], ["laser", "#ff5c5c"], ["slow", "#7cff8a"], ["sticky", "#c08bff"]]) if (timers[k] > 0) { g.fillStyle = c; rr(g, px, 14, 26 * Math.min(1, timers[k] / 10) + 4, 10, 4).fill(); px += 36; }
         g.save(); shake.apply(g);
         for (const br of bricks) {
-          const col = br.steel ? "#8892a6" : HUES[br.hp] || "#fff";
+          const col = br.steel ? "#8892a6" : HC[br.hp] || "#fff";
           const grd = g.createLinearGradient(br.x, br.y, br.x, br.y + BH);
           grd.addColorStop(0, shade(col, 0.3)); grd.addColorStop(1, shade(col, -0.25));
           g.fillStyle = br.hit > 0 ? "#fff" : grd; rr(g, br.x, br.y, BW, BH, 4).fill();
           g.fillStyle = "rgba(255,255,255,.3)"; g.fillRect(br.x + 4, br.y + 3, BW - 8, 3);
           if (br.steel) { g.fillStyle = "rgba(0,0,0,.25)"; circle(g, br.x + 6, br.y + BH / 2, 2, "rgba(0,0,0,.35)"); circle(g, br.x + BW - 6, br.y + BH / 2, 2, "rgba(0,0,0,.35)"); }
           else if (br.max > 1 && br.hp < br.max) { g.strokeStyle = "rgba(0,0,0,.35)"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(br.x + 10, br.y + 2); g.lineTo(br.x + 18, br.y + 10); g.lineTo(br.x + 14, br.y + 16); g.stroke(); }
+          if (!br.steel && ctx.pal.shapes && br.hp > 1) for (let k = 0; k < br.hp; k++) circle(g, br.x + BW / 2 + (k - (br.hp - 1) / 2) * 8, br.y + BH / 2 + 2, 2.2, "rgba(0,0,0,.55)");
         }
         for (const c of caps) {
           g.fillStyle = c.p.c; rr(g, c.x - 16, c.y - 8, 32, 16, 8).fill();

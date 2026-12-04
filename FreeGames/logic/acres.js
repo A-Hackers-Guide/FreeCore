@@ -196,8 +196,13 @@ export function catchUp(st, ms) {
   const before = { day: st.day, coins: st.coins, harvested: st.stats.harvested };
   let ripened = 0;
   for (let k = 0; k < ticks && !st.won; k++) for (const e of tick(st)) if (e.k === "ripe") ripened++;
+  // Days that pass while you're away don't count against your score (see playDays).
+  st.awayDays = (st.awayDays || 0) + (st.day - before.day);
   return { ms: use, capped, ticks, days: st.day - before.day, coins: st.coins - before.coins, harvested: st.stats.harvested - before.harvested, ripened };
 }
+
+// The score: days you actually farmed to reach the goal (calendar day minus days spent away).
+export const playDays = (st) => Math.max(1, (st.wonDay || st.day) - (st.awayDays || 0));
 
 export function clock(tickN) {
   const mins = 6 * 60 + tickN * 10;

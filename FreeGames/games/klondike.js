@@ -3,6 +3,36 @@
 import { drawCard, drawSlot, drawFelt, makeFlyer, makeCelebration, cardName } from "../logic/cards.js";
 import * as K from "../logic/klondike.js";
 import { text, rr, focusRing } from "../lib/draw.js";
+import { PALETTES } from "../lib/palette.js";
+
+// Four-colour deck for colour-blind palettes (ctx.pal.shapes): recolours the suit ink of hearts (pal.bad),
+// diamonds (blue) and clubs (green) on a cached copy of the shared card bitmap; suit symbols stay.
+const INK = [[30, 36, 48], [200, 50, 60]], fourCache = new Map(); // logic/cards.js BLACK / RED
+const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+function deckDrawer(pal) {
+  if (!pal || !pal.shapes) return drawCard;
+  const to = [null, rgb(pal.bad), rgb(PALETTES.safe.series[4]), rgb(PALETTES.safe.series[2])];
+  return (g, c, x, y, w, h, o = {}) => {
+    if (!c || !c.up || c.s === 0 || typeof document === "undefined") return drawCard(g, c, x, y, w, h, o);
+    const sc = o.scale || 1, pw = Math.max(8, Math.round(w * sc)), ph = Math.max(8, Math.round(h * sc));
+    const key = pal.id + cardName(c) + ":" + pw + "x" + ph;
+    let bmp = fourCache.get(key);
+    if (!bmp) {
+      if (fourCache.size > 160) fourCache.clear();
+      bmp = document.createElement("canvas"); bmp.width = pw; bmp.height = ph;
+      const b = bmp.getContext("2d");
+      b.scale(pw / w, ph / h); drawCard(b, c, 0, 0, w, h, o);
+      const ink = INK[c.s === 3 ? 0 : 1], t2 = to[c.s], d = b.getImageData(0, 0, pw, ph), a = d.data, m = Math.ceil(pw * 0.02) + 1;
+      for (let py = m; py < ph - m; py++) for (let px = m; px < pw - m; px++) {
+        const i = (py * pw + px) * 4, t = Math.min(1, (253 - a[i + 1]) / (253 - ink[1]));
+        if (t <= 0.02 || Math.abs(255 + (ink[0] - 255) * t - a[i]) > 40 || Math.abs(248 + (ink[2] - 248) * t - a[i + 2]) > 40) continue;
+        for (let k = 0; k < 3; k++) a[i + k] = Math.max(0, Math.min(255, Math.round(a[i + k] + (t2[k] - ink[k]) * t)));
+      }
+      b.putImageData(d, 0, 0); fourCache.set(key, bmp);
+    }
+    g.drawImage(bmp, x, y, w, h);
+  };
+}
 
 export default {
   size: (aspect) => {
@@ -11,6 +41,7 @@ export default {
   },
   touch: "none",
   create(ctx, saved) {
+    const card = deckDrawer(ctx.pal); // four-colour deck when the palette asks for shapes
     const W = ctx.W, H = ctx.H, portrait = W < H;
     let s = saved?.s || K.deal(ctx.rng, ctx.diff === 1 ? 3 : 1);
     const undoStack = saved?.undo || [];
@@ -271,15 +302,15 @@ export default {
           const [fx, fy, fl] = flyer.at(p.c, p.x, p.y);
           if (fl) { flying.push([p, fx, fy]); continue; }
           const up = lifted.includes(n) ? -8 : 0;
-          drawCard(g, p.c, fx, fy + up, cw, ch, { scale: sc });
+          card(g, p.c, fx, fy + up, cw, ch, { scale: sc });
           if (up) { g.strokeStyle = "#ffd23f"; g.lineWidth = 3; rr(g, fx, fy + up, cw, ch, cw * 0.09).stroke(); }
         }
-        for (const [p, fx, fy] of flying) drawCard(g, p.c, fx, fy, cw, ch, { scale: sc });
+        for (const [p, fx, fy] of flying) card(g, p.c, fx, fy, cw, ch, { scale: sc });
         if (dragging.length) {
           const cards = K.pile(s, drag.from).slice(drag.idx);
           const [, fu] = fan(s.tab[drag.from.i] || []);
           g.save(); g.shadowColor = "rgba(0,0,0,.45)"; g.shadowBlur = 18; g.shadowOffsetY = 8;
-          cards.forEach((c, i) => drawCard(g, c, drag.x - drag.ox, drag.y - drag.oy + i * (fu || ch * 0.26), cw, ch, { scale: sc }));
+          cards.forEach((c, i) => card(g, c, drag.x - drag.ox, drag.y - drag.oy + i * (fu || ch * 0.26), cw, ch, { scale: sc }));
           g.restore();
         }
         // hint

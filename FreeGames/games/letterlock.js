@@ -1,6 +1,6 @@
 // Letterlock — crack a five-letter lock in seven tries. ● right spot, ○ elsewhere.
 import { ANSWERS, score, marks } from "../logic/letterlock.js";
-import { rr, text, circle, TAU } from "../lib/draw.js";
+import { rr, text, circle, TAU, shade } from "../lib/draw.js";
 
 const TRIES = 7, TS = 58, TG = 8, W0 = 520;
 const ROWS = ["QWERTYUIOP", "ASDFGHJKL", "+ZXCVBNM-"]; // + Enter, - Backspace
@@ -14,6 +14,9 @@ export default {
     const answer = ANSWERS[ctx.rng.int(ANSWERS.length)];
     let guesses = [], input = "", msg = ctx.daily ? "Today's lock: the same for everyone" : "Practice lock", msgT = 3, shake = 0, reveal = null, done = false;
     const kc = { r: 0, c: 0, visible: false };
+    // Hit colours follow the colour-blind palette: right spot = pal.good, elsewhere = pal.warn (dot / ring glyphs stay).
+    const std = ctx.pal.id === "standard", HIT = std ? VIOLET : ctx.pal.good, NEAR = std ? "#e8e4ff" : ctx.pal.warn;
+    const KEY = [, std ? "#33395a" : shade(ctx.pal.warn, -0.62), std ? "#4a3fb0" : shade(ctx.pal.good, -0.4)];
     if (saved) { guesses = saved.guesses || []; input = saved.input || ""; msg = ""; }
     const x0 = (W0 - (5 * TS + 4 * TG)) / 2, y0 = 16;
     const keyRects = [];
@@ -30,7 +33,7 @@ export default {
     };
     const hud = () => ctx.hud({ Try: `${Math.min(guesses.length + (done ? 0 : 1), TRIES)}/${TRIES}`, Mode: ctx.daily ? "Daily" : "Practice" });
     hud();
-    const say = (m, t = 2) => { msg = m; msgT = t; ctx.dirty(); };
+    const say = (m, t = 2) => { msg = m; msgT = t; ctx.dirty(); if (ctx.announce) ctx.announce(m); };
 
     function typeCh(ch) {
       if (done || reveal) return;
@@ -132,11 +135,11 @@ export default {
             g.fillStyle = st === 0 ? "#1f2335" : SLATE;
             rr(g, -TS / 2, -TS / 2, TS, TS, 12).fill();
             g.lineWidth = 2.5;
-            g.strokeStyle = st === 2 ? VIOLET : ch && !sc ? "#59607e" : "rgba(255,255,255,.08)";
+            g.strokeStyle = st === 2 ? HIT : ch && !sc ? "#59607e" : "rgba(255,255,255,.08)";
             rr(g, -TS / 2, -TS / 2, TS, TS, 12).stroke();
             if (ch) text(g, ch, 0, st >= 0 ? -6 : 1, { size: 28, color: st === 0 ? "#5d6380" : "#f1efff", weight: 800 });
-            if (st === 2) circle(g, 0, 17, 5.5, VIOLET);
-            else if (st === 1) { g.strokeStyle = "#e8e4ff"; g.lineWidth = 2.2; g.beginPath(); g.arc(0, 17, 5, 0, TAU); g.stroke(); }
+            if (st === 2) circle(g, 0, 17, 5.5, HIT);
+            else if (st === 1) { g.strokeStyle = NEAR; g.lineWidth = 2.2; g.beginPath(); g.arc(0, 17, 5, 0, TAU); g.stroke(); }
             g.restore();
           }
         }
@@ -145,7 +148,7 @@ export default {
         const ks = keyState();
         for (const k of keyRects) {
           const s = ks[k.ch];
-          g.fillStyle = s === 0 ? "#1c1f30" : s === 2 ? "#4a3fb0" : "#33395a";
+          g.fillStyle = s === 0 ? "#1c1f30" : s === 2 ? KEY[2] : s === 1 ? KEY[1] : "#33395a";
           rr(g, k.x, k.y, k.w, k.h, 9).fill();
           const label = k.ch === "+" ? "Enter" : k.ch === "-" ? "⌫" : k.ch;
           text(g, label, k.x + k.w / 2, k.y + k.h / 2 + 1, { size: k.ch === "+" ? 15 : 20, color: s === 0 ? "#565b78" : "#f1efff", weight: 700 });

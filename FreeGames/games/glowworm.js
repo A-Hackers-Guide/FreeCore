@@ -1,5 +1,5 @@
 // Glowworm — snake-style. Solo (walls wrap on Easy) or 2-player versus (first to 3 rounds).
-import { particles, shaker, text, circle, TAU, alpha } from "../lib/draw.js";
+import { particles, shaker, text, circle, TAU, alpha, shade } from "../lib/draw.js";
 import { mem } from "../lib/data.js";
 
 const CELL = 24;
@@ -15,6 +15,8 @@ export default {
   swipe: true,
   create(ctx) {
     const versus = !!ctx.modeDef.split;
+    // Worm colours follow the colour-blind palette; with shapes on, P2 gets a ring marker on its head.
+    const WC = ctx.pal.id === "standard" ? WORM_COLORS : [0, 1].map((i) => [ctx.pal.players[i], shade(ctx.pal.players[i], -0.3)]);
     const COLS = ctx.W / CELL, ROWS = ctx.H / CELL;
     const wrap = !versus && ctx.diff === 0;
     const baseRate = [6.5, 8.5, 11.5][ctx.diff];
@@ -43,7 +45,7 @@ export default {
       const dir = versus && i ? "left" : "right";
       const d = DIRV[dir];
       const body = [0, 1, 2, 3].map((k) => [x - d[0] * k, y - d[1] * k]);
-      return { body, prev: body.map((c) => c.slice()), dir, queue: [], grow: 0, alive: true, acc: 0, colors: WORM_COLORS[i], boost: false };
+      return { body, prev: body.map((c) => c.slice()), dir, queue: [], grow: 0, alive: true, acc: 0, colors: WC[i], boost: false };
     }
     function occupied(x, y) {
       return worms.some((w) => w.body.some((c) => c[0] === x && c[1] === y)) || rocks.some((r) => r[0] === x && r[1] === y) || (food && food.x === x && food.y === y) || (gold && gold.x === x && gold.y === y);
@@ -214,6 +216,7 @@ export default {
           const d = DIRV[w.dir];
           if (!ctx.lowFx && w.alive) glow(hx, hy, CELL * 1.6, c1, 0.3 + (w.boost ? 0.2 : 0));
           circle(g, hx, hy, CELL * 0.48, c1);
+          if (versus && ctx.pal.shapes && w === worms[1]) { g.strokeStyle = "#fff"; g.lineWidth = 2.5; g.beginPath(); g.arc(hx, hy, CELL * 0.62, 0, TAU); g.stroke(); }
           const ex = -d[1], ey = d[0];
           for (const s of [-1, 1]) {
             circle(g, hx + d[0] * 5 + ex * 5 * s, hy + d[1] * 5 + ey * 5 * s, 3.6, "#fff");
@@ -230,8 +233,8 @@ export default {
           text(g, msg, ctx.W / 2, ctx.H / 2, { size: 26, color: "#e9fff1" });
         }
         if (versus && state === "count") {
-          text(g, "P1: W A S D", ctx.W * 0.25, ctx.H - 26, { size: 15, color: WORM_COLORS[0][0] });
-          text(g, "P2: arrows", ctx.W * 0.75, ctx.H - 26, { size: 15, color: WORM_COLORS[1][0] });
+          text(g, "P1: W A S D", ctx.W * 0.25, ctx.H - 26, { size: 15, color: WC[0][0] });
+          text(g, "P2: arrows", ctx.W * 0.75, ctx.H - 26, { size: 15, color: WC[1][0] });
         }
       },
     };

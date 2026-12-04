@@ -31,7 +31,11 @@
 //          lefty (left-handed layout wanted), bigUI (VR / couch: larger targets), profile (player name),
 //          ghost.load(key) → Promise<data|null> / ghost.save(key, data) (best-run replays),
 //          beat (score from a "beat my score" link, or null), tv (couch / remote mode),
-//          names (player names for pass-and-play, from the device's profiles, 6 long), celebrate(msg) (confetti + toast) }
+//          names (player names for pass-and-play, from the device's profiles, 6 long), celebrate(msg) (confetti + toast),
+//          announce(text, { assertive }) (screen-reader live region: moves, turns, results),
+//          reducedMotion (true when animations should be calm: skip shakes / long tweens) }
+//   The runner itself announces game start, pause / resume, changes of HUD "Turn" / "Score"-like
+//   fields (throttled) and the result, so every game says something useful to a screen reader.
 //   A first-run tour (core onboarding) runs before create() the first time a game is opened; it uses
 //   meta.tour (one-paragraph rules) or the first help lines, plus keys / touchHelp / padHelp.
 //   ctx.end({ won: true }) and new bests get confetti automatically (pass quiet: true to skip).
@@ -43,6 +47,17 @@ import * as data from "./data.js";
 import { sfx, music } from "./audio.js";
 import { createInput, touchControls } from "./input.js";
 import { palette } from "./palette.js";
+import { cancelCompute } from "./worker.js";
+
+// Developer mode (localStorage "freegames.dev" = "1", or ?dev=1 in the URL): keeps the games'
+// test hooks (debug / dbg / _solve / _auto …) on the instance for automated tests. Off for players.
+export const DEV = (() => { try { return localStorage.getItem("freegames.dev") === "1" || /[?&]dev=1/.test(location.search); } catch { return false; } })();
+const HOOK = /^(_|debug$|dbg$)/;
+export function stripTestHooks(inst) {
+  if (!inst || DEV) return inst;
+  for (const k of Object.keys(inst)) if (HOOK.test(k)) { try { delete inst[k]; } catch {} }
+  return inst;
+}
 
 let current = null;
 export const currentGame = () => current;
@@ -80,7 +95,10 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
   const syncSound = () => { soundBtn.classList.toggle("off", !data.mem.settings.sound); soundBtn.title = data.mem.settings.sound ? "Sound on" : "Sound off"; };
   const canvas = h("canvas.gs-canvas", { "aria-label": meta.name + " game area" });
   const overlay = h("div.gs-overlay", { hidden: true });
-  const stage = h("div.gs-stage", { tabindex: "0" }, canvas, overlay);
+  // Screen-reader live regions (the canvas itself is opaque to assistive tech).
+  const live = h("div.sr-only", { role: "status", "aria-live": "polite", "aria-atomic": "true" });
+  const liveA = h("div.sr-only", { role: "alert", "aria-live": "assertive", "aria-atomic": "true" });
+  const stage = h("div.gs-stage", { tabindex: "0", role: "application", "aria-roledescription": "game", "aria-label": meta.name + (meta.keys?.length ? ". Keys: " + meta.keys.slice(0, 4).map(([k, d]) => k + " " + d).join(", ") : "") }, canvas, overlay, live, liveA);
   const titleEl = h("div.gs-title", h("b", meta.name), h("span.small.muted", [party ? party.label : null, daily ? "Daily " + todayKey() : beat != null ? "Beat " + fmtValue(meta, beat) + (beatFrom ? " (" + beatFrom + ")" : "") : challenge ? "Challenge" : null, modeDef.label && meta.modes?.length > 1 ? modeDef.label : null, meta.diffs ? meta.diffs[diff] : null].filter(Boolean).join(" · ")));
   const bar = h("header.gs-bar",
     iconBtn("back", "Back to " + meta.name, () => exit()),
@@ -131,6 +149,8 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     // Names for multi-player (pass-and-play) modes: the device's player profiles, padded to 6.
     names: (() => { const n = data.mem.profiles.map((p) => p.name); for (let i = n.length; i < 6; i++) n.push("Player " + (i + 1)); return n; })(),
     celebrate: (msg) => celebrate(msg, { colors: [meta.color, "#ffd43b", "#ffffff", "#4dabf7"] }),
+    announce: (t, o) => announce(t, o),
+    get reducedMotion() { return document.documentElement.hasAttribute("data-reducemotion"); },
     ghost: { load: (k) => data.loadGhost(meta.id, k), save: (k, v) => data.saveGhost(meta.id, k, v) },
     get W() { return W; }, get H() { return H; },
     held: (b, p = 0) => input.held(b, p),
@@ -149,7 +169,26 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     resetClock: (t = 0) => { ctx.time = t; },
   };
 
+  // announce(): queued, de-duplicated text for the live region. Repeating the same text forces a
+  // re-read by adding a zero-width space.
+  let liveLast = "", liveT = 0, liveQ = [], hudPrev = {}, hudTimer = 0, liveTimer = 0;
+  function announce(text, { assertive = false } = {}) {
+    if (!text || !alive) return;
+    text = String(text).slice(0, 240);
+    const el = assertive ? liveA : live;
+    const now = performance.now();
+    if (!assertive && now - liveT < 700) { liveQ.push(text); if (liveQ.length > 3) liveQ.shift(); clearTimeout(liveTimer); liveTimer = setTimeout(flushLive, 750); return; }
+    el.textContent = text === liveLast ? text + "​" : text;
+    liveLast = text; liveT = now;
+  }
+  function flushLive() { if (!liveQ.length) return; const t = liveQ.join(". "); liveQ = []; liveT = 0; announce(t); }
+  const HUD_SAY = /^(turn|score|you|p1|p2|player|lives|level|moves|round|to move|black|white|bots|computer|phase|mistakes|took|words|stones)$/i;
   function renderHud(obj) {
+    // speak the HUD fields that matter (turn, score...), a moment after they settle
+    const changed = [];
+    for (const [k, v] of Object.entries(obj || {})) if (v != null && v !== "" && HUD_SAY.test(k) && hudPrev[k] !== String(v)) changed.push(k + " " + v);
+    hudPrev = Object.fromEntries(Object.entries(obj || {}).map(([k, v]) => [k, String(v)]));
+    if (changed.length && !def.realtime) { clearTimeout(hudTimer); hudTimer = setTimeout(() => announce(changed.join(", ")), 400); }
     clear(hud);
     for (const [k, v] of Object.entries(obj || {})) if (v != null && v !== "") hud.append(h("div.gs-stat", h("span", k), h("b", String(v))));
   }
@@ -171,7 +210,39 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     canvas.width = Math.max(1, Math.round(cw * dpr)); canvas.height = Math.max(1, Math.round(ch * dpr));
     dirtyF = true;
   }
-  const ro = "ResizeObserver" in window ? new ResizeObserver(() => layout()) : null;
+  // Rotation / window resize: re-letterbox at once; if the game picks its logical size from the
+  // aspect ratio and that size changed, a turn-based game with a save is rebuilt from its own
+  // serialized state (same as Continue), so its layout fits the new shape. Realtime games keep
+  // their logical size (letterboxed) so physics and positions never jump mid-play.
+  let reflowT = 0;
+  function onResize() {
+    layout();
+    clearTimeout(reflowT);
+    reflowT = setTimeout(reflow, 250);
+  }
+  function reflow() {
+    if (!alive || !inst || over || typeof def.size !== "function" || def.realtime || !inst.serialize || def.reflow === false) return;
+    const r = stage.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const s = def.size(r.width / r.height, ctx);
+    if (!s || (s[0] === W && s[1] === H)) return;
+    let state;
+    try { state = JSON.parse(JSON.stringify(inst.serialize())); } catch { return; }
+    if (state == null) return; // nothing to rebuild from (e.g. a menu screen): keep letterboxing
+    cancelCompute();
+    try { inst.destroy && inst.destroy(); } catch {}
+    for (const t of timers) clearTimeout(t);
+    timers.clear();
+    const keepTime = ctx.time;
+    W = s[0]; H = s[1];
+    layout();
+    try { inst = def.create(ctx, state); } catch (err) { console.warn("FreeGames: reflow failed", err); inst = def.create(ctx, null); }
+    stripTestHooks(inst);
+    ctx.time = keepTime;
+    if (paused && inst.pause) inst.pause();
+    dirtyF = true;
+  }
+  const ro = "ResizeObserver" in window ? new ResizeObserver(() => onResize()) : null;
 
   /* ------------------------------------------------------------- loop */
   function frame(t) {
@@ -235,6 +306,7 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     if (want === paused) return;
     paused = want;
     pauseBtn.innerHTML = icon(paused ? "play" : "pause");
+    announce(paused ? "Paused" : "Resumed");
     if (paused) {
       inst.pause && inst.pause();
       if (data.mem.settings.music) music.stop();
@@ -282,6 +354,7 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     if ((r.won === true || (res.newBest && kind !== "none" && r.won !== false)) && !r.quiet) { try { celebrate(null, { colors: [meta.color, "#ffd43b", "#ffffff", "#4dabf7"], count: ctx.lowFx ? 40 : 90 }); } catch {} }
     if (res.levelUp) setTimeout(() => { toast("Level up! You're level " + res.level.level); sfx("power"); }, 700);
     const title = r.title || (r.won === true ? "You win!" : r.won === false || kind === "high" ? "Game over" : "Finished!");
+    setTimeout(() => announce([title, r.detail, kind !== "none" && r.score != null ? "Score " + r.score : null, res.newBest ? "New best" : null].filter(Boolean).join(". "), { assertive: true }), 50);
     const valueText = kind === "time" ? fmtTime(ctx.time) : r.score != null ? Number(r.score).toLocaleString() : null;
     const showScore = kind !== "none" && valueText && (kind === "high" || r.won !== false);
     const shareText = daily ? `${meta.name} daily ${todayKey()}: ${valueText || (r.won ? "solved" : "played")} on FreeGames` : showScore ? `I got ${valueText} in ${meta.name} on FreeGames. Can you beat it?` : `Play ${meta.name} with me on FreeGames`;
@@ -312,7 +385,8 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
   function saveNow() {
     clearTimeout(saveTimer);
     if (!inst || over || !inst.serialize) return;
-    try { data.setSave(meta.id, { mode: modeId, diff, seed: curSeed(), daily, day: daily ? todayKey() : null, state: inst.serialize(), time: ctx.time }); } catch {}
+    try { data.setSave(meta.id, { mode: modeId, diff, seed: curSeed(), daily, day: daily ? todayKey() : null, state: inst.serialize(), time: ctx.time }); }
+    catch (err) { console.warn("FreeGames: could not save", meta.id, err); }
   }
 
   /* -------------------------------------------------------- lifecycle */
@@ -323,13 +397,27 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     ctx.time = state ? saved?.time || 0 : 0;
     computeSize();
     layout();
-    inst = def.create(ctx, state || null);
+    try { inst = def.create(ctx, state || null); }
+    catch (err) {
+      // A save that no longer loads (corrupt, or from an incompatible version): start fresh instead of a dead screen.
+      if (!state) throw err;
+      console.warn("FreeGames: saved game could not be restored", err);
+      data.clearSave(meta.id);
+      toast("That saved game couldn't be restored, so a new one has started.");
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+      ctx.rng = mulberry32(curSeed()); ctx.time = 0;
+      inst = def.create(ctx, null);
+    }
+    stripTestHooks(inst);
+    announce(meta.name + (state ? " resumed" : " started") + (modeDef.label && meta.modes?.length > 1 ? ", " + modeDef.label : "") + (meta.diffs ? ", " + meta.diffs[diff] : ""));
     dirtyF = true;
     startMusic();
     keepAwake(true, "game");
   }
   function restart(fresh) {
-    if (inst && inst.destroy) inst.destroy();
+    cancelCompute();
+    try { inst && inst.destroy && inst.destroy(); } catch {}
     for (const t of timers) clearTimeout(t);
     timers.clear();
     data.clearSave(meta.id);
@@ -339,7 +427,10 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     create(null);
   }
 
-  function onVis() { if (document.hidden) { if (def.realtime && !paused && !over) togglePause(true); saveNow(); } }
+  function onVis() { if (document.hidden) { if (def.realtime && !paused && !over) togglePause(true); saveNow(); } else last = 0; }
+  function onPageHide() { saveNow(); }
+  // A controller unplugged mid-game: pause realtime games so nobody keeps running into a wall.
+  function onPadGone() { input.releaseAll(); if (def.realtime && !paused && !over && inst) { togglePause(true); toast("Controller disconnected — paused"); } }
   function onBlur() { if (def.realtime && !paused && !over && inst) togglePause(true); }
   function onFs() { setTimeout(layout, 50); }
   function exit() { saveNow(); onExit ? onExit() : (location.hash = "#/game/" + meta.id); }
@@ -365,12 +456,20 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     removeEventListener("visibilitychange", onVis);
     document.removeEventListener("visibilitychange", onVis);
     removeEventListener("blur", onBlur);
+    removeEventListener("pagehide", onPageHide);
+    removeEventListener("gamepaddisconnected", onPadGone);
+    removeEventListener("resize", onResize);
+    clearTimeout(reflowT); clearTimeout(hudTimer); clearTimeout(liveTimer);
+    cancelCompute();
     document.removeEventListener("fullscreenchange", onFs);
     try { inst && inst.destroy && inst.destroy(); } catch {}
     if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {});
   }
   document.addEventListener("visibilitychange", onVis);
   addEventListener("blur", onBlur);
+  addEventListener("pagehide", onPageHide);
+  addEventListener("gamepaddisconnected", onPadGone);
+  if (!ro) addEventListener("resize", onResize);
   document.addEventListener("fullscreenchange", onFs);
 
   current = { quit, root, meta, togglePause, ctx, exit: () => exit(), party: !!party, get inst() { return inst; }, get paused() { return paused; }, get over() { return over; } };

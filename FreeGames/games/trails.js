@@ -3,7 +3,7 @@
 import { particles, shaker, text, rr, shade, alpha, TAU } from "../lib/draw.js";
 import { newArena, step, turn, roundResult, botDir, matchWinner, DIRS } from "../logic/trails.js";
 
-const CELL = 16, TOP = 54, PAD = 12, NEED = 3;
+const CELL = 16, TOP = 54, PAD = 12, NEED = 3, MAX_ROUNDS = 9;
 const dims = (aspect) => (aspect < 0.9 ? [28, 44] : aspect < 1.4 ? [40, 32] : [56, 30]);
 
 export default {
@@ -21,7 +21,7 @@ export default {
     const cols = ctx.pal.players.slice(0, 4);
     const fx = particles(ctx.lowFx ? 80 : 420), shake = shaker();
     const wins = new Array(N).fill(0);
-    let s, paths, prev, queues, acc, state, timer, round = 0, msg = "", fades, humanDeadSteps, roundsLostByHuman = 0;
+    let s, paths, prev, queues, acc, state, timer, round = 0, msg = "", fades, humanDeadSteps, roundsLostByHuman = 0, draws = 0;
     const swipes = new Map();
 
     const bg = document.createElement("canvas");
@@ -65,7 +65,20 @@ export default {
       else { msg = "Draw — no point"; ctx.sfx("thud"); }
       if (!versus && winner !== 0) roundsLostByHuman++;
       hud();
-      const mw = matchWinner(wins, NEED);
+      if (winner >= 0) draws = 0; else draws++;
+      let mw = matchWinner(wins, NEED);
+      // No endless matches: two idle riders crash symmetrically every round (a draw each time),
+      // so after 3 draws in a row or MAX_ROUNDS rounds the leader takes the match (or it's drawn).
+      if (mw == null && (draws >= 3 || round >= MAX_ROUNDS)) {
+        const top = Math.max(...wins), leaders = wins.map((w, i) => (w === top ? i : -1)).filter((i) => i >= 0);
+        if (leaders.length === 1) mw = leaders[0];
+        else {
+          state = "done"; msg = "Match drawn";
+          const detail = names.map((n, i) => n + " " + wins[i]).join(" · ") + ` · ${round} rounds`;
+          ctx.later(() => ctx.end({ title: "Match drawn", detail: detail + (draws >= 3 ? " · three draws in a row" : "") }), 1400);
+          return;
+        }
+      }
       if (mw != null) {
         state = "done"; msg = mw < humans ? (versus ? names[mw] + " wins the match!" : "You win the match!") : names[mw] + " wins the match";
         if (!versus && mw === 0) { ctx.badge("match"); if (roundsLostByHuman === 0) ctx.badge("sweep"); if (D === 2 && bots === 3) ctx.badge("hard3"); }
@@ -160,7 +173,7 @@ export default {
         // top strip: round + win pips per rider (names only when there's room)
         g.font = "700 15px system-ui, sans-serif";
         const full = names.reduce((w, n) => w + g.measureText(n).width + 26 + NEED * 14, 0) < W - 220;
-        text(g, full ? "Round " + round + " � first to " + NEED : "Round " + round, PAD, TOP / 2, { size: 18, color: "#c8ccff", align: "left" });
+        text(g, full ? "Round " + round + " · first to " + NEED : "Round " + round, PAD, TOP / 2, { size: 18, color: "#c8ccff", align: "left" });
         let x = W - PAD;
         for (let i = N - 1; i >= 0; i--) {
           const label = full ? names[i] : i < humans ? (versus ? "P" + (i + 1) : "You") : "";

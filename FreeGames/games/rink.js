@@ -98,6 +98,7 @@ export default {
       steer(mallets[1], aiGoal.x, aiGoal.y, AI.speed * (aiGoal.strike ? 1.15 : 1), dt);
     }
 
+    let still = 0;
     hud();
     return {
       debug: () => ({ puck, mallets, score, state, toScreen }), // read-only peek for automated tests
@@ -131,6 +132,12 @@ export default {
         }
         // a puck resting dead-still on the centre line goes to the player who didn't touch it last
         if (state === "play" && Math.hypot(puck.vx, puck.vy) < 4 && Math.abs(puck.y - RL / 2) < PR) puck.vy = lastHit === 0 ? -60 : 60;
+        // anti-stall: a puck that sits dead still jammed against an end wall or in a goal mouth
+        // (where no mallet can safely play it) for 3 s drifts back out toward the centre
+        if (state === "play" && Math.hypot(puck.vx, puck.vy) < 8) {
+          still += dt;
+          if (still > 3 && (puck.y < MR * 1.6 || puck.y > RL - MR * 1.6)) { puck.vy = puck.y < RL / 2 ? 140 : -140; puck.vx += puck.x < RW / 2 ? 40 : -40; still = 0; }
+        } else still = 0;
         if (state === "play") { trail.push([puck.x, puck.y]); if (trail.length > (ctx.lowFx ? 4 : 10)) trail.shift(); }
       },
       pointer(type, x, y, e) {

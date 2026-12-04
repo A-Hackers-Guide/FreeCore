@@ -47,6 +47,11 @@ export function parse(def) {
   for (const h of holes) { h.x -= minX; h.y -= minY; }
   const B = { def, id: def.id, holes, at, moves, start, gaps: start.map((v, i) => (v ? -1 : i)).filter((i) => i >= 0),
     w: Math.max(...holes.map((h) => h.x)) + 1, h: Math.max(...holes.map((h) => h.y)) + 1, solution: SOLUTIONS[def.id] || null };
+  // The "bullseye" hole: where the stored one-peg solution ends. That's the starting gap on most boards;
+  // on boards where a one-peg finish in the gap is impossible (Lozenge, Heart) or unproven, it is a hole
+  // known to be reachable, so the Bullseye badge is always earnable.
+  const sol = B.solution;
+  B.bull = sol && sol.length ? sol[sol.length - 1][1] : B.gaps.length === 1 ? B.gaps[0] : -1;
   cache.set(def.id, B);
   return B;
 }

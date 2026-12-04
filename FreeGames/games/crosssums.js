@@ -36,7 +36,7 @@ export default {
         const ty = top + 3 * (dh + 10) + 6, tw = (PW - 10) / 2;
         TOOLS.forEach(([k, l], i) => pad.push({ kind: k, label: l, x: px + (i % 2) * (tw + 10), y: ty + Math.floor(i / 2) * 80, w: tw, h: 70 }));
       } else {
-        BS = Math.min(W - 32, H - 330);
+        BS = Math.min(W - 16, H - 330);
         BX = Math.round((W - BS) / 2);
         const block = BS + 330;
         BY = Math.max(14, Math.round((H - block) / 2));
@@ -204,7 +204,7 @@ export default {
       g.fillStyle = "#8a6238"; rr(g, BX - 10, BY - 10, BS + 20, 8, 6).fill();
       const flashOf = new Map();
       for (const f of flash) for (const i of f.cells) flashOf.set(i, Math.max(flashOf.get(i) || 0, f.t));
-      const fsClue = Math.max(13, T * 0.31);
+      const fsClue = Math.max(15, T * 0.39); // bigger clues: readable on phones even at 10×10
       for (let i = 0; i < n * n; i++) {
         const [x, y] = cellXY(i);
         if (!white(i)) {
@@ -223,8 +223,8 @@ export default {
             if (s === "bad" && showMistakes) return ctx.pal.bad;
             return k === aRun || k === dRun ? "#fff3c4" : BRASS;
           };
-          if (a) { const k = runs.findIndex((r) => r.clue === i && r.dir === "a"); text(g, String(a), x + T * 0.7, y + T * 0.3, { size: fsClue, color: colOf(k), weight: 800 }); }
-          if (d) { const k = runs.findIndex((r) => r.clue === i && r.dir === "d"); text(g, String(d), x + T * 0.3, y + T * 0.72, { size: fsClue, color: colOf(k), weight: 800 }); }
+          if (a) { const k = runs.findIndex((r) => r.clue === i && r.dir === "a"); text(g, String(a), x + T * 0.71, y + T * 0.29, { size: fsClue, color: colOf(k), weight: 800 }); }
+          if (d) { const k = runs.findIndex((r) => r.clue === i && r.dir === "d"); text(g, String(d), x + T * 0.29, y + T * 0.73, { size: fsClue, color: colOf(k), weight: 800 }); }
           continue;
         }
         let bg = PAPER;

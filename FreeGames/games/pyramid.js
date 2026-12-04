@@ -192,7 +192,7 @@ export default {
     }
 
     // Deal (solvable deals are searched for while a "Shuffling…" frame shows).
-    if (!s) ctx.later(() => { s = P.newDeal(ctx.rng, passes); s.gone = []; ready = true; hud(); ctx.save(); ctx.dirty(); ctx.sfx("deal"); }, 60);
+    if (!s) ctx.later(() => { s = P.newDeal(ctx.rng, passes, { solvable: ctx.opt("deals") !== "any" }); s.gone = []; ready = true; hud(); ctx.save(); ctx.dirty(); ctx.sfx("deal"); }, 60);
     else hud();
 
     return {

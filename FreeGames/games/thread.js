@@ -45,7 +45,7 @@ export default {
 
     const hud = () => ctx.hud({ Groups: `${st.solved.length}/4`, Mistakes: st.mistakes });
     hud();
-    const say = (m, t = 2.2) => { msg = m; msgT = t; };
+    const say = (m, t = 2.2) => { msg = m; msgT = t; if (ctx.announce) ctx.announce(m); };
 
     const freeWords = () => target().free;
     const rowsLeft = () => 4 - st.solved.length;

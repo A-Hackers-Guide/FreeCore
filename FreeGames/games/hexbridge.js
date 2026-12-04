@@ -1,5 +1,6 @@
 // Hexbridge — connection game on a rhombus of hexagons, vs the computer or hot-seat.
 import { neighbors, winner, bestMove, replay, canSwap, wantSwap, SWAP } from "../logic/hexbridge.js";
+import { compute } from "../lib/worker.js";
 import { text, fillRR, rr, circle, particles, shade, alpha, clamp, TAU } from "../lib/draw.js";
 
 const COLOR_NAMES = { standard: ["Red", "Blue"], safe: ["Orange", "Blue"], contrast: ["White", "Yellow"] };
@@ -19,6 +20,7 @@ export default {
     const nb = neighbors(n);
     const fx = particles(ctx.lowFx ? 80 : 320);
 
+    let gone = false;
     let moves = [], board, turn, result = null, thinking = false, hover = -1, pop = new Map(), winT = 0, msg = "", cursorOn = !!ctx.tv;
     let cur = { r: (n / 2) | 0, c: (n / 2) | 0 };
     function rebuild() { const s = replay(n, moves); board = s.board; turn = s.turn; result = winner(board, n); }
@@ -78,6 +80,7 @@ export default {
       moves.push(i);
       board[i] = turn;
       pop.set(i, 0);
+      ctx.announce(`${ai ? (turn === 1 ? "You" : "Computer") : NAMES[turn]} played row ${((i / n) | 0) + 1}, column ${(i % n) + 1}`);
       ctx.sfx("place", { pitch: turn === 1 ? 1 : 1.15 }); ctx.haptic("tap");
       turn = 3 - turn;
       msg = "";
@@ -120,14 +123,18 @@ export default {
     function think() {
       thinking = true; hud();
       const len = moves.length;
-      ctx.later(() => {
+      ctx.later(async () => {
         if (moves.length !== len || result || turn !== 2) { thinking = false; hud(); return; }
         if (canSwap(moves, swapRule) && wantSwap(board, n)) { thinking = false; doSwap(); return; }
         const last = moves.length ? moves[moves.length - 1] : -1;
-        const m = bestMove(board, n, 2, ctx.diff, ctx.rng, { last: last >= 0 ? last : undefined, ms: [110, 220, 300][ctx.diff] });
+        // searched in the worker (lib/worker.js); Hard thinks ~1.4 s with bridge-aware playouts
+        let m = await compute("hexbridge", "bestMove", [Array.from(board), n, 2, ctx.diff, (ctx.rng() * 4294967296) >>> 0, { last: last >= 0 ? last : undefined }]);
+        if (gone) return;
         thinking = false;
+        if (moves.length !== len || result || turn !== 2) { hud(); return; }
+        if (m === undefined || m < 0 || board[m]) m = bestMove(board, n, 2, 1, ctx.rng, { last: last >= 0 ? last : undefined, ms: 200 });
         play(m);
-      }, 260);
+      }, 200);
     }
     function undo() {
       if (thinking || !moves.length) return;
@@ -176,6 +183,7 @@ export default {
         if (i >= 0) { cur = { r: (i / n) | 0, c: i % n }; if (human() && !thinking) play(i); }
       },
       serialize: () => ({ n, swap: swapRule, moves: moves.slice() }),
+      destroy() { gone = true; },
       get debug() { return { n, centers, board: Array.from(board), turn, thinking, result }; },
       draw(g) { drawAll(g); },
     };

@@ -57,6 +57,7 @@ export default {
       const { r, player } = anim;
       anim = null;
       board = r.board; display = board.slice(); turn = r.next;
+      ctx.announce(`${name(player)} sowed pit ${(lastPit % 7) + 1}${r.capture ? `, captured ${r.capture.count}` : ""}${r.next === player && !r.over ? ", goes again" : ""}`);
       if (r.capture) { say(`${name(player)} captured ${r.capture.count}!`); }
       else if (r.next === player && !r.over) say(`${name(player)} go again`);
       ctx.save(); hud(); ctx.dirty();

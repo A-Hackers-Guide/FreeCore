@@ -87,7 +87,7 @@ export default {
     }
 
     /* ---------------------------------------------------------- flow */
-    function say(m) { msg = m; msgT = performance.now(); }
+    function say(m) { msg = m; msgT = performance.now(); if (ctx.announce) ctx.announce(m); }
     function hud() {
       const o = { Turn: st.over ? "—" : thinking ? names[st.turn] + "…" : names[st.turn], Deck: E.stockLeft(st) };
       if (to100) { o.Round = round; names.forEach((nm, p) => { o[nm] = scores[p]; }); }

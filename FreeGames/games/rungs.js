@@ -69,7 +69,7 @@ export default {
     }
 
     /* ------------------------------------------------------------- flow */
-    const say = (m, good = false, t = 2) => { msg = m; msgGood = good; msgT = t; };
+    const say = (m, good = false, t = 2) => { msg = m; msgGood = good; msgT = t; if (ctx.announce) ctx.announce(m); };
     const steps = () => scoreOf(st.chain, st.hints);
     const hud = () => ctx.hud({ Steps: steps(), Par: pz.par, ...(st.hints ? { Hints: st.hints } : {}), ...(ctx.beat != null ? { Beat: ctx.beat } : {}) });
     hud();

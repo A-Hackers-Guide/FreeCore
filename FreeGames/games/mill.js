@@ -109,6 +109,7 @@ export default {
         if (!ai || p === 1) { if (millsAt(s.board, m.to) >= 2) ctx.badge("double"); }
       } else ctx.later(() => ctx.sfx(m.from < 0 ? "place" : "thud", { pitch: p === 1 ? 1.1 : 0.9 }), 200);
       void before;
+      ctx.announce(`${names[p]} ${m.from < 0 ? "placed on point " + (m.to + 1) : "moved " + (m.from + 1) + " to " + (m.to + 1)}${m.remove >= 0 ? ", made a mill and removed point " + (m.remove + 1) : ""}`);
       hud(); ctx.save(); ctx.dirty();
       const w = winner(s);
       if (w) return finish(w);

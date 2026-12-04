@@ -1,6 +1,6 @@
 // Sapper — clear the meadow without stepping on a mine.
 import { makeField, makeSafe, reveal, chord, isWon, neighbours } from "../logic/mines.js";
-import { rr, text, focusRing, particles, shaker, circle, TAU } from "../lib/draw.js";
+import { rr, text, focusRing, particles, shaker, circle, TAU, shade } from "../lib/draw.js";
 import { fmtTime } from "../lib/runner.js";
 
 const NUM = ["", "#2f6fed", "#2e9e4f", "#e5484d", "#6c3fc4", "#b35a00", "#00898a", "#333", "#888"];
@@ -11,6 +11,11 @@ export default {
   size: (aspect) => (aspect > 1.15 ? [920, 640] : aspect < 0.8 ? [600, Math.round(Math.min(1100, Math.max(760, 600 / aspect)))] : [700, 720]),
   touch: "none",
   create(ctx, saved) {
+    // Colour-blind palettes: number colours from the safe series (darkened to read on the sand),
+    // plain black digits in high contrast; flags / the mine hit use pal.bad.
+    const pal = ctx.pal, std = pal.id === "standard";
+    const NUMS = std ? NUM : pal.id === "contrast" ? NUM.map((c, i) => (i ? "#111" : "")) : ["", ...[4, 2, 5, 6, 0, 1].map((k) => shade(pal.series[k], -0.25)), "#333", "#666"];
+    const RED = std ? "#e5484d" : pal.bad;
     let [w, h, n] = LEVELS[ctx.diff] ?? LEVELS[1];
     if (ctx.W < ctx.H && w > h) [w, h] = [h, w];
     let f, state, started, flagMode = false;
@@ -111,8 +116,8 @@ export default {
         const t = performance.now() / 1000;
         g.fillStyle = "#2c3a22"; g.fillRect(0, 0, ctx.W, ctx.H);
         // flag-mode toggle
-        g.fillStyle = flagMode ? "#e5484d" : "rgba(255,255,255,.12)"; rr(g, flagBtn.x, flagBtn.y, flagBtn.w, flagBtn.h, 22).fill();
-        drawFlag(g, flagBtn.x + 30, flagBtn.y + 22, 14);
+        g.fillStyle = flagMode ? RED : "rgba(255,255,255,.12)"; rr(g, flagBtn.x, flagBtn.y, flagBtn.w, flagBtn.h, 22).fill();
+        drawFlag(g, flagBtn.x + 30, flagBtn.y + 22, 14, RED);
         text(g, flagMode ? "Flag mode: ON" : "Flag mode: off", flagBtn.x + flagBtn.w / 2 + 14, flagBtn.y + 23, { size: 17, color: "#fff" });
         g.save(); shake.apply(g);
         for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -120,13 +125,13 @@ export default {
           if (s === 1) {
             g.fillStyle = (x + y) % 2 ? "#e9dcc0" : "#e2d3b3"; g.fillRect(px, py, S, S);
             if (f.mine[i]) {
-              if (i === boomAt) { g.fillStyle = "#e5484d"; g.fillRect(px, py, S, S); }
+              if (i === boomAt) { g.fillStyle = RED; g.fillRect(px, py, S, S); }
               drawMine(g, px + S / 2, py + S / 2, S * 0.3);
-            } else if (f.near[i]) text(g, String(f.near[i]), px + S / 2, py + S / 2 + 1, { size: S * 0.58, weight: 800, color: NUM[f.near[i]] });
+            } else if (f.near[i]) text(g, String(f.near[i]), px + S / 2, py + S / 2 + 1, { size: S * 0.58, weight: 800, color: NUMS[f.near[i]] });
           } else {
             g.fillStyle = (x + y) % 2 ? "#a5d36f" : "#9ccc65"; g.fillRect(px, py, S, S);
             g.fillStyle = "rgba(255,255,255,.14)"; g.fillRect(px, py, S, S * 0.12);
-            if (s === 2) { drawFlag(g, px + S / 2, py + S / 2, S * 0.32); if (over === "lost" && !f.mine[i]) { g.strokeStyle = "#000"; g.lineWidth = 2; g.beginPath(); g.moveTo(px + 4, py + 4); g.lineTo(px + S - 4, py + S - 4); g.stroke(); } }
+            if (s === 2) { drawFlag(g, px + S / 2, py + S / 2, S * 0.32, RED); if (over === "lost" && !f.mine[i]) { g.strokeStyle = "#000"; g.lineWidth = 2; g.beginPath(); g.moveTo(px + 4, py + 4); g.lineTo(px + S - 4, py + S - 4); g.stroke(); } }
             if (!started && i === f.start && !ctx.lowFx) { g.strokeStyle = `rgba(255,255,255,${0.4 + Math.sin(t * 4) * 0.3})`; g.lineWidth = 3; g.strokeRect(px + 3, py + 3, S - 6, S - 6); }
           }
         }
@@ -144,8 +149,8 @@ function drawMine(g, x, y, r) {
   circle(g, x, y, r, "#222");
   circle(g, x - r * 0.3, y - r * 0.3, r * 0.25, "#aaa");
 }
-function drawFlag(g, x, y, r) {
+function drawFlag(g, x, y, r, col = "#e5484d") {
   g.strokeStyle = "#3a2a1a"; g.lineWidth = Math.max(1.5, r * 0.18);
   g.beginPath(); g.moveTo(x - r * 0.4, y + r); g.lineTo(x - r * 0.4, y - r); g.stroke();
-  g.fillStyle = "#e5484d"; g.beginPath(); g.moveTo(x - r * 0.4, y - r); g.lineTo(x + r * 0.9, y - r * 0.45); g.lineTo(x - r * 0.4, y + r * 0.1); g.closePath(); g.fill();
+  g.fillStyle = col; g.beginPath(); g.moveTo(x - r * 0.4, y - r); g.lineTo(x + r * 0.9, y - r * 0.45); g.lineTo(x - r * 0.4, y + r * 0.1); g.closePath(); g.fill();
 }

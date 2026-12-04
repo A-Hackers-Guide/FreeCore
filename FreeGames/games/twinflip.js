@@ -76,7 +76,7 @@ export default {
     const cur = { x: 0, y: 0, visible: !!ctx.tv };
 
     /* ------------------------------------------------------------- flow */
-    const say = (m, t = 1.5) => { msg = m; msgT = t; };
+    const say = (m, t = 1.5) => { msg = m; msgT = t; if (ctx.announce) ctx.announce(m); };
     const hud = () => ctx.hud(multi ? { Turn: names[s.turn], Left: pairsLeft(s) } : { Moves: s.moves, Pairs: `${s.pairs[0]}/${s.deck.length / 2}`, ...(ctx.beat != null ? { Beat: ctx.beat } : {}) });
     hud();
     function tap(i) {

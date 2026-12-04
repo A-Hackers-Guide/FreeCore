@@ -19,12 +19,21 @@ function ensure() {
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   }
   master.gain.value = mem.settings.volume ?? 0.7;
-  if (ac.state === "suspended") ac.resume().catch(() => {});
+  // "suspended" (autoplay rule / we paused it) or Safari's "interrupted" (call, other app): resume.
+  if (ac.state !== "running" && ac.state !== "closed" && !document.hidden) ac.resume().catch(() => {});
   return ac;
 }
-const unlock = () => { ensure(); };
-addEventListener("pointerdown", unlock, { once: true, capture: true });
-addEventListener("keydown", unlock, { once: true, capture: true });
+// Browsers only let audio start (or restart after an interruption) inside a user gesture, so every
+// tap / key / pad press re-checks the context; cheap when it is already running.
+const unlock = () => { if (!mem.settings.sound && !mem.settings.music && !ac) return; ensure(); };
+for (const ev of ["pointerdown", "keydown", "touchend"]) addEventListener(ev, unlock, { capture: true, passive: true });
+// Silence everything (music keeps its place) while the tab is hidden; turn-based games aren't
+// paused on hide, so without this their music would keep playing in a background tab.
+document.addEventListener("visibilitychange", () => {
+  if (!ac) return;
+  if (document.hidden) { if (ac.state === "running") ac.suspend().catch(() => {}); }
+  else if (music.playing || mem.settings.sound) ac.resume().catch(() => {});
+});
 export const setVolume = (v) => { if (master) master.gain.value = v; };
 
 // One oscillator note with an envelope and optional pitch slide.

@@ -68,7 +68,7 @@ export default {
 
     const hud = () => ctx.hud({ Time: fmt(ctx.time), Grid: `${n}×${n}`, Helps: checks + reveals || null });
     hud();
-    const say = (m, t = 2.2) => { msg = m; msgT = t; };
+    const say = (m, t = 2.2) => { msg = m; msgT = t; if (ctx.announce) ctx.announce(m); };
 
     /* --------------------------------------------------------- actions */
     function select(i, d) {

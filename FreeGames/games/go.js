@@ -1,6 +1,7 @@
 // Go — full rules (captures, ko, suicide, passing, area scoring with dead-stone marking),
 // vs a Monte-Carlo computer player or hot-seat on one device.
-import { toPt, fromPt, PASS, BLACK, WHITE, replay, score, aiMove, ownership, suggestDead, starPoints } from "../logic/go.js";
+import { toPt, fromPt, PASS, BLACK, WHITE, replay, score, starPoints } from "../logic/go.js";
+import { compute } from "../lib/worker.js";
 import { text, fillRR, circle, particles, alpha, clamp, TAU } from "../lib/draw.js";
 
 const LETTERS = "ABCDEFGHJKLMNOPQRST";
@@ -33,7 +34,7 @@ export default {
     let dead = new Set(Array.isArray(saved?.dead) ? saved.dead : []);
     let thinking = false, estimating = false, hover = -1, msg = "", over = false, pops = new Map(), cursorOn = !!ctx.tv;
     let cur = { x: (n / 2) | 0, y: (n / 2) | 0 };
-    let ownCache = null;
+    let ownCache = null, gone = false, retries = 0;
     const human = () => phase === "play" && !over && (!ai || board.toMove === BLACK);
     const who = (c) => (ai ? (c === BLACK ? "You" : "Computer") : NAMES[c]);
 
@@ -70,6 +71,8 @@ export default {
       const took = board.play(p);
       moves.push(p);
       msg = "";
+      if (p === PASS) ctx.announce(`${who(c)} passed`);
+      else { const [x, y] = fromPt(n, p); ctx.announce(`${who(c)} played ${LETTERS[x]}${n - y}${took ? `, captured ${took}` : ""}`); }
       if (p === PASS) {
         ctx.sfx("click");
         ctx.toast(`${who(c)} ${ai && c === BLACK ? "pass" : "passes"}`);
@@ -92,26 +95,33 @@ export default {
       if (board.passes >= 2) return startMarking();
       if (ai && board.toMove === WHITE) think();
     }
+    // The computer thinks in a worker (lib/worker.js): seconds of search on 13×13 / 19×19 without
+    // freezing the board. A reply that arrives after an undo / restart / exit is ignored.
     function think() {
       thinking = true; hud();
-      const len = moves.length;
-      ctx.later(() => {
+      const len = moves.length, seed = (ctx.rng() * 4294967296) >>> 0;
+      ctx.later(async () => {
         if (moves.length !== len || phase !== "play" || over) { thinking = false; hud(); return; }
-        const ms = Math.min(330, [60, 180, 300][ctx.diff] * (n === 9 ? 1 : 1.25));
-        const m = aiMove(board, ctx.rng, ctx.diff, { komi, ms });
+        const m = await compute("go", "aiMove", [n, handicap, moves.slice(), seed, ctx.diff, { komi }]);
+        if (gone) return;
         thinking = false;
+        if (moves.length !== len || phase !== "play" || over) { hud(); return; }
+        if (m === undefined) { if (retries++ < 2) think(); else hud(); return; }
+        retries = 0;
         play(m);
-      }, 220);
+      }, 120);
     }
     function startMarking() {
       phase = "mark"; estimating = true; dead = new Set(); hud(); ctx.save();
       ctx.sfx("whoosh");
-      ctx.later(() => {
-        const own = ownership(board, ctx.rng, { ms: 260, playouts: 600, komi });
-        dead = suggestDead(board, own);
+      const len = moves.length, seed = (ctx.rng() * 4294967296) >>> 0;
+      ctx.later(async () => {
+        const list = await compute("go", "deadStones", [n, handicap, moves.slice(), seed, { komi }]);
+        if (gone || phase !== "mark" || moves.length !== len) return;
+        dead = new Set(list || []);
         estimating = false;
         ctx.save(); ctx.dirty(); hud();
-      }, 120);
+      }, 60);
     }
     function toggleDead(p) {
       const v = board.color[p];
@@ -236,6 +246,7 @@ export default {
         if (p >= 0) { cursorOn = false; const [cx, cy] = fromPt(n, p); cur = { x: cx, y: cy }; act(p); }
       },
       serialize: () => ({ n, komi, handicap, moves: moves.slice(), phase, dead: [...dead] }),
+      destroy() { gone = true; },
       get debug() { return { n, phase, toMove: board.toMove, thinking, estimating, over, passes: board.passes, legal: board.legalMoves().filter((p) => !board.trueEye(p, board.toMove)), scr: board.points().map((p) => [p, ...scr(p)]), buttons: buttons() }; },
       draw(g) { drawAll(g); },
     };

@@ -77,7 +77,7 @@ export default {
     }
     function finish() {
       done = true;
-      const n = pegCount(pegs), centre = n === 1 && B.gaps.length === 1 && pegs[B.gaps[0]] === 1;
+      const n = pegCount(pegs), centre = n === 1 && B.bull >= 0 && pegs[B.bull] === 1;
       const prev = best[id];
       const val = centre ? -1 : n;
       if (prev == null || Math.abs(val) < Math.abs(prev) || (val === -1 && prev !== -1)) best[id] = val;
@@ -88,7 +88,7 @@ export default {
         ctx.sfx("combo");
       } else ctx.sfx("tick");
       const detail = `${B.def.name} · ${hist.length} jumps${hints ? ` · ${hints} hint${hints > 1 ? "s" : ""}` : ""}`;
-      ctx.later(() => ctx.end({ won: n === 1, score: n, title: centre ? "Bullseye! One peg, dead centre" : n === 1 ? "One peg left!" : n <= 3 ? `${n} pegs left — so close` : `${n} pegs left`, detail }), 1000);
+      ctx.later(() => ctx.end({ won: n === 1, score: n, title: centre ? "Bullseye! One peg on the target" : n === 1 ? "One peg left!" : n <= 3 ? `${n} pegs left — so close` : `${n} pegs left`, detail }), 1000);
     }
     function undo() {
       if (done || anim || !hist.length) return;
@@ -214,7 +214,7 @@ export default {
         text(g, b.name, tx, c.y + c.h * 0.36, { size: fs, color: "#2a1406", align: "left", font: "Georgia, serif" });
         text(g, `${P.holes.length} holes`, tx, c.y + c.h * 0.36 + 28, { size: 17 * big, color: "#4a2a10", align: "left", weight: 500 });
         const v = best[b.id];
-        const badge = v == null ? "" : v === -1 ? "★ Centre" : v === 1 ? "✓ One peg" : `Best: ${v}`;
+        const badge = v == null ? "" : v === -1 ? "★ Bullseye" : v === 1 ? "✓ One peg" : `Best: ${v}`;
         if (badge) text(g, badge, tx, c.y + c.h - 24, { size: 18 * big, color: v === -1 ? "#7a1f00" : "#1f4d1f", align: "left" });
         text(g, String(c.i + 1), c.x + c.w - 22, c.y + 24, { size: 16, color: "rgba(42,20,6,.6)" });
       });
@@ -231,7 +231,7 @@ export default {
       g.restore();
       const targetsOf = sel >= 0 ? movesFrom(B, pegs, sel) : [];
       L.pts.forEach((p, i) => hole(g, p.x, p.y, hr));
-      if (B.gaps.length === 1) { const p = L.pts[B.gaps[0]]; g.strokeStyle = "rgba(255,230,160,.35)"; g.lineWidth = 2; g.setLineDash([4, 4]); g.beginPath(); g.arc(p.x, p.y, hr + 6, 0, TAU); g.stroke(); g.setLineDash([]); }
+      if (B.bull >= 0) { const p = L.pts[B.bull]; g.strokeStyle = "rgba(255,230,160,.35)"; g.lineWidth = 2; g.setLineDash([4, 4]); g.beginPath(); g.arc(p.x, p.y, hr + 6, 0, TAU); g.stroke(); g.setLineDash([]); }
       for (const m of targetsOf) {
         const p = L.pts[m[2]], k = 0.5 + 0.5 * Math.sin(now / 160);
         g.strokeStyle = ctx.pal.good; g.lineWidth = 4; g.globalAlpha = 0.6 + 0.4 * k; g.beginPath(); g.arc(p.x, p.y, hr + 5 + k * 3, 0, TAU); g.stroke(); g.globalAlpha = 1;

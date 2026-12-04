@@ -2,13 +2,15 @@
 import { newGame, play, status, bestMove, sameMove, owner, isKing } from "../logic/checkers.js";
 import { text, fillRR, circle, gridCursor, focusRing, TAU } from "../lib/draw.js";
 
-const COL = { 1: ["#e2483d", "#9e1f17", "#ff8a7f"], 2: ["#3a3a40", "#141418", "#77777f"] };
+const BASE = { 1: ["#e2483d", "#9e1f17", "#ff8a7f"], 2: ["#3a3a40", "#141418", "#77777f"] };
 const NAMES = { 1: "Red", 2: "Black" };
 
 export default {
   size: (aspect) => (aspect >= 1.2 ? [940, 640] : [640, Math.round(Math.min(1000, Math.max(780, 640 / aspect)))]),
   touch: "none",
   create(ctx, saved) {
+    const pid = (ctx.pal && ctx.pal.id) || "standard"; // colour-blind palettes: light side becomes orange / white
+    const COL = pid === "safe" ? { 1: ["#e69f00", "#8f5f00", "#ffcf6a"], 2: BASE[2] } : pid === "contrast" ? { 1: ["#f4f4f4", "#9a9a9a", "#ffffff"], 2: BASE[2] } : BASE;
     const W = ctx.W, H = ctx.H, wide = W > H;
     const Q = 72, BX = wide ? 32 : 32, BY = wide ? 32 : Math.round((H - Q * 8) / 2) + 10;
     const ai = ctx.mode === "ai";
@@ -36,6 +38,8 @@ export default {
       if (m.caps.length) { ctx.sfx("hit"); if (m.caps.length > 1) ctx.sfx("combo"); } else ctx.sfx("place");
       if (!isKing(piece) && isKing(g.board[m.path[m.path.length - 1]])) ctx.sfx("power");
       ctx.haptic("tap"); hud(); ctx.save();
+      { const sqName = (i) => "abcdefgh"[i % 8] + (8 - (i >> 3)); const mover = owner(piece) === 1 ? (ai ? "You" : NAMES[1]) : ai ? "Computer" : NAMES[2];
+        ctx.announce(`${mover}: ${m.path.map(sqName).join(m.caps.length ? " takes " : " to ")}${m.caps.length > 1 ? `, ${m.caps.length} captured` : ""}${!isKing(piece) && isKing(g.board[m.path[m.path.length - 1]]) ? ", crowned king" : ""}`); }
       if (st.over) return finish();
       if (ai && g.turn === 2 && !restoring) think();
     }

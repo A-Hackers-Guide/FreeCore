@@ -59,33 +59,67 @@ export function clampMallet(m, side) {
 }
 
 // Where the computer mallet `m` (defending `side`) wants to be. level 0..2, err = aim/position error,
-// aimX = where to shoot along the far end line (use -RW/2 or 1.5�RW to bank off a side rail).
+// aimX = where to shoot along the far end line (use -RW/2 or 1.5×RW to bank off a side rail).
 export function aiTarget(p, m, side, level = 1, err = 0, aimX = RW / 2) {
   const gy = side === 1 ? 0 : RL, sign = side === 1 ? 1 : -1; // sign: from my goal into the rink
   const depth = sign * (p.y - gy); // puck distance from my goal line
   const speed = Math.hypot(p.vx, p.vy), toward = sign * p.vy < -60;
   const clampX = (x) => Math.max(MR, Math.min(RW - MR, x));
-  if (depth < RL / 2 && depth > 0 && (!toward || speed < 300 + level * 150)) {
-    // Pinned against my own end wall: nobody can get behind it, so just knock it out sideways.
+  if (depth < RL / 2 + PR && depth > 0 && (!toward || speed < 300 + level * 150)) {
+    // Pinned against my own end wall: nobody can get behind it, so knock it out sideways from as
+    // deep as the mallet can go (the push then angles away from my goal), or, tucked into a corner
+    // where the mallet can't get round it, straight through it (it rebounds off the rails).
     if (depth < MR * 1.3) {
-      const out = p.x < RW / 2 ? -1 : 1, side = p.x + out * (MR + PR + 6);
-      const ready = out < 0 ? m.x < p.x - (MR + PR) * 0.7 : m.x > p.x + (MR + PR) * 0.7;
-      if (ready) return { x: clampX(p.x - out * 40), y: p.y, strike: true };
-      // get to the wall side first, staying clear of the puck
-      return { x: clampX(side), y: Math.abs(m.x - side) < 10 ? p.y : gy + sign * (depth + MR + PR + 8), strike: false };
+      // Bank it out of the corner: come in from the rink side (toward my goal mouth) and drive it
+      // diagonally into the nearest side wall / end wall corner. It rebounds off both rails and
+      // leaves heading up the rink, away from my mouth (pushing it along the end line toward the
+      // centre, as before, slid it straight into my own goal).
+      const cx = p.x < RW / 2 ? -1 : 1, R = MR + PR;
+      // In front of my goal mouth there's no wall to bank off: sweep it sideways out of the mouth
+      // from as deep as possible (the contact then pushes it away from the goal line).
+      if (inMouth(p.x)) {
+        const sd = m.x < p.x ? -1 : 1, lowY = gy + sign * MR;
+        if (sign * (m.y - gy) < depth + 6 && (sd < 0 ? m.x < p.x - 10 : m.x > p.x + 10)) return { x: clampX(p.x - sd * 50), y: lowY, strike: true };
+        return { x: clampX(p.x + sd * (R + 10)), y: Math.abs(m.x - (p.x + sd * (R + 10))) < 12 ? lowY : gy + sign * (depth + R + 10), strike: false };
+      }
+      const ax2 = p.x - cx * R * 0.75, ay2 = p.y + sign * R * 0.75; // approach point
+      const toA = Math.hypot(m.x - ax2, m.y - ay2);
+      const inLane = (cx < 0 ? m.x > p.x : m.x < p.x) && sign * (m.y - p.y) > 0;
+      if (inLane && (toA < 18 || Math.hypot(m.x - p.x, m.y - p.y) < R + 30)) return { x: clampX(p.x + cx * 30), y: p.y - sign * 30, strike: true };
+      // go round to the approach point without crossing the puck
+      if (!inLane && Math.abs(m.x - p.x) < R + 6) return { x: clampX(p.x - cx * (R + 12)), y: Math.max(m.y * sign, (p.y + sign * (R + 12)) * sign) * sign, strike: false };
+      return { x: clampX(ax2), y: ay2, strike: false };
     }
-    const behind = sign * (p.y - m.y) > MR * 0.4; // mallet is between the puck and my goal
-    if (behind) {
-      // Strike: drive through the puck toward the aim point.
-      const aimY = side === 1 ? RL : 0;
-      let ax = p.x - (aimX + err), ay = p.y - aimY; const al = Math.hypot(ax, ay) || 1; ax /= al; ay /= al;
-      return { x: p.x - ax * (MR + PR) * 0.5, y: p.y - ay * (MR + PR) * 0.5, strike: true };
-    }
-    // Get round to the goal side of the puck without knocking it toward my own goal.
     const room = MR + PR + 14;
+    // Strike line: from the puck toward the aim point on the far end line. The ideal "behind" point
+    // sits on that line on my side of the puck; when it would be outside the rink (puck close to my
+    // end wall) use the reachable point on the same circle that is as close to the line as possible.
+    const aimY = side === 1 ? RL : 0;
+    let ax = p.x - (aimX + err), ay = p.y - aimY; const al = Math.hypot(ax, ay) || 1; ax /= al; ay /= al; // points from the aim back through the puck
+    let bx = p.x + ax * room, by = p.y + ay * room;
+    const minDepth = MR + 2;
+    if (sign * (by - gy) < minDepth) {
+      by = gy + sign * minDepth;
+      const dy = Math.abs(p.y - by), dx = Math.sqrt(Math.max(0, room * room - dy * dy));
+      // either side gives a bank shot: take the side the mallet is already on (going round a puck
+      // this close to my wall would mean squeezing between it and the boards)
+      const sd = m.x < p.x ? -1 : 1;
+      bx = p.x + sd * dx;
+      if (bx < MR || bx > RW - MR) bx = p.x - sd * dx;
+    }
+    bx = clampX(bx);
+    let sx0 = bx - p.x, sy0 = by - p.y; const sl = Math.hypot(sx0, sy0) || 1; sx0 /= sl; sy0 /= sl; // unit: puck → behind point
+    // "Behind" = on that side of the puck, measured along the strike line (the old y-only test
+    // flip-flopped as the mallet closed in, so a resting puck could be circled forever).
+    const along = (m.x - p.x) * sx0 + (m.y - p.y) * sy0, across = Math.abs((m.x - p.x) * sy0 - (m.y - p.y) * sx0);
+    if (along > 0 && across < (MR + PR) * (0.6 + along / 100)) {
+      return { x: p.x - sx0 * (MR + PR) * 0.5, y: p.y - sy0 * (MR + PR) * 0.5, strike: true };
+    }
+    // Get round to the behind point without knocking the puck toward my own goal.
+    if (along > -room * 0.3 || Math.hypot(m.x - p.x, m.y - p.y) > room * 1.6) return { x: bx, y: by, strike: false };
     const sx = p.x - room < MR ? 1 : p.x + room > RW - MR ? -1 : m.x < p.x ? -1 : 1;
     if (Math.abs(m.x - p.x) < room - 4) return { x: clampX(p.x + sx * room), y: m.y, strike: false };
-    return { x: clampX(p.x + sx * room), y: p.y - sign * room, strike: false };
+    return { x: clampX(p.x + sx * room), y: by, strike: false };
   }
   // Defend: on the line from my goal centre to the puck, or where a shot will cross my crease.
   const homeY = gy + sign * (62 + level * 8);

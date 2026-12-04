@@ -33,6 +33,8 @@ export default {
   labels: { a: "Drop", b: "Turn" },
   create(ctx) {
     const rng = ctx.rng;
+    // Crate colours follow the colour-blind palette (standard keeps the original wood tones).
+    const pc = (i) => ctx.pal.id === "standard" ? PIECES[i].c : ctx.pal.series[i];
     const speedMul = [1.5, 1, 0.65][ctx.diff];
     const fx = particles(ctx.lowFx ? 120 : 600), shake = shaker();
     let grid = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
@@ -49,7 +51,7 @@ export default {
       const p = PIECES[idx];
       const cells = p.cells.map((c) => c.slice());
       const w = Math.max(...cells.map((c) => c[0])) + 1;
-      cur = { idx, cells, x: Math.floor((COLS - w) / 2), y: -1, color: p.c };
+      cur = { idx, cells, x: Math.floor((COLS - w) / 2), y: -1, color: pc(idx) };
       if (!fits(cur.cells, cur.x, cur.y + 1)) { if (!fits(cur.cells, cur.x, cur.y)) return gameOver(); }
       fall = 0; lockT = 0; lockResets = 0;
     }
@@ -140,7 +142,7 @@ export default {
     function mini(g, idx, cx, cy, s = 16) {
       const p = PIECES[idx];
       const w = Math.max(...p.cells.map((c) => c[0])) + 1, h = Math.max(...p.cells.map((c) => c[1])) + 1;
-      for (const [x, y] of p.cells) crate(g, cx - (w * s) / 2 + x * s, cy - (h * s) / 2 + y * s, s, p.c);
+      for (const [x, y] of p.cells) crate(g, cx - (w * s) / 2 + x * s, cy - (h * s) / 2 + y * s, s, pc(idx));
     }
 
     return {

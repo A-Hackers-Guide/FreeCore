@@ -74,14 +74,14 @@ export default [
     help: [
       "Pick a peg, then jump it over a neighbouring peg into an empty hole straight beyond. The jumped peg is removed.",
       "Jumps go along the board's lines: up, down, left and right (and along the slants on the triangle and lozenge boards).",
-      "The game ends when no jump is left. Fewer pegs is better; one peg is a win, and one peg in the starting hole is a bullseye.",
+      "The game ends when no jump is left. Fewer pegs is better; one peg is a win, and one peg on the target hole (the dashed ring, usually the starting hole) is a bullseye.",
       "Undo as much as you like. Hint shows a jump that still leads to a one-peg finish, when it can find one quickly.",
     ],
     keys: [["Arrows", "Move the cursor"], ["Space / Enter", "Pick a peg / jump"], ["X", "Cancel (undo when nothing is picked)"], ["U", "Undo"], ["H / C", "Hint"], ["N", "Board list"]],
     touchHelp: "Touch: tap a peg, then tap a glowing hole to jump (or drag the peg there). Undo, Hint, Restart and Boards buttons sit under the board. Tap a board in the list to play it.",
     padHelp: "Controller / TV remote: D-pad moves, A picks a peg / jumps, X cancels (or undoes), Y shows a hint and puts the cursor on its landing hole, so A plays it. Undo / Hint / Restart / Boards sit below the board. B (Back) pauses.",
     score: "low", unit: "pegs", winnable: true, tv: true,
-    badges: [{ id: "one", label: "Last peg standing", desc: "Finish any board with one peg" }, { id: "centre", label: "Bullseye", desc: "Finish with one peg in the starting hole" }, { id: "cross", label: "Classic cleared", desc: "Solve the 33-hole cross" }, { id: "five", label: "Peg collector", desc: "Solve five different boards" }],
+    badges: [{ id: "one", label: "Last peg standing", desc: "Finish any board with one peg" }, { id: "centre", label: "Bullseye", desc: "Finish with one peg on the board's target hole (the dashed ring)" }, { id: "cross", label: "Classic cleared", desc: "Solve the 33-hole cross" }, { id: "five", label: "Peg collector", desc: "Solve five different boards" }],
     art: svg("#c78a4c", "#5a3416", `${[[2, 0], [3, 0], [4, 0], [2, 1], [3, 1], [4, 1], [0, 2], [1, 2], [2, 2], [3, 2], [4, 2], [5, 2], [6, 2], [0, 3], [1, 3], [2, 3], [4, 3], [5, 3], [6, 3], [0, 4], [1, 4], [2, 4], [3, 4], [4, 4], [5, 4], [6, 4], [2, 5], [3, 5], [4, 5], [2, 6], [3, 6], [4, 6]].map(([x, y]) => `<circle cx="${8 + x * 8}" cy="${8 + y * 8}" r="3" fill="#ffd9a0" stroke="#4a2a10" stroke-width=".8"/>`).join("")}<circle cx="32" cy="32" r="3" fill="#3a200c"/>`),
   },
   // @foxhens

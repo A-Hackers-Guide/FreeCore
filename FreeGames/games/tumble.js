@@ -14,11 +14,20 @@ export default {
   create(ctx) {
     const { W, H } = ctx, rng = ctx.rng;
     const diff = ctx.diff;
+    // Difficulty profile. Easy: wider plinth, 5 lives, slow steady crane, tricky shapes later, gentle
+    // late wind, grippier blocks. Hard: narrower plinth, tricky shapes from the start, faster swing,
+    // wind from level 2. (Before this, the levels differed only by ±25% crane speed.)
+    const D = [
+      { plinth: 1.3, lives: 5, speed: 0.6, swing: 0.55, hardFrom: 8, hardMax: 0.45, wind: 7, windK: 0.5, grip: 0.9 },
+      { plinth: 1, lives: 3, speed: 1, swing: 1, hardFrom: 4, hardMax: 0.75, wind: 3, windK: 1, grip: 0.75 },
+      { plinth: 0.82, lives: 3, speed: 1.3, swing: 1.3, hardFrom: 1, hardMax: 0.85, wind: 2, windK: 1.35, grip: 0.68 },
+    ][diff] || { plinth: 1, lives: 3, speed: 1, swing: 1, hardFrom: 4, hardMax: 0.75, wind: 3, windK: 1, grip: 0.75 };
+    const PW = PLINTH_W * D.plinth, ps = D.plinth; // plinth width + drawing scale
     const fx = particles(ctx.lowFx ? 120 : 600), shake = shaker();
     const world = createWorld({ gravity: 1000 });
-    const plinth = world.add(makePoly(boxVerts(PLINTH_W, 40), { x: 0, y: 20, static: true, friction: 0.8 }));
+    const plinth = world.add(makePoly(boxVerts(PW, 40), { x: 0, y: 20, static: true, friction: 0.8 }));
     const bodies = []; // dynamic blocks
-    let lives = 3, placed = 0, best = 0, height = 0, level = 1, state = "aim", stateT = 0, overT = 0;
+    let lives = D.lives, placed = 0, best = 0, height = 0, level = 1, state = "aim", stateT = 0, overT = 0;
     let craneT = rng() * 4, hanging = null, next = pickShape(), cool = 0, acc = 0, time = 0;
     let camY = GROUND + 40 - H, wind = 0, windShow = 0, hintT = 7, banner = "", bannerT = 0, rotBtnPulse = 0;
     let prevHook = null, lastDropped = null;
@@ -34,15 +43,14 @@ export default {
     function pickShape() {
       const easy = ["cube", "brick", "brick", "slab", "cube", "tall"];
       const hard = ["plank", "wedge", "roof", "house", "hex", "tall", "slab", "brick"];
-      const pool = placed < 4 ? easy : rng() < Math.min(0.75, 0.25 + placed * 0.03) ? hard : easy;
+      const pool = placed < D.hardFrom ? easy : rng() < Math.min(D.hardMax, 0.25 + (placed - D.hardFrom) * 0.03) ? hard : easy;
       return rng.pick(pool);
     }
     const params = () => {
-      const k = [0.75, 1, 1.25][diff];
       return {
         span: Math.min(W / 2 - 50, 120 + level * 8),
-        speed: (0.22 + level * 0.035) * k,
-        swing: Math.min(0.42, (0.08 + level * 0.03) * k),
+        speed: (0.22 + level * 0.035) * D.speed,
+        swing: Math.min(0.42, (0.08 + level * 0.03) * D.swing),
         rope,
       };
     };
@@ -61,7 +69,7 @@ export default {
       if (state !== "aim" || !hanging || hanging.in < 0.6) return;
       const h = hookWorld();
       const angle = h.ang + rot.r;
-      const b = makePoly(hanging.verts, { x: h.x - Math.sin(h.ang) * hanging.d, y: h.y + Math.cos(h.ang) * hanging.d, angle, friction: 0.75, restitution: 0.05, data: { shape: hanging.shape, color: hanging.color, born: time, falling: true, blink: rng() * 4, id: placed } });
+      const b = makePoly(hanging.verts, { x: h.x - Math.sin(h.ang) * hanging.d, y: h.y + Math.cos(h.ang) * hanging.d, angle, friction: D.grip, restitution: 0.05, data: { shape: hanging.shape, color: hanging.color, born: time, falling: true, blink: rng() * 4, id: placed } });
       if (prevHook) { b.vx = clamp(prevHook.vx * 0.6, -300, 300); b.vy = clamp(prevHook.vy * 0.6, 0, 200); b.w = clamp(prevHook.w * 0.5, -2, 2); }
       b.data.x0 = b.x;
       world.add(b); bodies.push(b); lastDropped = b;
@@ -71,7 +79,7 @@ export default {
       if (nl > level) { level = nl; banner = "Level " + level + (windOn() ? " · windy!" : ""); bannerT = 2; ctx.sfx("power"); }
       hud();
     }
-    const windOn = () => level >= [5, 3, 2][diff];
+    const windOn = () => level >= D.wind;
     function rotate() {
       if (!hanging || state !== "aim") return;
       rot.target += Math.PI / 2; rotBtnPulse = 0.3;
@@ -118,7 +126,7 @@ export default {
       if (state === "cool") { cool -= dt; if (cool <= 0 && lives > 0) newHanging(); }
       // wind
       if (windOn()) {
-        const k = (level - [5, 3, 2][diff] + 1) * 18 * [0.7, 1, 1.3][diff];
+        const k = (level - D.wind + 1) * 18 * D.windK;
         wind = Math.sin(time * 0.37) * Math.min(160, k) + Math.sin(time * 1.3) * 20;
       } else wind = 0;
       windShow += (wind - windShow) * Math.min(1, dt * 2);
@@ -212,17 +220,17 @@ export default {
       g.fillStyle = "#4e9f4b"; g.fillRect(0, gy, W, 6);
       // plinth: tapered stone pedestal
       const px = toX(0), py = toY(0);
-      const grd = g.createLinearGradient(px - 120, 0, px + 120, 0);
+      const grd = g.createLinearGradient(px - 120 * ps, 0, px + 120 * ps, 0);
       grd.addColorStop(0, "#9aa3b5"); grd.addColorStop(0.5, "#d6dbe6"); grd.addColorStop(1, "#8a93a6");
       g.fillStyle = grd;
-      g.beginPath(); g.moveTo(px - 110, py); g.lineTo(px + 110, py); g.lineTo(px + 92, py + 34); g.lineTo(px + 80, gy); g.lineTo(px - 80, gy); g.lineTo(px - 92, py + 34); g.closePath(); g.fill();
-      fillRR(g, px - 118, py - 2, 236, 18, 6, "#e9edf5");
-      g.fillStyle = "rgba(0,0,0,.12)"; g.fillRect(px - 92, py + 34, 184, 5);
+      g.beginPath(); g.moveTo(px - 110 * ps, py); g.lineTo(px + 110 * ps, py); g.lineTo(px + 92 * ps, py + 34); g.lineTo(px + 80 * ps, gy); g.lineTo(px - 80 * ps, gy); g.lineTo(px - 92 * ps, py + 34); g.closePath(); g.fill();
+      fillRR(g, px - 118 * ps, py - 2, 236 * ps, 18, 6, "#e9edf5");
+      g.fillStyle = "rgba(0,0,0,.12)"; g.fillRect(px - 92 * ps, py + 34, 184 * ps, 5);
       g.strokeStyle = "rgba(60,70,90,.25)"; g.lineWidth = 2;
-      for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(px - 84 + i * 3, py + 34 + i * 22); g.lineTo(px + 84 - i * 3, py + 34 + i * 22); g.stroke(); }
+      for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(px - (84 - i * 3) * ps, py + 34 + i * 22); g.lineTo(px + (84 - i * 3) * ps, py + 34 + i * 22); g.stroke(); }
       // flowers
       for (const f of flowers) {
-        const fx_ = toX(f.x); if (Math.abs(f.x) < 100) continue;
+        const fx_ = toX(f.x); if (Math.abs(f.x) < 100 * ps) continue;
         g.strokeStyle = "#3d8a3a"; g.lineWidth = 2; g.beginPath(); g.moveTo(fx_, gy + 14); g.lineTo(fx_, gy + 4); g.stroke();
         circle(g, fx_, gy + 3, 4, f.c); circle(g, fx_, gy + 3, 1.6, "#ffd166");
       }
@@ -351,7 +359,7 @@ export default {
       const ax = rb.x + Math.cos(Math.PI * 0.6) * rb.r * 0.45, ay = rb.y + Math.sin(Math.PI * 0.6) * rb.r * 0.45;
       g.beginPath(); g.moveTo(ax - 8, ay + 1); g.lineTo(ax + 2, ay - 8); g.lineTo(ax + 3, ay + 5); g.closePath(); g.fillStyle = "#fff"; g.fill();
       // lives
-      for (let i = 0; i < 3; i++) heart(g, ctx.lefty ? W - 100 - i * 26 : 100 + i * 26, 60, 9, i < lives);
+      for (let i = 0; i < D.lives; i++) heart(g, ctx.lefty ? W - 100 - i * 26 : 100 + i * 26, 60, 9, i < lives);
       // current height
       fillRR(g, ctx.lefty ? W - 160 : 86, 46, 74, 54, 14, "rgba(30,24,50,.35)");
       text(g, (height / 100).toFixed(2) + " m", ctx.lefty ? W - 139 : 139, 86, { size: 16, color: "#fff", shadow: "rgba(0,0,0,.35)", align: "center" });

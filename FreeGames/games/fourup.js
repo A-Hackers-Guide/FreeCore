@@ -36,6 +36,7 @@ export default {
       const { c, r, p } = anim;
       board[c][r] = p; anim = null;
       ctx.sfx("place"); ctx.haptic("tap");
+      ctx.announce(`${ai ? (p === 1 ? "You" : "Computer") : NAMES[p]} dropped in column ${c + 1}`);
       result = winner(board);
       ctx.save();
       if (result) return finish();

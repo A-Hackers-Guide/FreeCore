@@ -2,7 +2,7 @@
 import { newGame, clone, play, legalMoves, isLegal, bestMove, LINES } from "../logic/ttt.js";
 import { text, rr, focusRing, TAU } from "../lib/draw.js";
 
-const COL = { 1: "#ff5d61", 2: "#5b9bff" };
+const BASE = { 1: "#ff5d61", 2: "#5b9bff" };
 const SZ = 640, PAD = 22, BIG = (SZ - PAD * 2) / 3, INNER = 12, CELL = (BIG - INNER * 2) / 3;
 
 export default {
@@ -10,6 +10,8 @@ export default {
   touch: "none", // tap the board directly; keys / controller / remote drive a cursor
   labels: { a: "Play", b: "Undo" },
   create(ctx, saved) {
+    const pal = ctx.pal || { id: "standard" }; // colour-blind palettes (X and O also differ by shape)
+    const COL = pal.id === "safe" ? { 1: pal.players[0], 2: pal.players[1] } : pal.id === "contrast" ? { 1: pal.players[1], 2: pal.players[2] } : BASE;
     const ai = ctx.mode === "ai";
     let s = saved?.s ? { ...newGame(), ...saved.s } : newGame();
     const undoStack = saved?.undo || [];
@@ -34,6 +36,7 @@ export default {
       placedAt = performance.now();
       if (s.small[b] && !before) { ctx.sfx(s.small[b] === 3 ? "thud" : "combo"); ctx.haptic("success"); } else ctx.sfx("place", { pitch: s.turn === 2 ? 1.1 : 0.9 });
       focusForced(); hud(); ctx.save(); ctx.dirty();
+      { const mover = s.turn === 1 ? 2 : 1; ctx.announce(`${name(mover)} played board ${b + 1}, square ${(i % 9) + 1}${s.small[b] && !before ? (s.small[b] === 3 ? ", small board drawn" : `, won board ${b + 1}`) : ""}${s.next >= 0 && !s.winner ? `. Next: board ${s.next + 1}` : ""}`); }
       if (s.winner) return finish();
       if (ai && s.turn === 2) think();
     }
@@ -112,7 +115,7 @@ export default {
         for (let b = 0; b < 9; b++) {
           const x = PAD + (b % 3) * BIG, y = PAD + Math.floor(b / 3) * BIG;
           const on = allowed.has(b) && !thinking;
-          g.fillStyle = on ? (s.turn === 1 ? "rgba(255,93,97,.13)" : "rgba(91,155,255,.13)") : "#1f2433";
+          g.fillStyle = on ? COL[s.turn] + "22" : "#1f2433";
           rr(g, x + 5, y + 5, BIG - 10, BIG - 10, 16).fill();
           if (on) { g.strokeStyle = COL[s.turn]; g.globalAlpha = 0.55 + Math.sin(t * 4) * 0.2; g.lineWidth = 3; rr(g, x + 5, y + 5, BIG - 10, BIG - 10, 16).stroke(); g.globalAlpha = 1; }
           // small grid

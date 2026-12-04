@@ -3,7 +3,8 @@ import { N, newBoard, findRuns, findMove, adjacent, swap, expandClears, shuffle,
 import { rr, text, circle, TAU, particles, shaker, focusRing, shade } from "../lib/draw.js";
 
 const C = 72, BX = 20, BY = 76;
-const COLS = ["#ff5c8a", "#3fd0ff", "#ffc83d", "#4fe08a", "#a57bff", "#ff8c42"];
+const STD_COLS = ["#ff5c8a", "#3fd0ff", "#ffc83d", "#4fe08a", "#a57bff", "#ff8c42"];
+let COLS = STD_COLS; // set per game from ctx.pal (charms already have six distinct shapes)
 const TARGET = [1200, 2000, 3000], MOVES = [30, 25, 22];
 
 export default {
@@ -11,6 +12,7 @@ export default {
   touch: "none",
   create(ctx, saved) {
     const rng = ctx.rng;
+    COLS = ctx.pal.id === "standard" ? STD_COLS : [0, 1, 2, 3, 4, 6].map((i) => ctx.pal.series[i]);
     const target = TARGET[ctx.diff], fx = particles(ctx.lowFx ? 120 : 600), shake = shaker();
     let board, score, moves, phase = "idle", sel = -1, swapPair = null, cascade = 0, idle = 0, hint = null, done = false, popups = [], banner = null;
     const pos = new Map(); // piece id -> {x, y, vy, scale, dying}

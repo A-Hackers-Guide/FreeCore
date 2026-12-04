@@ -63,7 +63,7 @@ export default {
       o.Afloat = ai ? `${shipsLeft(st.boards[0])}–${shipsLeft(st.boards[1])}` : `${shipsLeft(st.boards[0])}–${shipsLeft(st.boards[1])}`;
       ctx.hud(o);
     }
-    const say = (m) => { msg = m; msgT = performance.now() / 1000; };
+    const say = (m) => { msg = m; msgT = performance.now() / 1000; if (ctx.announce) ctx.announce(m); };
 
     /* ------------------------------------------------------ placement */
     function findShip(id) { return st.ships.find((s) => s.id === id); }
