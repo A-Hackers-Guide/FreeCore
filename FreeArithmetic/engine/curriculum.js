@@ -20,7 +20,16 @@ const LOADERS = {
   study: () => import("../subjects/study/index.js"),
 };
 
-const areas = {};        // id -> { SUBJECT, GENERATORS, SKILLS }
+// Hand-written lessons (lessons/<area>.js): UNIT_LESSONS["<grade>|<category>"] is a short
+// worked lesson for a whole unit; SKILL_LESSONS[skillId] replaces a generator's shared lesson.
+const LESSON_LOADERS = {
+  math: () => import("../lessons/math.js"),
+  science: () => import("../lessons/science.js"),
+  ela: () => import("../lessons/ela.js"),
+  social: () => import("../lessons/social.js"),
+};
+
+const areas = {};        // id -> { SUBJECT, GENERATORS, SKILLS, UNIT_LESSONS, SKILL_LESSONS }
 const byId = new Map();  // skill id -> skill (with .area, .code, .catName)
 const pending = {};
 
@@ -31,8 +40,9 @@ export function loadArea(id) {
   if (areas[id]) return Promise.resolve(areas[id]);
   if (pending[id]) return pending[id];
   if (!LOADERS[id]) return Promise.reject(new Error("Unknown subject " + id));
-  pending[id] = LOADERS[id]().then((m) => {
-    const a = { id, SUBJECT: m.SUBJECT, GENERATORS: m.GENERATORS, SKILLS: [] };
+  const lessons = LESSON_LOADERS[id] ? LESSON_LOADERS[id]().catch(() => ({})) : Promise.resolve({});
+  pending[id] = Promise.all([LOADERS[id](), lessons]).then(([m, L]) => {
+    const a = { id, SUBJECT: m.SUBJECT, GENERATORS: m.GENERATORS, SKILLS: [], UNIT_LESSONS: L.UNIT_LESSONS || {}, SKILL_LESSONS: L.SKILL_LESSONS || {} };
     if (m.VISUALS) registerVisuals(m.VISUALS);
     const cats = new Map(m.SUBJECT.categories.map((c, i) => [c.id, { ...c, i }]));
     for (const s of m.SKILLS) {
@@ -107,9 +117,16 @@ export function makeProblem(sk, level = 1, seed = 1) {
 export function lessonFor(sk) {
   if (typeof sk === "string") sk = skill(sk);
   const a = sk && areas[sk.area];
+  if (a && a.SKILL_LESSONS[sk.id]) return a.SKILL_LESSONS[sk.id];
   const g = a && a.GENERATORS[sk.gen];
   if (!g) return "";
   try { return typeof g.lesson === "function" ? g.lesson(sk.params || {}) : g.lesson || ""; } catch { return ""; }
+}
+// A unit's own hand-written lesson, or "" when there is none (the unit page then
+// builds one from the unit's skill lessons).
+export function unitLessonFor(areaId, grade, cat) {
+  const a = areas[areaId];
+  return (a && a.UNIT_LESSONS[grade + "|" + cat]) || "";
 }
 export const skillSeed = (id, n) => hashStr(id + ":" + n);
 

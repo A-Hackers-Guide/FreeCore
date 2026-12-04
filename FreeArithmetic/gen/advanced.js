@@ -331,8 +331,9 @@ PC["pc.trigGraph"] = {
     const BT = Bpi ? (Bq.n === 1 && Bq.d === 1 ? "\\pi" : Bq.d === 1 ? `${Bq.n}\\pi` : `\\frac{${Bq.n === 1 ? "" : Bq.n}\\pi}{${Bq.d}}`) : (Bq.d === 1 ? (Bq.n === 1 ? "" : String(Bq.n)) : fTex(Bq));
     const CT = Bpi ? fTex(fAbs(Cq)) : piTex(fAbs(Cq));
     let arg;
-    if (Cq.n === 0) arg = `${BT}x`;
-    else if (expanded) { const BC = fMul(Bq, Cq); arg = `${BT}x ${BC.n > 0 ? "-" : "+"} ${piTex(fAbs(BC))}`; }
+    const BTx = /[a-z]$/i.test(BT) ? `${BT} x` : `${BT}x`; // "2\\pi x", never the unknown command "2\\pix"
+    if (Cq.n === 0) arg = BTx;
+    else if (expanded) { const BC = fMul(Bq, Cq); arg = `${BTx} ${BC.n > 0 ? "-" : "+"} ${piTex(fAbs(BC))}`; }
     else if (Bq.n === 1 && Bq.d === 1 && !Bpi) arg = `x ${Cq.n > 0 ? "-" : "+"} ${CT}`;
     else arg = `${BT}\\left(x ${Cq.n > 0 ? "-" : "+"} ${CT}\\right)`;
     const Atex = A === 1 ? "" : A === -1 ? "-" : String(A);

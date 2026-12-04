@@ -14,6 +14,8 @@ import { say, sayMarkup, stopSpeaking, canSpeak, reducedMotion, sfx } from "./fx
 import { SIMS } from "../sims/index.js";
 import { simsForSkill } from "../engine/extras.js";
 import { lessonExtras } from "./explore.js";
+import { learnFirstCard } from "./motivate.js";
+import { unitLessonFor } from "../engine/curriculum.js";
 
 const notFound = (root) => root.replaceChildren(emptyState("🔍", "Skill not found", "It may have moved. Try searching for it.", h("a.btn.primary", { href: "#/search" }, "Search skills")));
 function crumbs(sk) {
@@ -38,13 +40,19 @@ export async function practicePage(root, params, q) {
   const sims = simsForSkill(SIMS, sk, lessonFor(sk), 2);
   root.replaceChildren(h("div.skill-page", { style: { "--ac": areaById(sk.area).color } }, crumbs(sk), host,
     sims.length ? h("div.sim-strip", h("span.small.muted", "Try the lab: "), sims.map((s) => h("a.chip", { href: "#/sim/" + s.id }, s.icon + " " + s.title))) : null));
-  const sess = runSession(host, {
-    title: sk.name, code: sk.code, subtitle: `${gradeLabel(sk.grade)} · ${sk.catName}`, mode: "practice", adaptive: true, practiceSkill: sk,
-    next: () => ({ skill: sk, level: store.levelOf(sk.id), seed: randomSeed() }),
-    learnHref: skillHref(sk, "learn"), upNext: nxt ? skillHref(nxt) : null, backHref: `#/?area=${sk.area}&grade=${sk.grade}`,
-    again: () => practicePage(root, params, q),
-  });
-  return () => sess.stop();
+  let sess = null;
+  const start = () => {
+    sess = runSession(host, {
+      title: sk.name, code: sk.code, subtitle: `${gradeLabel(sk.grade)} · ${sk.catName}`, mode: "practice", adaptive: true, practiceSkill: sk,
+      next: () => ({ skill: sk, level: store.levelOf(sk.id), seed: randomSeed() }),
+      learnHref: skillHref(sk, "learn"), upNext: nxt ? skillHref(nxt) : null, backHref: `#/?area=${sk.area}&grade=${sk.grade}`,
+      again: () => practicePage(root, params, q),
+    });
+  };
+  // First visit to a skill: teach the key idea before the first question.
+  if (!store.skillState(sk.id) && q.go !== "1") host.replaceChildren(learnFirstCard(sk, lessonFor(sk), start));
+  else start();
+  return () => { if (sess) sess.stop(); };
 }
 
 /* ----------------------------------------------------------------- learn */
@@ -60,12 +68,13 @@ export async function learnPage(root, params, q) {
     crumbs(sk),
     h("div.page-head", h("div", h("span.sess-code", sk.code), h("h1", "Learn: " + sk.name)), h("span.grow"),
       canSpeak ? h("button.btn.ghost.sm", { type: "button", onclick: () => sayMarkup(lesson) }, h("span", { html: icon("volume"), style: "display:contents" }), "Read lesson") : null,
-      h("a.btn.primary", { href: skillHref(sk) }, "Practise")),
+      unitLessonFor(sk.area, sk.grade, sk.category) ? h("a.btn.ghost.sm", { href: `#/unit?area=${sk.area}&grade=${sk.grade}&cat=${sk.category}` }, "🧩 Unit lesson") : null,
+      h("a.btn.primary", { href: skillHref(sk) + "&go=1" }, "Practise")),
     h("section.card.lesson", h("h2.section-h", "📖 Lesson"), h("div.md", { html: md(lesson) }), lessonPicture(sk)),
     lessonExtras(sk, lesson),
     h("section.card", h("div.row", h("h2.section-h.grow", "🎬 Watch it step by step"), h("button.btn.ghost.sm", { type: "button", onclick: () => { seedN++; example(); } }, "Another example")), exHost),
     h("section.card", h("h2.section-h", "✅ Check for understanding"), h("p.muted.small", "Three quick questions. They don't change your Mastery score."), checkHost),
-    h("div.row.center", h("a.btn.primary.big", { href: skillHref(sk) }, "Start practising"), h("a.btn.ghost", { href: `#/?area=${sk.area}&grade=${sk.grade}` }, "Back to skills")));
+    h("div.row.center", h("a.btn.primary.big", { href: skillHref(sk) + "&go=1" }, "Start practising"), h("a.btn.ghost", { href: `#/?area=${sk.area}&grade=${sk.grade}` }, "Back to skills")));
   root.replaceChildren(page);
   store.logEvent("lessons");
   function example() {
@@ -86,7 +95,7 @@ export async function learnPage(root, params, q) {
         checkHost.replaceChildren(h("div.check-done" + (good ? ".ok" : ""), h("div.big-emoji", good ? "🎉" : "💪"),
           h("h3", `${r.correct} of ${r.results.length} right`),
           h("p", good ? "You're ready to practise!" : "Have another look at the example, then try again."),
-          h("div.row.center", h("a.btn.primary", { href: skillHref(sk) }, "Practise now"), h("button.btn.ghost", { type: "button", onclick: () => { k++; startCheck(); } }, "Try 3 more"))));
+          h("div.row.center", h("a.btn.primary", { href: skillHref(sk) + "&go=1" }, "Practise now"), h("button.btn.ghost", { type: "button", onclick: () => { k++; startCheck(); } }, "Try 3 more"))));
       },
     });
     cleanups.push(() => s.stop());

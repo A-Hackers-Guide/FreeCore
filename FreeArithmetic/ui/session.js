@@ -8,7 +8,7 @@ import { check, formatAnswer } from "../engine/check.js";
 import { makeProblem, skill as getSkill } from "../engine/curriculum.js";
 import { questionView } from "./question.js";
 import * as store from "./store.js";
-import { sfx, confetti, praise, stopSpeaking, buddyLine, reducedMotion } from "./fx.js";
+import { sfx, confetti, praise, stopSpeaking, buddyLine, reducedMotion, toggleSound } from "./fx.js";
 import { playerLevel } from "../engine/mastery.js";
 import { band, BAND_LABEL, questionsToMaster } from "../engine/mastery.js";
 import { medal, scoreBar, openToolsDrawer, badgeToast, fmtMs } from "./common.js";
@@ -26,11 +26,12 @@ export function runSession(root, cfg) {
     h("div.sess-actions",
       cfg.learnHref ? h("a.btn.ghost.sm", { href: cfg.learnHref }, h("span", { html: icon("book"), style: "display:contents" }), "Learn") : null,
       cfg.calc !== false ? h("button.btn.ghost.sm", { type: "button", onclick: () => openToolsDrawer(cfg) }, h("span", { html: icon("build"), style: "display:contents" }), "Tools") : null,
+      muteBtn(),
       cfg.endable !== false && cfg.count == null && !cfg.timeLimit ? h("button.btn.ghost.sm", { type: "button", onclick: () => finish() }, "Finish") : null));
   const card = h("section.sess-card", { "aria-live": "polite" });
   const rail = h("aside.sess-rail");
   const statQ = h("b", "0"), statT = h("b", "0:00"), statScore = h("b.ss-num", "0");
-  const scoreWrap = h("div.ss-box", h("div.ss-label", cfg.adaptive ? "Mastery score" : cfg.lives != null ? "Lives" : "Score"), statScore, h("div.ss-sub"));
+  const scoreWrap = h("div.ss-box", h("div.ss-label", cfg.adaptive ? "Mastery score" : cfg.lives != null ? "Lives" : cfg.scoreLabel || "Score"), statScore, h("div.ss-sub"));
   rail.append(
     h("div.rail-stat", h("span", "Questions"), statQ),
     h("div.rail-stat", h("span", cfg.timeLimit ? "Time left" : "Time"), statT),
@@ -50,6 +51,10 @@ export function runSession(root, cfg) {
       statScore.textContent = String(s);
       scoreWrap.dataset.band = band(s, true);
       sub.replaceChildren(scoreBar(s), h("span.small.muted", BAND_LABEL[band(s, true)]));
+    } else if (cfg.score) {
+      const sc = cfg.score(st) || {};
+      statScore.textContent = String(sc.value ?? st.correct);
+      sub.textContent = sc.sub || "";
     } else if (cfg.lives != null) {
       statScore.textContent = "❤️".repeat(Math.max(0, st.lives)) || "0";
       sub.textContent = `${st.correct} correct`;
@@ -132,11 +137,14 @@ export function runSession(root, cfg) {
     const ok = !!res.ok;
     st.i++;
     if (ok) { st.correct++; st.streak++; st.bestStreak = Math.max(st.bestStreak, st.streak); } else { st.wrong++; st.streak = 0; if (st.lives != null) st.lives--; }
-    const rec = sk && cfg.record !== false ? store.recordAnswer({ skill: sk.id, area: sk.area, correct: ok, level: p.level, ms, hinted: hintIdx > 0, mode: cfg.mode || "practice", seed: p.seed, given: Array.isArray(input) ? input.join(",") : input, streak: st.streak, adaptive: !!cfg.adaptive || cfg.mode === "practice" }) : {};
+    const rec = sk && cfg.record !== false ? store.recordAnswer({ skill: sk.id, area: sk.area, correct: ok, level: p.level, ms, hinted: hintIdx > 0, mode: cfg.mode || "practice", seed: p.seed, given: Array.isArray(input) ? input.join(",") : input, streak: st.streak, adaptive: !!cfg.adaptive || cfg.mode === "practice" || cfg.mode === "queue" }) : {};
     st.results.push({ skill: sk && sk.id, p, input, ok, ms, msg: res.msg });
     if (cfg.onAnswer) cfg.onAnswer({ ok, p, sk, input, rec }, st);
     for (const b of rec.newBadges || []) badgeToast(b);
     if (rec.levelUp) { toast("Level up! You reached a new level."); sfx("level"); }
+    if (rec.goalReached) { toast("🎯 Daily goal reached! Your streak is safe for today.", { id: "fa-goal" }); sfx("goal"); confetti(card, 50); }
+    for (const it of rec.newItems || []) { toast(`${it.icon} New sticker for your collection: ${it.name}! You can wear it as your avatar.`, { action: "See", onAction: () => { location.hash = "#/awards?tab=collection"; } }); sfx("unlock"); }
+    if (rec.newShields) { toast(`🛡️ You earned a streak shield! It covers one missed day.`); sfx("shield"); }
     qv.lock(ok);
     updateRail();
     if (cfg.feedback === "end") {
@@ -235,6 +243,20 @@ export function runSession(root, cfg) {
   updateRail();
   next();
   return { stop: () => { if (!st.done) { st.done = true; cleanup(); stopSpeaking(); } }, state: st, finish };
+}
+// Mute / unmute sound effects for this learner (kept in their settings).
+function muteBtn() {
+  const b = h("button.icon-btn.sess-mute", { type: "button" });
+  const paint = () => {
+    const on = store.setting("sound") !== false;
+    b.innerHTML = icon(on ? "volume" : "volumeOff");
+    b.setAttribute("aria-label", on ? "Mute sounds" : "Turn sounds on");
+    b.setAttribute("aria-pressed", String(!on));
+    b.title = on ? "Mute sounds" : "Turn sounds on";
+  };
+  b.onclick = () => { toggleSound(); paint(); };
+  paint();
+  return b;
 }
 const escapeDollar = (s) => String(s).replace(/\$/g, "\\$");
 

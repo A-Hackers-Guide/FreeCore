@@ -8,6 +8,7 @@ import { makeRng, randomSeed, dailySeed, todayKey, addDays, strToSeed, seedToStr
 import { md, inline } from "../engine/render.js";
 import { formatAnswer } from "../engine/check.js";
 import { isDue } from "../engine/mastery.js";
+import { CHALLENGE_MS, challengeStart, challengeStep, challengeKey } from "../engine/motivate.js";
 import { runSession } from "./session.js";
 import { scopePicker } from "./scope.js";
 import { ensureSkill, emptyState, gradeLabel, skillHref, fmtMs } from "./common.js";
@@ -19,6 +20,7 @@ export const MODES = [
   { id: "unit", emoji: "📚", name: "Unit test", desc: "15 questions covering one whole unit.", count: 15, feedback: "end", test: true, unit: true },
   { id: "drill", emoji: "⏱️", name: "Timed drill", desc: "As many as you can in 2 minutes.", time: 120000, fast: true },
   { id: "sprint", emoji: "⚡", name: "Sprint", desc: "60 seconds. Go go go!", time: 60000, fast: true },
+  { id: "challenge", emoji: "🏆", name: "Challenge", desc: "A 90-second round: every 3 in a row makes questions harder and raises your combo. Beat your best score!", time: CHALLENGE_MS, fast: true, challenge: true },
   { id: "survival", emoji: "❤️", name: "Survival", desc: "Keep going until you lose 3 lives.", lives: 3 },
   { id: "endless", emoji: "♾️", name: "Endless", desc: "Questions forever, finish whenever you like." },
   { id: "zen", emoji: "🧘", name: "Zen", desc: "No timer, no score. Just calm practice." },
@@ -83,17 +85,32 @@ export async function runModePage(root, params, q) {
     const skills = scope ? scope.skills : [];
     // unit/test: balanced across skills; others random
     const order = skills.length ? rng.shuffle(skills.slice()) : [];
+    // Challenge mode: start one level below the learner's average and climb with the streak.
+    let cs = null, best = null;
+    const ckey = m.challenge ? challengeKey(scope.area, scope.grade, scope.cat) : null;
+    if (m.challenge) {
+      const avg = order.reduce((t, s) => t + store.levelOf(s.id), 0) / Math.max(1, order.length);
+      cs = challengeStart(Math.max(1, Math.round(avg) - 1));
+    }
+    const prevBest = m.challenge ? ((store.me().challenge || {})[ckey] || {}).best || 0 : 0;
     const sess = runSession(host, {
       title, mode: m.id, count: m.count ? opts.count : null, timeLimit: m.time || null, lives: m.lives ?? null, feedback: m.feedback,
       perQuestion: m.facts ? 6000 : null, fastAdvance: m.fast || m.facts, calc: !m.facts, noCalc: m.test && !store.setting("calcInTests"),
-      allowHints: !m.test && !m.facts, allowSolution: !m.test, showSkill: !m.facts, endable: true,
-      next: (i) => m.facts ? { problem: factProblem(opts.op, opts.max, rng) } : { skill: order[i % order.length], level: m.id === "zen" ? Math.max(1, store.levelOf(order[i % order.length].id) - 1) : store.levelOf(order[i % order.length].id), seed: randomSeed() },
+      allowHints: !m.test && !m.facts && !m.challenge, allowSolution: !m.test && !m.challenge, showSkill: !m.facts, endable: true,
+      scoreLabel: m.challenge ? "Points" : null,
+      score: m.challenge ? () => ({ value: cs.score.toLocaleString(), sub: `Level ${cs.level} · combo ×${cs.combo}${prevBest ? " · best " + prevBest.toLocaleString() : ""}` }) : null,
+      onAnswer: m.challenge ? ({ ok }) => { const before = cs.combo; cs = challengeStep(cs, ok); if (cs.combo > before) { sfx("combo"); toast(`Combo ×${cs.combo}! Level ${cs.level}`, { id: "fa-combo", ms: 1400 }); } } : null,
+      next: (i) => m.facts ? { problem: factProblem(opts.op, opts.max, rng) } : { skill: order[i % order.length], level: m.challenge ? cs.level : m.id === "zen" ? Math.max(1, store.levelOf(order[i % order.length].id) - 1) : store.levelOf(order[i % order.length].id), seed: randomSeed() },
       onFinish: (r) => {
+        if (m.challenge) { best = store.recordChallenge(ckey, cs.score); store.addXP(Math.round(cs.score / 20), "challenge"); if (best.isBest && cs.score > 0) { sfx("goal"); } }
         const nb = store.recordTest({ mode: m.name, title: m.facts ? title : (scope.catName || gradeLabel(scope.grade) + " " + areaById(scope.area).name), correct: r.correct, total: r.results.length, ms: r.elapsed });
         if (m.facts) store.addXP(r.correct * 3, "facts");
         return false;
       },
-      reportExtra: m.facts ? (r) => h("p.muted", `Average ${(r.elapsed / Math.max(1, r.results.length) / 1000).toFixed(1)} s per fact`) : null,
+      reportExtra: m.facts ? (r) => h("p.muted", `Average ${(r.elapsed / Math.max(1, r.results.length) / 1000).toFixed(1)} s per fact`)
+        : m.challenge ? () => h("div.challenge-result", h("p.challenge-points", h("b", cs.score.toLocaleString()), " points"),
+          h("p.muted", best && best.isBest && cs.score > 0 ? "🏆 New personal best!" : `Your best here: ${(best ? best.best : prevBest).toLocaleString()} points`),
+          h("p.small.muted", `Reached level ${cs.level} · longest run ${cs.best} in a row`)) : null,
       again: () => go(), backHref: "#/modes",
     });
     host.classList.toggle("zen", m.id === "zen");

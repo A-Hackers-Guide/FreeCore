@@ -5,7 +5,8 @@
 // Everything is loaded into memory at start; writes are debounced back.
 import { openDB, uid } from "../../core/core.js";
 import { todayKey, addDays } from "../engine/rng.js";
-import { nextScore, levelFor, xpFor, playerLevel, sm2, dayStreak, band } from "../engine/mastery.js";
+import { nextScore, levelFor, xpFor, playerLevel, sm2, band } from "../engine/mastery.js";
+import { activeDays, streakFrom, applyShield, shieldsEarned, MAX_SHIELDS, newUnlocks, reviewQueue, afterReview } from "../engine/motivate.js";
 
 const db = openDB("freearithmetic", ["meta", "profiles"]);
 const subs = new Set();
@@ -23,7 +24,8 @@ function blank(name = "Learner", extra = {}) {
   return {
     id: uid(), name, avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)], color: COLORS[Math.floor(Math.random() * COLORS.length)],
     grade: "3", created: Date.now(), xp: 0, skills: {}, mistakes: [], cards: {}, days: {}, daily: {}, badges: {}, tests: [],
-    placement: {}, assigned: [], sims: {}, games: {}, qlog: {}, quests: {}, settings: { ...DEFAULT_SETTINGS }, lastArea: "math", ...extra,
+    placement: {}, assigned: [], sims: {}, games: {}, qlog: {}, quests: {},
+    collection: {}, shields: 0, frozen: [], shieldAward: 0, bestStreak: 0, challenge: {}, settings: { ...DEFAULT_SETTINGS }, lastArea: "math", ...extra,
   };
 }
 
@@ -52,6 +54,7 @@ export async function load() {
     }
     mem.profiles = mem.profiles.filter((id) => store.has(id));
     mem.active = store.has(active) ? active : mem.profiles[0] || null;
+    if (store.get(mem.active)) maintainStreak(store.get(mem.active));
     if (app) mem.app = { ...mem.app, ...app };
   } catch { /* private mode: memory only */ }
 }
@@ -126,6 +129,7 @@ export function recordAnswer({ skill, area, correct, level = 1, ms = 0, hinted =
   p.skills[skill] = st;
   const d = today(p);
   d.q++; if (correct) d.c++; d.ms += ms;
+  const goalReached = d.q === (p.settings.goal || 20);
   if (!d.skills.includes(skill)) d.skills.push(skill);
   const before = playerLevel(p.xp).level;
   const xp = xpFor({ correct, level, streak, timed: mode !== "practice" });
@@ -135,8 +139,10 @@ export function recordAnswer({ skill, area, correct, level = 1, ms = 0, hinted =
     if (p.mistakes.length > 300) p.mistakes.length = 300;
   }
   const newBadges = evaluateBadges(p, { correct, streak, mode, mastered });
+  const newItems = mastered ? unlockItems(p) : [];
+  const streakInfo = maintainStreak(p);
   save(p); changed("progress");
-  return { score: st.s, prev, xp, mastered, newBadges, levelUp: playerLevel(p.xp).level > before };
+  return { score: st.s, prev, xp, mastered, newBadges, newItems, goalReached, newShields: streakInfo.earned, levelUp: playerLevel(p.xp).level > before };
 }
 export function addTime(ms) { const p = me(); if (!p || ms <= 0) return; today(p).ms += Math.min(ms, 120000); save(p); }
 export function resolveMistake(skill, seed) {
@@ -205,12 +211,53 @@ export function reviewCard(key, quality, meta) {
 }
 
 /* -------------------------------------------------------------- stats */
+const active = (p) => activeDays(p.days, p.daily, p.settings.goal, p.frozen);
 export function streak(p = me()) {
   if (!p) return 0;
-  const goal = Math.max(1, Math.min(p.settings.goal || 20, 10));
-  const days = {};
-  for (const [k, v] of Object.entries(p.days)) if (v.q >= goal || p.daily[k]) days[k] = true;
-  return dayStreak(days, todayKey(), addDays);
+  return streakFrom(active(p), todayKey(), addDays);
+}
+// Streak shields: use one to cover a single missed day, earn one per 7-day streak
+// (max 2), remember the best streak. Called on load, on the home page and per answer.
+export function maintainStreak(p = me()) {
+  if (!p) return { earned: 0, used: null };
+  p.frozen ||= []; p.shields ||= 0;
+  const r = applyShield(active(p), todayKey(), p.shields, p.frozen, addDays);
+  let dirty = !!r.used;
+  p.shields = r.shields; p.frozen = r.frozen;
+  const n = streak(p);
+  const earned = Math.min(shieldsEarned(n, p.shieldAward || 0), MAX_SHIELDS - p.shields);
+  if (n < (p.shieldAward || 0)) { p.shieldAward = 0; dirty = true; }
+  if (Math.floor(n / 7) > Math.floor((p.shieldAward || 0) / 7)) { p.shieldAward = n; dirty = true; }
+  if (earned > 0) p.shields += earned;
+  if (n > (p.bestStreak || 0)) { p.bestStreak = n; dirty = true; }
+  if (dirty || earned) save(p);
+  return { earned: Math.max(0, earned), used: r.used };
+}
+
+/* ----------------------------------------------- collection, reviews, challenge */
+function unlockItems(p) {
+  p.collection ||= {};
+  const items = newUnlocks(p.collection, p.skills);
+  for (const it of items) p.collection[it.id] = Date.now();
+  return items;
+}
+export function syncCollection(p = me()) { if (!p) return []; const items = unlockItems(p); if (items.length) { save(p); changed("progress"); } return items; }
+export const dueReviews = (limit = 20, p = me()) => (p ? reviewQueue(p.skills, Date.now(), { limit }) : []);
+export function recordReview(skillId, correct, total, p = me()) {
+  const st = p && p.skills[skillId];
+  if (!st) return;
+  st.rv = afterReview(st, correct, total);
+  save(p); changed("progress");
+}
+// Best challenge-mode score per scope key. Returns { best, isBest }.
+export function recordChallenge(key, score, p = me()) {
+  if (!p) return { best: score, isBest: false };
+  p.challenge ||= {};
+  const old = p.challenge[key] || { best: 0, plays: 0 };
+  const isBest = score > old.best;
+  p.challenge[key] = { best: Math.max(old.best, score), plays: old.plays + 1, at: Date.now() };
+  save(p); changed("progress");
+  return { best: p.challenge[key].best, isBest };
 }
 export function totals(p = me()) {
   if (!p) return { q: 0, c: 0, ms: 0, mastered: 0, started: 0 };

@@ -1,7 +1,7 @@
 // Sound effects, read-aloud, voice input and celebrations. All optional and
 // feature-detected; respect reduced motion / low-end devices.
 import { device, haptic } from "../../core/core.js";
-import { setting } from "./store.js";
+import { setting, setSetting } from "./store.js";
 import { speak as markupSpeech } from "../engine/render.js";
 
 /* ------------------------------------------------------------- sounds */
@@ -23,18 +23,31 @@ function tone(freq, t0, dur, type = "sine", vol = 0.12) {
 }
 const SFX = {
   correct: () => { tone(660, 0, 0.12, "triangle"); tone(990, 0.09, 0.2, "triangle"); },
-  wrong: () => { tone(220, 0, 0.18, "square", 0.05); tone(180, 0.12, 0.22, "square", 0.05); },
+  // Gentle: a soft low "hmm" instead of a buzzer.
+  wrong: () => { tone(330, 0, 0.16, "sine", 0.06); tone(262, 0.12, 0.24, "sine", 0.05); },
   tick: () => tone(1200, 0, 0.04, "sine", 0.05),
   pop: () => tone(520 + Math.random() * 300, 0, 0.08, "sine", 0.1),
   win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.11, 0.25, "triangle")),
   lose: () => [392, 330, 262].forEach((f, i) => tone(f, i * 0.14, 0.25, "sine", 0.08)),
   level: () => [784, 988, 1175, 1568].forEach((f, i) => tone(f, i * 0.08, 0.2, "triangle")),
   badge: () => [660, 880, 1320].forEach((f, i) => tone(f, i * 0.1, 0.3, "sine")),
+  goal: () => [523, 784, 1047].forEach((f, i) => tone(f, i * 0.13, 0.35, "sine", 0.08)),
+  unlock: () => [784, 1047, 1319, 1568].forEach((f, i) => tone(f, i * 0.07, 0.28, "sine", 0.07)),
+  combo: () => tone(880, 0, 0.1, "sine", 0.06),
+  shield: () => [440, 660].forEach((f, i) => tone(f, i * 0.12, 0.3, "sine", 0.07)),
 };
 export function sfx(kind) {
   if (!setting("sound")) return;
   try { (SFX[kind] || SFX.tick)(); } catch {}
   if (kind === "correct") haptic("success"); else if (kind === "wrong") haptic("error");
+}
+// Sound on/off for the current learner (Settings → Learning, the palette and the
+// mute buttons all use this). Returns the new state.
+export function toggleSound() {
+  const on = !setting("sound");
+  setSetting("sound", on);
+  if (on) sfx("pop");
+  return on;
 }
 export function playNote(freq, dur = 0.5) { tone(freq, 0, dur, "triangle", 0.15); }
 

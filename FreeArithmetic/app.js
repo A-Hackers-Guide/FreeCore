@@ -15,6 +15,7 @@ const NAV = [
   { href: "#/path", label: "Adventure path", icon: "map" },
   { href: "#/quests", label: "Quests", icon: "flag" },
   { href: "#/daily", label: "Daily challenge", icon: "sun" },
+  { href: "#/queue", label: "Review queue", icon: "repeat" },
   { href: "#/diagnostic", label: "Placement test", icon: "compass" },
   { href: "#/games", label: "Games", icon: "gamepad", tab: true },
   { href: "#/sims", label: "Labs & sims", short: "Labs", icon: "rocket", tab: true },
@@ -70,7 +71,7 @@ const page = (loader, fn) => async (params, query, alive) => {
   return holder;
 };
 const home = () => import("./ui/home.js"), learn = () => import("./ui/learn.js"), modes = () => import("./ui/modes.js"),
-  play = () => import("./ui/play.js"), sheet = () => import("./ui/worksheet.js"), parent = () => import("./ui/parent.js"), prof = () => import("./ui/profiles.js"), explore = () => import("./ui/explore.js"), assess = () => import("./ui/assess.js");
+  play = () => import("./ui/play.js"), sheet = () => import("./ui/worksheet.js"), parent = () => import("./ui/parent.js"), prof = () => import("./ui/profiles.js"), explore = () => import("./ui/explore.js"), assess = () => import("./ui/assess.js"), motivate = () => import("./ui/motivate.js");
 router
   .add("/", page(home, "homePage"))
   .add("/search", page(home, "searchPage"))
@@ -102,7 +103,9 @@ router
   .add("/path", page(explore, "pathPage"))
   .add("/review", page(explore, "reviewPage"))
   .add("/glossary", page(explore, "glossaryPage"))
-  .add("/quests", page(explore, "questsPage"));
+  .add("/quests", page(explore, "questsPage"))
+  .add("/queue", page(motivate, "queuePage"))
+  .add("/unit", page(motivate, "unitPage"));
 
 function gate() {
   const box = h("div.page-host");
@@ -147,6 +150,10 @@ const SCREENS = [
   ["/modes", "Practice modes", "timer", ["quiz", "test", "drill", "sprint", "survival", "zen"]],
   ["/run/quiz", "Start a quiz", "check", []], ["/run/test", "Start a test", "edit", []], ["/run/unit", "Start a unit test", "edit", []],
   ["/run/drill", "Timed drill", "timer", []], ["/run/sprint", "Sprint (60 seconds)", "speed", []], ["/run/survival", "Survival (3 lives)", "heart", []],
+  ["/run/challenge", "Challenge mode (90-second round, beat your best)", "speed", ["challenge", "timed", "combo", "high score", "beat my best"]],
+  ["/queue", "Review queue (skills to refresh)", "repeat", ["spaced repetition", "review", "refresh", "falling", "forgetting", "due"]],
+  ["/unit", "Unit lesson (worked lesson before practice)", "book", ["lesson", "unit", "teach", "explain", "worked example", "learn first"]],
+  ["/awards?tab=collection", "Mastery collection (stickers and avatars)", "star", ["collection", "stickers", "avatar", "unlock", "mastery"]],
   ["/run/endless", "Endless practice", "repeat", []], ["/run/zen", "Zen mode", "sleep", ["calm", "relax"]], ["/run/facts", "Fact fluency (times tables etc.)", "calc", ["times tables", "number facts"]],
   ["/daily", "Daily challenge", "sun", ["today", "streak"]],
   ["/path", "Adventure path (skill map)", "map", ["map", "journey", "units", "progress"]],
@@ -175,6 +182,17 @@ registerCommand({
     location.hash = r.length ? skillHref(r[0]) : `#/search?q=${encodeURIComponent(q)}`;
   },
 });
+registerCommand({
+  id: "fa:sound", icon: "volume", label: () => (store.setting("sound") === false ? "Turn learning sounds on" : "Mute learning sounds"), keywords: ["sound", "mute", "audio", "quiet", "volume", "effects"],
+  run: async () => { const { toggleSound } = await import("./ui/fx.js"); toast(toggleSound() ? "Sounds on" : "Sounds muted"); },
+});
+// The round-4 labs, so typing their names in the palette opens them.
+import("./sims/index.js").then(({ SIMS }) => {
+  for (const id of ["fraction-line", "transformations", "stats-plotter", "ten-frames", "sentence-diagram", "phonics-blender", "word-builder", "note-reader", "plate-builder", "history-map", "bill-to-law", "sort-lab", "binary-lab", "savings-growth"]) {
+    const s = SIMS.find((x) => x.id === id);
+    if (s) registerCommand({ id: "fa:sim:" + id, label: `Open lab: ${s.title}`, icon: "rocket", searchOnly: true, keywords: ["lab", "sim", ...(s.topics || []).slice(0, 8)], run: () => { location.hash = "#/sim/" + id; } });
+  }
+}).catch(() => {});
 registerCommand({ id: "fa:solve", input: true, icon: "calc", label: (q) => `Solve "${q}" step by step`, run: (q) => { location.hash = `#/helper?text=${encodeURIComponent(q)}`; } });
 
 /* ------------------------------------------------------------------ start */

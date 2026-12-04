@@ -97,7 +97,7 @@ export async function simsPage(root, params, q) {
   const p = store.me();
   let filt = q.area || "", grade = q.grade || "";
   const grid = h("div.sim-grid");
-  const chips = h("div.chips", [["", "All"], ...AREAS.filter((a) => SIMS.some((s) => s.area === a.id)).map((a) => [a.id, a.icon + " " + a.name])].map(([id, l]) => h("button.chip" + (id === filt ? ".on" : ""), { type: "button", onclick: (e) => { filt = id; chips.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c === e.currentTarget)); paint(); } }, l)));
+  const chips = h("div.chips", [["", "All"], ...AREAS.filter((a) => SIMS.some((s) => s.area === a.id)).map((a) => [a.id, a.icon + " " + a.name])].map(([id, l]) => h("button.chip" + (id === filt ? ".on" : ""), { type: "button", "aria-pressed": String(id === filt), onclick: (e) => { filt = id; chips.querySelectorAll(".chip").forEach((c) => { c.classList.toggle("on", c === e.currentTarget); c.setAttribute("aria-pressed", String(c === e.currentTarget)); }); paint(); } }, l)));
   const gsel = h("select.input", { "aria-label": "Grade", onchange: () => { grade = gsel.value; paint(); } }, h("option", { value: "" }, "Any grade"), ...["prek", "k", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "college"].map((g) => h("option", { value: g, selected: g === grade }, gradeLabel(g))));
   const paint = () => {
     const list = SIMS.filter((s) => (!filt || s.area === filt) && (!grade || s.grades.includes(grade)));
@@ -114,7 +114,7 @@ export async function simsPage(root, params, q) {
   root.replaceChildren(h("div.page",
     h("h1", "🔬 Labs & simulations"),
     h("p.muted", `${SIMS.length} hands-on labs. Change things, watch what happens, complete the challenges, then take the quick quiz.`),
-    h("div.row.wrap", chips, h("span.grow"), gsel), grid));
+    h("div.row.wrap", h("div", { role: "group", "aria-label": "Filter labs by subject" }, chips), h("span.grow"), gsel), grid));
   paint();
 }
 
@@ -126,8 +126,9 @@ export async function simPage(root, params) {
   const p = store.me();
   const prev = new Set((p.sims[sim.id] || {}).done || []);
   const doneNow = new Set(prev);
-  const stage = h("div.sim-stage");
-  const chal = h("ol.sim-challenges");
+  const stage = h("div.sim-stage", { role: "region", "aria-label": `${sim.title} lab. Use Tab to move between the lab's controls.` });
+  const chal = h("ol.sim-challenges", { "aria-label": "Lab challenges" });
+  const live = h("div.fa-sr", { role: "status", "aria-live": "polite" });
   let inst = null;
   let touched = false; // only credit challenges after the learner changes something
   const recheck = () => {
@@ -137,6 +138,7 @@ export async function simPage(root, params) {
       let ok = false; try { ok = !!c.check(s); } catch {}
       if (ok && touched && !doneNow.has(i)) {
         doneNow.add(i); sfx("correct"); toast("Challenge complete! 🎉");
+        live.textContent = `Challenge ${i + 1} complete. ${doneNow.size} of ${sim.challenges.length} done.`;
         const nb = store.recordSim(sim.id, [i]); store.addXP(15, "sim");
         for (const b of nb) toast(`${b.icon} New award: ${b.name}!`);
         if (doneNow.size === sim.challenges.length) confetti(stage, 90);
@@ -145,7 +147,7 @@ export async function simPage(root, params) {
     paintChal();
   };
   const paintChal = () => chal.replaceChildren(...(sim.challenges || []).map((c, i) => h("li" + (doneNow.has(i) ? ".done" : ""),
-    h("span.chk", doneNow.has(i) ? "✓" : String(i + 1)), h("div", h("div", { html: md(c.text) }), !doneNow.has(i) && c.hint ? h("details.small", h("summary", "Hint"), h("div", { html: md(c.hint) })) : null))));
+    h("span.chk", { "aria-label": doneNow.has(i) ? `Challenge ${i + 1}, done` : `Challenge ${i + 1}` }, doneNow.has(i) ? "✓" : String(i + 1)), h("div", h("div", { html: md(c.text) }), !doneNow.has(i) && c.hint ? h("details.small", h("summary", "Hint"), h("div", { html: md(c.hint) })) : null))));
   const quizHost = h("div.sim-quiz");
   root.replaceChildren(h("div.page.sim-page", { style: { "--ac": areaById(sim.area).color } },
     h("div.page-head", h("span.sim-icon.lg", sim.icon), h("div", h("h1", sim.title), h("p.muted.small", `${areaById(sim.area).name} · ${gradeLabel(sim.grades[0])} to ${gradeLabel(sim.grades[sim.grades.length - 1])}`)), h("span.grow"),
@@ -153,7 +155,7 @@ export async function simPage(root, params) {
     h("div.sim-layout", stage, h("aside.sim-side",
       h("section.card", h("h2.section-h", "🎯 Challenges"), chal),
       h("section.card", h("h2.section-h", "🧪 Quick quiz"), h("p.small.muted", "Check what you learned."), h("button.btn.primary", { type: "button", onclick: () => quiz() }, "Start quiz"), quizHost))),
-    h("details.card.sim-lesson", { open: !prev.size }, h("summary", h("b", "📖 About this lab")), h("div.md", { html: md(sim.lesson || meta.desc) }))));
+    h("details.card.sim-lesson", { open: !prev.size }, h("summary", h("b", "📖 About this lab")), h("div.md", { html: md(sim.lesson || meta.desc) })), live));
   try {
     inst = sim.mount(stage, { reducedMotion: reducedMotion(), lowEnd: !!device.lowEnd, say: (t, l) => say(t, l), onChange: () => { touched = true; recheck(); }, dark: isDark() });
   } catch (e) { console.error(e); stage.replaceChildren(emptyState("😵", "This lab couldn't start", String(e.message || e))); }

@@ -386,7 +386,7 @@ G["fl.timetable"] = {
 G["fl.profit"] = {
   lesson: "A small business, like a lemonade stand, has **revenue** and **costs**.\n\n**Revenue** is the money that comes in from sales: cups sold × price per cup. **Costs** are what you spend to make the product: lemons, sugar, cups.\n\n**Profit = revenue − costs.** Sell 20 cups at 50¢ (\\$10 revenue) after spending \\$6 on supplies, and your profit is \\$4.\n\nTo **break even**, sell enough to cover your costs.",
   gen(r, level) {
-    const name = who(r), thing = r.pick(["lemonade", "cookies", "bracelets", "iced tea", "muffins"]);
+    const name = who(r), thing = r.pick(["cupcakes", "cookies", "bracelets", "bookmarks", "muffins"]); // countable, so "sells 11 cupcakes" reads well
     const price = level === 1 ? r.int(1, 2) : level === 2 ? r.pick([0.25, 0.5, 0.75, 1, 1.25]) : r.pick([0.5, 0.75, 1, 1.25]);
     if (level <= 2) {
       const n = r.int(level === 1 ? 3 : 4, level === 1 ? 10 : 20);
@@ -860,21 +860,24 @@ G["fl.recipeCost"] = {
 G["fl.depreciation"] = {
   lesson: "Most things lose value as they age: that loss is **depreciation**.\n\n**Straight-line**: the same dollar amount every year. Yearly depreciation = (cost − final value) ÷ years. A \\$1,200 laptop worth \\$200 after 5 years loses \\$200 a year.\n\n**Declining balance**: the same **percent** every year, so the dollar drop gets smaller. A \\$20,000 car losing 15% a year is worth 20,000 × 0.85 = \\$17,000 after one year and 20,000 × 0.85² = \\$14,450 after two.\n\nCars, phones and computers usually depreciate fastest in their first years.",
   gen(r, level) {
-    const item = r.pick(["car", "laptop", "delivery van", "tractor", "camera", "pizza oven"]);
+    // Realistic price ranges, in hundreds of dollars (a laptop never costs \$31,200).
+    const ITEMS = { car: [80, 400], laptop: [5, 30], "delivery van": [150, 450], tractor: [200, 600], camera: [4, 25], "pizza oven": [10, 60] };
+    const item = level === 5 ? r.pick(["car", "delivery van", "tractor"]) : r.pick(Object.keys(ITEMS));
+    const [lo, hi] = ITEMS[item];
     if (level <= 2) {
-      const d = draw(() => { const life = r.int(3, 10), C = 100 * r.int(10, 400); return { life, C, sal: 100 * r.int(0, Math.floor(C / 200)) }; }, (d) => ((d.C - d.sal) % d.life) === 0);
+      const d = draw(() => { const life = r.int(3, 10), C = 100 * r.int(lo, hi); return { life, C, sal: 100 * r.int(0, Math.floor(C / 200)) }; }, (d) => ((d.C - d.sal) % d.life) === 0);
       const { life, C, sal } = d, dep = (C - sal) / life;
       if (level === 1) return P(`A ${item} costs **${usd(C)}** and will be worth **${usd(sal)}** after **${life} years**. Using straight-line depreciation, how much value does it lose each year?`, cash(dep), ["Total loss = cost − final value.", `Divide by ${life} years.`], [`${usd(C)} − ${usd(sal)} = ${usd(C - sal)}.`, `÷ ${life} = ${usd(dep)} per year.`], { C, sal, life, ask: "dep" });
       const k = r.int(1, life - 1);
       return P(`A ${item} costs **${usd(C)}** and will be worth **${usd(sal)}** after **${life} years** (straight-line). What is it worth after **${k} year${k > 1 ? "s" : ""}**?`, cash(C - k * dep), ["Find the yearly depreciation.", `Subtract ${k} years of it from the cost.`], [`Yearly: ${usd(dep)}.`, `${usd(C)} − ${k} × ${usd(dep)} = ${usd(C - k * dep)}.`], { C, sal, life, k, ask: "valueSL" });
     }
     if (level === 5) {
-      const d5 = draw(() => ({ C: 1000 * r.int(10, 40), k: r.int(2, 4), d: r.pick([10, 15, 20, 25, 30]), f: r.pick([5, 8]) }), (x) => !isTie(x.C * (1 - x.d / 100) ** x.k));
+      const d5 = draw(() => ({ C: 1000 * r.int(Math.ceil(lo / 10), Math.floor(hi / 10)), k: r.int(2, 4), d: r.pick([10, 15, 20, 25, 30]), f: r.pick([5, 8]) }), (x) => !isTie(x.C * (1 - x.d / 100) ** x.k));
       const dep2 = (d5.C * d5.f) / 100, sl = d5.C - d5.k * dep2, db = r2(d5.C * (1 - d5.d / 100) ** d5.k);
       return P(`A ${item} costs **${usd(d5.C)}**. Method A: straight-line, losing **${usd(dep2)}** a year. Method B: losing **${d5.d}%** of its value each year. After **${d5.k} years**, what is the difference between the two values? Round Method B's value to the nearest cent.`, cash(Math.abs(sl - db)),
         ["Find each value after the given years.", "Subtract the smaller from the larger."], [`A: ${usd(d5.C)} − ${d5.k} × ${usd(dep2)} = ${usd(sl)}.`, `B: ${usd(d5.C)} × ${fmt(1 - d5.d / 100)}^${d5.k} = ${usd(db)}.`, `Difference: ${usd(Math.abs(sl - db))}.`], { C: d5.C, dep: dep2, d: d5.d, k: d5.k, ask: "diff" });
     }
-    const x = draw(() => ({ C: 100 * r.int(10, 400), d: r.pick([10, 15, 20, 25, 30]), k: level === 3 ? 1 : r.int(2, 5) }), (x) => !isTie(x.C * (1 - x.d / 100) ** x.k));
+    const x = draw(() => ({ C: 100 * r.int(lo, hi), d: r.pick([10, 15, 20, 25, 30]), k: level === 3 ? 1 : r.int(2, 5) }), (x) => !isTie(x.C * (1 - x.d / 100) ** x.k));
     const { C, d, k } = x, val = C * (1 - d / 100) ** k;
     return P(`A ${item} costs **${usd(C)}** and loses **${d}%** of its value each year. What is it worth after **${k} year${k > 1 ? "s" : ""}**?${k > 1 ? " Round to the nearest cent." : ""}`, cash(val),
       [`Each year the value is multiplied by ${fmt(1 - d / 100)}.`, k > 1 ? `Multiply by ${fmt(1 - d / 100)} a total of ${k} times.` : `${usd(C)} × ${fmt(1 - d / 100)}`], [`${usd(C)} × ${fmt(1 - d / 100)}${k > 1 ? `^${k}` : ""} = ${usd(val)}.`], { C, d, k, ask: "valueDB" });

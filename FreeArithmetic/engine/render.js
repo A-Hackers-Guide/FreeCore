@@ -282,7 +282,12 @@ function texSpeak(n) {
 function texPlain(n) {
   const wrapIf = (s) => (/^[\w.√π]+$/.test(s) ? s : `(${s})`);
   switch (n.t) {
-    case "seq": return n.items.map(texPlain).join("");
+    case "seq": {
+      // A whole number right before a fraction is a mixed number: "1 1/5", never "11/5".
+      let out = "";
+      for (const it of n.items) { const s = texPlain(it); if (it.t === "frac" && /\d$/.test(out)) out += " "; out += s; }
+      return out;
+    }
     case "txt": return n.v === "−" ? "-" : n.v + (n.rest || "");
     case "sp": return " ";
     case "br": return "\n";

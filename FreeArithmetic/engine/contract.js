@@ -240,6 +240,19 @@
      work with mouse, touch (pointer events) and keyboard (all controls are buttons/inputs/ranges).
      Stop animation loops in destroy(). Respect ctx.reducedMotion (step instead of animate) and
      ctx.lowEnd (fewer particles).
+   - Also export `topics: ["keyword", ...]` so lessons link to the lab (engine/extras.js simsForSkill),
+     and add a catalogue line to sims/index.js plus the file to sw.js's shell.
+
+   =============================================================================
+   9. HAND-WRITTEN LESSONS (lessons/<area>.js, round 4)
+   =============================================================================
+     export const UNIT_LESSONS = { "<grade>|<category>": "markup" };   // a short worked lesson
+     export const SKILL_LESSONS = { "<skill id>": "markup" };          // replaces a generator lesson
+   Unit lessons (# Big idea / # Key words / # Worked example / # Tip, ~80-200 words) show on
+   #/unit?area=&grade=&cat= and are linked from each unit header, the learn page and the
+   "New skill" card shown before a skill's first practice. Maths, science, English and social
+   studies have one for every unit in every grade (tests/lessons.test.mjs keeps it that way);
+   other areas fall back to a unit page built from their skill lessons.
 ============================================================================= */
 
 export const AREAS = [

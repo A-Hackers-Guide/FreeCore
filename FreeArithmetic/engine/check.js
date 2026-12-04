@@ -632,7 +632,7 @@ export function formatAnswer(a, problem) {
   switch (a.kind) {
     case "num": return m(numTex(a.value)) + (a.unit ? " " + a.unit : problem && problem.unit ? " " + problem.unit : "");
     case "frac": return m(a.mixed || a.mixedOnly ? fMixedTex(frac(a.n, a.d)) : fTex(frac(a.n, a.d))) + (problem && problem.unit ? " " + problem.unit : "");
-    case "money": return "\\$" + Number(a.value).toFixed(2);
+    case "money": { const v = Number(a.value); return (v < 0 ? "−" : "") + "\\$" + Math.abs(v).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
     case "expr": return m(exprToTex(a.value)) + (a.upToConstant ? " $+ C$" : "");
     case "eq": { const [l, r] = a.value.split("="); return m(exprToTex(l) + " = " + exprToTex(r)); }
     case "set": return a.items.map((x) => formatAnswer(x)).join(", ");
