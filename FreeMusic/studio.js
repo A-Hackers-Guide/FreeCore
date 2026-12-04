@@ -8,6 +8,7 @@ import { filesDb, store, isQuotaError, storageFullToast } from "./store.js";
 import { peaksOf, encodeWAV, decodeWAV, mixTracks } from "./audiomath.js";
 import { importFiles } from "./library.js";
 import { pageHead } from "./ui.js";
+import { safeOut } from "./safeout.js";
 
 export const FS = 44100;
 const MAX_TRACKS = 12;
@@ -134,7 +135,7 @@ function recorderView(page) {
       const g = ctx.createGain(); g.gain.value = t.gain;
       let out = g;
       if (ctx.createStereoPanner) { const pn = ctx.createStereoPanner(); pn.pan.value = t.pan; g.connect(pn); out = pn; }
-      src.connect(g); out.connect(ctx.destination);
+      src.connect(g); out.connect(safeOut(ctx));
       src.start(t0 + Math.max(0, t.offset), Math.max(0, -t.offset));
       nodes.push(src);
     }
@@ -148,7 +149,7 @@ function recorderView(page) {
           const o = ctx.createOscillator(), g = ctx.createGain(), at = t0 + n * beat;
           o.frequency.value = n % 4 === 0 ? 1600 : 1000;
           g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.35, at + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.05);
-          o.connect(g); g.connect(ctx.destination); o.start(at); o.stop(at + 0.06);
+          o.connect(g); g.connect(safeOut(ctx)); o.start(at); o.stop(at + 0.06);
           nodes.push(o); n++;
         }
         setTimeout(sched, 400);
@@ -193,7 +194,7 @@ function recorderView(page) {
       const o = ctx.createOscillator(), g = ctx.createGain(), at = ctx.currentTime + 0.05 + i * beat;
       o.frequency.value = i === 0 ? 1600 : 1000;
       g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.4, at + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.06);
-      o.connect(g); g.connect(ctx.destination); o.start(at); o.stop(at + 0.08);
+      o.connect(g); g.connect(safeOut(ctx)); o.start(at); o.stop(at + 0.08);
     }
     setTimeout(() => {
       if (!recording) return;

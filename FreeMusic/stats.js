@@ -39,10 +39,16 @@ export async function plays() {
   return (cache = all.sort((a, b) => a.at - b.at));
 }
 // id -> { n: plays, sec, last } (a "play" is a listen of 30 s or more, or most of a short song)
+// Worked out once and reused until a new listen is logged or a count is reset
+// (smart playlists, sorting by plays and stats all ask for it).
+let countsMemo = null; // { list, rk, m }
 export async function playCounts() {
-  const m = new Map();
   const resets = countResets(); // songs whose play count you reset (stats keep the time)
-  for (const p of await plays()) {
+  const list = await plays();
+  const rk = JSON.stringify(resets || {});
+  if (countsMemo && countsMemo.list === list && countsMemo.rk === rk) return countsMemo.m;
+  const m = new Map();
+  for (const p of list) {
     // Continuation chunks (same listen, logged in parts) add time but not plays.
     const counts = !p.cont && (p.sec >= 30 || (p.t.duration && p.sec >= p.t.duration * 0.6)) && countsAfterReset(resets, p.t.id, p.at);
     const x = m.get(p.t.id) || { n: 0, sec: 0, last: 0, t: p.t };
@@ -50,6 +56,7 @@ export async function playCounts() {
     x.sec += p.sec; x.last = Math.max(x.last, p.at); x.t = p.t;
     m.set(p.t.id, x);
   }
+  countsMemo = { list, rk, m };
   return m;
 }
 

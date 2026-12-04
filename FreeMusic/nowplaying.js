@@ -6,16 +6,19 @@ import { on, onWhile, store, isStream, isSpoken, snapshot, plural, hrefFor } fro
 import { getLyrics, lyricsSearch, setLyricsChoice } from "./sources.js";
 import { albumKey, playlists } from "./library.js";
 import { artBox, likeButton, toggleLike, trackRow, trackMenu, addToPlaylist, emptyState, errorState, sortable, refocus, chunked, btn, go } from "./ui.js";
-import { bookmarkNow } from "./books.js";
-import { openKaraoke, openAmbient } from "./karaoke.js";
 import { canPiP, openPiP } from "./pip.js";
 import { startRadio } from "./radiofrom.js";
-import { openEffects } from "./effects.js";
-import { chaptersSheet } from "./chapters.js";
 import { stars } from "./ratings.js";
 import { waveformFor } from "./analysis.js";
 import { onAirLine } from "./nowonair.js";
-import { openLyricsEditor } from "./lrcsync.js";
+// Screens opened from here load on first use (smaller first load).
+const later = (mod, name) => (...args) => import(mod).then((m) => m[name](...args));
+const bookmarkNow = later("./books.js", "bookmarkNow");
+const openKaraoke = later("./karaoke.js", "openKaraoke");
+const openAmbient = later("./karaoke.js", "openAmbient");
+const openEffects = later("./effects.js", "openEffects");
+const chaptersSheet = later("./chapters.js", "chaptersSheet");
+const openLyricsEditor = later("./lrcsync.js", "openLyricsEditor");
 import { noteFor, editNote } from "./notes.js";
 import { queueTimeLeft } from "./playmath.js";
 
@@ -520,8 +523,9 @@ function lyricsPanel() {
 
 /* ------------------------------------------------------------ visualizer */
 // Several original styles, picked from the visualizer button's context menu
-// (or the palette). With "reduce motion" they draw at a calm 12 fps and the
-// particle style is replaced by bars.
+// (or the palette). With "reduce motion" they redraw only 4 times a second
+// with heavy smoothing (levels drift instead of flicker), and the particle
+// and waveform styles are replaced by bars.
 export const VIZ_STYLES = [["bars", "Bars"], ["wave", "Waveform"], ["ring", "Ring"], ["hills", "Hills"], ["dots", "Particles"], ["mirror", "Mirror"]];
 export function vizStyleMenu(e, after) {
   const cur = store.get("vizStyle", "bars");
@@ -534,7 +538,7 @@ function makeVisualizer(canvas) {
     if (!canvas.isConnected) { raf = 0; return; }
     raf = requestAnimationFrame(draw);
     const calm = document.documentElement.hasAttribute("data-reducemotion");
-    if (calm && now - last < 80) return;
+    if (calm && now - last < 250) return;
     last = now;
     const dpr = Math.min(2, devicePixelRatio || 1);
     const w = canvas.clientWidth * dpr, hgt = canvas.clientHeight * dpr;
@@ -542,9 +546,12 @@ function makeVisualizer(canvas) {
     if (canvas.width !== w || canvas.height !== hgt) { canvas.width = w; canvas.height = hgt; }
     const g = canvas.getContext("2d");
     g.clearRect(0, 0, w, hgt);
+    // Frequency smoothing only changes the picture (smart speed reads the waveform).
+    const sm = calm ? 0.96 : 0.82;
+    if (analyser.smoothingTimeConstant !== sm) analyser.smoothingTimeConstant = sm;
     analyser.getByteFrequencyData(data);
     let style = store.get("vizStyle", "bars");
-    if (calm && style === "dots") style = "bars";
+    if (calm && (style === "dots" || style === "wave")) style = "bars";
     const nyq = (analyser.context.sampleRate || 44100) / 2, n = data.length;
     const lo = Math.log(30), hi = Math.log(Math.min(16000, nyq));
     // Log-spaced band levels 0..1.

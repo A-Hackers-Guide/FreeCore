@@ -19,14 +19,25 @@
 // analysis (analysis.js provides the gain), CUE-sheet slices of one file
 // (track.start / track.end, with seamless hand-over between slices) and
 // "smart speed" for spoken word (speeds through silences).
+//
+// Round 8: every gain decision comes from graphmath.js (tested in Node). Gain
+// changes are smoothed on the audio clock (no zipper noise or clicks), the
+// crossfade is an equal-power curve scheduled on the audio clock (so it stays
+// smooth in a background tab, where timers slow down), pause / resume / track
+// changes fade over a few milliseconds, and a limiter + clipper sit before the
+// master gain so the volume limit holds whatever EQ, ReplayGain,
+// normalisation or effects add.
 import { toast, clamp, shuffleArray, uid, throttle } from "../core/core.js";
 import { dbToGain, rmsDb, smartSpeedStep } from "./audiomath.js";
 import { store, emit, history, isStream, isSpoken, pageIsHttps, prefs, snapshot, positions, podPrefs, liked } from "./store.js";
 import { isDownloaded, offlineURL } from "./offline.js";
-import { registerClick } from "./sources.js";
+import { registerClick, canHLS } from "./sources.js";
+import { radioFailure, shouldReconnect, radioMessage, reconnectDelay, isHlsUrl, STALL_MS, START_TIMEOUT_MS } from "./radiomath.js";
 import { localFile, artURL, fixDuration } from "./library.js";
 import { autoNext, manualNext, manualPrev, shouldCrossfade, restoreSession, safeStart } from "./playlogic.js";
-import { sleepFadeMul, cappedVolume, duplicateIndexes, isSkip } from "./playmath.js";
+import { sleepFadeMul, duplicateIndexes, isSkip } from "./playmath.js";
+import { eqPreamp, levelPlan, xfadeGains, fadeLengthSec, SMOOTH_TAU, MAX_RG } from "./graphmath.js";
+import { buildChain, normalizeSettings, xfadeCurves, scheduleCurve } from "./graphchain.js";
 
 export const BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const PRESETS = {
@@ -112,11 +123,11 @@ const current = () => queue[index] || null;
 const nextIndex = () => autoNext(index, queue.length, repeat);
 const emitState = () => {
   emit("state", { ...state });
-  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = state.playing ? "playing" : current() ? "paused" : "none";
+  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = state.playing || state.buffering ? "playing" : current() ? "paused" : "none"; // buffering between songs isn't a pause
 };
 
 /* ------------------------------------------------------------- web audio */
-let ctx = null, preamp, eqNodes = [], analyser, master, comp, makeup, fxIn, fxOut;
+let ctx = null, preamp, eqNodes = [], analyser, master, comp, makeup, fxIn, fxOut, limiter, clip;
 // Audio effects (effects.js) plug in between fxIn and fxOut once the graph exists.
 const graphHooks = [];
 let fxWanted = () => false;
@@ -133,40 +144,16 @@ export function ensureGraph() {
   if (!AC) return false;
   try {
     ctx = new AC();
-    preamp = ctx.createGain();
-    eqNodes = BANDS.map((f, i) => {
-      const b = ctx.createBiquadFilter();
-      b.type = i === 0 ? "lowshelf" : i === BANDS.length - 1 ? "highshelf" : "peaking";
-      b.frequency.value = f;
-      b.Q.value = 1.1;
-      b.gain.value = 0;
-      return b;
-    });
-    // Volume normalisation: a gentle compressor evens out loud and quiet
-    // songs, the make-up gain brings the level back up. Neutral when off.
-    comp = ctx.createDynamicsCompressor();
-    comp.attack.value = 0.005;
-    comp.release.value = 0.3;
-    makeup = ctx.createGain();
-    analyser = ctx.createAnalyser();
-    analyser.fftSize = 2048;
-    analyser.smoothingTimeConstant = 0.82;
-    master = ctx.createGain();
-    let n = preamp;
-    for (const f of eqNodes) { n.connect(f); n = f; }
-    n.connect(comp);
-    comp.connect(makeup);
-    fxIn = ctx.createGain();
-    fxOut = ctx.createGain();
-    makeup.connect(fxIn);
-    fxIn.connect(fxOut);
-    fxOut.connect(analyser);
-    analyser.connect(master);
-    master.connect(ctx.destination);
+    ({ preamp, eqNodes, comp, makeup, fxIn, fxOut, analyser, limiter, clip, master } = buildChain(ctx));
+    master.connect(outNode || ctx.destination);
+    // Per element: source → _xf (crossfade / de-click fades) → _gain (ReplayGain) → preamp.
     for (const el of [A, B]) {
+      el._xf = ctx.createGain();
       el._gain = ctx.createGain();
-      ctx.createMediaElementSource(el).connect(el._gain);
+      ctx.createMediaElementSource(el).connect(el._xf);
+      el._xf.connect(el._gain);
       el._gain.connect(preamp);
+      el._curveEnd = 0;
     }
     ctx.addEventListener("statechange", () => { if (ctx.state !== "running" && state.playing && cur !== R) ctx.resume().catch(() => {}); });
     applyEQ();
@@ -184,18 +171,17 @@ export function ensureGraph() {
 function applyEQ() {
   if (!ctx) return;
   const g = eq.enabled ? eq.gains : PRESETS.flat.g;
-  const t = ctx.currentTime;
-  eqNodes.forEach((n, i) => n.gain.setTargetAtTime(g[i] || 0, t, 0.05));
-  const peak = Math.max(0, ...g);
-  preamp.gain.setTargetAtTime(Math.pow(10, (-peak * 0.6) / 20), t, 0.05);
+  eqNodes.forEach((n, i) => smooth(n.gain, g[i] || 0, 0.05));
+  // Headroom for the boosted bands (the whole curve's peak, overlaps included).
+  smooth(preamp.gain, eqPreamp(g, true, ctx.sampleRate), 0.05);
 }
 function applyNormalize() {
   if (!ctx) return;
-  const on = prefs.normalize;
-  comp.threshold.value = on ? -26 : 0;
-  comp.knee.value = on ? 24 : 0;
-  comp.ratio.value = on ? 4 : 1;
-  makeup.gain.value = on ? 1.7 : 1;
+  const n = normalizeSettings(prefs.normalize);
+  comp.threshold.value = n.threshold;
+  comp.knee.value = n.knee;
+  comp.ratio.value = n.ratio;
+  smooth(makeup.gain, n.makeup, 0.05);
 }
 export function setNormalize(on) {
   store.set("normalize", !!on);
@@ -226,15 +212,38 @@ export function getAnalyser() {
 }
 export const processingAvailable = () => processingFor(current());
 
+/* ------------------------------------------------- smoothed parameters */
+// Jumping a gain from one value to another mid-waveform clicks; these move it
+// on the audio clock instead (setTarget with a ~12 ms time constant).
+function smooth(p, v, tau = SMOOTH_TAU) {
+  if (!ctx) { p.value = v; return; }
+  const t = ctx.currentTime;
+  try {
+    if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(t);
+    else { const now = p.value; p.cancelScheduledValues(0); p.setValueAtTime(now, t); }
+    p.setTargetAtTime(v, t, tau);
+  } catch { try { p.value = v; } catch {} }
+}
+function setNow(p, v) {
+  try { p.cancelScheduledValues(0); p.setValueAtTime(v, ctx.currentTime); } catch { try { p.value = v; } catch {} }
+}
+const inGraph = (el) => !!(ctx && el && el._xf);
+const curving = (el) => inGraph(el) && ctx.currentTime < (el._curveEnd || 0);
+function endCurve(el) { if (inGraph(el) && el._curveEnd) { el._curveEnd = 0; smooth(el._xf.gain, el._mul == null ? 1 : el._mul); } }
+
 function applyLevels() {
-  const base = (muted ? 0 : cappedVolume(volume, volCap)) * sleepMul;
+  const lv = { volume, muted, cap: volCap, sleepMul };
   for (const el of EL) {
-    const m = el._mul == null ? 1 : el._mul;
-    const rg = el._rg || 1;
-    if (ctx && el._gain) { el.volume = 1; el._gain.gain.value = m * rg; }
-    else el.volume = clamp(base * m * Math.min(1, rg), 0, 1);
+    const graph = inGraph(el);
+    const plan = levelPlan({ ...lv, mul: el._mul, rg: el._rg || 1, graph });
+    if (graph) {
+      if (el.volume !== 1) el.volume = 1;
+      if (!curving(el)) smooth(el._xf.gain, el._fadeIn ? 0 : clamp(el._mul == null ? 1 : el._mul, 0, 1));
+      smooth(el._gain.gain, Math.min(MAX_RG, el._rg || 1));
+    } else el.volume = plan.elVolume;
   }
-  if (ctx) master.gain.value = base;
+  // Sleep-timer steps arrive every 500 ms: a slower glide hides them.
+  if (ctx) smooth(master.gain, levelPlan({ ...lv, graph: true }).master, sleep && sleep.mode === "time" ? 0.15 : 0.03);
 }
 
 // "Vinyl" style speed changes: pitch follows the speed when preservesPitch is off.
@@ -249,6 +258,17 @@ export const activeElement = () => cur;
 // to the chosen speakers / headphones).
 export const mediaElements = () => EL.slice();
 export const audioContext = () => ctx;
+// Where the master gain goes (output.js: a MediaStream for browsers whose
+// AudioContext can't pick an output device). null = the context's speakers.
+let outNode = null;
+export function setOutputNode(node) {
+  outNode = node || null;
+  if (!ctx) return;
+  try { master.disconnect(); } catch {}
+  master.connect(outNode || ctx.destination);
+}
+// For tests and the diagnostics in Settings: the live graph and every level.
+export const graphDebug = () => (ctx ? { ctx, master, limiter, clip, preamp, eqNodes, analyser, elements: [A, B].map((el) => ({ xf: el._xf.gain.value, rg: el._gain.gain.value, mul: el._mul, playing: !el.paused, src: !!el.getAttribute("src") })) } : null);
 
 /* -------------------------------------------------------------- elements */
 // Only blob: URLs the player made itself (library files, downloads) are
@@ -258,12 +278,16 @@ const owned = new Set();
 const own = (url) => { owned.add(url); return url; };
 const revoke = (url) => { if (url && owned.delete(url)) URL.revokeObjectURL(url); };
 function setSrc(el, url) {
+  el._retire = 0;
   if (el._blob && el._blob !== url) revoke(el._blob);
   el._blob = url && url.startsWith("blob:") ? url : null;
   el.src = url;
 }
 function stopEl(el) {
   if (!el) return;
+  el._retire = 0;
+  el._fadeIn = false;
+  if (inGraph(el)) { el._curveEnd = 0; setNow(el._xf.gain, 0); }
   el.pause();
   if (el._blob) { revoke(el._blob); el._blob = null; }
   el.removeAttribute("src");
@@ -273,6 +297,20 @@ function stopEl(el) {
   el._fileId = null;
   try { el.load(); } catch {}
   if (pre && pre.el === el) pre = null;
+}
+// Stops an element that's still audible without a click: in the Web Audio
+// graph it fades out over a few milliseconds first (plain elements just stop).
+let retireTok = 0;
+function retire(el) {
+  if (!el) return;
+  if (!inGraph(el) || el.paused || ctx.state !== "running") { stopEl(el); return; }
+  const tok = ++retireTok;
+  el._retire = tok;
+  el._mul = 0; el._curveEnd = 0; el._fadeIn = false;
+  el._qid = null;
+  if (pre && pre.el === el) pre = null;
+  smooth(el._xf.gain, 0, 0.006);
+  setTimeout(() => { if (el._retire === tok) stopEl(el); }, 45);
 }
 // Played on the plain element (no Web Audio): live streams, and podcast
 // episodes that aren't downloaded (their hosts rarely send CORS headers).
@@ -285,6 +323,7 @@ async function srcFor(t, ask) {
   if (t.kind === "local") return own(URL.createObjectURL(await localFile(t, ask)));
   if (t.kind === "radio") {
     const u = t.src || (t.station && t.station.url_resolved) || "";
+    if (isHlsUrl(u) && !canHLS()) throw new Error(radioMessage("hls", t.title));
     // http streams are blocked on https pages; try the same host over https.
     return pageIsHttps() && /^http:/i.test(u) ? u.replace(/^http:/i, "https:") : u;
   }
@@ -314,17 +353,22 @@ async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true }
   else if (contiguous) { el = old; ready = true; }
   else if (pre && pre.qid === t.qid && pre.el._qid === t.qid && pre.el !== old) { el = pre.el; ready = true; }
   else el = old === A ? B : A;
+  if (el._retire) { el._retire = 0; try { el.pause(); } catch {} }
   // A song preloaded on the other element that isn't used now (switching to
   // radio, a podcast, or jumping elsewhere) is unloaded instead of lingering.
   const stale = pre && pre.el !== el && pre.el !== old && !(fading && fading.el === pre.el) ? pre.el : null;
   pre = null;
   if (stale) stopEl(stale);
-  if (fading && (fading.el === el || !xfade)) { stopEl(fading.el); fading = null; }
-  if (old && old !== el) { if (xfade && !plain) startFade(old); else stopEl(old); }
+  if (fading && (fading.el === el || !xfade)) { if (fading.el === el) stopEl(fading.el); else retire(fading.el); fading = null; }
+  if (old && old !== el) { if (xfade && !plain) startFade(old, el); else retire(old); }
   if (contiguous) el._qid = t.qid;
   cur = el;
   played = false;
   el._mul = xfade ? 0 : 1;
+  // Graph elements fade in over a few ms once sound starts (no onset click);
+  // a crossfade has its own curve instead.
+  el._fadeIn = !xfade && !contiguous && inGraph(el);
+  if (el._fadeIn) { el._curveEnd = 0; setNow(el._xf.gain, 0); }
   state.buffering = autoplay;
   state.playing = false;
   emit("track", t);
@@ -364,7 +408,11 @@ async function startAt(i, { autoplay = true, at = 0, xfade = false, ask = true }
   const absAt = (at || 0) + off0(t);
   if (absAt > 0 && !isStream(t) && !contiguous) seekWhenReady(el, absAt);
   if (t.kind === "radio" && t.uuid) registerClick(t.uuid);
-  if (isStream(t)) stallTimer = setTimeout(() => { if (cur === el && current() === t && !state.playing && state.buffering) failed(t, `"${t.title}" isn't responding.`); }, 20000);
+  if (!rc || rc.qid !== t.qid) cancelReconnect();
+  if (isStream(t)) stallTimer = setTimeout(() => {
+    if (cur !== el || current() !== t || state.playing || !state.buffering) return;
+    if (t.kind === "radio") radioTrouble(t, { stalled: true }); else failed(t, `"${t.title}" isn't responding.`);
+  }, START_TIMEOUT_MS);
   if (autoplay) {
     await doPlay();
     // A CUE slice that carried on in the same element gets no new "playing" event.
@@ -378,33 +426,70 @@ function seekWhenReady(el, at) {
 async function doPlay() {
   if (!cur) return;
   const t0 = current();
+  pauseTok++; // cancels a pause that is still fading out
   if (cur !== R && (eqActive() || prefs.normalize || fxWanted() || (t0 && isSpoken(t0) && ssOn()))) ensureGraph();
   if (ctx && cur !== R && ctx.state !== "running") ctx.resume().catch(() => {});
-  try { await cur.play(); }
+  if (inGraph(cur) && !curving(cur)) {
+    if (!cur.paused) { cur._fadeIn = false; smooth(cur._xf.gain, clamp(cur._mul, 0, 1), 0.008); }
+    else if (cur.readyState >= 2 && cur.currentTime > 0.05) { cur._fadeIn = true; setNow(cur._xf.gain, 0); } // resume: fade in from silence
+  }
+  const el = cur;
+  try {
+    await el.play();
+    // Play during a pause's fade-out: the element never stopped, so no "playing" event comes.
+    if (el === cur && !el.paused && !state.playing && el.readyState >= 3) { state.playing = true; state.buffering = false; emitState(); positionState(); }
+  }
   catch (e) {
     if (e.name === "NotAllowedError") { state.playing = false; state.buffering = false; emitState(); }
     // AbortError: a newer load replaced this one. NotSupportedError: the error event handles it.
   }
 }
 
-function startFade(el) {
+// Crossfade: the old song fades out over the rest of its length (in real
+// time, so at 2× speed it takes half as long) while the new one fades in,
+// on an equal-power curve. In the Web Audio graph both curves are scheduled
+// on the audio clock (smooth even when a background tab slows timers down);
+// on plain elements the volume follows the same curve in small steps.
+function startFade(el, into) {
   const d = (el._end != null ? el._end : el.duration) - el.currentTime;
-  fading = { el, t0: performance.now(), dur: Math.max(0.5, isFinite(d) ? d : fadeSec()) * 1000 };
-  tickFade();
+  const dur = fadeLengthSec(d, el.playbackRate || 1, fadeSec());
+  fading = { el, into, t0: performance.now(), dur: dur * 1000, curve: inGraph(el) };
+  if (fading.curve) {
+    const { outC, inC } = xfadeCurves();
+    const t = ctx.currentTime + 0.01;
+    for (const [e, c] of [[el, outC], [into, inC]]) {
+      if (!inGraph(e)) continue;
+      try { scheduleCurve(e._xf.gain, c, t, dur); e._curveEnd = t + dur + 0.02; e._fadeIn = false; }
+      catch { e._curveEnd = 0; }
+    }
+  }
+  fadeStep();
+  fadeTimer();
 }
-function tickFade() {
+function fadeTimer() { if (fading) setTimeout(() => { fadeStep(); fadeTimer(); }, 60); }
+// One step of the crossfade (timer, and timeupdate of either element, which
+// keep coming in background tabs).
+function fadeStep() {
   if (!fading) return;
   const k = clamp((performance.now() - fading.t0) / fading.dur, 0, 1);
-  fading.el._mul = 1 - k;
-  if (cur && cur !== fading.el) cur._mul = Math.max(cur._mul, k);
-  applyLevels();
+  const g = xfadeGains(k);
+  fading.el._mul = g.out;
+  if (cur && cur !== fading.el) cur._mul = Math.max(cur._mul, g.in);
+  if (!fading.curve) applyLevels();
   if (k >= 1 || fading.el.ended || fading.el.paused && k > 0.2) {
     stopEl(fading.el);
     fading = null;
-    if (cur) { cur._mul = 1; applyLevels(); }
-    return;
+    if (cur) { cur._mul = 1; endCurve(cur); applyLevels(); }
   }
-  setTimeout(tickFade, 60);
+}
+// Ends a crossfade early (pause, seek, another song): the old song goes
+// quietly, the new one glides up to full level.
+function finishFade() {
+  if (!fading) return;
+  const f = fading;
+  fading = null;
+  retire(f.el);
+  if (cur && cur !== f.el) { cur._mul = 1; endCurve(cur); applyLevels(); }
 }
 
 async function preloadNext() {
@@ -433,16 +518,25 @@ const saveSoon = throttle(() => save(), 5000);
 for (const el of EL) {
   el.addEventListener("playing", () => {
     if (el !== cur) return;
+    if (el._fadeIn && inGraph(el)) { el._fadeIn = false; if (!curving(el)) smooth(el._xf.gain, clamp(el._mul, 0, 1), 0.01); }
     clearTimeout(stallTimer);
     state.playing = true; state.buffering = false; errors = 0;
     if (!played) { played = true; const t = current(); if (t) history.add(t); }
+    if (rc && current() && rc.qid === current().qid) { if (rc.attempt > 0 || rc.waitOnline) toast(`Reconnected to "${current().title}".`, { id: "radio-net", ms: 2500 }); cancelReconnect(); }
     emitState();
     positionState();
   });
   el.addEventListener("pause", () => { if (el !== cur) return; state.playing = false; emitState(); save(); savePos(true); flushListen(); });
-  el.addEventListener("waiting", () => { if (el !== cur) return; state.buffering = true; emitState(); });
+  el.addEventListener("waiting", () => {
+    if (el !== cur) return;
+    state.buffering = true; emitState();
+    // A live stream that stops mid-play (network trouble) gets reconnected
+    // instead of buffering forever.
+    const t = current();
+    if (t && t.kind === "radio" && played) { clearTimeout(stallTimer); stallTimer = setTimeout(() => { if (cur === el && current() === t && state.buffering && !state.playing) radioTrouble(t, { stalled: true }); }, STALL_MS); }
+  });
   el.addEventListener("canplay", () => { if (el !== cur || !state.buffering || el.paused) return; state.buffering = false; emitState(); });
-  el.addEventListener("timeupdate", () => { if (el === cur) onTime(); });
+  el.addEventListener("timeupdate", () => { if (fading && (el === fading.el || el === fading.into)) fadeStep(); if (el === cur) onTime(); });
   el.addEventListener("durationchange", () => {
     if (el !== cur) return;
     const t = current();
@@ -540,7 +634,7 @@ function onEnded() {
     toast("Sleep timer: playback stopped.");
     return;
   }
-  if (t && t.kind === "radio") { failed(t, `"${t.title}" stopped streaming.`); return; }
+  if (t && t.kind === "radio") { radioTrouble(t, { ended: true }); return; }
   if (repeat === "one") { cur.currentTime = off0(t); cur._cueEnd = false; doPlay(); return; }
   const ni = nextIndex();
   if (ni >= 0) startAt(ni, { ask: false });
@@ -559,12 +653,58 @@ function onError(el) {
   const t = current();
   if (!t) return;
   const code = el.error ? el.error.code : 0;
+  if (t.kind === "radio") { radioTrouble(t, { code, upgraded: el._upgraded }); return; }
   let msg;
-  if (t.kind === "radio") msg = el._upgraded ? `"${t.title}" only streams over insecure HTTP, which browsers block here.` : `Couldn't connect to "${t.title}".`;
-  else if (code === 4) msg = `"${t.title}" is in a format this browser can't play.`;
+  if (code === 4) msg = `"${t.title}" is in a format this browser can't play.`;
   else msg = navigator.onLine === false && t.kind !== "local" ? "You're offline. Songs from your library still play." : `Couldn't play "${t.title}".`;
   failed(t, msg);
 }
+
+/* ------------------------------------------------- live radio trouble */
+// Dead links and unsupported streams move on (or stop) with a clear reason;
+// a station that was playing and lost the connection is retried with
+// back-off (1 s … 30 s), and right away when the device comes back online.
+let rc = null; // { qid, attempt, timer, waitOnline }
+function cancelReconnect() { if (rc) clearTimeout(rc.timer); rc = null; }
+function radioTrouble(t, info = {}) {
+  clearTimeout(stallTimer);
+  const src = cur ? cur.getAttribute("src") || "" : "";
+  const kind = radioFailure({ ...info, online: navigator.onLine, played: played || !!(rc && rc.qid === t.qid), hls: isHlsUrl(src), canHls: canHLS() });
+  if (!shouldReconnect(kind)) { cancelReconnect(); failed(t, radioMessage(kind, t.title)); return; }
+  if (!rc || rc.qid !== t.qid) rc = { qid: t.qid, attempt: 0, timer: 0, waitOnline: false };
+  clearTimeout(rc.timer);
+  state.playing = false; state.buffering = true; emitState();
+  if (navigator.onLine === false) { rc.waitOnline = true; toast(radioMessage("offline", t.title), { id: "radio-net", ms: 8000 }); return; }
+  const delay = reconnectDelay(rc.attempt);
+  if (delay == null) {
+    cancelReconnect();
+    state.buffering = false; emitState();
+    toast(radioMessage("gaveup", t.title), { id: "radio-net", ms: 10000 });
+    return;
+  }
+  if (rc.attempt === 0) toast(radioMessage("dropped", t.title), { id: "radio-net", ms: 6000 });
+  rc.attempt++;
+  const r = rc;
+  r.timer = setTimeout(() => { if (rc === r && current() === t) reloadLive(t); }, delay);
+}
+function reloadLive(t) {
+  if (cur !== R || current() !== t) return;
+  const src = R.getAttribute("src");
+  if (!src) { startAt(index, { ask: false }); return; }
+  state.buffering = true; emitState();
+  R.src = src; // a fresh connection at the live edge
+  clearTimeout(stallTimer);
+  stallTimer = setTimeout(() => { if (current() === t && !state.playing && state.buffering) radioTrouble(t, { stalled: true }); }, START_TIMEOUT_MS);
+  doPlay();
+}
+addEventListener("online", () => {
+  const t = current();
+  if (rc && rc.waitOnline && t && t.qid === rc.qid) { rc.waitOnline = false; rc.attempt = 0; reloadLive(t); }
+});
+addEventListener("offline", () => {
+  const t = current();
+  if (t && t.kind === "radio" && (state.playing || state.buffering)) toast(radioMessage("offline", t.title), { id: "radio-net", ms: 8000 });
+});
 
 function failed(t, msg, permission = false) {
   clearTimeout(stallTimer);
@@ -630,11 +770,8 @@ async function updateMediaSession() {
   } catch {}
   const seekable = !isStream(t);
   const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
-  set("seekto", seekable ? (d) => {
-    if (d.seekTime == null) return;
-    if (d.fastSeek && cur && "fastSeek" in cur) { try { cur.fastSeek(d.seekTime); positionState(); return; } catch {} }
-    seek(d.seekTime);
-  } : null);
+  // seekTime is in the track's own time (a CUE slice starts at 0), like seek().
+  set("seekto", seekable ? (d) => { if (d.seekTime != null && isFinite(d.seekTime)) seek(d.seekTime); } : null);
   const sp = isSpoken(t);
   set("seekbackward", seekable ? (d) => seekBy(-(d.seekOffset || (sp ? 15 : 10))) : null);
   set("seekforward", seekable ? (d) => seekBy(d.seekOffset || (sp ? 30 : 10)) : null);
@@ -647,14 +784,31 @@ function positionState() {
     else navigator.mediaSession.setPositionState();
   } catch {}
 }
+// One entry point for hardware / lock-screen / TV-remote media keys. Some
+// systems deliver the same key press both as a Media Session action and as a
+// keydown event; acting twice would pause and resume at once (or skip two
+// songs), so a repeat of the same kind within 350 ms is ignored.
+const keyAt = {};
+export function mediaKey(action) {
+  const kind = /^(play|pause|toggle|stop)$/.test(action) ? "pp" : action;
+  const now = performance.now();
+  if (now - (keyAt[kind] || -1e9) < 350) return false;
+  keyAt[kind] = now;
+  if (action === "play") play();
+  else if (action === "pause" || action === "stop") pause();
+  else if (action === "toggle") toggle();
+  // With chapter marks, spoken word skips between chapters first.
+  else if (action === "next") { if (!(isSpoken(current()) && skipChapter(1))) next(); }
+  else if (action === "prev") { if (!(isSpoken(current()) && skipChapter(-1))) prev(); }
+  return true;
+}
 if ("mediaSession" in navigator) {
   const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
-  set("play", () => play());
-  set("pause", () => pause());
-  set("stop", () => pause());
-  // With chapter marks, spoken word skips between chapters first.
-  set("previoustrack", () => { if (!(isSpoken(current()) && skipChapter(-1))) prev(); });
-  set("nexttrack", () => { if (!(isSpoken(current()) && skipChapter(1))) next(); });
+  set("play", () => mediaKey("play"));
+  set("pause", () => mediaKey("pause"));
+  set("stop", () => mediaKey("stop"));
+  set("previoustrack", () => mediaKey("prev"));
+  set("nexttrack", () => mediaKey("next"));
 }
 
 /* ----------------------------------------------------------- persistence */
@@ -685,7 +839,8 @@ export function play() {
   const t = current();
   if (!t) return;
   if (!cur || !cur.getAttribute("src") || cur._qid !== t.qid) return startAt(index, { at: pendingPos });
-  if (cur === R && t.kind === "radio" && cur.paused) {
+  if (cur === R && t.kind === "radio" && (cur.paused || rc)) {
+    cancelReconnect();
     // Resume live radio at the live edge instead of a stale buffer.
     state.buffering = true; emitState();
     const src = cur.getAttribute("src");
@@ -695,10 +850,20 @@ export function play() {
   }
   return doPlay();
 }
+// In the Web Audio graph a pause fades out over ~25 ms before the element
+// stops (no pop); Play during that time just fades back in.
+let pauseTok = 0;
 export function pause() {
-  if (cur) cur.pause();
-  if (fading) { stopEl(fading.el); fading = null; if (cur) { cur._mul = 1; applyLevels(); } }
+  finishFade();
+  if (rc) { cancelReconnect(); clearTimeout(stallTimer); }
+  const el = cur;
+  if (el && inGraph(el) && !el.paused && ctx.state === "running") {
+    const tok = ++pauseTok;
+    smooth(el._xf.gain, 0, 0.006);
+    setTimeout(() => { if (tok === pauseTok && cur === el) el.pause(); }, 30);
+  } else if (el) el.pause();
   state.playing = false; state.buffering = false; emitState();
+  if (el) { save(); savePos(true); flushListen(); }
 }
 export const toggle = () => (state.playing || state.buffering ? pause() : play());
 export function next() {
@@ -726,7 +891,7 @@ export function seek(sec) {
   if (!cur || !cur.getAttribute("src") || cur._qid !== t.qid) { pendingPos = Math.max(0, sec); emit("time", times()); return; }
   // Seeking while the previous song is still fading out: finish the fade now,
   // so the old song doesn't keep playing over the spot you jumped to.
-  if (fading && fading.el !== cur) { stopEl(fading.el); fading = null; cur._mul = 1; applyLevels(); }
+  if (fading && fading.el !== cur) finishFade();
   const o = off0(t);
   const d = t.end != null ? +t.end : isFinite(cur.duration) ? cur.duration : o + (t.duration || 0);
   try { cur.currentTime = clamp(sec + o, o, Math.max(o, d - 0.25)); cur._cueEnd = false; } catch {}

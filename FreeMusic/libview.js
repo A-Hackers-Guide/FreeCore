@@ -9,7 +9,7 @@ import { trackList, chunked, tile, emptyState, skeletonRows, skeletonTiles, load
 import { selection, selectionBar, editTags, rescanAll, sortTracks } from "./libtools.js";
 import { artistInfo, coverForAlbum, findMissingCovers } from "./info.js";
 import { rating } from "./ratings.js";
-import { queryWords, searchTracks, FAST_SORTS, keyOf } from "./libindex.js";
+import { queryWords, searchTracks, FAST_SORTS, keyOf, sortByKey, canSortByKey } from "./libindex.js";
 
 const TABS = [["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["genres", "Genres"], ["decades", "Decades"], ["files", "Files"], ["folders", "Folders"]];
 const ACCEPT = "audio/*,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.wav,.webm,.lrc";
@@ -118,7 +118,7 @@ function songsView(all) {
     const g = genre.value;
     let res = searchTracks(g ? all.filter((t) => (t.genre || "").trim() === g) : all, words);
     const cmp = key === "rating" ? (a, b) => rating(b.id) - rating(a.id) || FAST_SORTS.title(a, b) : FAST_SORTS[key];
-    res = cmp ? res.sort(cmp) : await sortTracks(res, key);
+    res = canSortByKey(key) ? sortByKey(res, key) : cmp ? res.sort(cmp) : await sortTracks(res, key);
     shown = res;
     count.textContent = `${plural(shown.length, "song")}${totalTime(shown) ? " · " + totalTime(shown) : ""}`;
     clear(list).append(shown.length ? trackList(shown, {

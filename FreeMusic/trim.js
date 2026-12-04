@@ -14,7 +14,7 @@ export function setTrim(on) { store.set("trimSilence", !!on); }
 export async function trimFor(t) {
   if (!trimOn() || !t || isStream(t) || isSpoken(t) || t.start != null) return null;
   const a = await cachedAnalysis(t);
-  if (!a) { if (canAnalyze(t)) analyze(t); return null; } // measured for next time
+  if (!a) { if (canAnalyze(t)) analyze(t, { slot: "trim" }); return null; } // measured for next time
   if (!a.peaks || !a.dur) return null;
   const peaks = a.peaks instanceof Uint8Array ? a.peaks : new Uint8Array(a.peaks);
   const r = silenceTrim(peaks, a.dur);

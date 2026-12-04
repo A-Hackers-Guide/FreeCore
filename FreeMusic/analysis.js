@@ -54,16 +54,23 @@ function decode(buf) {
   });
 }
 
-// One song at a time, newest request first.
+// One song at a time, newest request first. `slot` names who asked ("play" =
+// the song that is starting): a newer request in the same slot replaces a
+// waiting older one, so skipping through 30 songs quickly doesn't queue 30
+// full decodes (each a big buffer) for songs that are no longer playing.
 let busy = null;
 const waiting = [];
-export function analyze(t, { priority = false } = {}) {
+export const analysisQueue = () => ({ waiting: waiting.length, busy: !!busy });
+export function analyze(t, { priority = false, slot = null } = {}) {
   const k = keyOf(t);
   if (mem.has(k)) return Promise.resolve(mem.get(k));
   const existing = waiting.find((w) => w.k === k) || (busy && busy.k === k ? busy : null);
   if (existing) return existing.p;
+  if (slot) {
+    for (let i = waiting.length - 1; i >= 0; i--) if (waiting[i].slot === slot) { waiting[i].resolve(null); waiting.splice(i, 1); }
+  }
   let resolve;
-  const job = { k, t, p: new Promise((r) => { resolve = r; }) };
+  const job = { k, t, slot, p: new Promise((r) => { resolve = r; }) };
   job.resolve = resolve;
   if (priority) waiting.unshift(job); else waiting.push(job);
   pump();
@@ -114,14 +121,14 @@ P.setGainProvider(async (t) => {
   const a = await cachedAnalysis(t);
   if (a) return a.gain;
   if (!canAnalyze(t)) return null;
-  const r = await analyze(t, { priority: true });
+  const r = await analyze(t, { priority: true, slot: "play" });
   return r ? r.gain : null;
 });
 
 // Waveform peaks for a track (a CUE slice gets its part of the file's waveform).
 export async function waveformFor(t, { compute = true } = {}) {
   let a = await cachedAnalysis(t);
-  if (!a && compute && canAnalyze(t)) a = await analyze(t, { priority: true });
+  if (!a && compute && canAnalyze(t)) a = await analyze(t, { priority: true, slot: "wave" });
   if (!a || !a.peaks) return null;
   const p = a.peaks instanceof Uint8Array ? a.peaks : new Uint8Array(a.peaks);
   if (t.start == null || !a.dur) return p;

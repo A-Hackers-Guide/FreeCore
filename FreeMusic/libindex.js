@@ -61,6 +61,36 @@ export const FAST_SORTS = {
   bpm: (a, b) => (a.bpm || 999) - (b.bpm || 999),
 };
 
+// Decorate-sort: each track's whole sort key for a field (artist → album →
+// disc → track → path, ...) is one string, built once per track and cached, so
+// sorting 20,000 songs is a single plain string comparison per step instead
+// of up to five. Same order as FAST_SORTS (tests/round8.test.mjs checks it);
+// "\u0000" separates the parts (it sorts before every other character).
+const SEP = "\u0000";
+const pad = (n, w) => String(Math.max(0, Math.min(10 ** w - 1, n | 0))).padStart(w, "0");
+const dtKey = (t) => pad(t.disc || 0, 4) + SEP + pad(t.track || 0, 6) + SEP + (keyOf(t, "path") || keyOf(t, "title"));
+const KEYERS = {
+  title: (t) => keyOf(t, "title"),
+  artist: (t) => keyOf(t, "artist") + SEP + keyOf(t, "album") + SEP + dtKey(t),
+  album: (t) => keyOf(t, "album") + SEP + dtKey(t),
+  year: (t) => pad(99999 - Math.max(0, Math.min(99999, num(t.year))), 5) + SEP + keyOf(t, "album") + SEP + dtKey(t),
+  genre: (t) => (keyOf(t, "genre") || "\uffff") + SEP + keyOf(t, "artist"),
+};
+const fullKeys = new WeakMap();
+const fullKey = (t, field) => {
+  let m = fullKeys.get(t);
+  if (!m) fullKeys.set(t, (m = {}));
+  return m[field] != null ? m[field] : (m[field] = KEYERS[field](t));
+};
+export const canSortByKey = (field) => !!KEYERS[field];
+// Returns a new sorted array (stable, like Array.prototype.sort).
+export function sortByKey(list, field) {
+  if (!KEYERS[field]) return list.slice().sort(FAST_SORTS[field]);
+  const dec = list.map((t, i) => ({ k: fullKey(t, field), t, i }));
+  dec.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.i - b.i));
+  return dec.map((d) => d.t);
+}
+
 // Virtual list window: which rows to render for a scroll position.
 // Returns { start, end } (end exclusive), padded by `overscan` rows each side.
 export function visibleRange(scrollTop, viewport, rowH, count, overscan = 8) {

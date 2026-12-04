@@ -11,6 +11,7 @@ import { libraryTracks, localFile } from "./library.js";
 import { isDownloaded, offlineURL } from "./offline.js";
 import { artBox, btn, pageHead, emptyState } from "./ui.js";
 import { detectBPM } from "./tools.js";
+import { safeOut } from "./safeout.js";
 
 const AC = () => window.AudioContext || window.webkitAudioContext;
 const playable = (t) => t && !isStream(t) && (t.kind === "local" || t.kind === "archive" || t.kind === "book" || isDownloaded(t.id));
@@ -31,7 +32,7 @@ function ensure() {
   if (!AC()) return false;
   ctx = new (AC())();
   master = ctx.createGain();
-  master.connect(ctx.destination);
+  master.connect(safeOut(ctx));
   for (const n of ["A", "B"]) {
     const d = makeDeck(n);
     d.gain = ctx.createGain();

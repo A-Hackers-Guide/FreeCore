@@ -3,7 +3,7 @@
 // + export), CUE sheets (one file, many tracks), your own cover art, and
 // compilation albums (many artists, no album artist) kept together.
 import { uid, toast, pickFiles, downloadBlob, h, dialog } from "../core/core.js";
-import { db, emit, hashStr, snapshot, collator, norm, liked, on, isQuotaError, storageFullToast } from "./store.js";
+import { db, dbBatch, emit, hashStr, snapshot, collator, norm, liked, on, isQuotaError, storageFullToast } from "./store.js";
 import { parseTags, guessFromPath, isAudioFile } from "./tags.js";
 import { toXSPF, parseXSPF, parseCUE, cueTracks } from "./formats.js";
 
@@ -33,11 +33,26 @@ function findComps() {
     m.get(k).add(norm(t.artist));
   }
   comps = new Set([...m].filter(([, a]) => a.size >= 3).map(([k]) => k));
+  compVer++;
 }
 on("library", findComps);
-export const isCompilation = (t) => !!t && (/^various( artists)?$/i.test(t.albumArtist || "") || (!t.albumArtist && t.album && comps.has(compKey(t))));
-export const albumArtistOf = (t) => t.albumArtist || (isCompilation(t) ? "Various artists" : t.artist) || "Unknown artist";
-export const albumKey = (t) => encodeURIComponent(albumArtistOf(t) + "\u0001" + (t.album || "Unknown album"));
+// Album grouping runs over the whole library (20,000 songs) on several screens;
+// each track's compilation flag and album key are worked out once per
+// library change (records are replaced, not mutated, when tags change).
+let compVer = 0;
+const albumMemo = new WeakMap(); // track -> { v, comp, artist, key }
+function albumInfo(t) {
+  let m = albumMemo.get(t);
+  if (m && m.v === compVer) return m;
+  const comp = /^various( artists)?$/i.test(t.albumArtist || "") || (!t.albumArtist && !!t.album && comps.has(compKey(t)));
+  const artist = t.albumArtist || (comp ? "Various artists" : t.artist) || "Unknown artist";
+  m = { v: compVer, comp, artist, key: encodeURIComponent(artist + "\u0001" + (t.album || "Unknown album")) };
+  albumMemo.set(t, m);
+  return m;
+}
+export const isCompilation = (t) => !!t && albumInfo(t).comp;
+export const albumArtistOf = (t) => albumInfo(t).artist;
+export const albumKey = (t) => albumInfo(t).key;
 export function albumsOf(tracks) {
   const m = new Map();
   for (const t of tracks) {
@@ -253,7 +268,7 @@ export async function rescanFolder(dirId, { quiet = false } = {}) {
         } else added++;
         rec._handle = handle;
         batch.push(rec);
-        if (batch.length >= 25) await flush();
+        if (batch.length >= 200) await flush(); // fewer, bigger transactions (and fewer list redraws)
       } catch {}
     }
     await flush();
@@ -281,14 +296,18 @@ export async function removeFolder(dirId) {
 
 export async function removeTracks(ids, { quiet } = {}) {
   const L = await loadLibrary();
-  for (const id of ids) { await db.del("tracks", id); await db.del("files", id); L.delete(id); }
+  // One transaction per 1000 songs instead of two per song.
+  await dbBatch(ids.flatMap((id) => [["tracks", "del", id], ["files", "del", id]]));
+  for (const id of ids) L.delete(id);
   await pruneArt();
   emit("library");
   if (!quiet) toast(`Removed ${ids.length} song${ids.length === 1 ? "" : "s"} from your library.`);
 }
 async function pruneArt() {
   const used = new Set([...(await loadLibrary()).values()].map((t) => t.artId).filter(Boolean));
-  for (const k of await db.keys("art")) if (!used.has(k)) { await db.del("art", k); dropArtURL(k); }
+  const gone = (await db.keys("art")).filter((k) => !used.has(k));
+  await dbBatch(gone.map((k) => ["art", "del", k]));
+  for (const k of gone) dropArtURL(k);
 }
 // Cover URLs are cached per art id; free the Blob URL when the cover goes.
 function dropArtURL(k) {
@@ -329,6 +348,9 @@ export async function backfillDurations() {
   try {
     const L = await loadLibrary();
     const todo = [...L.values()].filter((t) => !t.duration && !t.noDuration).slice(0, 400);
+    // Written 50 at a time (one transaction each), not one transaction per song.
+    let pending = [];
+    const flush = async () => { if (pending.length) { const p = pending; pending = []; await db.putMany("tracks", p).catch(() => {}); } };
     for (const t of todo) {
       let url;
       try {
@@ -344,11 +366,13 @@ export async function backfillDurations() {
           a.src = url;
         });
         const rec = { ...t, duration: d, noDuration: !d };
-        await db.put("tracks", t.id, rec);
         L.set(t.id, rec);
+        pending.push([t.id, rec]);
+        if (pending.length >= 50) await flush();
       } catch { /* permission or missing: try again another time */ }
       finally { if (url) URL.revokeObjectURL(url); }
     }
+    await flush();
     if (todo.length) emit("library");
   } finally { backfilling = false; }
 }

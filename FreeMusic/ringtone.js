@@ -4,6 +4,7 @@
 import { h, icon, toast, dialog, downloadBlob, fmt, clamp, rangeFill } from "../core/core.js";
 import { bytesFor } from "./analysis.js";
 import { peaksOf, trimFade, encodeWAV, peakOf } from "./audiomath.js";
+import { safeOut } from "./safeout.js";
 
 const FS = 44100, MAX_LEN = 40;
 
@@ -101,7 +102,7 @@ export async function ringtoneFor(t) {
           out.forEach((ch, i) => ab.copyToChannel(ch, i));
           src = ctx.createBufferSource();
           src.buffer = ab;
-          src.connect(ctx.destination);
+          src.connect(safeOut(ctx));
           const t0 = ctx.currentTime;
           src.onended = () => { src = null; cursor = -1; stop(); draw(); };
           src.start();

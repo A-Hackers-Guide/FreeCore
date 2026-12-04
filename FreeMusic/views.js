@@ -2,19 +2,24 @@
 import { h, icon, iconBtn, clear, debounce, menu, promptDialog, confirmDialog, toast, shareOrCopy, sendToMessenger, fmt, dialog } from "../core/core.js";
 import * as P from "./player.js";
 import { store, history as hist, favStations, liked, onWhile, stationTrack, norm, plural, isStream, hrefFor as hrefOf, positions } from "./store.js";
-import { smartLists, smartArt, editSmart } from "./smart.js";
 import { libraryTracks, albumsOf, albumKey, playlists, exportPlaylist, importPlaylistFile } from "./library.js";
 import { searchTracks } from "./libindex.js";
 import { trendingStations, searchStations, archiveSearch, archiveText, archiveItem, archiveDetails, SHELVES, ARCHIVE_SORTS, GENRES } from "./sources.js";
 import { trackList, tile, stationTile, stationList, emptyState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, addToPlaylist, playlistArt, totalTime, sortable, refocus, errorState, friendly, go } from "./ui.js";
-import { importButtons } from "./libview.js";
 import { download, canDownload } from "./offline.js";
-import { searchPodcasts } from "./podcasts.js";
-import { bookQuery, cleanBookTitle } from "./books.js";
-import { canVoice, listen } from "./car.js";
 import { startRadio } from "./radiofrom.js";
-import { concertBody, onThisDayShelf } from "./concerts.js";
-import { filterSortBar } from "./libtools.js";
+// Loaded on first use, not with the home screen.
+const canVoice = () => !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+const listen = (...a) => import("./car.js").then((m) => m.listen(...a));
+// The "Concerts on this day" shelf fills in once its module has loaded.
+const onThisDayShelf = () => { const slot = h("div"); import("./concerts.js").then((m) => slot.replaceWith(m.onThisDayShelf())).catch(() => slot.remove()); return slot; };
+// Playlist tools and smart playlists load with the screens that use them
+// (app.js awaits prepLists / prepSmart before drawing those screens).
+let LT = null, SM = null;
+export const prepLists = async () => { LT = LT || (await import("./libtools.js")); };
+export const prepSmart = async () => { SM = SM || (await import("./smart.js")); };
+const filterSortBar = (...a) => LT.filterSortBar(...a);
+const importButtons = (compact) => { const slot = h("div"); import("./libview.js").then((m) => slot.replaceWith(m.importButtons(compact))).catch(() => {}); return slot; };
 
 const offlineNote = (what) => h("div.card.offline-card", h("span", { html: icon("wifiOff"), style: "display:contents" }), h("div", h("strong", "You're offline. "), `${what} will appear when you're back online. Your library still plays.`));
 const hrefFor = (t) => t.kind === "local" ? "#/local-album/" + albumKey(t) : hrefOf(t) || "#/now";
@@ -170,7 +175,7 @@ export function searchPage(query) {
       const box = h("div");
       results.append(section("Podcasts", all ? h("button.btn.ghost.sm", { type: "button", onclick: () => { scope = "podcasts"; drawChips(); sync(); run(); } }, "More podcasts") : null, box));
       loadInto(box, skeletonTiles(6, all), async () => {
-        const list = await searchPodcasts(q);
+        const list = await (await import("./podcasts.js")).searchPodcasts(q);
         if (my !== token) return null;
         const tiles = (all ? list.slice(0, 12) : list).map((p) => tile({ href: "#/podcast/" + encodeURIComponent(p.id), title: p.title, sub: p.author, art: p.art }));
         return list.length ? h(all ? "div.shelf" : "div.grid", tiles) : emptyState("podcast", "No podcasts found", `No podcasts match "${q}".`);
@@ -180,6 +185,7 @@ export function searchPage(query) {
       const box = h("div");
       results.append(section("Audiobooks", h("a.small", { href: "#/books?q=" + encodeURIComponent(q) }, "See all"), box));
       loadInto(box, skeletonTiles(6, all), async () => {
+        const { bookQuery, cleanBookTitle } = await import("./books.js");
         const r = await archiveSearch(bookQuery(q), { rows: all ? 12 : 36 });
         if (my !== token) return null;
         const tiles = r.items.map((it) => tile({ href: "#/book/" + encodeURIComponent(it.id), title: cleanBookTitle(it.title), sub: it.creator, art: it.art }));
@@ -250,7 +256,7 @@ export function archiveAlbumPage({ id }) {
   const page = h("div.page");
   loadInto(page, h("div", h("div.hero", h("div.hero-art.skeleton"), h("div.hero-meta", h("div.skeleton.line", { style: { width: "40%", height: "28px" } }), h("div.skeleton.line", { style: { width: "25%" } }))), skeletonRows(8)), async () => {
     const a = await archiveItem(id);
-    if (a.collection.includes("etree")) return concertBody(a);
+    if (a.collection.includes("etree")) return (await import("./concerts.js")).concertBody(a);
     const tracks = a.tracks;
     const desc = a.description;
     return h("div",
@@ -298,9 +304,9 @@ export function playlistsPage() {
         return t;
       })),
     list.length ? null : h("p.muted.center-text", "Playlists can mix your own songs, free music and radio stations. Use “Add to playlist…” in any song's ⋯ menu, or import an M3U / PLS / XSPF file."),
-    section("Smart playlists", h("button.btn.ghost.sm", { type: "button", onclick: async () => { const d = await editSmart(); if (d) go("#/smart/" + d.id); } }, h("span", { html: icon("add"), style: "display:contents" }), "New smart playlist"),
+    section("Smart playlists", h("button.btn.ghost.sm", { type: "button", onclick: async () => { const d = await (await import("./smart.js")).editSmart(); if (d) go("#/smart/" + d.id); } }, h("span", { html: icon("add"), style: "display:contents" }), "New smart playlist"),
       h("p.muted.small.shelf-sub", "These fill themselves from rules: most played, recently added, never played, a genre, a decade…"),
-      h("div.grid", smartLists().map((s) => h("div.tile", h("a.art.pl-art", { href: "#/smart/" + s.id, "aria-label": s.name }, smartArt(s, "fill")), h("a.title", { href: "#/smart/" + s.id }, s.name), h("div.sub", s.builtin ? "Automatic" : "Smart playlist"))))));
+      h("div.grid", SM.smartLists().map((s) => h("div.tile", h("a.art.pl-art", { href: "#/smart/" + s.id, "aria-label": s.name }, SM.smartArt(s, "fill")), h("a.title", { href: "#/smart/" + s.id }, s.name), h("div.sub", s.builtin ? "Automatic" : "Smart playlist"))))));
   };
   page.append(h("div.page-head", h("h1", "Playlists"),
     btn("add", "New playlist", async () => { const name = await promptDialog("New playlist", { label: "Name", placeholder: "My playlist", okLabel: "Create" }); if (name != null) { const p = await playlists.create(name || "New playlist"); go("#/playlist/" + p.id); } }, "primary sm"),

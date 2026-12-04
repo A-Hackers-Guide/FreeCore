@@ -136,13 +136,15 @@ export async function editTags(tracks) {
   }
   const writeFiles = mp3s.length && writeBox.checked;
   if (!Object.keys(patch).length && !writeFiles) return;
-  const updated = [];
+  const updated = [], writes = [];
   for (const r of recs) {
     const nr = Object.keys(patch).length ? { ...r, ...patch, tagEdits: { ...(r.tagEdits || {}), ...patch } } : r;
     L.set(r.id, nr);
-    if (nr !== r) await db.put("tracks", r.id, nr);
+    if (nr !== r) writes.push([r.id, nr]);
     updated.push(nr);
   }
+  // Editing the tags of thousands of songs: one transaction, not thousands.
+  if (writes.length) await db.putMany("tracks", writes);
   if (writeFiles) {
     const ids = new Set(mp3s.map((r) => r.id));
     const res = { inPlace: 0, copies: 0, failed: 0 };
@@ -273,7 +275,8 @@ export async function sortTracks(list, key) {
   if (!key || key === "default") return list;
   if (key === "plays") {
     const m = await (countsP || (countsP = playCounts().finally(() => setTimeout(() => { countsP = null; }, 60000))));
-    return list.slice().sort((a, b) => ((m.get(b.id) || {}).n || 0) - ((m.get(a.id) || {}).n || 0));
+    // Look each count up once (not twice per comparison), then sort numbers.
+    return list.map((t, i) => ({ t, i, n: (m.get(t.id) || {}).n || 0 })).sort((a, b) => b.n - a.n || a.i - b.i).map((d) => d.t);
   }
   return CMP[key] ? list.slice().sort(CMP[key]) : list;
 }

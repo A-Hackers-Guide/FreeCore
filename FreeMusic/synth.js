@@ -7,6 +7,7 @@ import { store } from "./store.js";
 import { encodeWAV } from "./audiomath.js";
 import { audioCtx, whenGone, FS } from "./studio.js";
 import { safeLevel } from "./drums.js";
+import { safeOut } from "./safeout.js";
 
 const NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 const KEYMAP = { a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 10, j: 11, k: 12, o: 13, l: 14, p: 15 };
@@ -59,7 +60,7 @@ export function synthView(page) {
   let rec = null; // { t0, events }
   const ensure = () => {
     const c = audioCtx();
-    if (ctx !== c) { ctx = c; master = c.createGain(); master.connect(c.destination); }
+    if (ctx !== c) { ctx = c; master = c.createGain(); master.connect(safeOut(c)); }
     master.gain.value = p.vol;
     return c;
   };

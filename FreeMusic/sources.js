@@ -4,7 +4,8 @@ import { fetchJSON, cached, shuffleArray } from "../core/core.js";
 import { prefs, db, pageIsHttps, norm, collator } from "./store.js";
 
 /* ============================================================ Radio Browser */
-const RB_FALLBACK = ["de1.api.radio-browser.info", "fi1.api.radio-browser.info", "nl1.api.radio-browser.info"];
+// Used when the server list itself can't be fetched (de1 / de2 answered with CORS in December 2026).
+const RB_FALLBACK = ["de1.api.radio-browser.info", "de2.api.radio-browser.info", "fi1.api.radio-browser.info", "nl1.api.radio-browser.info"];
 let rbHosts = null;
 async function rbServers() {
   if (rbHosts) return rbHosts;

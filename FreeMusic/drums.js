@@ -13,6 +13,7 @@ export function safeLevel(ch) {
   return ch;
 }
 import { audioCtx, whenGone, FS } from "./studio.js";
+import { safeOut } from "./safeout.js";
 
 const STEPS = 16;
 let noiseBuf = null;
@@ -115,7 +116,7 @@ export function drumsView(page) {
   function ensureOuts(c) {
     if (outs && ctx === c) return;
     ctx = c;
-    const master = c.createGain(); master.gain.value = 0.8; master.connect(c.destination);
+    const master = c.createGain(); master.gain.value = 0.8; master.connect(safeOut(c));
     outs = KIT.map((k, i) => { const g = c.createGain(); g.gain.value = st.vol[i]; g.connect(master); return g; });
   }
   const showStep = (s) => cells.forEach((col, i) => col.forEach((b) => b.classList.toggle("now", i === s)));

@@ -13,6 +13,35 @@ export const db = openDB("freemusic", ["tracks", "files", "art", "dirs", "playli
 // loudness per track, recomputable) and studio (recorded / imported clips and projects).
 export const filesDb = openDB("freemusic-files", ["analysis", "studio", "recordings"], 2);
 
+// Many writes / deletes in ONE IndexedDB transaction (the core helper has
+// putMany but no batched delete, and one transaction per record is what made
+// removing or re-scanning thousands of songs slow). ops: [store, "put" | "del", key, value?].
+// Chunked so a huge batch doesn't hold one giant transaction open.
+const MUSIC_STORES = ["tracks", "files", "art", "dirs", "playlists", "lyrics", "dl", "plays"];
+let rawP = null;
+const rawDB = () => rawP || (rawP = new Promise((res, rej) => {
+  const r = indexedDB.open("freemusic", 2);
+  r.onupgradeneeded = () => { for (const s of MUSIC_STORES) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
+  r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); rawP = null; }; res(r.result); };
+  r.onerror = () => { rawP = null; rej(r.error); };
+}));
+export async function dbBatch(ops, { chunk = 2000 } = {}) {
+  if (!ops.length) return 0;
+  const d = await rawDB();
+  for (let i = 0; i < ops.length; i += chunk) {
+    const part = ops.slice(i, i + chunk);
+    const names = [...new Set(part.map((o) => o[0]))];
+    await new Promise((res, rej) => {
+      const tx = d.transaction(names, "readwrite");
+      for (const [st, op, key, val] of part) { const os = tx.objectStore(st); if (op === "del") os.delete(key); else os.put(val, key); }
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+      tx.onabort = () => rej(tx.error);
+    });
+  }
+  return ops.length;
+}
+
 // "Storage full" with a way out: the Storage screen lists what takes space.
 export function storageFullToast(what = "That couldn't be saved") {
   toast(`${what}: this browser's storage for FreeMusic is full. Free up space (downloads, recordings, copied songs) and try again.`,

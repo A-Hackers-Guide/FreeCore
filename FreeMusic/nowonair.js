@@ -12,7 +12,9 @@ import { icecastStatusURL, icecastTitle, splitOnAir } from "./formats.js";
 import { emptyState, pageHead, btn, go } from "./ui.js";
 
 const POLL = 20000;
-const unsupported = new Set(); // status URLs that didn't answer (this session)
+const unsupported = new Set(); // status URLs that never answered (this session)
+const worked = new Set();      // status URLs that answered at least once
+const fails = new Map();       // status URL -> failures in a row
 let timer = null, curTitle = "", curUuid = "";
 
 export const onAir = () => (curUuid && P.player.current && P.player.current.uuid === curUuid ? curTitle : "");
@@ -24,14 +26,23 @@ async function poll() {
   const stream = t.src || (t.station && (t.station.url_resolved || t.station.url)) || "";
   const url = icecastStatusURL(stream.replace(/^http:/i, "https:"));
   if (!url || unsupported.has(url)) { set(t, ""); return; }
+  // Offline: wait for the connection instead of giving up on the station.
+  if (navigator.onLine === false) { timer = setTimeout(poll, POLL); return; }
   try {
     const j = await fetchJSON(url, { timeout: 8000, retries: 0 });
     const title = icecastTitle(j, stream);
+    worked.add(url); fails.delete(url);
     if (P.player.current !== t) return poll();
     set(t, title);
   } catch {
-    unsupported.add(url);
-    set(t, "");
+    // One failure can be a hiccup: a server that answered before keeps its
+    // last title and is asked again later (slower); one that never answered
+    // gets a second chance before it's left alone for this session.
+    const n = (fails.get(url) || 0) + 1;
+    fails.set(url, n);
+    if (P.player.current !== t) return;
+    if (!worked.has(url) && n >= 2) { unsupported.add(url); set(t, ""); return; }
+    timer = setTimeout(poll, POLL * Math.min(4, n + 1));
     return;
   }
   timer = setTimeout(poll, POLL);

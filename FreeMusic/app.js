@@ -5,51 +5,39 @@
 import { h, shell, makeRouter, boot, shortcut, extraSettings, $, confirmDialog, toast, fmt, iconBtn, menu, device, gamepadMap } from "../core/core.js";
 import * as P from "./player.js";
 import { store, history, on, hashStr } from "./store.js";
-import { homePage, searchPage, archiveAlbumPage, archiveCollectionPage, playlistsPage, playlistPage, likedPage } from "./views.js";
-import { radioPage, radioTagPage, radioCountryPage, radioLanguagePage, stationPage, importStations } from "./radio.js";
-import { libraryPage, localAlbumPage, artistPage } from "./libview.js";
+import { homePage, searchPage, archiveAlbumPage, archiveCollectionPage, playlistsPage, playlistPage, likedPage, prepLists, prepSmart } from "./views.js";
 import { buildDock, nowPage, openEQ } from "./nowplaying.js";
 import { toggleLike, emptyState, go, btn } from "./ui.js";
 import { clearLibrary, storageInfo, loadLibrary, backfillDurations, importPlaylistFile, importFiles } from "./library.js";
-import { podcastsPage, podcastPage, refreshSubs, updateBadge } from "./podcasts.js";
-import { booksPage, bookPage, bookmarkNow } from "./books.js";
-import { downloadsPage } from "./downloads.js";
-import { statsPage, historyPage } from "./stats.js";
-import { smartPage } from "./smart.js";
-import { carPage, watchForCar, voiceAction } from "./car.js";
-import { alarmPage, arm as armAlarm } from "./alarm.js";
-import { openKaraoke, openAmbient, startAmbientIdle } from "./karaoke.js";
-import { canPiP, openPiP } from "./pip.js";
 import { isAudioFile } from "./tags.js";
-import { concertsPage, bandPage } from "./concerts.js";
-import { classicalPage, composerPage } from "./classical.js";
-import { soundsPage } from "./ambience.js";
-import { toolsPage } from "./tools.js";
-import { djPage } from "./dj.js";
-import { listenBrainzPage, lbSettings } from "./listenbrainz.js";
-import { duplicatesPage, startWatching } from "./libtools.js";
-import { openEffects, fxSummary } from "./effects.js";
-import { discoverPage, moodPage, genrePage, mixPage } from "./discover.js";
-import { radioMapPage } from "./radiomap.js";
-import { heardPage } from "./nowonair.js";
-import { sharedPage } from "./share.js";
-import { partyPage } from "./party.js";
-import { studioPage } from "./studio.js";
-import { storagePage, clearLyricsCache } from "./storage.js";
-import { analyzeLibrary, analysisCount } from "./analysis.js";
-import { recapPage, recapReminder } from "./wrapped.js";
-import { recordingsPage } from "./radiorec.js";
-import { quizPage } from "./quiz.js";
-import { startTour } from "./app-tour.js";
-import "./peq.js";
-import "./chapters.js";
-import "./commands.js";
+import { canPiP, openPiP } from "./pip.js";
+import "./a11y.js";
+import "./analysis.js"; // ReplayGain provider (needed before the first song starts)
 import "./resume.js";
-import "./skips.js";
 import "./trim.js";
-import "./remote.js";
-import { setGenreEq, editGenreEq } from "./genreeq.js";
+import "./skips.js";
+import "./genreeq.js";
+import "./output.js";
 import { chooseOutput, canChooseOutput, outputName } from "./output.js";
+import { setGenreEq, editGenreEq } from "./genreeq.js";
+
+// First load: only the home screen, the player and the dock are loaded up
+// front. Every other screen is a separate module fetched the first time you
+// open it (the service worker keeps them all for offline use), and the
+// extras (command palette, effects chain, remote keys, ...) load right after
+// the first screen is drawn.
+const lazy = (mod, name) => async (...args) => (await import(mod))[name](...args);
+const later = (mod, name) => (...args) => import(mod).then((m) => m[name](...args));
+const bookmarkNow = later("./books.js", "bookmarkNow");
+const openKaraoke = later("./karaoke.js", "openKaraoke");
+const openAmbient = later("./karaoke.js", "openAmbient");
+const voiceAction = later("./car.js", "voiceAction");
+// The effects chain (and the parametric EQ that plugs into it) must be in
+// place before playback when you use them: load those at once in that case.
+const fxStored = store.get("fx", null), peqStored = store.get("peq", null);
+const fxInUse = !!(fxStored && Object.entries(fxStored).some(([k, v]) => k !== "room" && v && v !== 0)) || !!(peqStored && peqStored.enabled);
+const extras = () => Promise.all(["./effects.js", "./peq.js", "./chapters.js", "./commands.js", "./remote.js"].map((m) => import(m).catch((e) => console.warn(m, e))));
+if (fxInUse) extras();
 
 // Secondary destinations: side nav on big screens, the ☰ menu on phones.
 const MORE = [
@@ -124,54 +112,54 @@ const notFound = () => h("div.page", emptyState("info", "Page not found", "That 
 const router = makeRouter(main, { notFound });
 router
   .add("/", () => homePage())
-  .add("/radio", (p, q) => radioPage(q))
-  .add("/radio/map", () => radioMapPage())
-  .add("/radio/tag/:tag", (p) => radioTagPage(p))
-  .add("/radio/country/:code", (p) => radioCountryPage(p))
-  .add("/radio/language/:lang", (p) => radioLanguagePage(p))
-  .add("/radio/station/:id", (p) => stationPage(p))
+  .add("/radio", (p, q) => lazy("./radio.js", "radioPage")(q))
+  .add("/radio/map", lazy("./radiomap.js", "radioMapPage"))
+  .add("/radio/tag/:tag", lazy("./radio.js", "radioTagPage"))
+  .add("/radio/country/:code", lazy("./radio.js", "radioCountryPage"))
+  .add("/radio/language/:lang", lazy("./radio.js", "radioLanguagePage"))
+  .add("/radio/station/:id", lazy("./radio.js", "stationPage"))
   .add("/search", (p, q) => searchPage(q))
-  .add("/library", () => libraryPage({ tab: "songs" }))
-  .add("/library/duplicates", () => duplicatesPage())
-  .add("/library/:tab", (p, q) => libraryPage({ ...p, q }))
+  .add("/library", () => lazy("./libview.js", "libraryPage")({ tab: "songs" }))
+  .add("/library/duplicates", lazy("./libtools.js", "duplicatesPage"))
+  .add("/library/:tab", (p, q) => lazy("./libview.js", "libraryPage")({ ...p, q }))
   .add("/album/:id", (p) => archiveAlbumPage(p))
   .add("/archive/:shelf", (p, q) => archiveCollectionPage(p, q))
-  .add("/local-album/:key", (p) => localAlbumPage(p))
-  .add("/artist/:name", (p) => artistPage(p))
-  .add("/playlists", () => playlistsPage())
-  .add("/playlist/:id", (p) => playlistPage(p))
-  .add("/smart/:id", (p) => smartPage(p))
-  .add("/liked", () => likedPage())
-  .add("/podcasts", (p, q) => podcastsPage(q))
-  .add("/podcast/:id", (p, q) => podcastPage(p, q))
-  .add("/books", (p, q) => booksPage(q))
-  .add("/book/:id", (p) => bookPage(p))
-  .add("/downloads", () => downloadsPage())
-  .add("/stats", (p, q) => statsPage(q))
-  .add("/history", () => historyPage())
-  .add("/car", () => carPage())
-  .add("/alarm", () => alarmPage())
+  .add("/local-album/:key", lazy("./libview.js", "localAlbumPage"))
+  .add("/artist/:name", lazy("./libview.js", "artistPage"))
+  .add("/playlists", async () => { await prepSmart(); return playlistsPage(); })
+  .add("/playlist/:id", async (p) => { await prepLists(); return playlistPage(p); })
+  .add("/smart/:id", lazy("./smart.js", "smartPage"))
+  .add("/liked", async () => { await prepLists(); return likedPage(); })
+  .add("/podcasts", (p, q) => lazy("./podcasts.js", "podcastsPage")(q))
+  .add("/podcast/:id", lazy("./podcasts.js", "podcastPage"))
+  .add("/books", (p, q) => lazy("./books.js", "booksPage")(q))
+  .add("/book/:id", lazy("./books.js", "bookPage"))
+  .add("/downloads", lazy("./downloads.js", "downloadsPage"))
+  .add("/stats", (p, q) => lazy("./stats.js", "statsPage")(q))
+  .add("/history", lazy("./stats.js", "historyPage"))
+  .add("/car", lazy("./car.js", "carPage"))
+  .add("/alarm", lazy("./alarm.js", "alarmPage"))
   .add("/now", (p, q) => nowPage(q))
-  .add("/concerts", (p, q) => concertsPage(q))
-  .add("/concerts/band/:id", (p, q) => bandPage(p, q))
-  .add("/classical", (p, q) => classicalPage(q))
-  .add("/composer/:id", (p) => composerPage(p))
-  .add("/sounds", (p, q) => soundsPage(q))
-  .add("/tools", (p, q) => toolsPage(q))
-  .add("/dj", () => djPage())
-  .add("/listenbrainz", (p, q) => listenBrainzPage(q))
-  .add("/discover", (p, q) => discoverPage(q))
-  .add("/discover/mood/:id", (p) => moodPage(p))
-  .add("/discover/genre/:id", (p) => genrePage(p))
-  .add("/discover/mix/:id", (p) => mixPage(p))
-  .add("/heard", () => heardPage())
-  .add("/shared", (p, q) => sharedPage(q))
-  .add("/party", () => partyPage())
-  .add("/studio", (p, q) => studioPage(q))
-  .add("/storage", () => storagePage())
-  .add("/recap", (p, q) => recapPage(q))
-  .add("/recordings", () => recordingsPage())
-  .add("/quiz", () => quizPage());
+  .add("/concerts", (p, q) => lazy("./concerts.js", "concertsPage")(q))
+  .add("/concerts/band/:id", lazy("./concerts.js", "bandPage"))
+  .add("/classical", (p, q) => lazy("./classical.js", "classicalPage")(q))
+  .add("/composer/:id", lazy("./classical.js", "composerPage"))
+  .add("/sounds", (p, q) => lazy("./ambience.js", "soundsPage")(q))
+  .add("/tools", (p, q) => lazy("./tools.js", "toolsPage")(q))
+  .add("/dj", lazy("./dj.js", "djPage"))
+  .add("/listenbrainz", (p, q) => lazy("./listenbrainz.js", "listenBrainzPage")(q))
+  .add("/discover", (p, q) => lazy("./discover.js", "discoverPage")(q))
+  .add("/discover/mood/:id", lazy("./discover.js", "moodPage"))
+  .add("/discover/genre/:id", lazy("./discover.js", "genrePage"))
+  .add("/discover/mix/:id", lazy("./discover.js", "mixPage"))
+  .add("/heard", lazy("./nowonair.js", "heardPage"))
+  .add("/shared", (p, q) => lazy("./share.js", "sharedPage")(q))
+  .add("/party", lazy("./party.js", "partyPage"))
+  .add("/studio", (p, q) => lazy("./studio.js", "studioPage")(q))
+  .add("/storage", lazy("./storage.js", "storagePage"))
+  .add("/recap", (p, q) => lazy("./wrapped.js", "recapPage")(q))
+  .add("/recordings", lazy("./radiorec.js", "recordingsPage"))
+  .add("/quiz", lazy("./quiz.js", "quizPage"));
 router.onChange((path) => { document.documentElement.dataset.route = path.split("/")[1] || "home"; });
 
 // Window title follows what's playing.
@@ -185,14 +173,19 @@ on("state", setTitle);
 P.restore();
 router.render();
 loadLibrary().then(() => setTimeout(backfillDurations, 4000));
-startWatching(); // quiet re-scans of linked folders that still have permission
+// After the first screen: the extras, folder watching, car-mode hint, screensaver.
+const idle = (fn, ms = 1200) => ("requestIdleCallback" in window ? requestIdleCallback(fn, { timeout: ms + 1500 }) : setTimeout(fn, ms));
+idle(() => {
+  if (!fxInUse) extras();
+  import("./libtools.js").then((m) => m.startWatching()).catch(() => {}); // quiet re-scans of linked folders that still have permission
+  // Phones turned sideways while playing: offer car mode (once per session).
+  import("./car.js").then((m) => { const carCheck = m.watchForCar(); on("state", () => carCheck()); }).catch(() => {});
+  // TVs (and anyone who turns it on): ambient screensaver after idle time.
+  import("./karaoke.js").then((m) => m.startAmbientIdle()).catch(() => {});
+  import("./alarm.js").then((m) => m.arm()).catch(() => {});
+});
 
 /* ------------------------------------------------- device adaptations */
-// Phones turned sideways while playing: offer car mode (once per session).
-const carCheck = watchForCar();
-on("state", () => carCheck());
-// TVs (and anyone who turns it on): ambient screensaver after idle time.
-startAmbientIdle();
 // Game controllers / TV remotes with extra buttons (core handles A/B/D-pad).
 gamepadMap[2] = () => { if (P.player.current) toggleLike(P.player.current); };   // X: like
 gamepadMap[3] = () => P.toggle();                                                // Y: play / pause
@@ -205,20 +198,20 @@ gamepadMap[9] = () => go("#/now");                                              
 // TV remotes' media keys arrive as key events in some TV browsers.
 addEventListener("keydown", (e) => {
   const k = e.key;
-  if (k === "MediaPlayPause") { e.preventDefault(); P.toggle(); }
-  else if (k === "MediaPlay") { e.preventDefault(); P.play(); }
-  else if (k === "MediaPause" || k === "MediaStop") { e.preventDefault(); P.pause(); }
-  else if (k === "MediaTrackNext" || k === "MediaFastForward") { e.preventDefault(); P.next(); }
-  else if (k === "MediaTrackPrevious" || k === "MediaRewind") { e.preventDefault(); P.prev(); }
+  // Same gate as the lock-screen controls, so one press never acts twice.
+  if (k === "MediaPlayPause") { e.preventDefault(); P.mediaKey("toggle"); }
+  else if (k === "MediaPlay") { e.preventDefault(); P.mediaKey("play"); }
+  else if (k === "MediaPause" || k === "MediaStop") { e.preventDefault(); P.mediaKey("pause"); }
+  else if (k === "MediaTrackNext" || k === "MediaFastForward") { e.preventDefault(); P.mediaKey("next"); }
+  else if (k === "MediaTrackPrevious" || k === "MediaRewind") { e.preventDefault(); P.mediaKey("prev"); }
 });
 
 /* ------------------------------------------------ alarms, podcasts, badge */
-armAlarm();
-updateBadge();
-setTimeout(() => refreshSubs(), 6000); // check subscriptions for new episodes
-setTimeout(() => recapReminder().catch(() => {}), 9000);
+idle(() => import("./podcasts.js").then((m) => m.updateBadge()).catch(() => {}), 3000);
+setTimeout(() => import("./podcasts.js").then((m) => m.refreshSubs()).catch(() => {}), 6000); // check subscriptions for new episodes
+setTimeout(() => import("./wrapped.js").then((m) => m.recapReminder()).catch(() => {}), 9000); // "your November recap is ready" (once a month)
 // First visit: a short tour of the main tabs (once; "Show the tour again" in Ctrl+K).
-setTimeout(() => startTour(false), 1500); // "your November recap is ready" (once a month)
+setTimeout(() => import("./app-tour.js").then((m) => m.startTour(false)).catch(() => {}), 1500);
 
 /* -------------------------------------------------- OS integrations */
 // Files opened with FreeMusic (file_handlers in the manifest): audio files play
@@ -314,13 +307,17 @@ extraSettings.music = () => {
   };
   const usage = h("span.muted.small", "");
   const analysed = h("div.muted.small", "Waveforms and loudness for every song, ahead of time.");
-  analysisCount().then((n) => { if (n) analysed.textContent = `${n} songs analysed. Runs one song at a time.`; });
+  import("./analysis.js").then((m) => m.analysisCount()).then((n) => { if (n) analysed.textContent = `${n} songs analysed. Runs one song at a time.`; });
   storageInfo().then((s) => { if (s && s.quota) usage.textContent = `Storage used on this device: ${fmt.bytes(s.usage)} of ${fmt.bytes(s.quota)}.`; });
   const eq = P.getEQ();
+  const fxLine = h("div.muted.small", "Off · vocal remover, 8D, bass boost, reverb, key shift, mono, balance");
+  import("./effects.js").then((m) => { const s = m.fxSummary(); if (s) fxLine.textContent = s; }).catch(() => {});
+  const lbSlot = h("div");
+  import("./listenbrainz.js").then((m) => lbSlot.replaceWith(m.lbSettings())).catch(() => {});
   return h("div.stack.music-settings",
     h("h3.settings-h", "FreeMusic"),
     h("div.setting", h("div.grow", h("div", "Equalizer"), h("div.muted.small", eq.enabled ? "On · " + (P.PRESETS[eq.preset] ? P.PRESETS[eq.preset].name : "Custom") : "Off")), btn("tune", "Open", () => openEQ(), "ghost sm")),
-    h("div.setting", h("div.grow", h("div", "Audio effects"), h("div.muted.small", fxSummary() || "Off · vocal remover, 8D, bass boost, reverb, key shift, mono, balance")), btn("tune", "Open", () => openEffects(), "ghost sm")),
+    h("div.setting", h("div.grow", h("div", "Audio effects"), fxLine), btn("tune", "Open", () => import("./effects.js").then((m) => m.openEffects()), "ghost sm")),
     toggle("normalize", false, "Volume normalisation", "Evens out loud and quiet songs (free music, your library, downloads).", (on) => P.setNormalize(on)),
     toggle("replayGain", false, "Loudness matching (ReplayGain)", "Measures each song on this device (−14 LUFS) and plays them all at the same loudness. Works for your library and downloads.", (on) => P.setReplayGain(on)),
     toggle("rgTags", true, "Use ReplayGain tags from my files", "Songs already tagged with ReplayGain by a desktop music tool use their stored loudness instead of being measured."),
@@ -328,7 +325,7 @@ extraSettings.music = () => {
     toggle("analyzeStreams", false, "Waveforms for streamed songs", "Also measure free Internet Archive songs (downloads each one a second time)."),
     toggle("waveSeek", true, "Waveform seek bar", "Show the song's shape behind the seek bar in Now playing."),
     toggle("smartSpeed", false, "Smart speed for spoken audio", "Shortens silences in audiobooks and downloaded podcast episodes.", (on) => P.setSmartSpeed(on)),
-    h("div.setting", h("div.grow", h("div", "Analyse my library"), analysed), btn("equalizer", "Analyse", () => analyzeLibrary(), "ghost sm")),
+    h("div.setting", h("div.grow", h("div", "Analyse my library"), analysed), btn("equalizer", "Analyse", () => import("./analysis.js").then((m) => m.analyzeLibrary()), "ghost sm")),
     toggle("trimSilence", false, "Skip silence at the start and end of songs", "Uses the waveform measured on this device (library, downloads). Songs not measured yet are measured in the background and trimmed next time."),
     toggle("longResume", true, "Resume long tracks", "Live concerts, DJ mixes and other tracks of 20 minutes or more continue where you stopped."),
     toggle("countSkips", true, "Count skipped songs", "Songs you skip early are counted on this device, for the “Often skipped” smart playlist and Stats."),
@@ -347,16 +344,16 @@ extraSettings.music = () => {
     toggle("autoSkip", true, "Skip broken radio stations", "When a station can't be reached, move on to the next one in the list."),
     toggle("screensaver", false, "Ambient screensaver", "Show big artwork and lyrics after a few idle minutes while playing (always on for TVs)."),
     location.protocol === "https:" ? toggle("showInsecure", false, "Show HTTP-only stations", "Some stations only stream over insecure HTTP. Browsers usually block them on secure pages.") : null,
-    lbSettings(),
+    lbSlot,
     usage,
     h("div.row.wrap",
       btn("folder", "Storage", () => go("#/storage"), "ghost sm"),
       btn("download", "Downloads", () => go("#/downloads"), "ghost sm"),
-      btn("upload", "Import stations", () => importStations(), "ghost sm"),
+      btn("upload", "Import stations", () => import("./radio.js").then((m) => m.importStations()), "ghost sm"),
       btn("history", "Clear history", async () => {
         if (await confirmDialog("Clear listening history?", "Recently played songs, stations and searches will be forgotten. (Stats have their own reset on the Stats page.)", "Clear", true)) { history.clear(); toast("History cleared."); }
       }, "ghost sm"),
-      btn("lyrics", "Clear lyrics cache", async () => { await clearLyricsCache(); toast("Lyrics cache cleared (lyrics you timed yourself are kept)."); }, "ghost sm"),
+      btn("lyrics", "Clear lyrics cache", async () => { await (await import("./storage.js")).clearLyricsCache(); toast("Lyrics cache cleared (lyrics you timed yourself are kept)."); }, "ghost sm"),
       btn("delete", "Clear library", async () => {
         if (await confirmDialog("Remove all your songs?", "Every song, folder link and cover in your FreeMusic library is removed from this browser. Your original files aren't touched. Playlists and liked songs stay, but local songs in them won't play.", "Remove everything", true)) {
           await clearLibrary(); toast("Library cleared.");

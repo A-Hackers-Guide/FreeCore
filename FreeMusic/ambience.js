@@ -7,6 +7,7 @@ import { h, icon, fmt, toast, rangeFill, haptic } from "../core/core.js";
 import * as P from "./player.js";
 import { store, emit, onWhile } from "./store.js";
 import { btn, pageHead } from "./ui.js";
+import { safeOut } from "./safeout.js";
 
 /* ============================================================= the sounds */
 export const SOUNDS = [
@@ -45,7 +46,7 @@ function context() {
   master = ctx.createGain();
   master.gain.value = cfg.master;
   master.connect(timerGain);
-  timerGain.connect(ctx.destination);
+  timerGain.connect(safeOut(ctx));
   return ctx;
 }
 
@@ -184,7 +185,7 @@ function chime(up = true) {
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.type = "sine"; o.frequency.value = (up ? [660, 880, 1320] : [880, 660, 440])[i];
     g.gain.setValueAtTime(0, t + d); g.gain.linearRampToValueAtTime(0.25, t + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.9);
-    o.connect(g); g.connect(ctx.destination); o.start(t + d); o.stop(t + d + 1);
+    o.connect(g); g.connect(safeOut(ctx)); o.start(t + d); o.stop(t + d + 1);
   });
   if (ctx.state !== "running") ctx.resume().catch(() => {});
 }

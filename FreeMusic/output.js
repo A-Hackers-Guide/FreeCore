@@ -6,7 +6,7 @@
 // the Web Audio graph (EQ / effects).
 import { h, dialog, toast } from "../core/core.js";
 import * as P from "./player.js";
-import { store } from "./store.js";
+import { store, on } from "./store.js";
 
 const md = () => navigator.mediaDevices;
 export const canChooseOutput = () => !!(md() && (md().selectAudioOutput || ("setSinkId" in HTMLMediaElement.prototype && md().enumerateDevices)));
@@ -19,12 +19,29 @@ async function applySink(id) {
     if (typeof el.setSinkId !== "function") { ok = false; continue; }
     try { await el.setSinkId(id || ""); } catch { ok = false; }
   }
-  const ctx = P.audioContext();
-  if (ctx && typeof ctx.setSinkId === "function") { try { await ctx.setSinkId(id || ""); } catch { ok = false; } }
+  if (!(await routeGraph(id))) ok = false;
   return ok;
 }
-// Re-apply the saved output when the Web Audio graph is created later.
-P.onGraph(({ ctx }) => { const id = outputId(); if (id && typeof ctx.setSinkId === "function") ctx.setSinkId(id).catch(() => {}); });
+// The Web Audio graph (EQ, effects, loudness levelling) plays through the
+// AudioContext, not the elements. Browsers whose AudioContext can't choose an
+// output get the graph through a MediaStream played by a hidden element that
+// can (only once that element is allowed to play; until then the default
+// output keeps working instead of going silent).
+let sinkEl = null, msd = null;
+async function routeGraph(id) {
+  const ctx = P.audioContext();
+  if (!ctx) return true;
+  if (typeof ctx.setSinkId === "function") { try { await ctx.setSinkId(id || ""); return true; } catch { return false; } }
+  if (!id) { if (sinkEl) { P.setOutputNode(null); sinkEl.pause(); } return true; }
+  if (typeof HTMLMediaElement.prototype.setSinkId !== "function" || !ctx.createMediaStreamDestination) return false;
+  if (!msd) { msd = ctx.createMediaStreamDestination(); sinkEl = new Audio(); sinkEl.srcObject = msd.stream; }
+  try { await sinkEl.setSinkId(id); } catch { return false; }
+  try { await sinkEl.play(); P.setOutputNode(msd); return true; } catch { P.setOutputNode(null); return false; }
+}
+// Re-apply the saved output when the Web Audio graph is created later, and
+// retry the hidden element when playback starts (a user gesture by then).
+P.onGraph(() => { if (outputId()) routeGraph(outputId()).catch(() => {}); });
+on("state", (st) => { if (st && st.playing && sinkEl && sinkEl.paused && outputId()) routeGraph(outputId()).catch(() => {}); });
 // And on start (ignored quietly if the browser no longer allows it).
 if (outputId()) setTimeout(() => applySink(outputId()), 0);
 

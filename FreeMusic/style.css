@@ -928,3 +928,13 @@ button.folder-row { width: 100%; text-align: left; background: none; border: 0; 
 .queue-ends { white-space: nowrap; }
 .alarm-ring { font-size: 1.25rem; }
 :root[data-form="tv"] .alarm-ring { font-size: 1.6rem; }
+
+/* Round 8: Windows high contrast (forced colours). States that were drawn with
+   our own colours use system colours, so they stay visible in every scheme. */
+@media (forced-colors: active) {
+  .item.track.playing { outline: 2px solid Highlight; outline-offset: -2px; }
+  .chip.on, .icon-btn.on { outline: 2px solid Highlight; outline-offset: 1px; }
+  .mini-progress-line i { forced-color-adjust: none; background: Highlight; }
+  .selecting .track.sel { outline: 3px solid Highlight; outline-offset: -3px; }
+  canvas { forced-color-adjust: none; }
+}

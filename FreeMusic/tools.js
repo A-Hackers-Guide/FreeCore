@@ -12,6 +12,7 @@ import { store, db, onWhile, isStream } from "./store.js";
 import { localFile, loadLibrary } from "./library.js";
 import { isDownloaded, offlineURL } from "./offline.js";
 import { btn, pageHead } from "./ui.js";
+import { safeOut } from "./safeout.js";
 
 const AC = () => window.AudioContext || window.webkitAudioContext;
 const NOTES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
@@ -183,7 +184,7 @@ function schedule() {
     g.gain.setValueAtTime(0.0001, met.next);
     g.gain.exponentialRampToValueAtTime(Math.max(0.0002, v), met.next + 0.002);
     g.gain.exponentialRampToValueAtTime(0.0001, met.next + 0.05);
-    o.connect(g); g.connect(ctx.destination);
+    o.connect(g); g.connect(safeOut(ctx));
     o.start(met.next); o.stop(met.next + 0.06);
     if (isBeat) met.queue.push({ t: met.next, beat, accent });
     met.next += spb;
