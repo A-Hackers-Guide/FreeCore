@@ -25,8 +25,9 @@ async function prompt() {
 
 // Step-by-step instructions for the current device. Returns
 // { where, steps: [text], note?, can: bool }  (can = installable here at all)
-export function installSteps(name) {
-  const { platform: p, browser: b } = device;
+// Pass `p`/`b` to get the steps for another platform/browser (the hub's
+// "every device" guide); defaults to the current device.
+export function installSteps(name, p = device.platform, b = device.browser) {
   const share = "the Share button (square with an arrow)";
   if (p === "ios" || p === "ipados") {
     const where = p === "ios" ? "iPhone" : "iPad";
@@ -53,8 +54,8 @@ export function installSteps(name) {
     if (b === "edge") return { where: os, can: true, steps: ["Click the app icon in the address bar (or menu … → Apps → \"Install this site as an app\").", `Click Install. ${name} gets its own window and appears in ${land}.`] };
     return { where: os, can: true, steps: ["Click the install icon at the right end of the address bar (or menu ⋮ → \"Cast, save and share\" → \"Install page as app…\").", `Click Install. ${name} opens in its own window and appears in ${land}.`] };
   }
-  if (device.form === "tv") return { where: "TV", can: false, steps: ["TVs can't install web apps, but every Free app works full screen with your remote: arrows to move, OK to choose, Back to go back.", "Bookmark this page in your TV's browser, or open it on your phone and cast it."] };
-  return { where: "this device", can: !!deferred, steps: ["Open your browser's menu and look for \"Install app\", \"Add to Home screen\" or \"Add to Dock\"."] };
+  if (/^(tv|tizen|webos|firetv|androidtv|xbox|playstation)$/.test(p) || (p === device.platform && device.form === "tv")) return { where: "TV", can: false, steps: ["TVs can't install web apps, but every Free app works full screen with your remote: arrows to move, OK to choose, Back to go back.", "Bookmark this page in your TV's browser, or open it on your phone and cast it."] };
+  return { where: "this device", can: p === device.platform && !!deferred, steps: ["Open your browser's menu and look for \"Install app\", \"Add to Home screen\" or \"Add to Dock\"."] };
 }
 
 // What installing gets you, shown under the steps.

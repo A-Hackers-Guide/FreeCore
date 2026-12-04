@@ -8,7 +8,7 @@
 .pills { display: flex; flex-wrap: wrap; gap: 8px; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-size: 14px; font-weight: 600; }
 .pill svg { width: 16px; height: 16px; fill: var(--ok); }
-.apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
+.apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 16px; }
 .app-card { display: grid; gap: 14px; align-content: start; padding: 22px; border-radius: var(--radius-lg); background: var(--panel); border: 1px solid var(--line);
   text-decoration: none; color: var(--text); position: relative; overflow: hidden; transition: transform .18s, box-shadow .18s, border-color .18s; }
 .app-card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--c); }
@@ -18,9 +18,24 @@
 .app-card .go { color: var(--c); font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; gap: 4px; }
 .app-card .go svg { width: 18px; height: 18px; fill: currentColor; transform: rotate(180deg); }
 .app-card.soon { opacity: .75; }
-.why { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; margin-top: 12px; }
+.why { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 16px; margin-top: 12px; }
 .why .card h3 { margin: 8px 0 6px; }
 .why .card p { margin: 0; color: var(--muted); font-size: 14px; }
 .why .card svg { width: 26px; height: 26px; fill: var(--accent); }
 .hub footer { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .hub footer a { color: var(--muted); }
+.get-apps { display: grid; gap: 4px; min-width: 0; }
+.hub .card.stack > * { min-width: 0; }
+.get-app { min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 4px; border-top: 1px solid var(--line); }
+.get-app:first-child { border-top: 0; }
+.get-app .app-icon { border-radius: 12px; }
+.get-app .app-icon svg { width: 26px; height: 26px; }
+.device-guide { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; align-items: start; }
+.device-guide details > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; }
+.device-guide details > summary::after { content: "+"; margin-left: auto; font-weight: 800; color: var(--muted); }
+.device-guide details[open] > summary::after { content: "–"; }
+.device-guide details[open] > summary { margin-bottom: 12px; }
+.device-guide .install-steps { font-size: 14px; }
+:root[data-form="tv"] .hub { max-width: none; padding: 3vh 4vw 6vh; }
+:root[data-form="tv"] .app-card:focus { transform: scale(1.04); box-shadow: 0 0 0 4px var(--c), var(--shadow); }
+:root[data-form="tv"] .device-guide, :root[data-display="standalone"] .device-guide { display: none; }

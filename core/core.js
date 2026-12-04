@@ -620,6 +620,8 @@ export function boot(app) {
   document.addEventListener("fc:installed", () => toast(`${meta.name} is installed. Open it from your ${device.mobile ? "Home Screen" : device.apple ? "Dock" : "apps"} any time.`));
   // First launch as an installed app: keep offline data safe from eviction.
   if (device.standalone) persistStorage();
+  // Links like /FreeCore/FreeMusic/?install open the install guide (used by the hub).
+  if (/[?&]install(=|&|$)/.test(location.search)) addEventListener("load", () => setTimeout(() => install(app), 600), { once: true });
   shortcut("?", "Show keyboard shortcuts", shortcutsHelp);
   addEventListener("offline", () => toast("You're offline. Saved things still work."));
   addEventListener("online", () => toast("Back online."));
