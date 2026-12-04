@@ -1,0 +1,43 @@
+{
+  "id": "./",
+  "name": "FreeNotes",
+  "short_name": "FreeNotes",
+  "description": "Notes, to-dos, checklists and a calendar that stay on your device. Markdown, wiki links, tags, reminders, journal, offline. Free, no ads, no account.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "launch_handler": { "client_mode": "focus-existing" },
+  "background_color": "#0f1115",
+  "theme_color": "#e08a00",
+  "categories": ["productivity"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "New note", "short_name": "Note", "description": "Write a new note", "url": "./?new=note#/notes", "icons": [{ "src": "icons/note.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "New task", "short_name": "Task", "description": "Add a to-do", "url": "./?new=task#/tasks/today", "icons": [{ "src": "icons/task.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "Today", "short_name": "Today", "description": "Today's tasks", "url": "./#/tasks/today", "icons": [{ "src": "icons/today.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "Calendar", "short_name": "Calendar", "url": "./#/calendar", "icons": [{ "src": "icons/calendar.svg", "sizes": "any", "type": "image/svg+xml" }] }
+  ],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  },
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "text/markdown": [".md", ".markdown"],
+        "text/plain": [".txt"],
+        "text/calendar": [".ics"]
+      },
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }],
+      "launch_type": "single-client"
+    }
+  ]
+}

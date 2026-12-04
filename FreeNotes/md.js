@@ -1,0 +1,335 @@
+// FreeNotes' own small Markdown renderer + helpers. Pure (no DOM), safe by
+// construction: raw HTML is always escaped and only safe URL schemes survive.
+//
+// Supports: ATX headings, paragraphs (single newlines become <br>), **bold**,
+// *italic* / _italic_, ~~strike~~, ==highlight==, `code`, fenced code blocks
+// (with a copy button), > quotes and > [!note] callouts, nested - * + and 1.
+// lists, task lists (- [ ] / - [x], each checkbox knows its source line),
+// GFM tables with alignment, links, autolinks, images (incl. att:ID
+// attachments), horizontal rules, [[wiki links]] / [[target|alias]], #tags,
+// backslash escapes.
+
+export const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const escAttr = escapeHtml;
+
+export function safeUrl(url) {
+  const u = String(url || "").trim();
+  if (/^(https?:|mailto:|tel:|att:|#)/i.test(u)) return u;
+  if (/^data:image\/(png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(u)) return u;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) return u; // relative
+  return "#";
+}
+export const slug = (s) => String(s).toLowerCase().replace(/<[^>]+>/g, "").replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s+/g, "-").slice(0, 80);
+
+const TAG_RE = /(^|[\s(])#([\p{L}_][\p{L}\p{N}_\-/]*)/gu;
+const URL_RE = /(^|[\s(])(https?:\/\/[^\s<]*[^\s<.,:;"')\]!?*_~])/g;
+
+// ---------------------------------------------------------------- inline
+function inline(src, ctx) {
+  const stash = [];
+  const put = (html) => "\u0000" + (stash.push(html) - 1) + "\u0001";
+  let s = String(src);
+  s = s.replace(/\\([\\`*_{}[\]()#+\-.!~=|<>])/g, (_, c) => put(escapeHtml(c)));
+  s = s.replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_, b, c) => put(`<code>${escapeHtml(c.length > 2 && c[0] === " " && c[c.length - 1] === " " ? c.slice(1, -1) : c)}</code>`));
+  // images ![alt](src "title")
+  s = s.replace(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"([^"]*)")?\s*\)/g, (_, alt, url, title) => put(image(alt, url, title)));
+  // wiki links [[Target#heading|alias]]
+  s = s.replace(/\[\[([^\]|#\n]+)(?:#([^\]|\n]+))?(?:\|([^\]\n]+))?\]\]/g, (_, target, head, alias) => {
+    target = target.trim();
+    const r = ctx.resolveWiki ? ctx.resolveWiki(target) : null;
+    const label = escapeHtml((alias || target + (head ? " › " + head : "")).trim());
+    const href = r && r.href ? r.href : "#/wiki/" + encodeURIComponent(target);
+    ctx.wikiLinks && ctx.wikiLinks.push(target);
+    return put(`<a class="wiki${r ? "" : " missing"}" data-wiki="${escAttr(target)}" href="${escAttr(href)}">${label}</a>`);
+  });
+  // links [text](url "title")
+  s = s.replace(/\[((?:[^\]\\]|\\.)+)\]\(\s*<?([^)\s>]+)>?(?:\s+"([^"]*)")?\s*\)/g, (_, text, url, title) => {
+    const href = safeUrl(url);
+    const ext = /^https?:/i.test(href);
+    return put(`<a href="${escAttr(href)}"${title ? ` title="${escAttr(title)}"` : ""}${ext ? ' target="_blank" rel="noopener noreferrer"' : ""}>${inline(text, { ...ctx, wikiLinks: null })}</a>`);
+  });
+  // autolinks <https://…> and bare URLs
+  s = s.replace(/<(https?:\/\/[^>\s]+)>/g, (_, u) => put(`<a href="${escAttr(u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(u)}</a>`));
+  s = s.replace(URL_RE, (_, pre, u) => pre + put(`<a href="${escAttr(u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(u)}</a>`));
+  // #tags
+  if (ctx.tags !== false) s = s.replace(TAG_RE, (_, pre, t) => pre + put(`<a class="tag" data-tag="${escAttr(t.toLowerCase())}" href="#/notes?tag=${encodeURIComponent(t.toLowerCase())}">#${escapeHtml(t)}</a>`));
+  s = escapeHtml(s);
+  // emphasis (on escaped text; placeholders are untouched)
+  s = s.replace(/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/g, "<strong><em>$1</em></strong>");
+  s = s.replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[^\p{L}\p{N}_])__(?=\S)([\s\S]*?\S)__(?![\p{L}\p{N}_])/gu, "$1<strong>$2</strong>");
+  s = s.replace(/~~(?=\S)([\s\S]*?\S)~~/g, "<del>$1</del>");
+  s = s.replace(/==(?=\S)([\s\S]*?\S)==/g, "<mark>$1</mark>");
+  s = s.replace(/(^|[^*\\])\*(?=[^\s*])([\s\S]*?[^\s*])\*(?!\*)/g, "$1<em>$2</em>");
+  s = s.replace(/(^|[^\p{L}\p{N}_])_(?=\S)([\s\S]*?\S)_(?![\p{L}\p{N}_])/gu, "$1<em>$2</em>");
+  // restore stashed HTML (may be nested)
+  for (let k = 0; k < 5 && s.includes("\u0000"); k++) s = s.replace(/\u0000(\d+)\u0001/g, (_, i) => stash[+i]);
+  return s;
+}
+function image(alt, url, title) {
+  const t = title ? ` title="${escAttr(title)}"` : "";
+  if (/^att:/i.test(url)) return `<img class="att" data-att="${escAttr(url.slice(4))}" alt="${escAttr(alt)}"${t}>`;
+  const src = safeUrl(url);
+  if (src === "#") return escapeHtml(alt);
+  return `<img src="${escAttr(src)}" alt="${escAttr(alt)}"${t} loading="lazy" referrerpolicy="no-referrer">`;
+}
+
+// ---------------------------------------------------------------- blocks
+const RE = {
+  fence: /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/,
+  heading: /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/,
+  hr: /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/,
+  quote: /^ {0,3}> ?(.*)$/,
+  list: /^( *)([-*+]|\d{1,9}[.)])(?:[ \t]+(.*))?$/,
+  tableSep: /^ *\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/,
+};
+const isBlank = (l) => !l || /^\s*$/.test(l.t);
+const indentOf = (t) => (t.match(/^ */)[0].length);
+
+function startsBlock(line, next) {
+  const t = line.t;
+  return RE.fence.test(t) || (RE.heading.test(t) && /^ {0,3}#{1,6}(\s|$)/.test(t)) || RE.hr.test(t) || RE.quote.test(t) || RE.list.test(t) ||
+    (t.includes("|") && next && RE.tableSep.test(next.t) && next.t.includes("-"));
+}
+
+function splitRow(t) {
+  let s = t.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+  const cells = [];
+  let cur = "", code = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\\" && s[i + 1] === "|") { cur += "|"; i++; continue; }
+    if (c === "`") code = !code;
+    if (c === "|" && !code) { cells.push(cur.trim()); cur = ""; continue; }
+    cur += c;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function blocks(lines, ctx) {
+  let out = "";
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (isBlank(line)) { i++; continue; }
+    const t = line.t;
+    let m;
+    // fenced code
+    if ((m = RE.fence.exec(t))) {
+      const fence = m[1], lang = m[2] || "";
+      const body = [];
+      i++;
+      while (i < lines.length && !new RegExp("^ {0,3}" + fence[0] + "{" + fence.length + ",}\\s*$").test(lines[i].t)) body.push(lines[i++].t);
+      i++;
+      const code = escapeHtml(body.join("\n"));
+      out += `<div class="code-block"><button type="button" class="code-copy" data-copy>Copy</button>${lang ? `<span class="code-lang">${escapeHtml(lang)}</span>` : ""}<pre><code${lang ? ` class="lang-${escAttr(lang)}"` : ""}>${code}</code></pre></div>`;
+      continue;
+    }
+    if ((m = RE.heading.exec(t)) && /^ {0,3}#{1,6}(\s|$)/.test(t)) {
+      const lvl = m[1].length, html = inline(m[2] || "", ctx);
+      const id = slug(m[2] || "");
+      out += `<h${lvl} id="h-${escAttr(id)}" data-ln="${line.ln}">${html}</h${lvl}>`;
+      i++;
+      continue;
+    }
+    if (RE.hr.test(t)) { out += "<hr>"; i++; continue; }
+    // table
+    if (t.includes("|") && lines[i + 1] && RE.tableSep.test(lines[i + 1].t) && lines[i + 1].t.includes("-")) {
+      const head = splitRow(t);
+      const align = splitRow(lines[i + 1].t).map((c) => /^:-+:$/.test(c) ? "center" : /-+:$/.test(c) ? "right" : /^:-+/.test(c) ? "left" : "");
+      i += 2;
+      const rows = [];
+      while (i < lines.length && !isBlank(lines[i]) && lines[i].t.includes("|")) rows.push(splitRow(lines[i++].t));
+      const cell = (tag, c, k) => `<${tag}${align[k] ? ` style="text-align:${align[k]}"` : ""}>${inline(c || "", ctx)}</${tag}>`;
+      out += `<div class="table-wrap"><table><thead><tr>${head.map((c, k) => cell("th", c, k)).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${head.map((_, k) => cell("td", r[k], k)).join("")}</tr>`).join("")}</tbody></table></div>`;
+      continue;
+    }
+    // blockquote / callout
+    if (RE.quote.test(t)) {
+      const inner = [];
+      while (i < lines.length && !isBlank(lines[i]) && (m = RE.quote.exec(lines[i].t))) { inner.push({ t: m[1], ln: lines[i].ln }); i++; }
+      const c = inner.length && /^\[!(\w+)\][+-]?\s*(.*)$/.exec(inner[0].t);
+      if (c) {
+        const kind = c[1].toLowerCase();
+        const title = c[2] || kind[0].toUpperCase() + kind.slice(1);
+        out += `<div class="callout callout-${escAttr(kind)}"><div class="callout-title">${inline(title, ctx)}</div>${blocks(inner.slice(1), ctx)}</div>`;
+      } else out += `<blockquote>${blocks(inner, ctx)}</blockquote>`;
+      continue;
+    }
+    // lists
+    if ((m = RE.list.exec(t))) {
+      const res = list(lines, i, ctx);
+      out += res.html;
+      i = res.next;
+      continue;
+    }
+    // paragraph
+    const para = [], ln0 = line.ln;
+    while (i < lines.length && !isBlank(lines[i]) && (para.length === 0 || !startsBlock(lines[i], lines[i + 1]))) {
+      para.push(lines[i].t.replace(/^ {0,3}/, "").replace(/( {2,}|\\)$/, ""));
+      i++;
+    }
+    out += `<p${ctx.lines ? ` data-ln="${ln0}"` : ""}>${para.map((p) => inline(p, ctx)).join("<br>")}</p>`;
+  }
+  return out;
+}
+
+function list(lines, start, ctx) {
+  const first = RE.list.exec(lines[start].t);
+  const base = first[1].length;
+  const ordered = /\d/.test(first[2]);
+  const startNum = ordered ? parseInt(first[2], 10) : 1;
+  const items = [];
+  let i = start, cur = null, sawBlank = false, loose = false;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (isBlank(l)) {
+      // a blank line ends the list unless more indented content or another item follows
+      const nxt = lines.slice(i + 1).find((x) => !isBlank(x));
+      if (!nxt) break;
+      const nm = RE.list.exec(nxt.t);
+      if ((nm && nm[1].length === base && /\d/.test(nm[2]) === ordered) || indentOf(nxt.t) > base + 1) { sawBlank = true; cur && cur.lines.push({ t: "", ln: l.ln }); i++; continue; }
+      break;
+    }
+    const m = RE.list.exec(l.t);
+    if (m && m[1].length <= base + 1 && m[1].length >= base - 1 && indentOf(l.t) < base + 2) {
+      if (/\d/.test(m[2]) !== ordered && m[1].length === base) break;
+      if (sawBlank) loose = true;
+      sawBlank = false;
+      const markerW = m[1].length + m[2].length + 1;
+      cur = { ln: l.ln, first: m[3] || "", lines: [], w: markerW };
+      items.push(cur);
+      i++;
+      continue;
+    }
+    if (!cur) break;
+    if (indentOf(l.t) > base || !startsBlock(l, lines[i + 1])) {
+      // continuation (indented, or lazy paragraph continuation)
+      const ind = indentOf(l.t);
+      cur.lines.push({ t: l.t.slice(Math.min(ind, cur.w)), ln: l.ln });
+      i++;
+      continue;
+    }
+    break;
+  }
+  let html = "";
+  let anyTask = false;
+  for (const it of items) {
+    let first = it.first, task = null;
+    const tm = /^\[([ xX])\](?:\s+|$)(.*)$/.exec(first);
+    if (tm) { task = tm[1] !== " "; first = tm[2]; anyTask = true; }
+    const rest = it.lines;
+    const restHasBlank = rest.some((x) => !x.t.trim());
+    let body;
+    if (!rest.length) body = inline(first, ctx);
+    else if (loose || restHasBlank) body = blocks([{ t: first, ln: it.ln }, ...rest], ctx);
+    else {
+      // tight: first line + lazy lines inline, nested blocks rendered
+      const lazy = [];
+      let k = 0;
+      while (k < rest.length && !startsBlock(rest[k], rest[k + 1])) lazy.push(rest[k++].t.trim());
+      body = [first, ...lazy].map((p) => inline(p, ctx)).join("<br>") + blocks(rest.slice(k), ctx);
+    }
+    if (loose && !rest.length) body = `<p>${body}</p>`;
+    if (task != null) {
+      html += `<li class="task-item${task ? " done" : ""}" data-ln="${it.ln}"><label class="task-box"><input type="checkbox" data-ln="${it.ln}"${task ? " checked" : ""}${ctx.readOnly ? " disabled" : ""}><span></span></label><div class="task-text">${body}</div></li>`;
+    } else html += `<li>${body}</li>`;
+  }
+  const tag = ordered ? "ol" : "ul";
+  const attrs = (ordered && startNum !== 1 ? ` start="${startNum}"` : "") + (anyTask ? ' class="tasks"' : "");
+  return { html: `<${tag}${attrs}>${html}</${tag}>`, next: i };
+}
+
+// renderMarkdown(src, { resolveWiki(target) → { href } | null, tags: true, readOnly })
+// Returns { html, wikiLinks } (wikiLinks: targets in the order they appear).
+export function render(src, opts = {}) {
+  const ctx = { ...opts, wikiLinks: [] };
+  const lines = String(src || "").replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n").map((t, ln) => ({ t, ln }));
+  return { html: blocks(lines, ctx), wikiLinks: ctx.wikiLinks };
+}
+export const renderMarkdown = (src, opts) => render(src, opts).html;
+
+// ---------------------------------------------------------------- helpers
+// Remove fenced/inline code so links/tags inside code don't count.
+const withoutCode = (src) => String(src || "").replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*?^ {0,3}\1\s*$/gm, "").replace(/`[^`\n]*`/g, "");
+
+export function extractWikiLinks(src) {
+  const out = [];
+  withoutCode(src).replace(/\[\[([^\]|#\n]+)(?:#[^\]|\n]+)?(?:\|[^\]\n]+)?\]\]/g, (_, t) => { out.push(t.trim()); return ""; });
+  return [...new Set(out)];
+}
+export function extractTags(src) {
+  const out = new Set();
+  for (const line of withoutCode(src).split("\n")) {
+    if (/^ {0,3}#{1,6}\s/.test(line)) continue; // headings aren't tags (but tags inside them are fine below)
+    line.replace(/https?:\/\/\S+/g, "").replace(TAG_RE, (_, pre, t) => { out.add(t.toLowerCase()); return ""; });
+  }
+  // tags written inside headings too
+  for (const line of withoutCode(src).split("\n")) {
+    const m = /^ {0,3}#{1,6}\s+(.*)$/.exec(line);
+    if (m) m[1].replace(TAG_RE, (_, pre, t) => { out.add(t.toLowerCase()); return ""; });
+  }
+  return [...out];
+}
+// Plain text (for snippets, search, word counts, exports to .txt).
+export function stripMarkdown(src) {
+  return String(src || "")
+    .replace(/^ {0,3}(`{3,}|~{3,}).*$/gm, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+    .replace(/\[\[([^\]]+)\]\]/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^ {0,3}#{1,6}\s+/gm, "")
+    .replace(/^ {0,3}>\s?(\[!\w+\]\s*)?/gm, "")
+    .replace(/^(\s*)([-*+]|\d+[.)])\s+\[[ xX]\]\s+/gm, "$1")
+    .replace(/^(\s*)([-*+])\s+/gm, "$1• ")
+    .replace(/^ {0,3}([-*_])(?:\s*\1){2,}\s*$/gm, "")
+    .replace(/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/gm, "")
+    .replace(/(\*\*|__|~~|==)(?=\S)([\s\S]*?\S)\1/g, "$2")
+    .replace(/(^|[^*\w])[*_](?=\S)([^*_\n]*?\S)[*_](?!\w)/g, "$1$2")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\\([\\`*_{}[\]()#+\-.!~=|])/g, "$1");
+}
+export function countWords(src) {
+  const text = stripMarkdown(src).trim();
+  if (!text) return 0;
+  // CJK characters count as one word each.
+  const cjk = (text.match(/[぀-ヿ㐀-鿿가-힯]/g) || []).length;
+  const rest = text.replace(/[぀-ヿ㐀-鿿가-힯]/g, " ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  return cjk + rest;
+}
+export const readingMinutes = (words) => Math.max(1, Math.round(words / 220));
+
+// Toggle the checkbox of the task item on source line `ln`.
+export function toggleTask(src, ln, done) {
+  const lines = String(src).split("\n");
+  const l = lines[ln];
+  if (l == null) return src;
+  const m = /^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+)\[([ xX])\]/.exec(l);
+  if (!m) return src;
+  const now = done == null ? m[2] === " " : done;
+  lines[ln] = m[1] + (now ? "[x]" : "[ ]") + l.slice(m[0].length);
+  return lines.join("\n");
+}
+export function taskStats(src) {
+  let total = 0, done = 0;
+  for (const l of withoutCode(src).split("\n")) {
+    const m = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[([ xX])\]/.exec(l);
+    if (m) { total++; if (m[1] !== " ") done++; }
+  }
+  return { total, done };
+}
+export function headings(src) {
+  const out = [];
+  String(src || "").split("\n").forEach((l, ln) => { const m = /^ {0,3}(#{1,6})\s+(.*?)\s*#*$/.exec(l); if (m) out.push({ level: m[1].length, text: stripMarkdown(m[2]), ln }); });
+  return out;
+}
+// Title for a note with no explicit title: first heading or first line.
+export function guessTitle(src) {
+  const l = String(src || "").split("\n").find((x) => x.trim());
+  return l ? stripMarkdown(l).trim().slice(0, 80) : "";
+}
+export const attachmentIds = (src) => [...new Set([...String(src || "").matchAll(/\(att:([\w-]+)\)/g)].map((m) => m[1]))];
