@@ -4,6 +4,7 @@ import { h, dialog, downloadBlob, toast } from "../core/core.js";
 import * as W from "./wx.js";
 import { table, localStamp, safeName } from "./csv.js";
 import { codeLabel } from "./wx.js";
+import { offsetFn, sunFor } from "./tz.js";
 
 export async function exportCSV(place, s) {
   if (!s?.fc) { toast("No forecast loaded yet."); return; }
@@ -12,7 +13,7 @@ export async function exportCSV(place, s) {
     h("p.small.muted", "Opens in Excel, LibreOffice, Numbers or Google Sheets. Data: Open-Meteo.com (CC BY 4.0).")),
   actions: [{ label: "Cancel", value: false }, { label: "Daily (16 days)", value: "daily" }, { label: "Hourly", value: "hourly", primary: true }] });
   if (!kind) return;
-  const fc = s.fc, off = fc.utc_offset_seconds || 0, u = W.units();
+  const fc = s.fc, off = offsetFn(fc), u = W.units();
   const t = (c) => (c == null ? null : W.tempVal(c, u)), w = (k) => (k == null ? null : W.windVal(k, u)), p = (mm) => (mm == null ? null : W.precipVal(mm, u));
   const tu = W.tempUnit(u), wu = W.windUnit(u), pu = W.precipUnit(u);
   let csv;
@@ -32,7 +33,7 @@ export async function exportCSV(place, s) {
       { h: `Wind (${wu})`, get: (i) => w(hr.wind_speed_10m[i]) },
       { h: `Gusts (${wu})`, get: (i) => w(hr.wind_gusts_10m[i]) },
       { h: "Wind from (°)", get: X("wind_direction_10m") },
-      { h: "Pressure (hPa)", get: X("pressure_msl") },
+      { h: `Pressure (${W.pressUnit(u)})`, get: (i) => W.pressVal(hr.pressure_msl?.[i], u) },
       { h: "UV index", get: X("uv_index") },
       { h: "Visibility (m)", get: X("visibility") },
     ], hr.time.length);
@@ -51,8 +52,8 @@ export async function exportCSV(place, s) {
       { h: `Max wind (${wu})`, get: (i) => w(d.wind_speed_10m_max[i]) },
       { h: `Max gusts (${wu})`, get: (i) => w(d.wind_gusts_10m_max[i]) },
       { h: "UV index max", get: X("uv_index_max") },
-      { h: "Sunrise", get: (i) => localStamp(d.sunrise[i], off).slice(11) },
-      { h: "Sunset", get: (i) => localStamp(d.sunset[i], off).slice(11) },
+      { h: "Sunrise", get: (i) => { const su = sunFor(d, i); return su.kind === "normal" ? localStamp(su.rise, off).slice(11) : su.kind === "night" ? "polar night" : su.kind === "day" ? "midnight sun" : ""; } },
+      { h: "Sunset", get: (i) => { const su = sunFor(d, i); return su.kind === "normal" ? localStamp(su.set, off).slice(11) : su.kind === "night" ? "polar night" : su.kind === "day" ? "midnight sun" : ""; } },
       { h: "Sunshine (h)", get: (i) => (d.sunshine_duration?.[i] == null ? null : d.sunshine_duration[i] / 3600) },
     ], d.time.length);
   }

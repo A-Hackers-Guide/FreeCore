@@ -5,8 +5,10 @@
 //   RainViewer radar index + tiles
 //   Nominatim reverse geocoding for "my location" names (OSM, ODbL)
 // Responses are kept in IndexedDB so the last forecast works offline.
-import { fetchJSON, openDB } from "../core/core.js";
+import { openDB } from "../core/core.js";
 import { levelKeys } from "./mountain.js";
+import { retryDelay, parseRetryAfter, retryable, makeCooldown } from "./net.js";
+import { normLon, dayIndexAt } from "./tz.js";
 
 // Forecast + 30-year history caches are rebuildable, so they live in
 // "freeweather-offline", which suite backups skip. Saved places and settings
@@ -24,24 +26,71 @@ try {
 } catch {}
 const mem = new Map();
 const inflight = new Map();
-const key = (kind, p) => `${kind}:${(+p.lat).toFixed(3)},${(+p.lon).toFixed(3)}`;
+// Bump when the requested variables change: older records are still shown
+// offline, but never count as fresh.
+const CACHE_V = 5;
+const key = (kind, p) => `${kind}:${(+p.lat).toFixed(3)},${normLon(+p.lon).toFixed(3)}`;
 
-// Cached loader: fresh cache → cache; else network; network failure → stale cache.
+/* -------------------------------------------------------------- network */
+// fetch + JSON with a timeout, exponential back-off with jitter on 429 / 5xx /
+// network errors (honouring Retry-After), and a per-host cool-down after a
+// 429 so a rate-limited service isn't hammered: callers fall back to the
+// saved copy meanwhile. Counts requests for the perf numbers in Settings.
+const cool = makeCooldown();
+export const netStats = { requests: 0, retries: 0, rateLimited: 0, failed: 0 };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export async function wxFetch(url, { timeout = 15000, retries = 2, headers, signal } = {}) {
+  const hostname = new URL(url).hostname;
+  for (let attempt = 0; ; attempt++) {
+    const wait = cool.left(hostname);
+    if (wait > 0) {
+      // Rate-limited recently: don't queue for long, let the cache answer.
+      if (wait > 4000 || attempt >= retries) throw Object.assign(new Error("Rate limited; try again in a moment"), { status: 429, cooldown: wait });
+      await sleep(wait);
+    }
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout);
+    const onAbort = () => ctl.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    let status = 0, ra = null;
+    try {
+      netStats.requests++;
+      const r = await fetch(url, { headers, signal: ctl.signal });
+      status = r.status;
+      if (r.ok) return await r.json();
+      ra = parseRetryAfter(r.headers.get("Retry-After"));
+      if (status === 429) { netStats.rateLimited++; cool.hit(hostname, ra ?? 20000); }
+      if (!retryable(status) || attempt >= retries) throw Object.assign(new Error("HTTP " + status), { status });
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      if (e.status && (!retryable(e.status) || attempt >= retries)) { netStats.failed++; throw e; }
+      if (!e.status && attempt >= retries) { netStats.failed++; throw e; }
+      if (!e.status && navigator.onLine === false) { netStats.failed++; throw e; }
+    } finally { clearTimeout(t); signal?.removeEventListener("abort", onAbort); }
+    netStats.retries++;
+    await sleep(retryDelay(attempt, { retryAfter: status === 429 ? Math.min(ra ?? 3000, 8000) : null }));
+  }
+}
+
+// Cached loader: fresh cache → cache; else network; network failure → stale
+// cache (with the error, so screens can say how old it is). Offline or while
+// a host is cooling down after a 429, the saved copy answers at once.
 async function load(kind, place, ttl, fetcher, { force = false } = {}) {
   const k = key(kind, place);
   let hit = mem.get(k);
   if (!hit) { try { hit = await db.get("cache", k); if (hit) mem.set(k, hit); } catch {} }
-  if (hit && !force && Date.now() - hit.t < ttl) return { ...hit, cached: true };
+  const fresh = hit && hit.ver === CACHE_V && Date.now() - hit.t < ttl;
+  if (hit && !force && fresh) return { ...hit, cached: true };
+  if (hit && navigator.onLine === false) return { ...hit, stale: true, offline: true, error: new Error("offline") };
   if (inflight.has(k)) return inflight.get(k);
   const p = (async () => {
     try {
       const v = await fetcher();
-      const rec = { t: Date.now(), v };
+      const rec = { t: Date.now(), v, ver: CACHE_V };
       mem.set(k, rec);
       db.put("cache", k, rec).catch(() => {});
       return rec;
     } catch (e) {
-      if (hit) return { ...hit, stale: true, error: e };
+      if (hit) return { ...hit, stale: true, offline: navigator.onLine === false, error: e };
       throw e;
     } finally { inflight.delete(k); }
   })();
@@ -53,9 +102,14 @@ export async function peek(kind, place) {
   if (mem.has(k)) return mem.get(k);
   try { const r = await db.get("cache", k); if (r) mem.set(k, r); return r || null; } catch { return null; }
 }
+// Forget every saved response (memory too, or it would keep answering).
+export async function clearCache() {
+  mem.clear(); gridMem.clear(); cool.clear();
+  await db.clear("cache");
+}
 
 const qs = (o) => Object.entries(o).filter(([, v]) => v != null).map(([k, v]) => k + "=" + encodeURIComponent(Array.isArray(v) ? v.join(",") : v)).join("&");
-const ll = (p) => ({ latitude: (+p.lat).toFixed(4), longitude: (+p.lon).toFixed(4) });
+const ll = (p) => ({ latitude: Math.max(-90, Math.min(90, +p.lat)).toFixed(4), longitude: normLon(+p.lon).toFixed(4) });
 
 /* --------------------------------------------------------------- forecast */
 const CURRENT = ["temperature_2m", "relative_humidity_2m", "apparent_temperature", "is_day", "precipitation", "rain", "showers", "snowfall", "weather_code",
@@ -68,23 +122,73 @@ const DAILY = ["weather_code", "temperature_2m_max", "temperature_2m_min", "appa
   "precipitation_probability_max", "wind_speed_10m_max", "wind_gusts_10m_max", "wind_direction_10m_dominant"];
 
 export function forecast(place, opts) {
-  return load("fc", place, 10 * 60e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
+  return load("fc", place, 10 * 60e3, () => wxFetch("https://api.open-meteo.com/v1/forecast?" + qs({
     ...ll(place), current: CURRENT, hourly: HOURLY, daily: DAILY, minutely_15: ["precipitation", "weather_code"],
     forecast_days: 16, past_days: 1, timezone: "auto", timeformat: "unixtime", forecast_minutely_15: 12, past_minutely_15: 2,
   }), { timeout: 20000, retries: 2 }), opts);
 }
 // Light request for many places at once (compare / places list).
-export function brief(place, opts) {
-  return load("brief", place, 15 * 60e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
-    ...ll(place), current: ["temperature_2m", "weather_code", "is_day", "apparent_temperature", "relative_humidity_2m", "wind_speed_10m", "wind_direction_10m", "uv_index", "precipitation"],
-    daily: ["weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_probability_max", "precipitation_sum", "sunrise", "sunset", "uv_index_max", "wind_speed_10m_max"],
-    forecast_days: 7, timezone: "auto", timeformat: "unixtime",
-  })), opts);
+const BRIEF_CUR = ["temperature_2m", "weather_code", "is_day", "apparent_temperature", "relative_humidity_2m", "wind_speed_10m", "wind_direction_10m", "uv_index", "precipitation"];
+const BRIEF_DAILY = ["weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_probability_max", "precipitation_sum", "sunrise", "sunset", "uv_index_max", "wind_speed_10m_max"];
+const BRIEF_TTL = 15 * 60e3;
+const briefQuery = (lat, lon) => "https://api.open-meteo.com/v1/forecast?" + qs({ latitude: lat, longitude: lon, current: BRIEF_CUR, daily: BRIEF_DAILY, forecast_days: 7, timezone: "auto", timeformat: "unixtime" });
+// The brief view of a full forecast we already have (no request): today
+// onwards, 7 days, the same fields.
+export function briefFromFc(fc, now = Date.now() / 1000) {
+  if (!fc?.daily?.time || !fc.current) return null;
+  const { i: d0 } = dayIndexAt(fc.daily.time, now), daily = {};
+  for (const k of ["time", ...BRIEF_DAILY]) daily[k] = (fc.daily[k] || []).slice(d0, d0 + 7);
+  const current = {};
+  for (const k of ["time", ...BRIEF_CUR]) current[k] = fc.current[k];
+  return { latitude: fc.latitude, longitude: fc.longitude, timezone: fc.timezone, utc_offset_seconds: fc.utc_offset_seconds, current, daily };
+}
+const fresh = (r, ttl) => r && r.ver === CACHE_V && Date.now() - r.t < ttl;
+export async function brief(place, opts) {
+  const f = await peek("fc", place);
+  if (fresh(f, BRIEF_TTL) && !opts?.force) { const v = briefFromFc(f.v); if (v) return { t: f.t, v, ver: CACHE_V, cached: true, derived: true }; }
+  return load("brief", place, BRIEF_TTL, () => wxFetch(briefQuery(ll(place).latitude, ll(place).longitude)), opts);
+}
+// Many places in ONE request (Open-Meteo takes comma-separated coordinates):
+// the places list and Compare used to send one request per place. Places
+// whose full forecast or brief is still fresh don't go on the wire at all.
+// → Map(place.id → { t, v, stale? }) (missing when nothing is known).
+export async function briefMany(list, { force = false } = {}) {
+  const out = new Map(), need = [];
+  await Promise.all(list.map(async (p) => {
+    const f = await peek("fc", p);
+    if (!force && fresh(f, BRIEF_TTL)) { const v = briefFromFc(f.v); if (v) { out.set(p.id, { t: f.t, v }); return; } }
+    const b = await peek("brief", p);
+    if (!force && fresh(b, BRIEF_TTL)) { out.set(p.id, b); return; }
+    need.push({ p, old: b || (f && { t: f.t, v: briefFromFc(f.v) }) });
+  }));
+  for (let i = 0; i < need.length; i += 50) { // stay well under the URL length limit
+    const chunk = need.slice(i, i + 50);
+    const key0 = "briefs:" + chunk.map((x) => key("", x.p)).join("|");
+    try {
+      let j = inflight.get(key0);
+      if (!j) {
+        j = wxFetch(briefQuery(chunk.map((x) => ll(x.p).latitude).join(","), chunk.map((x) => ll(x.p).longitude).join(",")), { timeout: 20000 });
+        inflight.set(key0, j);
+        j.finally(() => inflight.delete(key0)).catch(() => {});
+      }
+      const arr = [].concat(await j);
+      chunk.forEach((x, k) => {
+        if (!arr[k]) return;
+        const rec = { t: Date.now(), v: arr[k], ver: CACHE_V };
+        mem.set(key("brief", x.p), rec);
+        db.put("cache", key("brief", x.p), rec).catch(() => {});
+        out.set(x.p.id, rec);
+      });
+    } catch (e) {
+      for (const x of chunk) if (x.old?.v) out.set(x.p.id, { ...x.old, stale: true, error: e });
+    }
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------ air quality */
 export function air(place, opts) {
-  return load("air", place, 30 * 60e3, () => fetchJSON("https://air-quality-api.open-meteo.com/v1/air-quality?" + qs({
+  return load("air", place, 30 * 60e3, () => wxFetch("https://air-quality-api.open-meteo.com/v1/air-quality?" + qs({
     ...ll(place),
     current: ["us_aqi", "european_aqi", "pm2_5", "pm10", "ozone", "nitrogen_dioxide", "sulphur_dioxide", "carbon_monoxide", "uv_index",
       "alder_pollen", "birch_pollen", "grass_pollen", "mugwort_pollen", "olive_pollen", "ragweed_pollen"],
@@ -95,7 +199,7 @@ export function air(place, opts) {
 
 /* ----------------------------------------------------------------- marine */
 export function marine(place, opts) {
-  return load("marine", place, 60 * 60e3, () => fetchJSON("https://marine-api.open-meteo.com/v1/marine?" + qs({
+  return load("marine", place, 60 * 60e3, () => wxFetch("https://marine-api.open-meteo.com/v1/marine?" + qs({
     ...ll(place),
     current: ["wave_height", "wave_direction", "wave_period", "swell_wave_height", "swell_wave_direction", "swell_wave_period", "sea_surface_temperature", "ocean_current_velocity", "ocean_current_direction"],
     hourly: ["wave_height", "wave_direction", "wave_period", "swell_wave_height", "swell_wave_period", "swell_wave_direction", "wind_wave_height", "sea_surface_temperature", "sea_level_height_msl"],
@@ -110,7 +214,7 @@ const iso = (d) => d.toISOString().slice(0, 10);
 export function climate(place, opts) {
   return load("climate", place, 20 * 86400e3, async () => {
     const y = new Date().getUTCFullYear();
-    const j = await fetchJSON("https://archive-api.open-meteo.com/v1/archive?" + qs({
+    const j = await wxFetch("https://archive-api.open-meteo.com/v1/archive?" + qs({
       ...ll(place), start_date: `${y - 30}-01-01`, end_date: iso(new Date(Date.now() - 6 * 86400e3)),
       daily: ["temperature_2m_max", "temperature_2m_min", "precipitation_sum", "weather_code"], timezone: "auto",
     }), { timeout: 45000, retries: 1 });
@@ -141,15 +245,15 @@ export function normalsFor(clim, month, day) {
 
 /* -------------------------------------------------------------- elevation */
 export function elevation(place) {
-  return load("elev", place, 365 * 86400e3, async () => (await fetchJSON("https://api.open-meteo.com/v1/elevation?" + qs(ll(place)))).elevation[0]);
+  return load("elev", place, 365 * 86400e3, async () => (await wxFetch("https://api.open-meteo.com/v1/elevation?" + qs(ll(place)))).elevation[0]);
 }
 
 /* ---------------------------------------------------------- official alerts */
-const inUS = (p) => (p.lat > 17 && p.lat < 72 && p.lon > -180 && p.lon < -64) || (p.lat > 13 && p.lat < 21 && p.lon > 144 && p.lon < 146);
+const inUS = (q) => { const p = { lat: +q.lat, lon: normLon(+q.lon) }; return (p.lat > 17 && p.lat < 72 && p.lon > -180 && p.lon < -64) || (p.lat > 13 && p.lat < 21 && p.lon > 144 && p.lon < 146); };
 export async function nwsAlerts(place, opts) {
   if (!inUS(place)) return { v: [] };
   return load("nws", place, 5 * 60e3, async () => {
-    const j = await fetchJSON(`https://api.weather.gov/alerts/active?point=${(+place.lat).toFixed(4)},${(+place.lon).toFixed(4)}`, { headers: { Accept: "application/geo+json" }, timeout: 12000 });
+    const j = await wxFetch(`https://api.weather.gov/alerts/active?point=${(+place.lat).toFixed(4)},${(+place.lon).toFixed(4)}`, { headers: { Accept: "application/geo+json" }, timeout: 12000 });
     return (j.features || []).map((f) => f.properties).map((a) => ({
       id: "nws:" + a.id, official: true, source: "National Weather Service", title: a.event, level: /Extreme|Severe/.test(a.severity) ? "severe" : /Warning/.test(a.event) ? "warning" : "advisory",
       text: a.headline || "", detail: [a.description, a.instruction].filter(Boolean).join("\n\n"), start: Date.parse(a.onset || a.effective) / 1000, end: Date.parse(a.ends || a.expires) / 1000, area: a.areaDesc,
@@ -160,12 +264,12 @@ export async function nwsAlerts(place, opts) {
 /* ------------------------------------------------------------ geocoding */
 export async function searchPlaces(q, signal) {
   const lang = (navigator.language || "en").split("-")[0];
-  const j = await fetchJSON("https://geocoding-api.open-meteo.com/v1/search?" + qs({ name: q, count: 12, language: lang, format: "json" }), { signal, timeout: 10000 });
+  const j = await wxFetch("https://geocoding-api.open-meteo.com/v1/search?" + qs({ name: q, count: 12, language: lang, format: "json" }), { signal, timeout: 10000 });
   return (j.results || []).map((r) => ({ id: "g" + r.id, name: r.name, admin: r.admin1 || "", country: r.country || "", cc: r.country_code || "", lat: r.latitude, lon: r.longitude, tz: r.timezone, elev: r.elevation, pop: r.population }));
 }
 export async function reverse(lat, lon) {
   try {
-    const j = await fetchJSON(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&accept-language=${encodeURIComponent(navigator.language || "en")}`, { timeout: 8000 });
+    const j = await wxFetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&accept-language=${encodeURIComponent(navigator.language || "en")}`, { timeout: 8000 });
     const a = j.address || {};
     return { name: a.city || a.town || a.village || a.hamlet || a.municipality || a.county || j.name || "", admin: a.state || a.region || "", country: a.country || "", cc: (a.country_code || "").toUpperCase() };
   } catch { return { name: "", admin: "", country: "" }; }
@@ -173,7 +277,7 @@ export async function reverse(lat, lon) {
 
 /* ---------------------------------------------------------------- radar */
 export async function radarIndex() {
-  const j = await fetchJSON("https://api.rainviewer.com/public/weather-maps.json", { timeout: 10000 });
+  const j = await wxFetch("https://api.rainviewer.com/public/weather-maps.json", { timeout: 10000 });
   const frames = [...(j.radar?.past || []).map((f) => ({ ...f, kind: "past" })), ...(j.radar?.nowcast || []).map((f) => ({ ...f, kind: "nowcast" }))];
   return { host: j.host, frames };
 }
@@ -182,7 +286,7 @@ export async function radarIndex() {
 // Soil temperature / moisture and evapotranspiration (separate light request
 // so the main forecast stays cheap on Open-Meteo's fair-use budget).
 export function garden(place, opts) {
-  return load("garden", place, 60 * 60e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
+  return load("garden", place, 60 * 60e3, () => wxFetch("https://api.open-meteo.com/v1/forecast?" + qs({
     ...ll(place), hourly: ["soil_temperature_6cm", "soil_moisture_3_to_9cm"], daily: ["et0_fao_evapotranspiration", "precipitation_sum"],
     forecast_days: 7, past_days: 7, timezone: "auto", timeformat: "unixtime",
   }), { timeout: 15000 }), opts);
@@ -208,7 +312,7 @@ export async function grid(box, kind = "wx") {
     ? "https://air-quality-api.open-meteo.com/v1/air-quality?" + qs({ ...base, hourly: ["us_aqi", "pm2_5"] })
     : "https://api.open-meteo.com/v1/forecast?" + qs({ ...base, hourly: ["temperature_2m", "wind_speed_10m", "wind_direction_10m", "precipitation", "cloud_cover", "uv_index"] });
   let j;
-  try { j = await fetchJSON(url, { timeout: 25000 }); }
+  try { j = await wxFetch(url, { timeout: 25000 }); }
   catch (e) { if (hit) return hit.v; throw e; }
   const arr = Array.isArray(j) ? j : [j];
   const vars = Object.keys(arr[0].hourly).filter((x) => x !== "time");
@@ -231,7 +335,7 @@ export async function grid(box, kind = "wx") {
 // Both are public domain, keyless and CORS-enabled.
 export function kpForecast(opts) {
   return load("kp", { lat: 0, lon: 0 }, 60 * 60e3, async () => {
-    const j = await fetchJSON("https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json", { timeout: 15000 });
+    const j = await wxFetch("https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json", { timeout: 15000 });
     // Newer feeds are arrays of objects; older ones a header row + arrays.
     const rows = Array.isArray(j[0]) ? j.slice(1).map((r) => ({ time_tag: r[0], kp: +r[1], observed: r[2] })) : j;
     return rows.map((r) => ({ t: Date.parse(r.time_tag + (/Z$/.test(r.time_tag) ? "" : "Z")) / 1000, kp: +r.kp, kind: r.observed })).filter((r) => isFinite(r.t) && isFinite(r.kp));
@@ -241,7 +345,7 @@ export function kpForecast(opts) {
 // The OVATION file is ~1 MB, so only the numbers for this place are kept.
 export function auroraAt(place, opts) {
   return load("aurora", place, 30 * 60e3, async () => {
-    const j = await fetchJSON("https://services.swpc.noaa.gov/json/ovation_aurora_latest.json", { timeout: 25000 });
+    const j = await wxFetch("https://services.swpc.noaa.gov/json/ovation_aurora_latest.json", { timeout: 25000 });
     const lat = +place.lat, lon = ((+place.lon % 360) + 360) % 360;
     let here = 0, view = 0;
     const pole = lat >= 0 ? 1 : -1;
@@ -261,7 +365,7 @@ export function auroraAt(place, opts) {
 // CurrentStorms.json has no CORS header, so a browser app can't read it.)
 export function tropical(opts) {
   return load("tc", { lat: 0, lon: 0 }, 60 * 60e3, async () => {
-    const j = await fetchJSON("https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=TC", { timeout: 20000, retries: 1 });
+    const j = await wxFetch("https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=TC", { timeout: 20000, retries: 1 });
     return (j.features || []).map((f) => {
       const p = f.properties || {}, c = f.geometry?.coordinates || [];
       return { id: p.eventid + ":" + p.episodeid, name: p.eventname || p.name || "Storm", lat: +c[1], lon: +c[0], level: (p.alertlevel || "").toLowerCase(),
@@ -276,7 +380,7 @@ export function tropical(opts) {
 // The same forecast from several national models (models.js splits it).
 const MODEL_IDS = ["ecmwf_ifs025", "gfs_seamless", "icon_seamless", "gem_seamless", "ukmo_seamless", "meteofrance_seamless", "jma_seamless"];
 export function multiModel(place, opts) {
-  return load("models", place, 60 * 60e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
+  return load("models", place, 60 * 60e3, () => wxFetch("https://api.open-meteo.com/v1/forecast?" + qs({
     ...ll(place), models: MODEL_IDS, daily: ["temperature_2m_max", "temperature_2m_min", "precipitation_sum", "wind_gusts_10m_max", "weather_code"],
     hourly: ["temperature_2m", "precipitation"], forecast_days: 16, timezone: "auto", timeformat: "unixtime",
   }), { timeout: 25000, retries: 1 }), opts);
@@ -284,7 +388,7 @@ export function multiModel(place, opts) {
 // One ensemble (30–50 runs of one model). Only temperature and rain are kept.
 export function ensemble(place, model = "ecmwf_ifs025", opts) {
   return load("ens:" + model, place, 2 * 3600e3, async () => {
-    const j = await fetchJSON("https://ensemble-api.open-meteo.com/v1/ensemble?" + qs({
+    const j = await wxFetch("https://ensemble-api.open-meteo.com/v1/ensemble?" + qs({
       ...ll(place), models: model, hourly: ["temperature_2m", "precipitation"], forecast_days: 16, timezone: "auto", timeformat: "unixtime",
     }), { timeout: 30000, retries: 1 });
     const hourly = { time: j.hourly.time };
@@ -294,7 +398,7 @@ export function ensemble(place, model = "ecmwf_ifs025", opts) {
 }
 // The latest run next to the runs from 1–2 days earlier (forecast changes).
 export function previousRuns(place, opts) {
-  return load("prev", place, 60 * 60e3, () => fetchJSON("https://previous-runs-api.open-meteo.com/v1/forecast?" + qs({
+  return load("prev", place, 60 * 60e3, () => wxFetch("https://previous-runs-api.open-meteo.com/v1/forecast?" + qs({
     ...ll(place), hourly: ["temperature_2m", "temperature_2m_previous_day1", "temperature_2m_previous_day2", "precipitation_probability", "precipitation_probability_previous_day1",
       "precipitation", "precipitation_previous_day1"], forecast_days: 5, timezone: "auto", timeformat: "unixtime",
   }), { timeout: 20000 }), opts);
@@ -307,7 +411,7 @@ export function previousRuns(place, opts) {
 export function flood(place, opts) {
   return load("flood", place, 6 * 3600e3, async () => {
     const now = Date.now();
-    const j = await fetchJSON("https://flood-api.open-meteo.com/v1/flood?" + qs({
+    const j = await wxFetch("https://flood-api.open-meteo.com/v1/flood?" + qs({
       ...ll(place), daily: ["river_discharge", "river_discharge_p25", "river_discharge_p75"],
       start_date: iso(new Date(now - 3653 * 86400e3)), end_date: iso(new Date(now + 90 * 86400e3)), timeformat: "unixtime",
     }), { timeout: 30000 });
@@ -318,7 +422,7 @@ export function flood(place, opts) {
 /* ------------------------------------------------------------- trip planner */
 // A 16-day daily forecast for a trip destination (lighter than the main one).
 export function tripForecast(place, opts) {
-  return load("trip", place, 3 * 3600e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
+  return load("trip", place, 3 * 3600e3, () => wxFetch("https://api.open-meteo.com/v1/forecast?" + qs({
     ...ll(place), daily: ["weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_max", "uv_index_max", "wind_gusts_10m_max", "snowfall_sum"],
     forecast_days: 16, timezone: "auto", timeformat: "unixtime",
   }), { timeout: 20000 }), opts);
@@ -328,7 +432,7 @@ export function tripForecast(place, opts) {
 // Temperature, height, humidity and wind on eight pressure levels (1000–300
 // hPa) for the mountain forecast. 3 days, cached 2 h: it's a big response.
 export function upper(place, opts) {
-  return load("upper", place, 2 * 3600e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
+  return load("upper", place, 2 * 3600e3, () => wxFetch("https://api.open-meteo.com/v1/forecast?" + qs({
     ...ll(place), hourly: ["temperature_2m", "dew_point_2m", "wind_speed_10m", "wind_direction_10m", "wind_gusts_10m", "freezing_level_height", ...levelKeys()],
     forecast_days: 3, timezone: "auto", timeformat: "unixtime",
   }), { timeout: 25000 }), opts);
@@ -337,7 +441,7 @@ export function upper(place, opts) {
 /* ------------------------------------------------------- stargazing layers */
 // Low / mid / high cloud layers and the jet-stream wind (seeing), 4 days.
 export function skyLayers(place, opts) {
-  return load("sky", place, 60 * 60e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
+  return load("sky", place, 60 * 60e3, () => wxFetch("https://api.open-meteo.com/v1/forecast?" + qs({
     ...ll(place), hourly: ["cloud_cover", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "wind_speed_250hPa", "wind_speed_10m", "wind_gusts_10m", "relative_humidity_2m", "visibility", "precipitation"],
     forecast_days: 4, timezone: "auto", timeformat: "unixtime",
   }), { timeout: 20000 }), opts);
@@ -348,7 +452,7 @@ export function skyLayers(place, opts) {
 // 0 south, −90 east, 90 west) and air temperature for 16 days.
 export function solarPlane(place, tilt, azimuth, opts) {
   const kind = `pv${Math.round(tilt)}_${Math.round(azimuth)}`;
-  return load(kind, place, 60 * 60e3, () => fetchJSON("https://api.open-meteo.com/v1/forecast?" + qs({
+  return load(kind, place, 60 * 60e3, () => wxFetch("https://api.open-meteo.com/v1/forecast?" + qs({
     ...ll(place), hourly: ["global_tilted_irradiance", "temperature_2m", "shortwave_radiation"], tilt: Math.round(tilt), azimuth: Math.round(azimuth),
     forecast_days: 16, timezone: "auto", timeformat: "unixtime",
   }), { timeout: 20000 }), opts);

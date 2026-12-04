@@ -51,7 +51,21 @@ export function rangeBar(lo, hi, min, max, now = null) {
 
 export const windArrow = (deg) => h("span.warrow", { style: { transform: `rotate(${(deg ?? 0) + 180}deg)` }, html: '<svg viewBox="0 0 24 24" width="14" height="14"><path d="M12 3l6 14-6-3-6 3z" fill="currentColor"/></svg>', title: "From " + dirName(deg) });
 
-export const updated = (t, stale) => h("span.small.muted.updated", stale ? "Offline · saved " : "Updated ", fmt.ago(t));
+// "Updated 5 min ago" / "Offline · saved 3 h ago" / "Couldn't update · saved 2 h ago".
+// Second argument: the place state ({ stale, pending, offline, error }) or a boolean (stale).
+export function updated(t, st) {
+  const s = typeof st === "object" && st ? st : { stale: !!st };
+  const off = s.offline || navigator.onLine === false;
+  const label = s.stale ? (off ? "Offline · saved " : "Couldn't update · saved ") : s.pending ? (off ? "Offline · saved " : "Saved ") : "Updated ";
+  return h("span.small.updated" + (s.stale ? ".is-stale" : ".muted"), label, fmt.ago(t), s.pending && !s.stale && !off ? " · updating…" : "");
+}
+// A line for secondary screens that show a saved copy (rec from api.js load()).
+export function staleNote(rec) {
+  if (!rec || !rec.stale) return null;
+  const off = rec.offline || navigator.onLine === false;
+  return h("p.small.wx-stale-note", { role: "status" }, h("span", { html: icon("wifiOff"), style: "display:contents" }),
+    off ? " Offline: showing data saved " : rec.error?.status === 429 ? " The service is busy: showing data saved " : " Couldn't update: showing data saved ", fmt.ago(rec.t), ".");
+}
 
 export function seg(options, value, onChange) {
   const el = h("div.chips.seg", { role: "tablist" });

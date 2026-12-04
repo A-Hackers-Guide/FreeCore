@@ -13,7 +13,8 @@ import { wxIcon, tile, compass, sunArc, rangeBar, windArrow, updated, placeLine,
 import * as places from "./places.js";
 import { dialog } from "../core/core.js";
 import { adviceCard, commuteCard, timelineCard, riskTiles, voiceEl, recordNotes } from "./cards.js";
-import { a11yCard } from "./a11y.js";
+import { a11yCard, fullSummary } from "./a11y.js";
+import { sunFor } from "./tz.js";
 import { moonTimes } from "./astro.js";
 import { storyCard, changesCard } from "./story-ui.js";
 import { feelsWhy } from "./story.js";
@@ -23,7 +24,7 @@ import { wxFmt } from "./ui.js";
 /* ----------------------------------------------------------------- hero */
 function hero(place, s, { onRefresh }) {
   const c = s.fc.current, d = dayIndex(s.fc), dl = s.fc.daily;
-  const el = h("section.wx-hero." + skyClass(c.weather_code, c.is_day).split(" ").join("."));
+  const el = h("section.wx-hero." + skyClass(c.weather_code, c.is_day).split(" ").join("."), { "aria-label": `Now in ${place.name}` });
   const scene = makeScene(c.weather_code, !!c.is_day);
   const placeBtn = h("button.hero-place", { type: "button", title: "Switch place", onclick: (e) => placeMenu(e) },
     place.gps ? h("span", { html: icon("myLocation"), class: "pin" }) : null, h("span.ellipsis", place.name), h("span", { html: icon("chevron"), class: "chev" }));
@@ -36,7 +37,7 @@ function hero(place, s, { onRefresh }) {
     h("p.hero-summary", summary(s.fc) || " "),
     voiceEl(s.fc),
     recordNotes(place, s.fc),
-    h("p.hero-upd", updated(s.t, s.stale))));
+    h("p.hero-upd", updated(s.t, s), s.fc.currentFromHourly ? h("span.small", " · now from the saved hourly forecast") : null)));
   return el;
 }
 
@@ -51,22 +52,47 @@ export function placeMenu(e) {
 }
 
 /* --------------------------------------------------------------- hourly */
+// Arrow keys move along a strip/list with ONE tab stop (roving tabindex):
+// Left/Right (Up/Down for vertical lists), Home/End. Enter follows links as usual.
+export function rovingKeys(container, selector, { vertical = false } = {}) {
+  const items = () => [...container.querySelectorAll(selector)];
+  items().forEach((el, i) => el.setAttribute("tabindex", i ? "-1" : "0"));
+  container.addEventListener("keydown", (e) => {
+    const list = items(), i = list.indexOf(document.activeElement);
+    if (i < 0) return;
+    let j = null;
+    if (e.key === (vertical ? "ArrowDown" : "ArrowRight")) j = Math.min(list.length - 1, i + 1);
+    else if (e.key === (vertical ? "ArrowUp" : "ArrowLeft")) j = Math.max(0, i - 1);
+    else if (e.key === "Home") j = 0; else if (e.key === "End") j = list.length - 1;
+    if (j == null || j === i) return; // at the ends, let focus leave (TV remotes)
+    e.preventDefault(); e.stopPropagation();
+    list[i].setAttribute("tabindex", "-1"); list[j].setAttribute("tabindex", "0");
+    list[j].focus();
+    list[j].scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+  return container;
+}
+
 function hourlyStrip(s) {
   const fc = s.fc, tz = fc.timezone, rows = nextHours(fc, 27);
   const dl = fc.daily, d0 = dayIndex(fc);
   const events = [];
-  for (let d = d0; d < d0 + 2; d++) { events.push({ t: dl.sunrise[d], kind: "sunrise" }); events.push({ t: dl.sunset[d], kind: "sunset" }); }
-  const strip = h("div.hourly", { role: "list" });
+  // Polar day / night: no sunrise or sunset to mark (Open-Meteo puts both at midnight).
+  for (let d = d0; d < d0 + 2 && d < dl.time.length; d++) { const su = sunFor(dl, d); if (su.kind === "normal") { events.push({ t: su.rise, kind: "sunrise" }); events.push({ t: su.set, kind: "sunset" }); } }
+  const strip = h("div.hourly", { role: "list", "aria-label": "Next 27 hours. Use the arrow keys to move hour by hour." });
   rows.forEach((r, i) => {
-    strip.append(h("div.hr", { role: "listitem", tabindex: "0" },
-      h("span.hr-t", i === 0 ? "Now" : tHour(r.t, tz)),
+    const temp = i === 0 ? fc.current.temperature_2m : r.temperature_2m, pp = r.precipitation_probability ?? 0;
+    const say = `${i === 0 ? "Now" : tDay(r.t, tz) + " " + tHour(r.t, tz)}: ${T(temp)}, ${codeLabel(r.weather_code).toLowerCase()}${pp >= 10 ? `, ${pp}% chance of rain` : ""}, wind ${W.W(r.wind_speed_10m)} from ${dirName(r.wind_direction_10m) || "–"}`;
+    strip.append(h("div.hr", { role: "listitem", tabindex: "-1", "aria-label": say },
+      h("span.hr-t", { "aria-hidden": "true" }, i === 0 ? "Now" : tHour(r.t, tz)),
       wxIcon(r.weather_code, !!r.is_day),
-      h("strong.hr-temp", T(i === 0 ? fc.current.temperature_2m : r.temperature_2m)),
-      h("span.hr-p" + ((r.precipitation_probability ?? 0) >= 30 ? ".on" : ""), (r.precipitation_probability ?? 0) >= 10 ? (r.precipitation_probability + "%") : " "),
-      h("span.hr-w", windArrow(r.wind_direction_10m), Math.round(W.windVal(r.wind_speed_10m)))));
+      h("strong.hr-temp", { "aria-hidden": "true" }, T(temp)),
+      h("span.hr-p" + (pp >= 30 ? ".on" : ""), { "aria-hidden": "true" }, pp >= 10 ? (pp + "%") : " "),
+      h("span.hr-w", { "aria-hidden": "true" }, windArrow(r.wind_direction_10m), Math.round(W.windVal(r.wind_speed_10m)))));
     const ev = events.find((e) => e.t > r.t && e.t <= r.t + 3600);
-    if (ev && i < rows.length - 1) strip.append(h("div.hr.ev", { role: "listitem" }, h("span.hr-t", tTime(ev.t, tz)), h("span.wxi", { html: icon(ev.kind === "sunrise" ? "sun" : "moon") }), h("strong.hr-temp.small", ev.kind === "sunrise" ? "Sunrise" : "Sunset"), h("span.hr-p", " "), h("span.hr-w", " ")));
+    if (ev && i < rows.length - 1) strip.append(h("div.hr.ev", { role: "listitem", tabindex: "-1", "aria-label": `${ev.kind === "sunrise" ? "Sunrise" : "Sunset"} at ${tTime(ev.t, tz)}` }, h("span.hr-t", { "aria-hidden": "true" }, tTime(ev.t, tz)), h("span.wxi", { html: icon(ev.kind === "sunrise" ? "sun" : "moon") }), h("strong.hr-temp.small", { "aria-hidden": "true" }, ev.kind === "sunrise" ? "Sunrise" : "Sunset"), h("span.hr-p", " "), h("span.hr-w", " ")));
   });
+  rovingKeys(strip, ".hr");
   return h("section.card.wx-card", h("div.card-h", h("h2", "Hourly"), h("a.small", { href: "#/charts" }, "Graphs")), strip);
 }
 
@@ -81,7 +107,8 @@ function minutely(s) {
   return h("section.card.wx-card",
     h("div.card-h", h("h2", "Next 3 hours"), h("a.small", { href: "#/radar" }, "Radar")),
     h("p.small", nowcast(s.fc) || ""),
-    h("div.minutely", rows.map((r) => h("div.mb", { title: `${tTime(r.t, s.fc.timezone)}: ${P(r.p)}` }, h("i", { style: { height: Math.max(2, (r.p / max) * 100) + "%" } })))),
+    h("div.minutely", { "aria-hidden": "true" }, rows.map((r) => h("div.mb", { title: `${tTime(r.t, s.fc.timezone)}: ${P(r.p)}` }, h("i", { style: { height: Math.max(2, (r.p / max) * 100) + "%" } })))),
+    h("p.sr-only", "Every 15 minutes: " + rows.map((r) => `${tTime(r.t, s.fc.timezone)} ${P(r.p)}`).join(", ") + "."),
     h("div.minutely-x.small.muted", h("span", "Now"), h("span", tTime(rows[Math.floor(rows.length / 2)].t, s.fc.timezone)), h("span", tTime(rows.at(-1).t, s.fc.timezone))));
 }
 
@@ -90,10 +117,11 @@ function dailyList(s, n = 16) {
   const fc = s.fc, tz = fc.timezone, dl = fc.daily, d0 = dayIndex(fc);
   const days = Math.min(n, dl.time.length - d0);
   const { min, max } = dayRange(fc, days);
-  const list = h("div.daily", { role: "list" });
+  const list = h("div.daily", { role: "list", "aria-label": `${days} days. Up and down arrow keys move between days; Enter opens one.` });
   for (let k = 0; k < days; k++) {
     const d = d0 + k, pp = dl.precipitation_probability_max[d] ?? 0;
-    list.append(h("a.dayrow", { href: "#/day/" + k, role: "listitem" },
+    const say = `${k === 0 ? "Today" : tDayLong(dl.time[d], tz)}: ${codeLabel(dl.weather_code[d]).toLowerCase()}, high ${T(dl.temperature_2m_max[d])}, low ${T(dl.temperature_2m_min[d])}${pp >= 10 ? `, ${pp}% chance of rain` : ""}`;
+    list.append(h("a.dayrow", { href: "#/day/" + k, role: "listitem", "aria-label": say },
       h("span.day-n", k === 0 ? "Today" : k === 1 && false ? "Tomorrow" : tDay(dl.time[d], tz), h("span.small.muted.day-date", tDate(dl.time[d], tz))),
       wxIcon(dl.weather_code[d], true),
       h("span.day-p" + (pp >= 30 ? ".on" : ""), pp >= 10 ? pp + "%" : ""),
@@ -101,6 +129,7 @@ function dailyList(s, n = 16) {
       rangeBar(dl.temperature_2m_min[d], dl.temperature_2m_max[d], min, max, k === 0 ? fc.current.temperature_2m : null),
       h("span.day-hi", T(dl.temperature_2m_max[d]))));
   }
+  rovingKeys(list, ".dayrow", { vertical: true });
   return h("section.card.wx-card", h("div.card-h", h("h2", `${days}-day forecast`), h("a.small", { href: "#/charts?range=16d" }, "Trend")), list);
 }
 
@@ -113,10 +142,12 @@ function tiles(s) {
     h("div.scale.uv", h("b", { style: { left: Math.min(100, ((c.uv_index ?? 0) / 11) * 100) + "%" } })),
     h("p.small.muted", `Today's max ${Math.round(uvMax ?? 0)} (${uvInfo(uvMax).label.toLowerCase()}). ${uv.advice || ""}`),
     (() => { const sk = W.store.get("skin", null); if (!sk?.type || (c.uv_index ?? 0) < 1) return h("a.small", { href: "#/uv" }, "Sunburn time for your skin →"); return h("a.small", { href: "#/uv" }, `Burn time now (${skinById(sk.type).name}): ${burnText(burnMinutes(c.uv_index, sk.type))}`); })()));
-  const dlt = daylight(fc);
-  out.push(tile("Sun", "sun", sunArc(dlt.sunrise, dlt.sunset),
+  const dlt = daylight(fc), su = sunFor(dl, d);
+  if (su.kind === "normal") out.push(tile("Sun", "sun", sunArc(dlt.sunrise, dlt.sunset),
     h("div.row.spread", h("span", h("span.small.muted", "Sunrise "), h("strong", tTime(dlt.sunrise, tz))), h("span", h("span.small.muted", "Sunset "), h("strong", tTime(dlt.sunset, tz)))),
     h("p.small.muted", `Daylight ${W.dur(dlt.length)}${dlt.change != null ? ` (${dlt.change >= 0 ? "+" : "−"}${Math.abs(Math.round(dlt.change / 60))} min ${Math.abs(dlt.change) < 60 ? Math.abs(Math.round(dlt.change)) + " s" : ""} vs yesterday)`.replace(/ \)/, ")") : ""}`)));
+  else out.push(tile("Sun", "sun", h("p.big.polar", su.kind === "night" ? "Polar night" : su.kind === "day" ? "Midnight sun" : "–"),
+    h("p.small", su.label || ""), polarNext(dl, d, tz)));
   const m = moon();
   out.push(tile("Moon", "moon", h("div.row", h("span", { html: moonSVG(m.phase, 56) }), h("div", h("strong", m.name), h("p.small.muted", `${Math.round(m.illum * 100)}% lit · day ${Math.round(m.age)}`))),
     (() => { const mt = moonTimes(dl.time[d], fc.latitude, fc.longitude); return h("p.small", mt.alwaysUp ? "Up all day" : mt.alwaysDown ? "Doesn't rise today" : [mt.rise ? "Rises " + tTime(mt.rise, tz) : "", mt.set ? "Sets " + tTime(mt.set, tz) : ""].filter(Boolean).join(" · ")); })(),
@@ -129,7 +160,7 @@ function tiles(s) {
     h("p.small.muted", `Dew point ${T(c.dew_point_2m)} · ${dewComfort(c.dew_point_2m)}`)));
   const pt = pressureTrend(fc);
   out.push(tile("Pressure", "speed", h("p.big", PR(c.pressure_msl).split(" ")[0], h("span.small", " " + PR(c.pressure_msl).split(" ")[1])),
-    h("p.small", h("span", { html: icon(pt.trend === "rising" ? "add" : pt.trend === "falling" ? "remove" : "straighten"), class: "trend-ic" }), ` ${pt.trend[0].toUpperCase() + pt.trend.slice(1)}`, pt.trend !== "steady" ? ` (${pt.delta > 0 ? "+" : ""}${pt.delta.toFixed(1)} hPa in 3 h)` : ""),
+    h("p.small", h("span", { html: icon(pt.trend === "rising" ? "add" : pt.trend === "falling" ? "remove" : "straighten"), class: "trend-ic" }), ` ${pt.trend[0].toUpperCase() + pt.trend.slice(1)}`, pt.trend !== "steady" ? ` (${W.dPress(pt.delta)} in 3 h)` : ""),
     h("p.small.muted", pt.trend === "falling" && pt.delta < -3 ? "Falling fast: unsettled weather is likely." : pt.trend === "rising" ? "Rising: weather tends to improve." : "")));
   out.push(tile("Visibility", "globe", h("p.big", D(c.visibility)), h("p.small.muted", visLabel(c.visibility))));
   const fw = feelsWhy(c, wxFmt(tz));
@@ -151,12 +182,24 @@ function tiles(s) {
   return h("div.tiles", out);
 }
 
+// In polar night / midnight sun: when does it end (within the forecast)?
+function polarNext(dl, d, tz) {
+  for (let k = d + 1; k < dl.time.length; k++) {
+    const su = sunFor(dl, k);
+    if (su.kind === "normal") return h("p.small.muted", `Next sunrise ${tDayLong(dl.time[k], tz)} at ${tTime(su.rise, tz)}.`);
+  }
+  return h("p.small.muted", `Lasts beyond the ${dl.time.length - d}-day forecast.`);
+}
+
 /* ----------------------------------------------------------------- page */
 export function homePage(place, s, { onRefresh }) {
   if (!s) return loading();
   const fc = s.fc;
   const page = h("div.page.wx-home");
   page.append(hero(place, s, { onRefresh }));
+  // The whole forecast in words, first thing for screen readers.
+  page.append(h("section.sr-only", { "aria-label": "Forecast in words" }, h("h2", "Forecast summary"), h("p", fullSummary(place, s))));
+  if (s.stale || s.fc.expired) page.append(staleBanner(s, onRefresh));
   if (place.temp) page.append(h("div.card.wx-save", h("span.grow", `${place.name} isn't in your places.`), h("button.btn.primary.sm", { type: "button", onclick: () => { places.add(place); toast(`Saved ${place.name}.`); } }, "Save place")));
   if (s.alerts && s.alerts.length) page.append(h("div.alerts", s.alerts.slice(0, 3).map((a) => alertBanner(a, { onOpen: () => dialog({ title: a.title, body: alertDetail(a, fc.timezone) }) })),
     s.alerts.length > 3 ? h("a.small", { href: "#/alerts" }, `All ${s.alerts.length} alerts`) : null));
@@ -187,6 +230,14 @@ export function homePage(place, s, { onRefresh }) {
   return page;
 }
 
+// The saved copy is shown because the update failed: say why, how old it is, offer a retry.
+function staleBanner(s, onRefresh) {
+  const why = s.fc.expired ? "This saved forecast has run out of days." : s.offline || navigator.onLine === false ? "You're offline." : s.error?.status === 429 ? "The weather service is busy (too many requests)." : "The weather service didn't answer.";
+  return h("div.card.wx-stale", { role: "status" }, h("span.stale-ic", { html: icon("wifiOff") }),
+    h("span.grow", h("strong", why), " Showing the forecast saved ", fmt.ago(s.t), "."),
+    navigator.onLine === false ? null : h("button.btn.sm", { type: "button", onclick: onRefresh }, "Try again"));
+}
+
 export function placeUrl(p) {
   const u = new URL(location.href.split("#")[0].split("?")[0]);
   u.searchParams.set("lat", (+p.lat).toFixed(4)); u.searchParams.set("lon", (+p.lon).toFixed(4)); u.searchParams.set("name", p.name);
@@ -208,7 +259,8 @@ export function dayPage(place, s, k) {
   const u = W.units();
   const prev = k > 0 ? h("a.btn.ghost.sm", { href: "#/day/" + (k - 1) }, "‹ " + tDay(dl.time[d - 1], tz)) : null;
   const next = d + 1 < dl.time.length ? h("a.btn.ghost.sm", { href: "#/day/" + (k + 1) }, tDay(dl.time[d + 1], tz) + " ›") : null;
-  const night = [[0, dl.sunrise[d]], [dl.sunset[d], end]].map(([a, b]) => [a || start, b, "rgba(90,100,140,.10)"]);
+  const sd = sunFor(dl, d);
+  const night = sd.kind === "normal" ? [[start, sd.rise], [sd.set, end]].map(([a, b]) => [a, b, "rgba(90,100,140,.10)"]) : sd.kind === "night" ? [[start, end, "rgba(90,100,140,.10)"]] : [];
   const page = h("div.page.wx-day",
     h("div.page-head", h("a.icon-btn", { href: "#/", title: "Back", html: icon("back") }), h("h1", k === 0 ? "Today" : tDayLong(start, tz)), prev, next),
     placeLine(place),
@@ -221,16 +273,16 @@ export function dayPage(place, s, k) {
         dl.snowfall_sum[d] ? [h("dt", "Snow"), h("dd", W.S(dl.snowfall_sum[d]))] : null,
         h("dt", "Wind"), h("dd", `${W.W(dl.wind_speed_10m_max[d])} from ${dirName(dl.wind_direction_10m_dominant[d])}, gusts ${W.W(dl.wind_gusts_10m_max[d])}`),
         h("dt", "UV max"), h("dd", `${Math.round(dl.uv_index_max[d] ?? 0)} · ${uvInfo(dl.uv_index_max[d]).label}`),
-        h("dt", "Sun"), h("dd", `${tTime(dl.sunrise[d], tz)} – ${tTime(dl.sunset[d], tz)} (${W.dur(dl.daylight_duration[d])}, ${Math.round((dl.sunshine_duration[d] || 0) / 3600)} h sunshine)`))),
-    times.length > 1 ? h("section.card.wx-card", h("h2", "Temperature & rain"), chart({ times, tz, step: "hour", bands: night, series: [
+        h("dt", "Sun"), h("dd", sd.kind === "normal" ? `${tTime(sd.rise, tz)} – ${tTime(sd.set, tz)} (${W.dur(dl.daylight_duration[d])}, ${Math.round((dl.sunshine_duration[d] || 0) / 3600)} h sunshine)` : sd.kind === "day" ? `Midnight sun: up all day (${Math.round((dl.sunshine_duration[d] || 0) / 3600)} h sunshine)` : sd.kind === "night" ? "Polar night: the sun stays below the horizon" : "–"))),
+    times.length > 1 ? h("section.card.wx-card", h("h2", "Temperature & rain"), chart({ times, tz, step: "hour", bands: night, title: "Temperature and rain chance by hour", series: [
       { label: "Temperature", values: hv("temperature_2m").map((v) => W.tempVal(v)), color: "#f08c2e", type: "area", fmt: (v) => Math.round(v) + "°" },
       { label: "Feels like", values: hv("apparent_temperature").map((v) => W.tempVal(v)), color: "#b46ae0", dash: [4, 4], fmt: (v) => Math.round(v) + "°" },
       { label: "Rain chance", values: hv("precipitation_probability"), color: "#2f86e8", axis: "right", type: "bar", min: 0, max: 100, fmt: (v) => Math.round(v) + "%" },
     ] })) : null,
-    h("section.card.wx-card", h("h2", "Hour by hour"), h("div.table-wrap", h("table.hours",
-      h("thead", h("tr", ["Time", "", "Temp", "Feels", "Rain", "Amount", "Wind", "Gusts", "Humidity", "UV", "Clouds"].map((x) => h("th", x)))),
+    h("section.card.wx-card", h("h2", "Hour by hour"), h("div.table-wrap", { tabindex: "0", role: "region", "aria-label": "Hour by hour table (scrolls sideways)" }, h("table.hours",
+      h("thead", h("tr", ["Time", "Sky", "Temp", "Feels", "Rain", "Amount", "Wind", "Gusts", "Humidity", "UV", "Clouds"].map((x) => h("th", { scope: "col" }, x)))),
       h("tbody", idx.map((i) => { const r = (k2) => fc.hourly[k2][i]; return h("tr",
-        h("td", tTime(r("time"), tz)), h("td", wxIcon(r("weather_code"), !!r("is_day"), "sm")), h("td", h("strong", T(r("temperature_2m")))), h("td", T(r("apparent_temperature"))),
+        h("th", { scope: "row" }, tTime(r("time"), tz)), h("td", wxIcon(r("weather_code"), !!r("is_day"), "sm"), h("span.sr-only", codeLabel(r("weather_code")))), h("td", h("strong", T(r("temperature_2m")))), h("td", T(r("apparent_temperature"))),
         h("td", (r("precipitation_probability") ?? 0) + "%"), h("td", r("precipitation") ? P(r("precipitation")) : "–"),
         h("td", windArrow(r("wind_direction_10m")), " ", W.W(r("wind_speed_10m"))), h("td", W.W(r("wind_gusts_10m"))), h("td", r("relative_humidity_2m") + "%"),
         h("td", Math.round(r("uv_index") ?? 0)), h("td", r("cloud_cover") + "%")); }))))));

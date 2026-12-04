@@ -6,6 +6,7 @@
 import { h, icon, iconBtn, device } from "../core/core.js";
 import { radarIndex } from "./api.js";
 import { tTime, tDay, store } from "./wx.js";
+import { normLon } from "./tz.js";
 
 const D2R = Math.PI / 180;
 const project = (lat, lon) => {
@@ -22,7 +23,8 @@ export class TileMap {
     this.layers = []; this.markers = []; this.listeners = {};
     this.markerEl = h("div.tmap-markers"); el.append(this.markerEl);
     this._bind();
-    this.ro = "ResizeObserver" in window ? new ResizeObserver(() => this.render()) : null;
+    // Disconnects itself once the map has left the page (no leaked observers).
+    this.ro = "ResizeObserver" in window ? new ResizeObserver(() => { if (!el.isConnected) { if (this._seen) this.destroy(); return; } this._seen = true; this.render(); }) : null;
     this.ro?.observe(el);
   }
   on(t, f) { (this.listeners[t] ||= []).push(f); }
@@ -51,7 +53,8 @@ export class TileMap {
   pan(dx, dy) { const ws = 256 * 2 ** this.z; this.x = (((this.x - dx / ws) % 1) + 1) % 1; this.y = Math.max(0, Math.min(1, this.y - dy / ws)); this.render(); this.emit("move"); }
   toLatLon(clientX, clientY) {
     const r = this.el.getBoundingClientRect(), ws = 256 * 2 ** this.z;
-    return unproject(this.x + (clientX - r.left - r.width / 2) / ws, this.y + (clientY - r.top - r.height / 2) / ws);
+    const ll = unproject(this.x + (clientX - r.left - r.width / 2) / ws, this.y + (clientY - r.top - r.height / 2) / ws);
+    return { lat: Math.max(-85.05, Math.min(85.05, ll.lat)), lon: normLon(ll.lon) };
   }
   // Visible layers follow every frame; hidden (lazy) layers catch up once the map settles.
   render() {
@@ -135,7 +138,7 @@ export class TileMap {
       e.preventDefault(); e.stopPropagation();
     });
   }
-  destroy() { this.ro?.disconnect(); }
+  destroy() { this.ro?.disconnect(); this.ro = null; cancelAnimationFrame(this._raf); clearTimeout(this._settle); this.emit("destroy"); this.listeners = {}; }
 }
 
 const OSM = (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
@@ -143,7 +146,7 @@ export const RADAR_TILE = /^https:\/\/tilecache\.rainviewer\.com\//;
 export const OSM_TILE = /^https:\/\/tile\.openstreetmap\.org\//;
 
 // The radar page. onPick(lat, lon) opens the forecast for a tapped point.
-export function radarView(place, { onPick, compact = false } = {}) {
+export function radarView(place, { onPick, compact = false, tz } = {}) {
   const box = h("div.radar" + (compact ? ".compact" : ""));
   const mapEl = h("div.radar-map");
   box.append(mapEl);
@@ -182,7 +185,9 @@ export function radarView(place, { onPick, compact = false } = {}) {
     map._render(true);
     const f = frames[idx];
     const mins = Math.round((f.time - Date.now() / 1000) / 60);
-    time.textContent = `${tDay(f.time)} ${tTime(f.time)} · ${Math.abs(mins) < 6 ? "now" : mins < 0 ? -mins + " min ago" : "in " + mins + " min"}${f.kind === "nowcast" ? " (forecast)" : ""}`;
+    // In the place's own time zone, like every other time in FreeWeather.
+    time.textContent = `${tDay(f.time, tz)} ${tTime(f.time, tz)} · ${Math.abs(mins) < 6 ? "now" : mins < 0 ? -mins + " min ago" : "in " + mins + " min"}${f.kind === "nowcast" ? " (forecast)" : ""}`;
+    slider.setAttribute("aria-valuetext", time.textContent);
     slider.value = String(idx);
   }
   function toggle(on = !playing) {
@@ -208,8 +213,9 @@ export function radarView(place, { onPick, compact = false } = {}) {
     // Start on the latest observed frame.
     const lastPast = frames.map((f) => f.kind).lastIndexOf("past");
     show(lastPast >= 0 ? lastPast : frames.length - 1);
-    if (!compact && !device.lowEnd) setTimeout(() => toggle(true), 1500);
-  }).catch(() => { time.textContent = "Radar isn't available right now."; });
+    // Autoplay, except on slow devices and with reduced motion (play is one tap away).
+    if (!compact && !device.lowEnd && !document.documentElement.hasAttribute("data-reducemotion")) setTimeout(() => { if (box.isConnected) toggle(true); }, 1500);
+  }).catch(() => { time.textContent = navigator.onLine === false ? "You're offline: radar needs a connection." : "Radar isn't available right now."; });
 
   map.on("click", (ll) => onPick && onPick(ll.lat, ll.lon));
   box.map = map; box.toggle = toggle; box.step = (d) => show(idx + d);

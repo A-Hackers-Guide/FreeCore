@@ -6,6 +6,7 @@
 // "warmest December day since…" comparisons.
 import { T, W, P, S, D, codeLabel, isSnowy, isStorm, tTime, tDay, tempVal, uvInfo, usAqi, pollenLevel, POLLEN, store, localHour } from "./wx.js";
 import { hourIndex, dayIndex, nextHours, nowcast } from "./model.js";
+import { offsetFn, localHourAt, localMidnight, atLocal } from "./tz.js";
 
 /* ------------------------------------------------------ precipitation type */
 export const PTYPE = {
@@ -77,9 +78,9 @@ export function snowAccum(fc, hours = 48) {
 /* ------------------------------------------------------------------ advice */
 // Daytime hours (7–21 local) left today, or tomorrow's if today is nearly over.
 function dayHours(fc) {
-  const off = fc.utc_offset_seconds;
-  let rows = nextHours(fc, 18).filter((r) => { const hr = localHour(r.t, off); return hr >= 7 && hr <= 21; });
-  if (rows.length < 3) rows = nextHours(fc, 36).filter((r) => { const hr = localHour(r.t, off); return hr >= 7 && hr <= 21; }).slice(-15);
+  const off = offsetFn(fc);
+  let rows = nextHours(fc, 18).filter((r) => { const hr = localHourAt(r.t, off); return hr >= 7 && hr <= 21; });
+  if (rows.length < 3) rows = nextHours(fc, 36).filter((r) => { const hr = localHourAt(r.t, off); return hr >= 7 && hr <= 21; }).slice(-15);
   return rows;
 }
 export function wearAdvice(fc) {
@@ -147,14 +148,14 @@ const hm = (s) => { const [a, b] = String(s || "0:0").split(":").map(Number); re
 // Next outbound / return trips with the weather then and a better leave time if one exists.
 export function commutePlan(fc, c = commute()) {
   if (!c.on) return [];
-  const off = fc.utc_offset_seconds, now = Date.now() / 1000;
-  const localMid = Math.floor((now + off) / 86400) * 86400 - off; // place's local midnight (unix)
+  const off = offsetFn(fc), now = Date.now() / 1000;
+  const localMid = localMidnight(now, off); // place's local midnight (unix), DST-aware
   const trips = [];
   for (let k = 0; k < 3 && trips.length < 2; k++) {
-    const mid = localMid + k * 86400, dow = new Date((mid + off + 43200) * 1000).getUTCDay();
+    const mid = k ? localMidnight(localMid + k * 86400 + 7200, off) : localMid, dow = new Date((mid + off(mid) + 43200) * 1000).getUTCDay();
     if (!(c.days || []).includes(dow)) continue;
     for (const [kind, s] of [["out", c.out], ["back", c.back]]) {
-      const t = mid + hm(s);
+      const t = atLocal(mid, hm(s) / 3600, off);
       if (t > now - 600 && trips.length < 2) trips.push({ kind, t });
     }
   }

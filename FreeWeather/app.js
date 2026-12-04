@@ -2,32 +2,34 @@
 // history and severe-weather hints for anywhere. Free, no account, no ads, no
 // tracking. Entry point: shell, routes, data refresh, commands, shortcuts,
 // settings, device modes (TV / watch / car / compact) and OS integrations.
-import { h, icon, shell, makeRouter, boot, shortcut, extraSettings, registerCommand, toast, iconBtn, menu, device, gamepadMap, sendToMessenger, settings, confirmDialog, clear } from "../core/core.js";
+import { h, icon, shell, makeRouter, boot, shortcut, extraSettings, registerCommand, toast, iconBtn, menu, device, gamepadMap, sendToMessenger, settings, confirmDialog, clear, onboarding } from "../core/core.js";
 import { store, UNIT_OPTS, units } from "./wx.js";
 import * as places from "./places.js";
 import * as data from "./data.js";
-import { db } from "./api.js";
+import { clearCache } from "./api.js";
 import { homePage, dayPage, share, placeUrl } from "./home.js";
 import { placesPage, chartsPage, airPage, marinePage, skiPage, climatePage, comparePage, activitiesPage, alertsPage } from "./pages.js";
-import { radarView } from "./radar.js";
-import { tvPage, watchPage, carPage, compactPage } from "./modes.js";
 import { shareText } from "./model.js";
 import { empty, loading, go } from "./ui.js";
 import { enableNotify, notifyOn } from "./alerts.js";
-import { mapsPage } from "./maps.js";
-import { astroPage, gardenPage, recordsPage, stormsPage } from "./extra.js";
-import { ambientPage, glancePage } from "./ambient.js";
-import { weatherPrefRows } from "./settings-ui.js";
 import { startNudges } from "./nudges.js";
-import { modelsPage } from "./models-ui.js";
-import { yearPage, riverPage } from "./history-ui.js";
-import { sunPage } from "./sun-ui.js";
-import { rulesPage, checkRules, ruleDialog } from "./rules-ui.js";
-import { tripsPage, tripDialog } from "./trips-ui.js";
-import { bodyPage } from "./body-ui.js";
-import { mountainPage } from "./mountain-ui.js";
-import { energyPage } from "./energy-ui.js";
-import { windPage } from "./wind-ui.js";
+import { rulesPage, checkRules } from "./rules-ui.js";
+
+// Heavy or rarely used screens load on first visit (the maps, wind particles,
+// models, history, energy, mountain...): the first paint only needs Today.
+const lazy = (load, name) => async (...args) => (await load())[name](...args);
+const M = {
+  radar: () => import("./radar.js"), maps: () => import("./maps.js"), modes: () => import("./modes.js"), extra: () => import("./extra.js"),
+  ambient: () => import("./ambient.js"), models: () => import("./models-ui.js"), history: () => import("./history-ui.js"), sun: () => import("./sun-ui.js"),
+  trips: () => import("./trips-ui.js"), body: () => import("./body-ui.js"), mountain: () => import("./mountain-ui.js"), energy: () => import("./energy-ui.js"),
+  wind: () => import("./wind-ui.js"), rules: () => import("./rules-ui.js"), settings: () => import("./settings-ui.js"),
+};
+const tvPage = lazy(M.modes, "tvPage"), watchPage = lazy(M.modes, "watchPage"), carPage = lazy(M.modes, "carPage"), compactPage = lazy(M.modes, "compactPage");
+const astroPage = lazy(M.extra, "astroPage"), gardenPage = lazy(M.extra, "gardenPage"), recordsPage = lazy(M.extra, "recordsPage"), stormsPage = lazy(M.extra, "stormsPage");
+const ambientPage = lazy(M.ambient, "ambientPage"), glancePage = lazy(M.ambient, "glancePage");
+const modelsPage = lazy(M.models, "modelsPage"), yearPage = lazy(M.history, "yearPage"), riverPage = lazy(M.history, "riverPage"), sunPage = lazy(M.sun, "sunPage");
+const tripsPage = lazy(M.trips, "tripsPage"), tripDialog = lazy(M.trips, "tripDialog"), bodyPage = lazy(M.body, "bodyPage"), mountainPage = lazy(M.mountain, "mountainPage");
+const energyPage = lazy(M.energy, "energyPage"), windPage = lazy(M.wind, "windPage"), ruleDialog = lazy(M.rules, "ruleDialog");
 
 const MORE = [
   { href: "#/maps", label: "Weather maps", icon: "layers" },
@@ -104,34 +106,50 @@ boot("weather");
 
 /* --------------------------------------------------------------- data */
 const DATA_ROUTES = new Set(["home", "full", "day", "charts", "air", "ski", "activities", "alerts", "tv", "car", "compact", "glance", "ambient", "astro", "uv", "rules", "health", "wind", "energy"]);
-let refreshing = null;
-function refresh(force = false) {
-  const p = places.current();
+// One update per PLACE at a time (data.load dedupes). The old app-wide
+// single flight made a quick switch to another place wait for, and then
+// silently skip, the new place's update.
+function refresh(force = false, p = places.current()) {
   if (!p) return Promise.resolve();
-  if (refreshing && !force) return refreshing;
-  refreshing = data.load(p, { force }).catch((e) => {
+  return data.load(p, { force }).catch((e) => {
+    const cur = places.current();
+    if (!cur || cur.id !== p.id) return;
     if (!data.get(p)) renderError(e);
-    else if (force) toast(navigator.onLine === false ? "You're offline. Showing the last saved forecast." : "Couldn't update the forecast.");
-  }).finally(() => { refreshing = null; });
-  return refreshing;
+    else if (force) toast(navigator.onLine === false ? "You're offline. Showing the last saved forecast." : e?.status === 429 ? "The weather service is busy. Showing the saved forecast; try again in a minute." : "Couldn't update the forecast. Showing the saved one.");
+  });
 }
-function renderError() {
-  clear(main).append(h("div.page", empty("wifiOff", "Couldn't load the forecast", navigator.onLine === false ? "You're offline and there's no saved forecast for this place yet." : "The weather service didn't answer. Try again in a moment.",
-    h("button.btn.primary", { type: "button", onclick: () => { clear(main).append(loading()); refresh(true); } }, "Try again"), h("a.btn.ghost", { href: "#/places" }, "Places"))));
+function renderError(e) {
+  const r = route();
+  if (!DATA_ROUTES.has(r)) return;
+  const why = navigator.onLine === false ? "You're offline and there's no saved forecast for this place yet. It will load when you're back online."
+    : e?.status === 429 ? "The weather service is busy right now (too many requests). Try again in a minute."
+    : e?.status >= 400 && e?.status < 500 ? "The weather service couldn't make a forecast for this spot." : "The weather service didn't answer. Try again in a moment.";
+  clear(main).append(h("div.page", empty("wifiOff", "Couldn't load the forecast", why,
+    h("button.btn.primary", { type: "button", onclick: () => { clear(main).append(loading()); refresh(true).then(() => router.render()); } }, "Try again"), h("a.btn.ghost", { href: "#/places" }, "Places"))));
 }
-// Get what we have now (memory → offline cache), refreshing in the background when old.
+// Get what we have now (memory → offline cache), refreshing in the background
+// when old. Rapid place switching ([ ], swipes, the place menu) only updates
+// the place you stop on: the update waits a moment and checks it's still current.
+let switchT = 0, lastPlaceId = null;
 async function getState(p) {
-  let s = data.get(p) || await data.cachedOnly(p);
-  if (!s || Date.now() - s.t > 10 * 60e3 || s.stale) refresh();
+  const s = data.get(p) || await data.cachedOnly(p);
+  if (!s || Date.now() - s.t > 10 * 60e3 || s.stale || s.pending) {
+    const switching = lastPlaceId && lastPlaceId !== p.id;
+    clearTimeout(switchT);
+    if (!switching || data.isLoading(p)) refresh(false, p);
+    else switchT = setTimeout(() => { const c = places.current(); if (c && c.id === p.id) refresh(false, p); }, 300);
+  }
+  lastPlaceId = p.id;
   return s;
 }
 const route = () => (location.hash.slice(2).split(/[/?]/)[0] || "home");
 data.onData(async (p, s, kind) => {
   const cur = places.current();
   if (!cur || cur.id !== p.id) return;
-  try { checkRules(p, s); } catch {}
+  if (kind !== "status") { try { checkRules(p, s); } catch {} }
   const r = route();
   if (!DATA_ROUTES.has(r)) return;
+  if (kind === "status" && !["home", "full", "air", "tv"].includes(r)) return;
   if (kind === "extra" && !["home", "full", "air", "activities", "alerts", "tv", "glance", "rules", "health"].includes(r)) return;
   if (r === "ambient" && kind === "extra") return; // keep the clock steady
   const y = main.scrollTop;
@@ -147,11 +165,42 @@ places.onPlaces(() => {
 
 /* ------------------------------------------------------------- routes */
 function welcome() {
-  return h("div.page.welcome",
+  const page = h("div.page.welcome",
     h("div.welcome-hero", h("span.welcome-ic", { html: icon("cloud") }), h("h1", "Welcome to FreeWeather"),
       h("p.muted", "Forecasts, rain radar, air quality and alerts for anywhere. No account, no ads, no tracking. Your places stay on this device."),
-      h("button.btn.primary", { type: "button", onclick: () => places.locate().then(() => go("#/")).catch((e) => toast(e.message)) }, h("span", { html: icon("myLocation"), style: "display:contents" }), "Use my location")),
-    placesPage({ focusSearch: !device.touch }));
+      h("button.btn.primary.welcome-locate", { type: "button", onclick: () => places.locate().then(() => go("#/")).catch((e) => toast(e.message)) }, h("span", { html: icon("myLocation"), style: "display:contents" }), "Use my location"),
+      h("p.small.muted.welcome-try", "Or search below: a city, a town, a postcode, a ski resort. Try ",
+        ...["Reykjavík", "Tokyo", "Chamonix"].flatMap((n, i) => [i ? ", " : "", h("button.linkish", { type: "button", onclick: () => { const inp = page.querySelector("input.search"); if (inp) { inp.value = n; inp.dispatchEvent(new Event("input")); inp.focus(); } } }, n)]), ".")),
+    placesPage({ focusSearch: !device.touch && !tourPending() }));
+  setTimeout(() => startTour(), 600);
+  return page;
+}
+
+/* ---------------------------------------------------------- first run */
+// A short tour on the very first visit: find a place (or use GPS), where
+// Today and the radar live, and the command palette.
+const TOUR = "weather";
+const tourPending = () => { try { return !localStorage.getItem("freecore.tour." + TOUR); } catch { return false; } };
+// First VISIBLE match: the sidebar and the bottom tab bar both link to each
+// screen and only one of them is shown (onboarding skips hidden targets).
+const firstVisible = (sel) => [...document.querySelectorAll(sel)].find((el) => el.getClientRects().length > 0) || sel;
+function tourSteps() {
+  const tv = device.form === "tv", touch = device.touch;
+  return [
+    { target: ".welcome .search, .wx-places .search", title: "Find a place", text: "Type a city, town or postcode and press Add to save it. Saved places stay on this device only." },
+    { target: ".welcome-locate", title: "Or use your location", text: "FreeWeather asks your browser once. Your position never leaves your device except to fetch the forecast." },
+    { target: firstVisible('a[href="#/"]'), title: "Today", text: "Now, the next hours, the day ahead in words and 16 days. Swipe the top card (or press [ and ]) to switch places." },
+    { target: firstVisible('a[href="#/radar"]'), title: "Rain radar", text: "The last two hours of rain, animated, plus a short forecast. Tap anywhere on the map for the forecast there." },
+    { target: null, title: tv ? "Everything else" : "Every screen, one search away", text: tv ? "Use the arrows to move and OK to open. The menu lists maps, night sky, ski, marine and more."
+      : touch ? "The menu at the top lists maps, alerts, night sky, ski, marine and more. With a keyboard, Ctrl+K opens a search of every screen and action."
+      : "Press Ctrl+K (⌘K on a Mac) to search every screen and action: \"radar\", \"frost\", \"surf\", \"°F\"… Press ? for keyboard shortcuts." },
+  ];
+}
+let touring = false;
+function startTour(force = false) {
+  if (touring || (!force && !tourPending())) return;
+  touring = true;
+  onboarding(TOUR, tourSteps(), { force }).finally(() => { touring = false; });
 }
 const needPlace = (fn) => async (params, query, isCurrent) => {
   const p = places.current();
@@ -161,7 +210,7 @@ const needPlace = (fn) => async (params, query, isCurrent) => {
   return fn(p, s, params, query);
 };
 const wantsCompact = () => device.standalone && innerWidth <= 420 && innerHeight <= 560;
-const homeFor = (p, s) => {
+const homeFor = async (p, s) => {
   const f = device.form;
   if (f === "watch") return watchPage(p, s);
   if (f === "tv") return tvPage(p, s);
@@ -183,12 +232,12 @@ router
   .add("/alerts", needPlace(alertsPage))
   .add("/compare", () => comparePage())
   .add("/places", (prm, q) => placesPage({ focusSearch: !!q.search }))
-  .add("/radar", needPlace((p) => h("div.page.wx-radar", radarView(p, { onPick: openPoint }))))
+  .add("/radar", needPlace(async (p, s) => h("div.page.wx-radar", (await M.radar()).radarView(p, { onPick: openPoint, tz: s?.fc?.timezone }))))
   .add("/tv", needPlace(tvPage))
   .add("/car", needPlace(carPage))
   .add("/watch", needPlace(watchPage))
   .add("/compact", needPlace(compactPage))
-  .add("/maps", needPlace((p, s, prm, q) => h("div.page.wx-radar", mapsPage(p, q, { onPick: openPoint, tz: s?.fc?.timezone }))))
+  .add("/maps", needPlace(async (p, s, prm, q) => h("div.page.wx-radar", (await M.maps()).mapsPage(p, q, { onPick: openPoint, tz: s?.fc?.timezone }))))
   .add("/astro", needPlace(astroPage))
   .add("/garden", needPlace(gardenPage))
   .add("/records", needPlace(recordsPage))
@@ -220,7 +269,7 @@ async function openPoint(lat, lon) {
   const { reverse } = await import("./api.js");
   toast("Getting the forecast there…");
   const r = await reverse(lat, lon);
-  places.setTemp({ name: r.name || `${lat.toFixed(2)}, ${lon.toFixed(2)}`, admin: r.admin, country: r.country, lat, lon });
+  places.setTemp({ name: r.name || `${lat.toFixed(2)}, ${places.lonFix(lon).toFixed(2)}`, admin: r.admin, country: r.country, lat, lon });
   go("#/");
 }
 
@@ -287,10 +336,11 @@ registerCommand({ id: "wx:share", label: "Share this forecast", icon: "share", r
 registerCommand({ id: "wx:messenger", label: "Send forecast in FreeMessenger", icon: "chat", run: messengerCurrent });
 registerCommand({ id: "wx:notify", label: "Weather alert notifications on/off", icon: "warning", run: async () => { if (notifyOn()) { store.set("notify", false); toast("Alert notifications off."); } else if (await enableNotify()) toast("Alert notifications on."); } });
 registerCommand({ id: "wx:play", label: "Radar / map: play / pause", icon: "play", key: "Space", run: () => radarDo((r) => r.toggle()) });
+registerCommand({ id: "wx:tour", label: "Show the FreeWeather tour", icon: "info", keywords: ["help", "onboarding", "getting started", "intro"], run: () => { if (route() !== "home" && route() !== "places") go("#/"); setTimeout(() => startTour(true), 500); } });
 registerCommand({ id: "wx:card", label: "Share a weather card image", icon: "photo", keywords: ["picture", "screenshot", "instagram"], run: () => { const p = places.current(), s = p && data.get(p); if (s) import("./sharecard.js").then((m) => m.shareCardDialog(p, s)); } });
 registerCommand({ id: "wx:speak", label: "Read the forecast aloud", icon: "volume", keywords: ["speech", "screen reader", "accessibility", "tts"], run: () => { const p = places.current(), s = p && data.get(p); if (s) import("./a11y.js").then((m) => m.speak(m.fullSummary(p, s))); } });
 registerCommand({ id: "wx:sonify", label: "Hear the temperature graph", icon: "music", keywords: ["sonify", "audio", "blind", "accessibility"], run: () => { const p = places.current(), s = p && data.get(p); if (s) import("./a11y.js").then((m) => m.sonify(s.fc, 24)); } });
-registerCommand({ id: "wx:activity", label: "New custom activity", icon: "add", keywords: ["best time", "thresholds", "tennis", "kite"], run: () => import("./settings-ui.js").then((m) => m.activityDialog()).then((ok) => { if (ok) go("#/activities"); }) });
+registerCommand({ id: "wx:activity", label: "New custom activity", icon: "add", keywords: ["best time", "thresholds", "tennis", "kite"], run: () => M.settings().then((m) => m.activityDialog()).then((ok) => { if (ok) go("#/activities"); }) });
 registerCommand({ id: "wx:commute", label: "Set commute times", icon: "car", keywords: ["work", "leave", "travel"], run: () => import("./settings-ui.js").then((m) => m.commuteDialog()).then(() => router.render()) });
 registerCommand({ id: "wx:voice", label: "Summary personality: plain / friendly / snarky / formal", icon: "chat", keywords: ["carrot", "tone", "funny", "voice"], run: () => { const v = ["plain", "friendly", "snarky", "formal"], i = v.indexOf(store.get("voice", "plain")); store.set("voice", v[(i + 1) % 4]); toast("Personality: " + v[(i + 1) % 4]); router.render(); } });
 registerCommand({ id: "wx:clock", label: "Switch 12 / 24-hour clock", icon: "timer", keywords: ["time format", "am pm"], run: () => { const c = store.get("clock", "auto"), n = c === "24" ? "12" : "24"; store.set("clock", n); toast(n + "-hour clock"); router.render(); } });
@@ -380,6 +430,12 @@ main.addEventListener("touchend", (e) => {
 }, { passive: true });
 
 /* ------------------------------------------------------------- settings */
+// A placeholder that fills in once a lazily loaded module arrives.
+function lazySlot(load, build) {
+  const slot = h("div.stack.lazy-slot");
+  load().then((m) => slot.replaceChildren(...[].concat(build(m)))).catch(() => {});
+  return slot;
+}
 extraSettings.weather = () => {
   const u = store.get("units", {});
   const sel = (k, label) => h("label.field.grow", h("span", label), h("select.input", { onchange: (e) => { const v = store.get("units", {}); v[k] = e.target.value; store.set("units", v); router.render(); } },
@@ -394,11 +450,12 @@ extraSettings.weather = () => {
       sw("Animated weather scenes", "Off automatically on low-end devices and with reduced motion.", () => store.get("scene", true), (v) => { store.set("scene", v); router.render(); }),
       sw("Alert notifications", "New warnings while FreeWeather is open.", () => notifyOn(), async (v, i) => { if (v) i.checked = await enableNotify(); else store.set("notify", false); }),
       sw("Show my location in places", "", () => store.get("useGps", true), (v) => { store.set("useGps", v); router.render(); }),
-      ...weatherPrefRows(() => router.render()),
+      lazySlot(M.settings, (m) => m.weatherPrefRows(() => router.render())),
       h("label.field.grow", h("span", "Skin type (for sunburn times)"), h("select.input", { onchange: (e) => { const v = +e.target.value; store.set("skin", v ? { spf: 1, ...(store.get("skin", null) || {}), type: v } : null); router.render(); } },
         [["0", "Not set"], ["1", "I · very fair, always burns"], ["2", "II · fair, usually burns"], ["3", "III · medium, sometimes burns"], ["4", "IV · olive, rarely burns"], ["5", "V · brown, very rarely burns"], ["6", "VI · dark, almost never burns"]]
           .map(([v, l]) => h("option", { value: v, selected: String(store.get("skin", null)?.type || 0) === v }, l)))),
-      h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear saved forecasts?", "Offline copies of forecasts and history are deleted. Your places stay.", "Clear", true)) { await db.clear("cache"); toast("Saved forecasts cleared."); } } }, "Clear saved forecasts"),
+      h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear saved forecasts?", "Offline copies of forecasts and history are deleted. Your places stay.", "Clear", true)) { await clearCache(); toast("Saved forecasts cleared."); refresh(true); } } }, "Clear saved forecasts"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => { go("#/"); setTimeout(() => startTour(true), 500); } }, "Show the tour again"),
       h("div.about.small",
         h("strong", "Data & credits"),
         h("p", { html: 'Weather, air quality, pollen, marine, history and geocoding by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>, licensed <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (models from national weather services; air quality from <a href="https://atmosphere.copernicus.eu/" target="_blank" rel="noopener">CAMS / Copernicus</a>).' }),

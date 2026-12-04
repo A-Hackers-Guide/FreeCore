@@ -9,6 +9,7 @@ import { TileMap } from "./radar.js";
 import { grid, tropical } from "./api.js";
 import * as W from "./wx.js";
 import { tTime, tDay, store } from "./wx.js";
+import { lonInto, lonCovers } from "./tz.js";
 
 const OSM = (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
 const D2R = Math.PI / 180;
@@ -63,7 +64,9 @@ export function mapsPage(place, query = {}, { onPick, tz } = {}) {
   let showStorms = query.layer === "storms" || store.get("mapStorms", false);
   if (query.layer === "storms") layer = store.get("mapLayer", "wind");
   let data = null, aq = null, ti = 0, playing = false, timer = 0, sat = null, loadingNow = false, lastFetch = 0, stormMarkers = [];
-  const still = device.lowEnd || document.documentElement.hasAttribute("data-reducemotion");
+  // Reduced motion (or a slow device): static wind arrows instead of moving particles.
+  const isStill = () => device.lowEnd || document.documentElement.hasAttribute("data-reducemotion");
+  let still = isStill();
 
   // UI.
   const status = h("span.small.muted.map-status");
@@ -74,11 +77,13 @@ export function mapsPage(place, query = {}, { onPick, tz } = {}) {
   const time = h("strong.radar-time", "Loading…");
   const slider = h("input.range", { type: "range", min: "0", max: "47", value: "0", "aria-label": "Forecast hour", oninput: () => { ti = +slider.value; paint(); } });
   const playBtn = iconBtn("play", "Play", () => toggle(), "fill");
+  // Text alternative: the value at the place's pin for the hour shown.
+  const readout = h("p.tmap-ui.map-readout.small", { role: "status", "aria-live": "polite" });
   const bar = h("div.tmap-ui.radar-bar", playBtn, h("div.radar-tl", time, slider), status);
   const zoom = h("div.tmap-ui.radar-zoom", iconBtn("add", "Zoom in", () => map.zoomBy(1)), iconBtn("remove", "Zoom out", () => map.zoomBy(-1)), iconBtn("myLocation", "Back to " + place.name, () => map.setView(place.lat, place.lon, 5)));
   const legend = h("div.tmap-ui.map-legend");
   const credit = h("div.tmap-ui.radar-credit");
-  box.append(chips, zoom, legend, bar, credit);
+  box.append(chips, zoom, legend, readout, bar, credit);
 
   function setLayer(id) {
     layer = id; store.set("mapLayer", id); drawChips();
@@ -117,8 +122,9 @@ export function mapsPage(place, query = {}, { onPick, tz } = {}) {
   }
   function inside(v, d) {
     if (!d) return false;
-    const B = d.box, sv = v.lon1 - v.lon0, sb = B.lon1 - B.lon0;
-    return v.lat0 >= B.lat0 - 0.01 && v.lat1 <= B.lat1 + 0.01 && v.lon0 >= B.lon0 - 0.01 && v.lon1 <= B.lon1 + 0.01 && sv / sb > 0.35;
+    const B = d.box, sv = Math.min(360, v.lon1 - v.lon0), sb = B.lon1 - B.lon0;
+    // Longitudes may be unwrapped (a view across the ±180° meridian runs 170…190).
+    return v.lat0 >= B.lat0 - 0.01 && v.lat1 <= B.lat1 + 0.01 && lonCovers(B, v) && (sb >= 359 || sv / sb > 0.35);
   }
   let fetchT = 0;
   function ensureData(now = false) {
@@ -136,7 +142,7 @@ export function mapsPage(place, query = {}, { onPick, tz } = {}) {
     const pad = 0.25, dLat = v.lat1 - v.lat0, dLon = v.lon1 - v.lon0;
     const snap = (x, s) => Math.round(x / s) * s, st = dLon > 60 ? 2 : dLon > 15 ? 0.5 : 0.1;
     const b = { lat0: Math.max(-84, snap(v.lat0 - dLat * pad, st)), lat1: Math.min(84, snap(v.lat1 + dLat * pad, st)), lon0: snap(v.lon0 - dLon * pad, st), lon1: snap(v.lon1 + dLon * pad, st) };
-    if (b.lon1 - b.lon0 > 360) { b.lon0 = -180; b.lon1 = 180; }
+    if (b.lon1 - b.lon0 >= 360) { b.lon0 = -180; b.lon1 = 180; }
     const aspect = (b.lon1 - b.lon0) / Math.max(1, b.lat1 - b.lat0);
     b.nx = Math.max(4, Math.min(12, Math.round(Math.sqrt(64 * aspect)))); b.ny = Math.max(4, Math.min(12, Math.floor(64 / b.nx)));
     loadingNow = true; lastFetch = Date.now(); status.textContent = "Loading…";
@@ -146,7 +152,8 @@ export function mapsPage(place, query = {}, { onPick, tz } = {}) {
       status.textContent = "";
       prepWind(); resetParticles(); paint();
     } catch (e) {
-      status.textContent = navigator.onLine === false ? "Offline" : "Map data unavailable";
+      status.textContent = navigator.onLine === false ? "Offline: map data needs a connection" : e?.status === 429 ? "Busy, retrying soon…" : "Map data unavailable";
+      if (e?.status === 429 && box.isConnected) ensureData(false);
     } finally { loadingNow = false; }
   }
 
@@ -155,24 +162,32 @@ export function mapsPage(place, query = {}, { onPick, tz } = {}) {
   function sampler(d, name, t) {
     if (!d || !d.v[name]) return null;
     const { box: B, time } = d, n = B.nx * B.ny, arr = d.v[name], off = Math.min(t, time.length - 1) * n;
+    const full = B.lon1 - B.lon0 >= 359.9;
     return (lat, lon) => {
-      const gx = ((lon - B.lon0) / (B.lon1 - B.lon0)) * (B.nx - 1), gy = ((lat - B.lat0) / (B.lat1 - B.lat0)) * (B.ny - 1);
+      lon = lonInto(lon, B.lon0, B.lon1);
+      let gx = ((lon - B.lon0) / (B.lon1 - B.lon0)) * (B.nx - 1);
+      if (full) gx = Math.max(0, Math.min(B.nx - 1, gx));
+      const gy = ((lat - B.lat0) / (B.lat1 - B.lat0)) * (B.ny - 1);
       if (gx < 0 || gy < 0 || gx > B.nx - 1 || gy > B.ny - 1) return NaN;
       const i = Math.min(B.nx - 2, Math.floor(gx)), j = Math.min(B.ny - 2, Math.floor(gy)), fx = gx - i, fy = gy - j;
       const a = arr[off + j * B.nx + i], b = arr[off + j * B.nx + i + 1], c = arr[off + (j + 1) * B.nx + i], e = arr[off + (j + 1) * B.nx + i + 1];
       return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + e * fx) * fy;
     };
   }
-  // u/v (km/h, east / north) per grid point for the current hour.
-  let U = null, V = null;
+  // u/v (km/h, east / north) per grid point for the current hour, interleaved.
+  let U = null, V = null, UV = null, prepKey = "";
   function prepWind() {
     if (!data) return;
     const n = data.box.nx * data.box.ny, t = Math.min(ti, data.time.length - 1), off = t * n;
+    const k = t + "|" + data.time[0] + "|" + n + "|" + data.box.lon0 + "|" + data.box.lat0;
+    if (k === prepKey && UV) return;
+    prepKey = k;
     U = { ...data, v: { u: new Float32Array(n) } }; V = { ...data, v: { v: new Float32Array(n) } };
     U.time = V.time = [0];
+    UV = new Float32Array(n * 2);
     for (let p = 0; p < n; p++) {
       const s = data.v.wind_speed_10m[off + p], d = data.v.wind_direction_10m[off + p] * D2R;
-      U.v.u[p] = -s * Math.sin(d); V.v.v[p] = -s * Math.cos(d);
+      U.v.u[p] = UV[p * 2] = -s * Math.sin(d); V.v.v[p] = UV[p * 2 + 1] = -s * Math.cos(d);
     }
   }
 
@@ -186,6 +201,22 @@ export function mapsPage(place, query = {}, { onPick, tz } = {}) {
     }
     paintField();
     if (layer === "wind") { prepWind(); if (still) paintArrows(); } else clearParts();
+    readPlace(d);
+    kick();
+  }
+  // "Wind at Paris: 24 km/h from the SW" for screen readers and anyone who
+  // can't tell the colours apart.
+  function readPlace(d) {
+    if (layer === "sat" || !d) { readout.textContent = layer === "sat" ? "Satellite picture: true colour, from yesterday." : ""; return; }
+    const name = VAR[layer], f = sampler(d, name, ti), v = f ? f(place.lat, place.lon) : NaN;
+    if (isNaN(v)) { readout.textContent = ""; return; }
+    const t = Math.min(ti, d.time.length - 1), when = `${tDay(d.time[t], tz)} ${tTime(d.time[t], tz)}`;
+    let txt;
+    if (layer === "wind") {
+      const fu = sampler(U, "u", 0), fv = sampler(V, "v", 0), u = fu ? fu(place.lat, place.lon) : 0, w = fv ? fv(place.lat, place.lon) : 0;
+      txt = `Wind at ${place.name}: ${W.W(v)} from the ${W.dirName((Math.atan2(-u, -w) / D2R + 360) % 360)}`;
+    } else txt = `${LAYERS.find((x) => x[0] === layer)[1]} at ${place.name}: ${LEGEND[layer]().label(Math.round(v * 10) / 10)}`;
+    readout.textContent = `${txt} · ${when}`;
   }
   function paintField() {
     const w = mapEl.clientWidth, hh = mapEl.clientHeight, d = cur();
@@ -210,13 +241,33 @@ export function mapsPage(place, query = {}, { onPick, tz } = {}) {
   }
 
   /* ---------- wind particles ---------- */
-  let P = [], raf = 0;
+  // Particles live in typed arrays (x, y, age) and the per-pixel-row latitude
+  // is a lookup table rebuilt on move/resize, so a frame does no trig and
+  // allocates nothing: ~3× less main-thread time on a throttled phone.
+  let PX = new Float32Array(0), PY = new Float32Array(0), PA = new Uint8Array(0), NP = 0, raf = 0, rowLat = new Float32Array(0), viewKey = "";
   const pctx = parts.getContext("2d");
   function resetParticles() {
+    still = isStill();
     const w = mapEl.clientWidth, hh = mapEl.clientHeight;
     parts.width = w; parts.height = hh;
-    const n = layer === "wind" && !still ? Math.round(Math.min(device.lowEnd ? 500 : 1600, (w * hh) / 500)) : 0;
-    P = Array.from({ length: n }, () => ({ x: Math.random() * w, y: Math.random() * hh, age: Math.random() * 80 | 0 }));
+    NP = layer === "wind" && !still ? Math.round(Math.min(device.lowEnd ? 500 : 1600, (w * hh) / 500)) : 0;
+    PX = new Float32Array(NP); PY = new Float32Array(NP); PA = new Uint8Array(NP);
+    for (let i = 0; i < NP; i++) { PX[i] = Math.random() * w; PY[i] = Math.random() * hh; PA[i] = (Math.random() * 80) | 0; }
+    viewKey = "";
+    kick();
+  }
+  // The particle loop only runs while it has something to animate (wind layer,
+  // motion allowed, data loaded, tab visible); otherwise it stops and is
+  // restarted by kick() instead of spinning 60 times a second for nothing.
+  function kick() { if (!raf && box.isConnected) raf = requestAnimationFrame(frame); }
+  const onVis = () => { if (!box.isConnected) { document.removeEventListener("visibilitychange", onVis); return; } if (!document.hidden) kick(); };
+  document.addEventListener("visibilitychange", onVis);
+  function viewLUT(w, hh, ws, top) {
+    const k = w + "|" + hh + "|" + ws + "|" + top;
+    if (k === viewKey) return;
+    viewKey = k;
+    rowLat = new Float32Array(hh + 1);
+    for (let y = 0; y <= hh; y++) rowLat[y] = unproject(0, (top + y) / ws).lat;
   }
   function clearParts() { pctx.clearRect(0, 0, parts.width, parts.height); }
   function windAt(x, y, ws, left, top, fu, fv) {
@@ -224,21 +275,34 @@ export function mapsPage(place, query = {}, { onPick, tz } = {}) {
     return [fu(ll.lat, ll.lon), fv(ll.lat, ll.lon)];
   }
   function frame() {
+    if (!box.isConnected) { cancelAnimationFrame(raf); clearInterval(timer); ro.disconnect(); return; }
+    if (layer !== "wind" || still || !UV || !NP || document.hidden) { raf = 0; return; }
     raf = requestAnimationFrame(frame);
-    if (!box.isConnected) { cancelAnimationFrame(raf); clearInterval(timer); return; }
-    if (layer !== "wind" || still || !U || !P.length || document.hidden) return;
     const w = parts.width, hh = parts.height, ws = 256 * 2 ** map.z, left = map.x * ws - w / 2, top = map.y * ws - hh / 2;
-    const fu = sampler(U, "u", 0), fv = sampler(V, "v", 0);
+    viewLUT(w, hh, ws, top);
+    const B = data.box, nx = B.nx, ny = B.ny, spanLon = B.lon1 - B.lon0, spanLat = B.lat1 - B.lat0, full = spanLon >= 359.9;
+    const kx = (nx - 1) / spanLon, ky = (ny - 1) / spanLat, lonPerPx = 360 / ws, lon0 = (left / ws) * 360 - 180;
     pctx.globalCompositeOperation = "destination-in"; pctx.fillStyle = "rgba(0,0,0,.92)"; pctx.fillRect(0, 0, w, hh);
     pctx.globalCompositeOperation = "source-over";
     pctx.strokeStyle = "rgba(255,255,255,.9)"; pctx.lineWidth = 1.4; pctx.beginPath();
-    for (const p of P) {
-      const [u, v] = windAt(p.x, p.y, ws, left, top, fu, fv);
-      if (isNaN(u) || p.age++ > 90) { p.x = Math.random() * w; p.y = Math.random() * hh; p.age = 0; continue; }
-      const nx = p.x + u * 0.045, ny = p.y - v * 0.045;
-      pctx.moveTo(p.x, p.y); pctx.lineTo(nx, ny);
-      p.x = nx; p.y = ny;
-      if (p.x < 0 || p.y < 0 || p.x > w || p.y > hh) { p.x = Math.random() * w; p.y = Math.random() * hh; p.age = 0; }
+    for (let i = 0; i < NP; i++) {
+      const x = PX[i], y = PY[i];
+      let lon = lon0 + x * lonPerPx;
+      if (lon < B.lon0) lon += 360; else if (lon > B.lon1) lon -= 360;
+      let gx = (lon - B.lon0) * kx;
+      if (full) gx = gx < 0 ? 0 : gx > nx - 1 ? nx - 1 : gx;
+      const gy = (rowLat[y | 0] - B.lat0) * ky;
+      if (!(gx >= 0 && gy >= 0 && gx <= nx - 1 && gy <= ny - 1) || PA[i]++ > 90) { PX[i] = Math.random() * w; PY[i] = Math.random() * hh; PA[i] = 0; continue; }
+      const ix = gx < nx - 1 ? gx | 0 : nx - 2, iy = gy < ny - 1 ? gy | 0 : ny - 2, fx = gx - ix, fy = gy - iy;
+      const a = (iy * nx + ix) * 2, c = a + nx * 2;
+      const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+      const u = UV[a] * w00 + UV[a + 2] * w10 + UV[c] * w01 + UV[c + 2] * w11;
+      const v = UV[a + 1] * w00 + UV[a + 3] * w10 + UV[c + 1] * w01 + UV[c + 3] * w11;
+      if (u !== u) { PX[i] = Math.random() * w; PY[i] = Math.random() * hh; PA[i] = 0; continue; } // NaN: no data there
+      const nxp = x + u * 0.045, nyp = y - v * 0.045;
+      pctx.moveTo(x, y); pctx.lineTo(nxp, nyp);
+      if (nxp < 0 || nyp < 0 || nxp >= w || nyp >= hh) { PX[i] = Math.random() * w; PY[i] = Math.random() * hh; PA[i] = 0; }
+      else { PX[i] = nxp; PY[i] = nyp; }
     }
     pctx.stroke();
   }
@@ -288,10 +352,12 @@ export function mapsPage(place, query = {}, { onPick, tz } = {}) {
     const txt = isNaN(v) ? `${ll.lat.toFixed(2)}, ${ll.lon.toFixed(2)}` : `${LAYERS.find((x) => x[0] === layer)[1]}: ${layer === "wind" ? W.W(v) : L().label(Math.round(v * 10) / 10)}`;
     toast(txt, { action: "Forecast here", onAction: () => onPick && onPick(ll.lat, ll.lon) });
   });
-  new ResizeObserver(() => { paintField(); resetParticles(); if (still && layer === "wind") paintArrows(); }).observe(mapEl);
+  let roSeen = false;
+  const ro = new ResizeObserver(() => { if (!box.isConnected) { if (roSeen) ro.disconnect(); return; } roSeen = true; paintField(); resetParticles(); if (still && layer === "wind") paintArrows(); });
+  ro.observe(mapEl);
   box.map = map; box.toggle = toggle; box.step = (dlt) => { const d = cur(); if (!d) return; ti = (ti + dlt + d.time.length) % d.time.length; slider.value = String(ti); paint(); };
   setLayer(layer);
   storms();
-  raf = requestAnimationFrame(frame);
+  kick();
   return box;
 }

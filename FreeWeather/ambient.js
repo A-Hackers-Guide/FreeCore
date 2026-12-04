@@ -9,6 +9,7 @@ import { wxIcon, loading } from "./ui.js";
 import { umbrellaAdvice, wearAdvice, sunscreenAdvice } from "./insights.js";
 import { moon } from "./wx.js";
 import * as places from "./places.js";
+import { sunFor } from "./tz.js";
 
 const PAL = {
   clear: [[255, 190, 90], [80, 160, 255], [255, 120, 160]], mostly: [[255, 200, 120], [90, 150, 230], [160, 200, 255]],
@@ -87,7 +88,7 @@ export function glancePage(place, s) {
       card("gl-hours", "#/charts?range=24h", h("strong", "Next hours"), h("div.gl-hrs", nextHours(fc, 9).filter((_, i) => i % 2 === 0).map((r, i) => h("div", h("span.small.muted", i ? tHour(r.t, tz) : "Now"), wxIcon(r.weather_code, !!r.is_day, "sm"), h("strong.small", T(r.temperature_2m)))))),
       card("gl-week", "#/full", h("strong", "Week"), h("div.gl-hrs", [1, 2, 3, 4, 5].map((k) => d0 + k).filter((d) => d < dl.time.length).map((d) => h("div", h("span.small.muted", tDay(dl.time[d], tz)), wxIcon(dl.weather_code[d], true, "sm"), h("strong.small", T(dl.temperature_2m_max[d])))))),
       wear ? card("gl-wear", "#/full", h("strong", "Wear"), h("div.small", wear.text)) : null,
-      card("gl-sun", "#/astro", h("strong", "Sun & moon"), h("div.small", `Sunrise ${tTime(dl.sunrise[d0], tz)} · Sunset ${tTime(dl.sunset[d0], tz)}`), h("div.small.muted", `${m.name}, ${Math.round(m.illum * 100)}% lit`), sun ? h("div.small.muted", "Sunscreen: " + sun.word) : null),
+      card("gl-sun", "#/astro", h("strong", "Sun & moon"), h("div.small", (() => { const su = sunFor(dl, d0); return su.kind === "normal" ? `Sunrise ${tTime(su.rise, tz)} · Sunset ${tTime(su.set, tz)}` : su.kind === "night" ? "Polar night" : su.kind === "day" ? "Midnight sun" : ""; })()), h("div.small.muted", `${m.name}, ${Math.round(m.illum * 100)}% lit`), sun ? h("div.small.muted", "Sunscreen: " + sun.word) : null),
       all.length > 1 ? card("gl-places", "#/places", h("strong", "Places"), h("div.gl-pl", all.map((p) => h("span.small", p.name)))) : null),
     h("p.small.muted", "A widget-style board. Install FreeWeather and open Glance for a home-screen feel; on a TV or tablet stand, try the ambient clock."));
   return el;

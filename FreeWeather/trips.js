@@ -3,6 +3,7 @@
 // functions (tested in tests/); trips-ui.js does the screens and storage
 // (localStorage freeweather.trips).
 import { normalsWindow } from "./history.js";
+import { offsetFn } from "./tz.js";
 
 export const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 export function daysBetween(start, end, max = 60) {
@@ -19,8 +20,8 @@ export function daysBetween(start, end, max = 60) {
 export function tripDays(dates, fc, rows) {
   const byDate = new Map();
   if (fc?.daily?.time) {
-    const off = fc.utc_offset_seconds || 0;
-    fc.daily.time.forEach((t, k) => byDate.set(isoDay((t + off) * 1000), k));
+    const off = offsetFn(fc); // DST-aware: a local midnight + the offset of that day
+    fc.daily.time.forEach((t, k) => byDate.set(isoDay((t + off(t)) * 1000), k));
   }
   return dates.map((date) => {
     const k = byDate.get(date);

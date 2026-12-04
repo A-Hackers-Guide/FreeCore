@@ -5,6 +5,8 @@
 // arrives and every few minutes while FreeWeather is open.
 // Values are kept in base units: °C, mm, cm, km/h, %, UV index, US AQI.
 
+import { offsetFn, localMidnight, localHourAt, localDayNum, atLocal, nextMidnight } from "./tz.js";
+
 export const METRICS = [
   { id: "temp_below", label: "Temperature below", key: "temperature_2m", op: "<", kind: "temp", def: 0 },
   { id: "temp_above", label: "Temperature above", key: "temperature_2m", op: ">", kind: "temp", def: 30 },
@@ -40,16 +42,17 @@ export const PRESETS = [
 
 const test = (op, v, x) => (op === "<" ? v < x : op === "<=" ? v <= x : op === ">" ? v > x : v >= x);
 
-// Hour range [from, to) (unix s) a window covers.
+// Hour range [from, to) (unix s) a window covers. `offset`: the place's UTC
+// offset in seconds, or a ts → offset function (tz.js offsetFn) so "tonight"
+// and "tomorrow" stay right across a daylight-saving change (23 / 25 h days).
 export function windowRange(w, now, offset) {
-  const localDayStart = (t) => Math.floor((t + offset) / 86400) * 86400 - offset;
   if (w === "tonight") {
-    const d0 = localDayStart(now), hr = ((now + offset) % 86400) / 3600;
+    const d0 = localMidnight(now, offset), hr = localHourAt(now, offset);
     // After midnight (before 6:00) "tonight" is the rest of this night.
-    if (hr < 6) return [now, d0 + 8 * 3600];
-    return [Math.max(now, d0 + 18 * 3600), d0 + 32 * 3600];
+    if (hr < 6) return [now, atLocal(d0, 8, offset)];
+    return [Math.max(now, atLocal(d0, 18, offset)), atLocal(d0, 32, offset)];
   }
-  if (w === "tomorrow") { const d1 = localDayStart(now) + 86400; return [d1, d1 + 86400]; }
+  if (w === "tomorrow") { const d1 = nextMidnight(now, offset); return [d1, nextMidnight(d1, offset)]; }
   const n = +w.slice(1) || 12;
   return [now - 1800, now + n * 3600];
 }
@@ -59,7 +62,7 @@ export function evaluate(rule, fc, aq, now = Date.now() / 1000) {
   const m = metricById(rule.metric);
   const src = m.air ? aq?.hourly : fc?.hourly;
   if (!src?.time || !src[m.key]) return null;
-  const off = fc?.utc_offset_seconds ?? aq?.utc_offset_seconds ?? 0;
+  const off = offsetFn(fc?.hourly ? fc : aq || fc);
   const [a, b] = windowRange(rule.window, now, off);
   const value = m.kind === "none" ? m.def : +rule.value;
   for (let i = 0; i < src.time.length; i++) {
@@ -82,7 +85,7 @@ export function describe(rule, f = {}) {
 
 // Which rules fire now, de-duplicated per rule + place + local day.
 export function due(rules, place, fc, aq, fired = {}, now = Date.now() / 1000) {
-  const off = fc?.utc_offset_seconds || 0, day = Math.floor((now + off) / 86400);
+  const day = localDayNum(now, offsetFn(fc || {}));
   const out = [];
   for (const r of rules) {
     if (r.on === false) continue;

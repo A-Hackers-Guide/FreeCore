@@ -6,8 +6,9 @@ import { h, clear } from "../core/core.js";
 import * as W from "./wx.js";
 import { T, P, tDay, tDate, tHour, store } from "./wx.js";
 import { multiModel, ensemble, previousRuns } from "./api.js";
+import { offsetFn, localHourAt } from "./tz.js";
 import { MODELS, ENSEMBLES, splitModels, dayConfidence, members, bands, dailyProbability, forecastChanges, stats } from "./models.js";
-import { chart } from "./charts.js";
+import { chart, chartTable } from "./charts.js";
 import { pageHead, placeLine, loading, empty, seg, wxIcon, wxFmt } from "./ui.js";
 
 const COLORS = ["#7a4dff", "#e5484d", "#1fa463", "#f08c2e", "#0b8fd6", "#c2185b", "#8d6e63"];
@@ -98,10 +99,10 @@ async function drawEnsemble(place, box) {
     const rain = members(hr, "precipitation").map((m) => m.slice(i0));
     if (temp.length < 3) { clear(body).append(empty("info", "No ensemble here", "")); return; }
     const b = bands(temp);
-    const wet = dailyProbability(times, rain, e.utc_offset_seconds || 0, "sum", (x) => x >= 1);
-    const heavy = dailyProbability(times, rain, e.utc_offset_seconds || 0, "sum", (x) => x >= 10);
-    const frost = dailyProbability(times, temp, e.utc_offset_seconds || 0, "min", (x) => x <= 0);
-    const hot = dailyProbability(times, temp, e.utc_offset_seconds || 0, "max", (x) => x >= 30);
+    const wet = dailyProbability(times, rain, offsetFn(e), "sum", (x) => x >= 1);
+    const heavy = dailyProbability(times, rain, offsetFn(e), "sum", (x) => x >= 10);
+    const frost = dailyProbability(times, temp, offsetFn(e), "min", (x) => x <= 0);
+    const hot = dailyProbability(times, temp, offsetFn(e), "max", (x) => x >= 30);
     const tz = e.timezone;
     const pct = (x) => Math.round(x * 100) + "%";
     const cellP = (x) => h("td", h("span.pbar", { style: { "--p": x * 100 + "%" } }, pct(x)));
@@ -121,9 +122,11 @@ async function drawEnsemble(place, box) {
 
 // Percentile plume on a canvas with a hover readout.
 function plume(times, b, mem, tz) {
-  const wrap = h("div.plume", { tabindex: "0", role: "img", "aria-label": "Ensemble temperature plume. Use the arrow keys to read values.", dataset: { nav: "off" } });
-  const cv = h("canvas"), tip = h("div.wx-tip", { hidden: true });
-  wrap.append(cv, tip);
+  const md = b[0.5].filter((x) => x != null);
+  const wrap = h("div.plume", { tabindex: "0", role: "group", "aria-roledescription": "chart", "aria-label": `Ensemble temperature plume: most likely ${md.length ? T(Math.min(...md)) + " to " + T(Math.max(...md)) : "unknown"} over ${Math.round(times.length / 24)} days. Use the arrow keys to read values, or open the table below.`, dataset: { nav: "off" } });
+  const cv = h("canvas", { "aria-hidden": "true" }), tip = h("div.wx-tip", { hidden: true }), live = h("div.sr-only", { role: "status", "aria-live": "polite" });
+  wrap.append(cv, tip, live);
+  const offAt = offsetFn({ timezone: tz });
   const val = (x) => (x == null ? null : W.tempVal(x));
   let hover = -1, Wd = 0, Hh = 220;
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || "#888";
@@ -144,7 +147,7 @@ function plume(times, b, mem, tz) {
     for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) { const y = Y(v); g.beginPath(); g.moveTo(pad.l, y); g.lineTo(Wd - pad.r, y); g.stroke(); g.fillText(Math.round(v) + "°", 2, y + 4); }
     // Day lines and labels.
     times.forEach((t, i) => {
-      const hr = +new Intl.DateTimeFormat("en-GB", { hour: "numeric", hourCycle: "h23", timeZone: tz || undefined }).format(t * 1000);
+      const hr = localHourAt(t, offAt); // (was a new Intl formatter per hour, per draw)
       if (hr === 0 && i) { g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(X(i), pad.t); g.lineTo(X(i), Hh - pad.b); g.stroke(); }
       if (hr === 12 && X(i) > pad.l + 10 && X(i) < Wd - 20) { g.fillStyle = css("--muted"); g.fillText(tDay(t, tz), X(i) - 10, Hh - 6); }
     });
@@ -169,17 +172,29 @@ function plume(times, b, mem, tz) {
       const q = (p) => (b[p][hover] == null ? "–" : T(b[p][hover]));
       tip.hidden = false;
       tip.replaceChildren(h("strong", `${tDay(times[hover], tz)} ${tHour(times[hover], tz)}`), h("div", `Most likely ${q(0.5)}`), h("div.small", `Range ${q(0.1)} – ${q(0.9)}`));
+      live.textContent = `${tDay(times[hover], tz)} ${tHour(times[hover], tz)}: most likely ${q(0.5)}, range ${q(0.1)} to ${q(0.9)}`;
       const x = X(hover); tip.style.left = Math.min(Wd - 150, Math.max(0, x + 10)) + "px"; tip.style.top = "8px";
     } else tip.hidden = true;
   }
   const at = (cx) => { const r = wrap.getBoundingClientRect(); return Math.max(0, Math.min(times.length - 1, Math.round(((cx - r.left - 34) / (r.width - 42)) * (times.length - 1)))); };
   wrap.addEventListener("pointermove", (e) => { hover = at(e.clientX); draw(); });
   wrap.addEventListener("pointerleave", () => { hover = -1; draw(); });
-  wrap.addEventListener("keydown", (e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); hover = Math.max(0, Math.min(times.length - 1, (hover < 0 ? 0 : hover) + (e.key === "ArrowRight" ? 3 : -3))); draw(); } });
+  wrap.addEventListener("keydown", (e) => {
+    let to = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") to = (hover < 0 ? 0 : hover) + (e.key === "ArrowRight" ? 3 : -3);
+    else if (e.key === "Home") to = 0; else if (e.key === "End") to = times.length - 1;
+    if (to == null) return;
+    e.preventDefault(); e.stopPropagation(); hover = Math.max(0, Math.min(times.length - 1, to)); draw();
+  });
   wrap.addEventListener("blur", () => { hover = -1; draw(); });
-  const ro = new ResizeObserver(() => { if (!wrap.isConnected) { ro.disconnect(); return; } draw(); });
+  let seen = false;
+  const ro = new ResizeObserver(() => { if (!wrap.isConnected) { if (seen) ro.disconnect(); return; } seen = true; draw(); });
   ro.observe(wrap);
-  return wrap;
+  // The same numbers as a table, every 6 hours.
+  const idx = times.map((t, i) => i).filter((i) => localHourAt(times[i], offAt) % 6 === 0);
+  const series = [["Most likely", 0.5], ["Low (10%)", 0.1], ["High (90%)", 0.9]].map(([label, p]) => ({ label, values: idx.map((i) => b[p][i]), fmt: (v) => T(v) }));
+  const tbl = h("details.chart-table", { ontoggle: () => { if (tbl.open && tbl.children.length < 2) tbl.append(chartTable({ times: idx.map((i) => times[i]), series, when: (t) => `${tDay(t, tz)} ${tHour(t, tz)}` })); } }, h("summary.small", "Show as table"));
+  return h("div.wx-chart-wrap", wrap, tbl);
 }
 
 /* --------------------------------------------------------------- changes */

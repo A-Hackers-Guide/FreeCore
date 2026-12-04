@@ -3,7 +3,8 @@
 // few minutes while FreeWeather is open. Saved in localStorage
 // freeweather.rules (in suite backups); which ones already fired today in
 // freeweather.rulesFired.
-import { h, icon, iconBtn, dialog, toast, confirmDialog, uid, haptic, clear } from "../core/core.js";
+import { h, icon, iconBtn, dialog, toast, confirmDialog, uid, haptic, clear, notify } from "../core/core.js";
+import { withTabLock } from "./alerts.js";
 import * as W from "./wx.js";
 import { store, tTime, tDay } from "./wx.js";
 import { METRICS, WINDOWS, PRESETS, metricById, evaluate, describe, due, pruneFired, normalizeRule } from "./rules.js";
@@ -94,23 +95,26 @@ export function ruleAlerts(place, s) {
     text: `Your alert: ${describe(rule, f)}. First around ${tDay(hit.t, tz)} ${tTime(hit.t, tz)}.`, start: hit.t }));
 }
 
-// Notify new hits (once per rule, place and local day).
+// Notify new hits (once per rule, place and local day), in ONE tab only:
+// the check runs under a cross-tab lock and re-reads what already fired.
 export function checkRules(place, s) {
   if (!place || !s?.fc) return;
-  const rules = allRules();
-  if (!rules.length) return;
-  const fired = pruneFired(store.get("rulesFired", {}));
-  const fresh = due(rules, place, s.fc, s.aq, fired).filter((x) => x.fresh);
-  if (!fresh.length) return;
-  const f = fmts(), tz = s.fc.timezone;
-  for (const { rule, hit, key } of fresh.slice(0, 3)) {
-    fired[key] = Date.now();
-    const title = `${rule.name || "Your alert"} · ${place.name}`, body = `${describe(rule, f)}: around ${tDay(hit.t, tz)} ${tTime(hit.t, tz)}.`;
-    let shown = false;
-    if ("Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
-      try { const n = new Notification(title, { body, icon: "icon-192.png", badge: "icon-192.png", tag: "wx-rule-" + key }); n.onclick = () => { window.focus(); location.hash = "#/rules"; n.close(); }; shown = true; } catch {}
+  if (!allRules().length) return;
+  return withTabLock("rules", async () => {
+    const rules = allRules();
+    const fired = pruneFired(store.get("rulesFired", {}));
+    const fresh = due(rules, place, s.fc, s.aq, fired).filter((x) => x.fresh);
+    if (!fresh.length) return;
+    for (const { key } of fresh.slice(0, 3)) fired[key] = Date.now();
+    store.set("rulesFired", fired); // claim before showing, so no other tab repeats it
+    const f = fmts(), tz = s.fc.timezone;
+    for (const { rule, hit, key } of fresh.slice(0, 3)) {
+      const title = `${rule.name || "Your alert"} · ${place.name}`, body = `${describe(rule, f)}: around ${tDay(hit.t, tz)} ${tTime(hit.t, tz)}.`;
+      let shown = false;
+      if ("Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
+        try { shown = await notify(title, { body, tag: "wx-rule-" + key, url: location.href.split("#")[0] + "#/rules", fallback: false }); } catch {}
+      }
+      if (!shown) toast(`${title}: ${body}`, { ms: 9000, action: "View", onAction: () => { location.hash = "#/rules"; } });
     }
-    if (!shown) toast(`${title}: ${body}`, { ms: 9000, action: "View", onAction: () => { location.hash = "#/rules"; } });
-  }
-  store.set("rulesFired", fired);
+  });
 }

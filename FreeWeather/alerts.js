@@ -2,7 +2,7 @@
 // cold, frost, storms, gusts, heavy rain/snow, fog, UV, poor air), merged with
 // official NWS alerts for US places. Optional browser notifications while the
 // app is open (each alert is notified once).
-import { h, icon, toast } from "../core/core.js";
+import { h, icon, toast, notify } from "../core/core.js";
 import { T, W, P, S, D, tDay, tTime, store, usAqi, isStorm } from "./wx.js";
 import { dayIndex, hourIndex, nextHours } from "./model.js";
 
@@ -52,10 +52,12 @@ export function mergeAlerts(computed, official) {
   return [...(official || []), ...computed].filter((a, i, arr) => arr.findIndex((b) => b.id === a.id) === i);
 }
 
+export const levelWord = (l) => (l === "severe" ? "Severe" : l === "warning" ? "Warning" : "Advisory");
 export function alertBanner(a, { onOpen } = {}) {
+  // The level is written out (and has its own icon shape), not only coloured.
   return h("button.wx-alert." + a.level, { type: "button", onclick: onOpen },
-    h("span.ai", { html: icon(a.icon || "warning") }),
-    h("span.meta", h("strong", a.title, a.official ? h("span.badge", "Official") : null), h("span.small", a.text)),
+    h("span.ai", { html: icon(a.mine ? "flag" : a.level === "advisory" ? (a.icon || "info") : "warning") }),
+    h("span.meta", h("strong", h("span.lvl-tag." + a.level, a.mine ? "My alert" : levelWord(a.level)), " ", a.title, a.official ? h("span.badge", "Official") : null), h("span.small", a.text)),
     h("span", { html: icon("chevron"), class: "chev" }));
 }
 
@@ -78,17 +80,26 @@ export async function enableNotify() {
   if (p !== "granted") toast("Notifications weren't allowed.");
   return p === "granted";
 }
+// Run fn while holding a lock shared by every FreeWeather tab, so two open
+// tabs (or a tab and the installed app) never notify the same thing twice.
+// Inside, re-read what was already sent: the other tab may have just done it.
+export function withTabLock(name, fn) {
+  try { if (navigator.locks?.request) return navigator.locks.request("freeweather:" + name, () => fn()); } catch {}
+  return Promise.resolve().then(fn);
+}
 export function notifyNew(place, alerts) {
   if (!notifyOn()) return;
-  const seen = new Set(store.get("notified", []));
-  const fresh = alerts.filter((a) => LEVEL[a.level] >= 2 && !seen.has(place.id + "|" + a.id));
-  for (const a of fresh.slice(0, 3)) {
-    try {
-      const n = new Notification(`${a.title} · ${place.name}`, { body: a.text, icon: "icon-192.png", badge: "icon-192.png", tag: place.id + "|" + a.id });
-      n.onclick = () => { window.focus(); location.hash = "#/alerts"; n.close(); };
-    } catch {}
-    seen.add(place.id + "|" + a.id);
-  }
-  store.set("notified", [...seen].slice(-200));
+  return withTabLock("notify", async () => {
+    const seen = new Set(store.get("notified", []));
+    const fresh = alerts.filter((a) => LEVEL[a.level] >= 2 && !seen.has(place.id + "|" + a.id));
+    if (!fresh.length) return;
+    for (const a of fresh.slice(0, 3)) seen.add(place.id + "|" + a.id);
+    store.set("notified", [...seen].slice(-200)); // claim them before showing anything
+    const url = location.href.split("#")[0] + "#/alerts";
+    for (const a of fresh.slice(0, 3)) {
+      // Through the service worker where there is one (Android needs it).
+      try { await notify(`${a.title} · ${place.name}`, { body: a.text, tag: place.id + "|" + a.id, url, fallback: false }); } catch {}
+    }
+  });
 }
 export { hourIndex };

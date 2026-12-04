@@ -2,6 +2,7 @@
 // show: the current hour, the next-hours window, a plain-language summary
 // ("Rain starting in about 20 min"), pressure trend, daylight change...
 import { codeLabel, isWet, isSnowy, T, tTime, tDay, P, W, dur, tempVal, units } from "./wx.js";
+import { dayIndexAt } from "./tz.js";
 
 export const nowTs = () => Date.now() / 1000;
 
@@ -11,10 +12,10 @@ export function hourIndex(fc, ts = nowTs()) {
   if (i < 0) i = ts < t[0] ? 0 : t.length - 1;
   return i;
 }
+// Today's index in daily.time (local midnights, DST included). A saved
+// forecast that ran out of days gives its last day, not the first.
 export function dayIndex(fc, ts = nowTs()) {
-  const t = fc.daily.time; // local midnights
-  let i = t.findIndex((x) => x > ts) - 1;
-  return i < 0 ? 0 : i;
+  return dayIndexAt(fc.daily.time, ts).i;
 }
 export const H = (fc, k, i) => fc.hourly[k]?.[i];
 export const Dv = (fc, k, i) => fc.daily[k]?.[i];

@@ -3,6 +3,8 @@
 // per-unit overrides), sun position, moon phase, AQI / UV / pollen scales and
 // time formatting in the place's own time zone.
 import { settings, makeStore } from "../core/core.js";
+import * as U from "./units.js";
+import { offsetFn, localHourAt } from "./tz.js";
 
 export const store = makeStore("freeweather");
 
@@ -67,42 +69,31 @@ export const UNIT_OPTS = {
   pressure: [["auto", "Automatic"], ["hpa", "hPa"], ["inhg", "inHg"], ["mmhg", "mmHg"]],
   dist: [["auto", "Automatic"], ["km", "km"], ["mi", "miles"]],
 };
-export function units() {
-  const imp = settings.get("units") === "imperial";
-  const u = store.get("units", {});
-  const pick = (k, a, b) => (u[k] && u[k] !== "auto" ? u[k] : imp ? b : a);
-  return { temp: pick("temp", "c", "f"), wind: pick("wind", "kmh", "mph"), precip: pick("precip", "mm", "in"), pressure: pick("pressure", "hpa", "inhg"), dist: pick("dist", "km", "mi") };
-}
-export const tempVal = (c, u = units()) => (c == null ? null : u.temp === "f" ? c * 9 / 5 + 32 : c);
-export const T = (c, u) => (c == null || isNaN(c) ? "–" : Math.round(tempVal(c, u)) + "°");
-export const Tu = (c, u = units()) => (c == null ? "–" : Math.round(tempVal(c, u)) + (u.temp === "f" ? "°F" : "°C"));
-export const tempUnit = (u = units()) => (u.temp === "f" ? "°F" : "°C");
-export function beaufort(kmh) {
-  const lim = [1, 6, 12, 20, 29, 39, 50, 62, 75, 89, 103, 118];
-  let b = 0; while (b < lim.length && kmh >= lim[b]) b++;
-  return b;
-}
+export function units() { return U.resolveUnits(settings.get("units"), store.get("units", {})); }
+export const tempVal = (c, u = units()) => U.tempVal(c, u);
+export const T = (c, u = units()) => U.T(c, u);
+export const Tu = (c, u = units()) => U.Tu(c, u);
+export const tempUnit = (u = units()) => U.tempUnit(u);
+export const beaufort = U.beaufort;
 export const BFT = ["Calm", "Light air", "Light breeze", "Gentle breeze", "Moderate breeze", "Fresh breeze", "Strong breeze", "Near gale", "Gale", "Strong gale", "Storm", "Violent storm", "Hurricane force"];
-export function windVal(kmh, u = units()) {
-  if (kmh == null) return null;
-  return { kmh, mph: kmh / 1.609344, ms: kmh / 3.6, kn: kmh / 1.852, bft: beaufort(kmh) }[u.wind];
-}
-export const windUnit = (u = units()) => ({ kmh: "km/h", mph: "mph", ms: "m/s", kn: "kn", bft: "Bft" })[u.wind];
-export const W = (kmh, u = units()) => (kmh == null ? "–" : (u.wind === "ms" ? windVal(kmh, u).toFixed(1) : Math.round(windVal(kmh, u))) + " " + windUnit(u));
-export const P = (mm, u = units()) => (mm == null ? "–" : mm === 0 ? "0 " + (u.precip === "in" ? "in" : "mm") : u.precip === "in" ? (mm / 25.4).toFixed(mm > 0 && mm < 2.5 ? 2 : 1) + " in" : (mm < 10 && mm > 0 ? mm.toFixed(1) : Math.round(mm)) + " mm");
-export const precipVal = (mm, u = units()) => (mm == null ? null : u.precip === "in" ? mm / 25.4 : mm);
-export const precipUnit = (u = units()) => (u.precip === "in" ? "in" : "mm");
-export const S = (cm, u = units()) => (cm == null ? "–" : cm === 0 ? "0 " + (u.precip === "in" ? "in" : "cm") : u.precip === "in" ? (cm / 2.54).toFixed(cm < 25 ? 1 : 0) + " in" : (cm < 10 && cm > 0 ? cm.toFixed(1) : Math.round(cm)) + " cm");
-export const PR = (hpa, u = units()) => (hpa == null ? "–" : u.pressure === "inhg" ? (hpa * 0.02953).toFixed(2) + " inHg" : u.pressure === "mmhg" ? Math.round(hpa * 0.750062) + " mmHg" : Math.round(hpa) + " hPa");
-export const D = (m, u = units()) => {
-  if (m == null) return "–";
-  if (u.dist === "mi") { const mi = m / 1609.344; return (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + " mi"; }
-  return m < 1000 ? Math.round(m / 10) * 10 + " m" : (m < 10000 ? (m / 1000).toFixed(1) : Math.round(m / 1000)) + " km";
-};
-export const H = (m, u = units()) => (m == null ? "–" : u.dist === "mi" ? Math.round(m * 3.28084).toLocaleString() + " ft" : Math.round(m).toLocaleString() + " m");
-export const WAVE = (m, u = units()) => (m == null ? "–" : u.dist === "mi" ? (m * 3.28084).toFixed(1) + " ft" : m.toFixed(1) + " m");
-const DIRS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
-export const dirName = (deg) => (deg == null ? "" : DIRS[Math.round(((deg % 360) + 360) % 360 / 22.5) % 16]);
+export const windVal = (kmh, u = units()) => U.windVal(kmh, u);
+export const windUnit = (u = units()) => U.windUnit(u);
+export const W = (kmh, u = units()) => U.W(kmh, u);
+export const P = (mm, u = units()) => U.P(mm, u);
+export const precipVal = (mm, u = units()) => U.precipVal(mm, u);
+export const precipUnit = (u = units()) => U.precipUnit(u);
+export const S = (cm, u = units()) => U.S(cm, u);
+export const snowVal = (cm, u = units()) => U.snowVal(cm, u);
+export const snowUnit = (u = units()) => U.snowUnit(u);
+export const PR = (hpa, u = units()) => U.PR(hpa, u);
+export const pressVal = (hpa, u = units()) => U.pressVal(hpa, u);
+export const pressUnit = (u = units()) => U.pressUnit(u);
+export const pressNum = (hpa, u = units()) => U.pressNum(hpa, u);
+export const dPress = (dh, u = units()) => U.dPress(dh, u);
+export const D = (m, u = units()) => U.D(m, u);
+export const H = (m, u = units()) => U.H(m, u);
+export const WAVE = (m, u = units()) => U.WAVE(m, u);
+export const dirName = U.dirName;
 
 /* ------------------------------------------------------- time & dates */
 const fmts = new Map();
@@ -133,8 +124,8 @@ export const tDayLong = (ts, tz) => F(tz, { weekday: "long", month: "long", day:
 export const tDate = (ts, tz) => F(tz, { month: "short", day: "numeric" }).format(ts * 1000);
 export const tClock = (tz) => F(tz, { hour: "numeric", minute: "2-digit" }).format(Date.now());
 export const tWeekdayDate = (tz) => F(tz, { weekday: "long", month: "long", day: "numeric" }).format(Date.now());
-// Local hour (0–23) at the place for a unix time.
-export const localHour = (ts, offset) => new Date((ts + offset) * 1000).getUTCHours();
+// Local hour (0–23) at the place: pass the forecast (DST-aware) or a fixed offset.
+export const localHour = (ts, fcOrOffset) => localHourAt(ts, typeof fcOrOffset === "object" && fcOrOffset ? offsetFn(fcOrOffset) : fcOrOffset);
 export const dur = (sec) => { const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return `${h} h ${m} min`; };
 
 /* ------------------------------------------------------- sun & moon */

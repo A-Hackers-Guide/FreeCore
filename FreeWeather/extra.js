@@ -7,6 +7,7 @@ import * as W from "./wx.js";
 import { T, P, tTime, tDay, tDate, tDayLong, moon, moonSVG, dirName, firstDay, codeLabel } from "./wx.js";
 import { climate, garden, kpForecast, auroraAt, tropical, normalsFor } from "./api.js";
 import { dayIndex } from "./model.js";
+import { sunFor } from "./tz.js";
 import { chart } from "./charts.js";
 import { moonTimes, moonPosition, upcomingShowers, auroraOdds, kpWord, nightScores, geomagLat } from "./astro.js";
 import { frostDates, growingDegreeDays, recordCompare, monthlyClimate } from "./insights.js";
@@ -29,7 +30,7 @@ export function astroPage(place, s) {
   page.append(h("div.tiles",
     tile("Moon", "moon", h("div.row", h("span", { html: moonSVG(m.phase, 64) }), h("div", h("strong", m.name), h("p.small.muted", `${Math.round(m.illum * 100)}% lit · ${Math.round(m.age)} days old`))),
       h("p.small", riseSet), h("p.small.muted", pos.alt > 0 ? `Now ${Math.round(pos.alt)}° up in the ${dirName(pos.az)} · ${Math.round(pos.dist).toLocaleString()} km away` : `Below the horizon now · ${Math.round(pos.dist).toLocaleString()} km away`)),
-    tile("Sun", "sun", h("p.big", tTime(dl.sunrise[d0], tz) + " – " + tTime(dl.sunset[d0], tz)), h("p.small.muted", `Daylight ${W.dur(dl.daylight_duration[d0])}`),
+    tile("Sun", "sun", h("p.big", (() => { const su = sunFor(dl, d0); return su.kind === "normal" ? tTime(su.rise, tz) + " – " + tTime(su.set, tz) : su.kind === "night" ? "Polar night" : su.kind === "day" ? "Midnight sun" : "–"; })()), h("p.small.muted", `Daylight ${W.dur(dl.daylight_duration[d0])}`),
       (() => { const dark = W.sunWindows(dl.time[d0] + 43200, dl.time[d0] + 86400 + 43200, lat, lon, -90, -18); return h("p.small.muted", dark.length ? `Astronomical darkness ${dark.map(([a, b]) => `${tTime(a, tz)}–${tTime(b, tz)}`).join(", ")}` : "It doesn't get fully dark tonight."); })())));
   // Night-sky score for the next 7 nights.
   const ns = nightScores(fc, 7);

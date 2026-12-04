@@ -5,6 +5,8 @@
 // or suite imports (unit-tested in tests/); screens pass formatters in `f`
 // so the text follows the user's units and clock.
 
+import { offsetFn, localDayNum, localHourAt } from "./tz.js";
+
 const DEF = {
   T: (c) => Math.round(c) + "°",
   dT: (c) => Math.round(Math.abs(c)) + "°",
@@ -14,9 +16,10 @@ const DEF = {
   day: (t) => new Date(t * 1000).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }),
 };
 const fm = (f) => ({ ...DEF, ...(f || {}) });
-const off = (fc) => fc.utc_offset_seconds || 0;
-const localDay = (t, o) => Math.floor((t + o) / 86400);
-const localHr = (t, o) => new Date((t + o) * 1000).getUTCHours();
+// DST-aware: the offset is looked up for each moment in the place's zone.
+const off = (fc) => offsetFn(fc);
+const localDay = localDayNum;
+const localHr = localHourAt;
 export function hourAt(fc, ts) {
   const t = fc.hourly.time;
   let i = t.findIndex((x) => x > ts) - 1;

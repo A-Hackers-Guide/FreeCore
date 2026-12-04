@@ -6,6 +6,7 @@ import { h, icon, iconBtn, dialog, toast, confirmDialog, uid, debounce, haptic, 
 import { T, P, store, codeLabel } from "./wx.js";
 import { searchPlaces, tripForecast, climate } from "./api.js";
 import { daysBetween, tripDays, summarize, packingList, isoDay } from "./trips.js";
+import { offsetFn } from "./tz.js";
 import { pageHead, empty, wxIcon, loading, go } from "./ui.js";
 import * as places from "./places.js";
 
@@ -68,7 +69,7 @@ function tripCard(trip, onChange) {
   (async () => {
     const dates = daysBetween(trip.start, trip.end);
     const fc = await tripForecast(trip.place).then((r) => r.v).catch(() => null);
-    const needNormals = dates.some((d) => !fc || !fc.daily.time.some((t) => isoDay((t + (fc.utc_offset_seconds || 0)) * 1000) === d));
+    const needNormals = dates.some((d) => !fc || !fc.daily.time.some((t) => isoDay((t + offsetFn(fc)(t)) * 1000) === d));
     const rows = needNormals ? await climate(trip.place).then((r) => r.v.rows).catch(() => null) : null;
     const days = tripDays(dates, fc, rows);
     const sum = summarize(days);

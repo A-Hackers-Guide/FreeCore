@@ -3,6 +3,10 @@
 // the suite backup carries them to a new device.
 import { store } from "./wx.js";
 import { reverse } from "./api.js";
+import { normLon } from "./tz.js";
+
+// Longitudes from a panned map can run past ±180° (190° is −170°): keep them in range.
+export const lonFix = (lon) => normLon(+lon);
 
 const listeners = new Set();
 export const onPlaces = (f) => { listeners.add(f); return () => listeners.delete(f); };
@@ -27,15 +31,21 @@ export function current() {
   return (id && byId(id)) || (temp) || all()[0] || null;
 }
 export function select(id) { store.set("current", id); emit(); }
-export function setTemp(p) { temp = { ...p, id: p.id || "t:" + (+p.lat).toFixed(3) + "," + (+p.lon).toFixed(3), temp: true }; store.set("current", temp.id); emit(); return temp; }
-export const isSaved = (p) => p && (p.id === "gps" || list().some((x) => x.id === p.id || (Math.abs(x.lat - p.lat) < 0.01 && Math.abs(x.lon - p.lon) < 0.01)));
+export function setTemp(p) {
+  const lon = lonFix(p.lon), lat = Math.max(-90, Math.min(90, +p.lat));
+  temp = { ...p, lat, lon, name: String(p.name || "").slice(0, 120) || `${lat.toFixed(2)}, ${lon.toFixed(2)}`, id: p.id || "t:" + lat.toFixed(3) + "," + lon.toFixed(3), temp: true };
+  store.set("current", temp.id); emit(); return temp;
+}
+// Same spot (within ~1 km), also across the ±180° meridian.
+const near = (a, b) => Math.abs(a.lat - b.lat) < 0.01 && Math.abs(lonFix(a.lon - b.lon)) < 0.01;
+export const isSaved = (p) => p && (p.id === "gps" || list().some((x) => x.id === p.id || near(x, p)));
 
 export function add(p) {
   const a = list();
-  const dup = a.find((x) => x.id === p.id || (Math.abs(x.lat - p.lat) < 0.01 && Math.abs(x.lon - p.lon) < 0.01));
+  const dup = a.find((x) => x.id === p.id || near(x, p));
   if (dup) { select(dup.id); return dup; }
   const id = p.temp || !p.id || p.id.startsWith("t:") ? "p" + Date.now().toString(36) : p.id;
-  const rec = { id, name: p.name, admin: p.admin || "", country: p.country || "", cc: p.cc || "", lat: +p.lat, lon: +p.lon, tz: p.tz || "" };
+  const rec = { id, name: String(p.name || "Place").slice(0, 120), admin: p.admin || "", country: p.country || "", cc: p.cc || "", lat: +p.lat, lon: lonFix(p.lon), tz: p.tz || "" };
   a.push(rec);
   if (temp && temp.id === p.id) temp = null;
   save(a);
@@ -48,7 +58,7 @@ export function remove(id) {
   if (store.get("current") === id) store.remove("current");
   emit();
 }
-export function rename(id, name) { save(list().map((p) => (p.id === id ? { ...p, name } : p))); }
+export function rename(id, name) { name = String(name || "").trim().slice(0, 120); if (!name) return; save(list().map((p) => (p.id === id ? { ...p, name } : p))); }
 export function move(id, delta) {
   const a = list(), i = a.findIndex((p) => p.id === id), j = i + delta;
   if (i < 0 || j < 0 || j >= a.length) return;

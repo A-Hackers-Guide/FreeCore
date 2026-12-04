@@ -5,6 +5,8 @@
 // yesterday's run. Pure functions, no browser or suite imports (tested in
 // tests/); api.js fetches, models-ui.js draws.
 
+import { offsetFn, localDayNum, localMidnight } from "./tz.js";
+
 // [Open-Meteo id, name, who runs it]
 export const MODELS = [
   ["ecmwf_ifs025", "ECMWF", "European Centre"],
@@ -112,9 +114,10 @@ export function probability(mem, test) {
   return out;
 }
 // Per local day: share of members with a daily total (sum) / max / min passing the test.
+// `offset`: seconds, or a ts → offset function (DST-aware, tz.js offsetFn).
 export function dailyProbability(times, mem, offset, agg, test) {
   const days = new Map();
-  times.forEach((t, i) => { const d = Math.floor((t + offset) / 86400); if (!days.has(d)) days.set(d, []); days.get(d).push(i); });
+  times.forEach((t, i) => { const d = localDayNum(t, offset); if (!days.has(d)) days.set(d, []); days.get(d).push(i); });
   const out = [];
   for (const [d, idx] of days) {
     if (idx.length < 20) continue; // partial days skew the totals
@@ -123,7 +126,7 @@ export function dailyProbability(times, mem, offset, agg, test) {
       if (!v.length) return null;
       return agg === "sum" ? v.reduce((a, b) => a + b, 0) : agg === "max" ? Math.max(...v) : Math.min(...v);
     }).filter((x) => x != null);
-    if (per.length) out.push({ t: d * 86400 - offset, p: per.filter(test).length / per.length, values: per });
+    if (per.length) out.push({ t: localMidnight(times[idx[0]], offset), p: per.filter(test).length / per.length, values: per });
   }
   return out;
 }
@@ -134,15 +137,15 @@ export function dailyProbability(times, mem, offset, agg, test) {
 export function forecastChanges(prev, { now = Date.now() / 1000, days = 4 } = {}) {
   const h = prev?.hourly;
   if (!h?.time) return [];
-  const off = prev.utc_offset_seconds || 0, today = Math.floor((now + off) / 86400);
+  const off = offsetFn(prev), today = localDayNum(now, off);
   const byDay = new Map();
-  h.time.forEach((t, i) => { const d = Math.floor((t + off) / 86400); if (d < today || d >= today + days) return; if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(i); });
+  h.time.forEach((t, i) => { const d = localDayNum(t, off); if (d < today || d >= today + days) return; if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(i); });
   const agg = (idx, k, f) => { const v = idx.map((i) => h[k]?.[i]).filter((x) => x != null); return v.length >= idx.length * 0.8 && v.length ? f(v) : null; };
   const max = (v) => Math.max(...v), sum = (v) => v.reduce((a, b) => a + b, 0);
   const out = [];
   for (const [d, idx] of byDay) {
     if (idx.length < 18) continue;
-    const day = { t: d * 86400 - off, offset: d - today, items: [] };
+    const day = { t: localMidnight(h.time[idx[0]], off), offset: d - today, items: [] };
     const hi = agg(idx, "temperature_2m", max), hiP = agg(idx, "temperature_2m_previous_day1", max);
     if (hi != null && hiP != null && Math.abs(hi - hiP) >= 2) day.items.push({ kind: "hi", from: hiP, to: hi, delta: hi - hiP });
     const pp = agg(idx, "precipitation_probability", max), ppP = agg(idx, "precipitation_probability_previous_day1", max);

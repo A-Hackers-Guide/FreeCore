@@ -16,6 +16,7 @@ export function table(cols, n, from = 0) {
   for (let i = from; i < n; i++) rows.push(cols.map((c) => c.get(i)));
   return toCSV(cols.map((c) => c.h), rows);
 }
-// "2026-12-03 14:00" in the place's own time (offset seconds from UTC).
-export const localStamp = (t, offset, withTime = true) => new Date((t + offset) * 1000).toISOString().slice(0, withTime ? 16 : 10).replace("T", " ");
+// "2026-12-03 14:00" in the place's own time. `offset`: seconds from UTC, or a
+// ts → offset function (DST-aware, from tz.js offsetFn).
+export const localStamp = (t, offset, withTime = true) => new Date((t + (typeof offset === "function" ? offset(t) : offset || 0)) * 1000).toISOString().slice(0, withTime ? 16 : 10).replace("T", " ");
 export const safeName = (s) => String(s || "forecast").normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "forecast";

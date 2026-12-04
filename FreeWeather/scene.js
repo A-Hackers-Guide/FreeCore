@@ -132,7 +132,7 @@ export function makeScene(code, isDay) {
     }
   }
   function loop(now) {
-    if (!canvas.isConnected) { raf = 0; return; }
+    if (!canvas.isConnected) { raf = 0; ro?.disconnect(); return; }
     const dt = Math.min(0.05, (now - (last || now)) / 1000); last = now;
     if (document.visibilityState === "visible") draw(dt);
     raf = requestAnimationFrame(loop);
@@ -142,7 +142,11 @@ export function makeScene(code, isDay) {
     cancelAnimationFrame(raf); raf = 0; last = 0;
     if (animationsOn()) raf = requestAnimationFrame(loop); else requestAnimationFrame(() => draw(0));
   }
-  if ("ResizeObserver" in window) new ResizeObserver(resize).observe(canvas); else addEventListener("resize", resize);
+  // The observer lets go once the hero leaves the page (every forecast update
+  // rebuilds the hero, so a kept observer would pile up).
+  let ro = null, seen = false;
+  if ("ResizeObserver" in window) { ro = new ResizeObserver(() => { if (!canvas.isConnected) { if (seen) ro.disconnect(); return; } seen = true; resize(); }); ro.observe(canvas); }
+  else addEventListener("resize", resize);
   // Starts once it's in the document (sizes are known then).
   requestAnimationFrame(() => { resize(); start(); });
   return {

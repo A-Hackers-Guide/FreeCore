@@ -6,14 +6,19 @@ import { h, icon, toast } from "../core/core.js";
 import { T, P, W, codeLabel, tHour, tDay, tTime, tDayLong, uvInfo, usAqi, dirName } from "./wx.js";
 import { dayIndex, nextHours, summary } from "./model.js";
 import { wearAdvice, umbrellaAdvice } from "./insights.js";
+import { sunFor } from "./tz.js";
 
+function sunLine(dl, d, tz) {
+  const su = sunFor(dl, d);
+  return su.kind === "normal" ? `Sunrise ${tTime(su.rise, tz)}, sunset ${tTime(su.set, tz)}.` : su.label ? su.label + "." : "";
+}
 export function fullSummary(place, s) {
   const fc = s.fc, c = fc.current, tz = fc.timezone, d = dayIndex(fc), dl = fc.daily;
   const parts = [
     `Weather for ${place.name}.`,
     `Now ${T(c.temperature_2m)} and ${codeLabel(c.weather_code).toLowerCase()}, feels like ${T(c.apparent_temperature)}. Wind ${W(c.wind_speed_10m)} from the ${dirName(c.wind_direction_10m) || "north"}, gusting ${W(c.wind_gusts_10m)}. Humidity ${Math.round(c.relative_humidity_2m)} percent.`,
     summary(fc),
-    `Today: high ${T(dl.temperature_2m_max[d])}, low ${T(dl.temperature_2m_min[d])}, ${dl.precipitation_probability_max[d] ?? 0} percent chance of rain${dl.precipitation_sum[d] ? ", about " + P(dl.precipitation_sum[d]) : ""}. UV up to ${Math.round(dl.uv_index_max[d] ?? 0)}, ${uvInfo(dl.uv_index_max[d]).label.toLowerCase()}. Sunrise ${tTime(dl.sunrise[d], tz)}, sunset ${tTime(dl.sunset[d], tz)}.`,
+    `Today: high ${T(dl.temperature_2m_max[d])}, low ${T(dl.temperature_2m_min[d])}, ${dl.precipitation_probability_max[d] ?? 0} percent chance of rain${dl.precipitation_sum[d] ? ", about " + P(dl.precipitation_sum[d]) : ""}. UV up to ${Math.round(dl.uv_index_max[d] ?? 0)}, ${uvInfo(dl.uv_index_max[d]).label.toLowerCase()}. ${sunLine(dl, d, tz)}`,
   ];
   const wear = wearAdvice(fc), umb = umbrellaAdvice(fc);
   if (wear) parts.push("What to wear: " + wear.text);
@@ -87,10 +92,8 @@ export function sonify(fc, hours = 24, { onStep } = {}) {
 export function a11yCard(place, s) {
   const fc = s.fc, tz = fc.timezone;
   const live = h("p.small.muted.son-live", { "aria-live": "polite" });
-  const sr = h("p.sr-only", fullSummary(place, s));
   return h("section.card.wx-card.a11y-card",
     h("div.card-h", h("h2", "Listen")),
-    sr,
     h("div.row.wrap",
       h("button.btn.ghost.sm", { type: "button", onclick: () => speak(fullSummary(place, s)) }, h("span", { html: icon("volume"), style: "display:contents" }), "Read forecast aloud"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => { const r = sonify(fc, 24, { onStep: (i, row) => { live.textContent = i < 0 ? "" : `${tHour(row.t, tz)} ${T(row.temperature_2m)}`; } }); if (r) live.textContent = `Playing 24 hours: low pitch ${T(r.lo)}, high pitch ${T(r.hi)}. Clicks mean rain.`; } },

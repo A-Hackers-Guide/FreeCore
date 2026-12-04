@@ -8,11 +8,15 @@ const css = (name, el = document.documentElement) => getComputedStyle(el).getPro
 
 // chart({ times, tz, series: [{ label, values, color, type: "line"|"area"|"bar", axis: "left"|"right", fmt, dash, min, max }], height, step: "hour"|"day", bands })
 export function chart(opts) {
-  const { times, tz, series, height = 200, step = "hour", now = Date.now() / 1000, bands = [], xLabel, tipTitle } = opts;
-  const wrap = h("div.wx-chart", { tabindex: "0", role: "img", "aria-label": series.map((s) => s.label).join(", ") + " chart. Use the arrow keys to read values.", dataset: { nav: "off" } });
-  const canvas = h("canvas");
+  const { times, tz, series, height = 200, step = "hour", now = Date.now() / 1000, bands = [], xLabel, tipTitle, title } = opts;
+  const when = (t) => (tipTitle ? tipTitle(t) : step === "hour" ? tDay(t, tz) + " " + tTime(t, tz) : tDayLong(t, tz));
+  const summaryText = describeChart({ times, series, when, title });
+  const wrap = h("div.wx-chart", { tabindex: "0", role: "group", "aria-roledescription": "chart", "aria-label": summaryText + " Use the left and right arrow keys to read each value; Home and End jump to the ends.", dataset: { nav: "off" } });
+  const canvas = h("canvas", { "aria-hidden": "true" });
   const tip = h("div.wx-tip", { hidden: true });
-  wrap.append(canvas, tip);
+  // What the crosshair shows, announced for screen readers.
+  const live = h("div.sr-only", { role: "status", "aria-live": "polite" });
+  wrap.append(canvas, tip, live);
   const ctx = canvas.getContext("2d");
   let W = 0, Hh = height, dpr = 1, hover = -1;
   const pad = { l: 40, r: series.some((s) => s.axis === "right") ? 40 : 12, t: 12, b: 26 };
@@ -30,7 +34,14 @@ export function chart(opts) {
     const span = hi - lo, stepV = nice(span / 4);
     lo = Math.floor(lo / stepV) * stepV; hi = Math.ceil(hi / stepV) * stepV;
     if (ss.every((s) => s.type === "bar" || s.min === 0)) lo = Math.max(0, lo);
-    return { lo, hi, step: stepV, fmt: ss[0].fmt || ((v) => Math.round(v)) };
+    let fmt = ss[0].fmt || ((v) => Math.round(v));
+    // Small values in coarse units (0.004 in) would label every tick "0.00 in":
+    // fall back to as many decimals as the tick step needs, keeping the unit.
+    if (String(fmt(lo)) === String(fmt(lo + stepV))) {
+      const base = fmt, dec = Math.min(4, Math.max(0, -Math.floor(Math.log10(stepV)))), unit = (v) => String(base(v)).replace(/^[-−+]?[\d.,]+/, "");
+      fmt = (v) => (+v).toFixed(dec) + unit(v);
+    }
+    return { lo, hi, step: stepV, fmt };
   }
   function nice(x) { const p = 10 ** Math.floor(Math.log10(x)), f = x / p; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p; }
 
@@ -119,7 +130,7 @@ export function chart(opts) {
         ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(x, Y(v, r), 4, 0, 6.283); ctx.fill();
       }
       tip.hidden = false;
-      tip.replaceChildren(h("strong", tipTitle ? tipTitle(times[hover]) : step === "hour" ? tDay(times[hover], tz) + " " + tTime(times[hover], tz) : tDayLong(times[hover], tz)),
+      tip.replaceChildren(h("strong", when(times[hover])),
         ...series.filter((s) => !s.hidden && s.values[hover] != null).map((s) => h("div", h("i", { style: { background: s.color } }), s.label + ": ", h("b", (s.tip || s.fmt || String)(s.values[hover])))));
       const tw = tip.offsetWidth;
       tip.style.left = Math.min(W - tw - 4, Math.max(4, x + 12 + tw > W ? x - tw - 12 : x + 12)) + "px";
@@ -143,15 +154,51 @@ export function chart(opts) {
   canvas.addEventListener("pointermove", (e) => pick(e.clientX));
   canvas.addEventListener("pointerdown", (e) => pick(e.clientX));
   canvas.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") { hover = -1; draw(); } });
+  const announce = () => { if (hover < 0) return; live.textContent = when(times[hover]) + ": " + series.filter((s) => !s.hidden && s.values[hover] != null).map((s) => s.label + " " + (s.tip || s.fmt || String)(s.values[hover])).join(", "); };
   wrap.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); e.stopPropagation(); hover = Math.max(0, Math.min(times.length - 1, (hover < 0 ? 0 : hover) + (e.key === "ArrowRight" ? 1 : -1))); draw(); }
+    const n = times.length;
+    let to = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") to = (hover < 0 ? 0 : hover) + (e.key === "ArrowRight" ? 1 : -1);
+    else if (e.key === "Home") to = 0; else if (e.key === "End") to = n - 1;
+    else if (e.key === "PageDown" || e.key === "PageUp") to = (hover < 0 ? 0 : hover) + (e.key === "PageDown" ? 1 : -1) * (step === "hour" ? 6 : 3);
+    if (to != null) { e.preventDefault(); e.stopPropagation(); hover = Math.max(0, Math.min(n - 1, to)); draw(); announce(); }
     if (e.key === "Escape") { hover = -1; draw(); }
   });
   wrap.addEventListener("blur", () => { hover = -1; draw(); });
-  if ("ResizeObserver" in window) new ResizeObserver(resize).observe(wrap); else setTimeout(resize, 50);
+  // Self-disconnecting observer: charts are rebuilt on every update.
+  let seen = false;
+  if ("ResizeObserver" in window) { const ro = new ResizeObserver(() => { if (!wrap.isConnected) { if (seen) ro.disconnect(); return; } seen = true; resize(); }); ro.observe(wrap); }
+  else setTimeout(resize, 50);
   wrap.redraw = () => draw();
   wrap.setHidden = (label, hidden) => { const s = series.find((x) => x.label === label); if (s) { s.hidden = hidden; draw(); } };
-  return wrap;
+  // Every chart comes with its numbers as a table (built when opened).
+  const tbl = h("details.chart-table", { ontoggle: () => { if (tbl.open && tbl.children.length < 2) tbl.append(chartTable({ times, series, when, step })); } },
+    h("summary.small", "Show as table"));
+  const out = h("div.wx-chart-wrap", wrap, tbl);
+  out.redraw = wrap.redraw; out.setHidden = wrap.setHidden;
+  return out;
+}
+
+// One-sentence description of a chart: each series' range and when it peaks.
+export function describeChart({ times, series, when, title }) {
+  const parts = [];
+  for (const s of series) {
+    if (s.hidden) continue;
+    let lo = Infinity, hi = -Infinity, iHi = -1, iLo = -1;
+    s.values.forEach((v, i) => { if (v == null || !isFinite(v)) return; if (v > hi) { hi = v; iHi = i; } if (v < lo) { lo = v; iLo = i; } });
+    if (iHi < 0) continue;
+    const f = s.fmt || ((v) => String(Math.round(v)));
+    parts.push(s.type === "bar" && lo <= 0 ? `${s.label}: up to ${f(hi)} (${when(times[iHi])})` : `${s.label} ${f(lo)} to ${f(hi)}, highest ${when(times[iHi])}, lowest ${when(times[iLo])}`);
+  }
+  const span = times.length ? `${when(times[0])} to ${when(times[times.length - 1])}` : "";
+  return `${title ? title + ". " : ""}Chart, ${span}. ${parts.join(". ")}.`;
+}
+export function chartTable({ times, series, when, step = "hour" }) {
+  const ss = series.filter((s) => !s.hidden);
+  const every = step === "hour" && times.length > 72 ? 3 : 1; // keep long hourly tables readable
+  const rows = [];
+  for (let i = 0; i < times.length; i += every) rows.push(h("tr", h("th", { scope: "row" }, when(times[i])), ...ss.map((s) => h("td", s.values[i] == null ? "–" : (s.tip || s.fmt || String)(s.values[i])))));
+  return h("div.table-wrap", h("table.data-table", h("thead", h("tr", h("th", { scope: "col" }, "Time"), ...ss.map((s) => h("th", { scope: "col" }, s.label)))), h("tbody", rows)));
 }
 
 // Small inline sparkline (SVG) for lists.

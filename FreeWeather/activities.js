@@ -1,7 +1,8 @@
 // "Best time to…": every forecast hour gets a 0–100 score per activity from
 // temperature, rain, wind, clouds, UV, daylight, sun angle (golden / blue
 // hour), darkness and moonlight (stargazing) and air quality.
-import { sunAltitude, moon, store } from "./wx.js";
+import { sunAltitude, moon, store, T, Tu, W as Wf } from "./wx.js";
+import { offsetFn, localHourAt } from "./tz.js";
 
 const pen = (v, lo, hi, per) => (v < lo ? (lo - v) * per : v > hi ? (v - hi) * per : 0);
 const clamp = (v) => Math.max(0, Math.min(100, Math.round(v)));
@@ -56,7 +57,7 @@ export const ACTIVITIES = [
 
 // Hourly scores for an activity across the forecast (from the current hour).
 export function scores(fc, act, { from, n = 72, aq } = {}) {
-  const h = fc.hourly, lat = fc.latitude, lon = fc.longitude, off = fc.utc_offset_seconds;
+  const h = fc.hourly, lat = fc.latitude, lon = fc.longitude, off = offsetFn(fc);
   const out = [];
   const aqAt = (t) => { if (!aq?.hourly) return null; const i = aq.hourly.time.findIndex((x) => x >= t); return i < 0 ? null : aq.hourly.us_aqi[i]; };
   for (let i = from; i < Math.min(h.time.length, from + n); i++) {
@@ -64,7 +65,7 @@ export function scores(fc, act, { from, n = 72, aq } = {}) {
     const t = h.time[i];
     const rainSoon = Math.max(...[0, 1, 2, 3].map((k) => h.precipitation_probability[i + k] ?? 0));
     const dp = h.pressure_msl && i >= 3 && h.pressure_msl[i] != null && h.pressure_msl[i - 3] != null ? h.pressure_msl[i] - h.pressure_msl[i - 3] : null;
-    const x = { hour: new Date((t + off) * 1000).getUTCHours(), sun: sunAltitude((t + 1800) * 1000, lat, lon), moon: moon(t).illum, aqi: aqAt(t), rainSoon, dp, storm: (r.weather_code ?? 0) >= 95 };
+    const x = { hour: localHourAt(t, off), sun: sunAltitude((t + 1800) * 1000, lat, lon), moon: moon(t).illum, aqi: aqAt(t), rainSoon, dp, storm: (r.weather_code ?? 0) >= 95 };
     out.push({ t, s: clamp(act.score(r, x)) });
   }
   return out;
@@ -95,7 +96,7 @@ export function customActivity(def) {
   const inHours = (hr) => (p.from <= p.to ? hr >= p.from && hr < p.to : hr >= p.from || hr < p.to);
   return {
     id: "c:" + p.id, custom: true, def: p, name: p.name || "My activity", icon: p.icon || "star", min: Math.max(1, p.min | 0),
-    desc: `Feels like ${p.tMin}–${p.tMax} °C, wind under ${p.windMax} km/h, rain chance under ${p.rainMax}%${p.dry ? ", dry" : ""}${p.light === "day" ? ", daylight" : p.light === "night" ? ", after dark" : ""}${p.from !== 0 || p.to !== 24 ? `, ${p.from}:00–${p.to}:00` : ""}.`,
+    desc: `Feels like ${T(p.tMin)}–${Tu(p.tMax)}, wind under ${Wf(p.windMax)}, rain chance under ${p.rainMax}%${p.dry ? ", dry" : ""}${p.light === "day" ? ", daylight" : p.light === "night" ? ", after dark" : ""}${p.from !== 0 || p.to !== 24 ? `, ${p.from}:00–${p.to}:00` : ""}.`,
     score: (r, x) => 100 - pen(r.apparent_temperature, p.tMin, p.tMax, 4) - Math.max(0, (r.wind_speed_10m ?? 0) - p.windMax) * 2
       - Math.max(0, (r.precipitation_probability ?? 0) - p.rainMax) * 1.2 - (p.dry && (r.precipitation ?? 0) > 0.1 ? 50 : 0)
       - (p.light === "day" && !r.is_day ? 60 : p.light === "night" && r.is_day ? 60 : 0) - Math.max(0, (r.uv_index ?? 0) - p.uvMax) * 6
