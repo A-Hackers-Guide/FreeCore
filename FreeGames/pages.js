@@ -7,6 +7,7 @@ import * as data from "./lib/data.js";
 import { gameScreen, fmtTime, fmtValue } from "./lib/runner.js";
 import { randomSeed, weekKey } from "./lib/rng.js";
 import { achievementProgress, bestHistory, TIER_NAMES } from "./lib/progress.js";
+import { partyCard, sendCard, sendLabel, picking } from "./lib/cards.js";
 
 const art = (g, cls = "") => h("span.g-art" + cls, { html: g.art, style: { "--c": g.color } });
 const ic = (n) => h("span", { html: icon(n), style: "display:contents" });
@@ -241,7 +242,9 @@ export function partyPage() {
     h("div.card.stack",
       h("div.row", h("h2", "Games"), h("span.muted.small", "Pick some, or leave empty for a random mix")),
       h("div.row.wrap", roundChips, startBtn()), pickGrid),
-    h("div.row.wrap", startBtn()),
+    h("div.row.wrap", startBtn(),
+      // A card to the chat: "Party mode: let's play together" (opens #/party on the friend's device).
+      h("button.btn" + (picking() ? ".primary" : ""), { type: "button", onclick: () => { if (!sendCard(partyCard())) toast("Couldn't hand this back to FreeMessenger."); } }, ic("chat"), " " + sendLabel("Invite friends in FreeMessenger"))),
     h("div.section", h("h2", "Pass-and-play games"), h("span.muted.small", "Turn-based games for 2–6 players on one device: trivia, drawing, dice, cards and more")),
     h("div.grid.g-grid", GAMES.filter((g) => g.pass).map((g) => h("a.tile.g-tile", { href: "#/game/" + g.id }, h("div.art", art(g)), h("div.title", g.name), h("div.sub", g.genre)))),
     h("div.section", h("h2", "Head-to-head games"), h("span.muted.small", "Two players at once: split keyboard or one controller each")),

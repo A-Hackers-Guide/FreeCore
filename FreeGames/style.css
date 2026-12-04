@@ -290,3 +290,10 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 :root[data-reducemotion] .g-xpbar i { transition: none; }
 .g-pastdaily .meta, .g-pbs .meta { display: grid; min-width: 0; }
 .g-ach .g-xpbar { background: var(--line); }
+/* FreeMessenger: challenge banner on the game screen, "Send to chat" in pick mode */
+.gs-challenge { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 16px); padding: 6px 6px 6px 14px; border-radius: 99px; background: var(--panel); color: var(--text); border: 1px solid var(--line); box-shadow: var(--shadow); font-weight: 700; font-size: 14px; }
+.gs-challenge span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.gs-challenge .icon-btn { flex: none; width: 32px; height: 32px; }
+:root[data-form="tv"] .gs-challenge, :root[data-bigui] .gs-challenge { font-size: 18px; padding: 8px 8px 8px 18px; }
+.g-pickwrap { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.g-pickwrap .g-sendchat { width: 100%; justify-content: center; }

@@ -49,6 +49,8 @@ import { createInput, touchControls } from "./input.js";
 import { palette } from "./palette.js";
 import { cancelCompute } from "./worker.js";
 import { cleanSave, restoreState, guardRestored } from "./safe.js";
+import { fmtTime, fmtValue, playRoute, challengeCard, resultCard, inviteCard, playCard, pickCard, sendCard, sendLabel, picking, cleanFrom, friendName } from "./cards.js";
+export { fmtTime, fmtValue };
 
 // Developer mode (localStorage "freegames.dev" = "1", or ?dev=1 in the URL): keeps the games'
 // test hooks (debug / dbg / _solve / _auto …) on the instance for automated tests. Off for players.
@@ -91,8 +93,8 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
   const daily = saved ? !!saved.daily : !!opts.daily;
   const seed = saved?.seed ?? (daily ? dailySeed(meta.id) : opts.seed != null && isFinite(Number(opts.seed)) ? Number(opts.seed) >>> 0 : randomSeed());
   const challenge = opts.seed != null && !daily;
-  const beat = !daily && opts.beat != null && opts.beat !== "" && isFinite(Number(opts.beat)) && Math.abs(Number(opts.beat)) <= 1e12 ? Number(opts.beat) : null;
-  const beatFrom = opts.from ? String(opts.from).slice(0, 24) : "";
+  const beat = opts.beat != null && opts.beat !== "" && isFinite(Number(opts.beat)) && Math.abs(Number(opts.beat)) <= 1e12 ? Number(opts.beat) : null;
+  const beatFrom = beat != null ? cleanFrom(opts.from) : "";
   data.touchRecent(meta.id);
   data.rememberChoice(meta.id, modeId, meta.diffs ? diff : null);
 
@@ -117,9 +119,20 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
       iconBtn("fullscreen", "Full screen", () => toggleFullscreen())));
   const root = h("div.gs" + (data.mem.settings.lefty ? ".lefty" : ""), { dataset: { nav: "capture", game: meta.id } }, bar, stage);
   syncSound();
+  // A challenge from a friend's card: "<from> scored N. Can you beat it?" (plain text; the name went
+  // through linkOpts() and cleanFrom()). It floats over the top of the board and goes away by itself.
+  const challengeText = beat != null ? `${beatFrom || "A friend"} ${meta.score === "time" ? "finished in" : "scored"} ${fmtValue(meta, beat)}. Can you beat it?` : "";
+  let banner = null, bannerT = 0;
+  const hideBanner = () => { clearTimeout(bannerT); if (banner) { banner.remove(); banner = null; } };
+  if (challengeText) {
+    banner = h("div.gs-challenge", { role: "status" }, h("span", challengeText),
+      h("button.icon-btn.gs-challenge-x", { type: "button", "aria-label": "Hide", title: "Hide", html: icon("close"), onclick: (e) => { e.stopPropagation(); hideBanner(); stage.focus({ preventScroll: true }); } }));
+    stage.append(banner);
+  }
 
   /* ------------------------------------------------------------- state */
   let inst = null, raf = 0, last = 0, paused = false, over = false, alive = true, dirtyF = true, W = 100, H = 100, saveTimer = 0;
+  let lastCard = null; // the best card for the finished game (palette command "Challenge a friend")
   let guarded = false; // true while the instance came from a saved state (see restoredFailed)
   const seedRef = { v: seed };
   const curSeed = () => seedRef.v;
@@ -261,6 +274,7 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
 
   /* ------------------------------------------------------------- loop */
   function frame(t) {
+    if (banner && !bannerT && inst && !over) bannerT = setTimeout(hideBanner, 9000);
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.05, last ? (t - last) / 1000 : 0);
     last = t;
@@ -356,6 +370,7 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
   function finish(r) {
     if (over) return;
     over = true;
+    hideBanner(); // the game-over card says whether the challenge was beaten
     clearTimeout(saveTimer);
     data.clearSave(meta.id);
     music.stop();
@@ -378,6 +393,24 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     const link = challengeLink(meta, curSeed(), diff, daily, { mode: linkMode });
     const beatLink = showScore && !daily && scoreVal != null && ctx.players === 1 ? challengeLink(meta, curSeed(), diff, false, { beat: scoreVal, from: data.profileName(), mode: linkMode }) : null;
     const partyNext = party ? party.result(scoreVal ?? null, r) : null;
+    // FreeMessenger cards (lib/cards.js): a challenge on the same seed, the answer to a friend's
+    // challenge, or an invite to the game's one-device mode. In pick mode they go back to the chat.
+    const cardOpts = { seed: curSeed(), diff: meta.diffs ? diff : undefined, mode: linkMode, daily, from: data.profileName() };
+    const chCard = !party && showScore && scoreVal != null && ctx.players === 1 ? challengeCard(meta, { ...cardOpts, score: scoreVal }) : null;
+    const replyCard = !party && beat != null ? resultCard(meta, { ...cardOpts, score: showScore ? scoreVal : null, beat, beaten }) : null;
+    const invCard = !party && !chCard && !def.realtime ? inviteCard(meta) : null;
+    const anyCard = chCard || invCard || (party ? null : playCard(meta, cardOpts));
+    const ico = (n) => h("span", { html: icon(n), style: "display:contents" });
+    const cardBtn = (card, label, cls = "") => h("button.btn.block" + cls, { type: "button", onclick: () => { if (!sendCard(card)) toast("Couldn't hand this back to FreeMessenger."); } }, ico("chat"), " " + sendLabel(label));
+    lastCard = replyCard || chCard || invCard || anyCard;
+    // In pick mode (FreeMessenger waiting for something to send) the card buttons come first.
+    const pk = picking();
+    const cardBtns = [
+      replyCard ? cardBtn(replyCard, "Send result back", pk ? ".primary" : "") : null,
+      chCard ? cardBtn(chCard, "Challenge a friend", pk && !replyCard ? ".primary" : "") : null,
+      invCard ? cardBtn(invCard, "Invite to play", pk ? ".primary" : "") : null,
+      !chCard && !invCard && anyCard ? cardBtn(anyCard, "Send in FreeMessenger", pk && !replyCard ? ".primary" : "") : null,
+    ].filter(Boolean);
     showOverlay(h("div.gs-card",
       h("h2", title),
       r.detail ? h("p.muted", r.detail) : null,
@@ -391,10 +424,12 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
       h("div.gs-xp", h("span", `+${res.xp} XP`), h("span.gs-xpbar", h("i", { style: { width: Math.round(res.level.pct * 100) + "%" } })), h("b", res.levelUp ? `Level ${res.level.level}!` : `Lv ${res.level.level}`)),
       h("div.gs-menu",
         partyNext ? h("button.btn.primary.block", { type: "button", onclick: () => partyNext.go() }, partyNext.label) : null,
-        daily || party ? null : h("button.btn.primary.block", { type: "button", onclick: () => restart(true) }, "Play again"),
-        beatLink && !party ? h("button.btn.block", { type: "button", onclick: () => shareOrCopy({ title: meta.name, text: `I got ${valueText} in ${meta.name}. Beat my score!`, url: beatLink }) }, h("span", { html: icon("star"), style: "display:contents" }), " Beat my score link") : null,
-        h("button.btn.block" + (daily ? ".primary" : ""), { type: "button", onclick: () => shareOrCopy({ title: meta.name, text: shareText, url: link }) }, h("span", { html: icon("share"), style: "display:contents" }), " Share"),
-        h("button.btn.block", { type: "button", onclick: () => sendToMessenger({ text: shareText, url: link }) }, h("span", { html: icon("chat"), style: "display:contents" }), " Send in FreeMessenger"),
+        pk ? cardBtns : null,
+        daily || party ? null : h("button.btn.block" + (pk ? "" : ".primary"), { type: "button", onclick: () => restart(true) }, "Play again"),
+        pk ? null : cardBtns,
+        beatLink && !party && !pk ? h("button.btn.block", { type: "button", onclick: () => shareOrCopy({ title: meta.name, text: `I got ${valueText} in ${meta.name}. Beat my score!`, url: beatLink }) }, h("span", { html: icon("star"), style: "display:contents" }), " Beat my score link") : null,
+        pk ? null : h("button.btn.block" + (daily ? ".primary" : ""), { type: "button", onclick: () => shareOrCopy({ title: meta.name, text: shareText, url: link }) }, h("span", { html: icon("share"), style: "display:contents" }), " Share"),
+        party && !pk ? h("button.btn.block", { type: "button", onclick: () => sendToMessenger({ text: shareText, url: link }) }, ico("chat"), " Send in FreeMessenger") : null,
         h("button.btn.ghost.block", { type: "button", onclick: () => exit() }, "Back to menu"))));
   }
 
@@ -496,7 +531,7 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     removeEventListener("pagehide", onPageHide);
     removeEventListener("gamepaddisconnected", onPadGone);
     removeEventListener("resize", onResize);
-    clearTimeout(reflowT); clearTimeout(hudTimer); clearTimeout(liveTimer);
+    clearTimeout(reflowT); clearTimeout(hudTimer); clearTimeout(liveTimer); clearTimeout(bannerT);
     cancelCompute();
     document.removeEventListener("fullscreenchange", onFs);
     try { inst && inst.destroy && inst.destroy(); } catch {}
@@ -509,7 +544,9 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
   if (!ro) addEventListener("resize", onResize);
   document.addEventListener("fullscreenchange", onFs);
 
-  current = { quit, root, meta, togglePause, ctx, exit: () => exit(), party: !!party, get inst() { return inst; }, get paused() { return paused; }, get over() { return over; } };
+  current = { quit, root, meta, togglePause, ctx, exit: () => exit(), party: !!party, get inst() { return inst; }, get paused() { return paused; }, get over() { return over; },
+    // A card for this game: after game over the challenge / reply / invite, before it the same seeded game.
+    card: () => (over && lastCard) || (!party && (inviteCard(meta) || playCard(meta, { seed: curSeed(), diff: meta.diffs ? diff : undefined, mode: meta.modes?.length > 1 ? modeId : undefined, daily }))) || null };
   // Start once the screen is in the document so sizes are real.
   requestAnimationFrame(async () => {
     if (!alive) return;
@@ -555,21 +592,11 @@ function dropSaveFor(meta, why) {
   if (now - droppedToastAt > 3000) { droppedToastAt = now; toast("That saved game couldn't be restored, so a new one has started."); }
 }
 
+// The same routes the cards use (lib/cards.js playRoute), as a full link for other share targets.
 export function challengeLink(meta, seed, diff, daily, { beat, from, mode } = {}) {
   const base = location.origin + location.pathname;
   if (daily) return `${base}#/game/${meta.id}`;
-  const q = new URLSearchParams({ seed: String(seed) });
-  if (meta.diffs) q.set("diff", String(diff));
-  if (mode) q.set("mode", mode);
-  if (beat != null) { q.set("beat", String(beat)); if (from) q.set("from", from); }
-  return `${base}#/play/${meta.id}?${q}`;
-}
-export const fmtValue = (meta, v) => (meta.score === "time" ? fmtTime(v) : meta.score === "low" ? v + (meta.unit ? " " + meta.unit : " moves") : Number(v).toLocaleString());
-
-export function fmtTime(s) {
-  s = Math.max(0, Math.round(s));
-  const m = Math.floor(s / 60), r = s % 60;
-  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
+  return base + playRoute(meta, { seed: seed >>> 0, diff, mode, beat, from: beat != null ? friendName(from) : undefined });
 }
 
 /* ------------------------------------------------------------ how to play */

@@ -10,6 +10,7 @@ import { setVolume, sfx, music } from "./lib/audio.js";
 import { PALETTES } from "./lib/palette.js";
 import { featuredDaily as pickDaily, msToNextDay, dailyHistory } from "./lib/progress.js";
 import { linkOpts } from "./lib/safe.js";
+import { pickCard, partyCard, inviteCard, sendCard, sendLabel, picking } from "./lib/cards.js";
 import { levelCard, weeklyCard, achievementsPage, historyChart, leaderboard, gameSettingsCard, profilesDialog, partyPage, partyPlay, personalBests, bestsPage } from "./pages.js";
 
 const { main } = shell({
@@ -52,10 +53,19 @@ const dailyHref = (g) => `#/play/${g.id}?daily=1${g.diffs ? "&diff=" + Math.min(
 const featuredDone = (day = todayKey()) => data.mem.dailyLog?.[day]?.[featuredDaily(day)] || null;
 const tv = () => device.form === "tv" || device.tenFoot;
 
-function tile(g) {
+// While FreeMessenger waits for a pick (?pick=1&return=messenger), every tile gets a "Send to chat"
+// button that hands back a "Let's play <game>" card.
+function tile(g, href = "#/game/" + g.id) {
+  const t = gameTile(g, href);
+  if (!picking()) return t;
+  return h("div.g-pickwrap", { dataset: { id: g.id } }, t,
+    h("button.btn.sm.primary.g-sendchat", { type: "button", "aria-label": "Send " + g.name + " to chat", onclick: () => sendGameCard(pickCard(g)) }, h("span", { html: icon("chat"), style: "display:contents" }), "Send to chat"));
+}
+const sendGameCard = (card) => { if (!sendCard(card)) toast("Couldn't hand this back to FreeMessenger."); };
+function gameTile(g, href) {
   const save = data.getSave(g.id);
   const st = data.getStats(g.id);
-  return h("a.tile.g-tile", { href: "#/game/" + g.id, dataset: { id: g.id }, title: g.desc },
+  return h("a.tile.g-tile", { href, dataset: { id: g.id }, title: g.desc },
     h("div.art", art(g), save ? h("span.g-flag", "Continue") : g.isNew && !st.plays ? h("span.g-flag.new", "New") : null, data.isFav(g.id) ? h("span.g-fav", { html: icon("heart") }) : null,
       g.versus || g.modes?.some((m) => m.players > 1) ? h("span.g-2p", "2P") : null),
     h("div.title", g.name),
@@ -147,10 +157,12 @@ function gamePage(id) {
         h("p", g.desc),
         diffChips ? h("div.stack.g-tight", h("span.small.muted", "Difficulty"), diffChips) : null,
         h("div.row.wrap.g-play",
+          picking() ? h("button.btn.primary", { type: "button", onclick: () => sendGameCard(pickCard(g)) }, h("span", { html: icon("chat"), style: "display:contents" }), "Send to chat") : null,
           save ? h("button.btn.primary", { type: "button", onclick: () => { location.hash = `#/play/${id}?resume=1`; } }, h("span", { html: icon("play"), style: "display:contents" }), "Continue" + (save.time > 5 ? " (" + fmtTime(save.time) + ")" : "")) : null,
           modeBtns,
           g.daily ? h("button.btn", { type: "button", onclick: () => play(g.modes?.[0]?.id || "solo", { daily: true }) },
-            h("span", { html: icon("timer"), style: "display:contents" }), "Daily puzzle") : null))),
+            h("span", { html: icon("timer"), style: "display:contents" }), "Daily puzzle") : null,
+          !picking() && inviteCard(g) ? h("button.btn", { type: "button", onclick: () => sendGameCard(inviteCard(g)) }, h("span", { html: icon("chat"), style: "display:contents" }), "Invite to play") : null))),
     h("div.g-cols",
       h("section.card", h("h2", "How to play"), helpBody(g)),
       h("div.stack",
@@ -176,6 +188,12 @@ async function playPage(id, q) {
   // Link parameters are checked against the game (lib/safe.js): a link can't ask for an unknown
   // mode, a difficulty that doesn't exist, a non-numeric seed or a huge "beat" value.
   const opts = linkOpts(g, q);
+  // A daily puzzle from a friend's challenge card (&daily=1 plus its seed): today's daily stays a
+  // daily; another day's is played as that exact puzzle (same seed), not as today's.
+  if (opts.daily && opts.seed != null && opts.seed !== dailySeed(id)) {
+    opts.daily = false;
+    if (opts.mode === "daily") opts.mode = g.modes?.find((m) => m.id !== "daily" && (m.players || 1) === 1)?.id;
+  }
   if (opts.resume && !data.getSave(id)) opts.resume = false;
   // A saved daily from an earlier day can't continue as today's daily.
   const s = data.getSave(id);
@@ -228,7 +246,7 @@ function dailyPage() {
     h("div.g-cal", days.map((d) => h("div.g-day" + (data.mem.daily[d] ? ".done" : "") + (d === day ? ".today" : ""), { title: d + (data.mem.daily[d] ? " — " + (byId[data.mem.daily[d].g]?.name || "") : "") }, String(Number(d.slice(8)))))),
     h("div.section", h("h2", "More daily puzzles"), h("span.muted.small", "Each of these has its own puzzle of the day")),
     h("div.grid.g-grid", GAMES.filter((x) => x.daily || x.modes?.some((m) => m.id === "daily")).map((x) => {
-      const t = tile(x); t.href = x.modes?.some((m) => m.id === "daily") ? `#/play/${x.id}?mode=daily` : `#/play/${x.id}?daily=1${x.diffs ? "&diff=" + Math.min(1, x.diffs.length - 1) : ""}`; return t;
+      return tile(x, x.modes?.some((m) => m.id === "daily") ? `#/play/${x.id}?mode=daily` : `#/play/${x.id}?daily=1${x.diffs ? "&diff=" + Math.min(1, x.diffs.length - 1) : ""}`);
     })));
 }
 
@@ -333,11 +351,17 @@ registerCommand({ id: "games:lefty", label: "Left-handed controls on / off", ico
 registerCommand({ id: "games:random", label: "Play a random game", icon: "shuffle", keywords: ["surprise", "lucky"], run: () => { location.hash = "#/play/" + GAMES[Math.floor(Math.random() * GAMES.length)].id; } });
 registerCommand({ id: "games:sound", label: "Sound effects on / off", icon: "volume", keywords: ["mute"], run: () => { data.setSetting("sound", !data.mem.settings.sound); toast(data.mem.settings.sound ? "Sound on" : "Sound off"); } });
 registerCommand({ id: "games:music", label: "Music on / off", icon: "music", run: () => { data.setSetting("music", !data.mem.settings.music); if (!data.mem.settings.music) music.stop(); toast(data.mem.settings.music ? "Music on (starts with the next game)" : "Music off"); } });
-registerCommand({ id: "games:share", label: "Challenge a friend in FreeMessenger", icon: "chat", keywords: ["send", "share score"], run: () => {
-  const c = currentGame();
-  if (c) sendToMessenger({ text: `Play ${c.meta.name} with me on FreeGames`, url: c.link() });
+// FreeMessenger cards (lib/cards.js). In pick mode they go back to the waiting chat.
+const gameOnPage = () => { const m = /^#\/(?:game|play)\/([a-z0-9]+)/.exec(location.hash); return m ? byId[m[1]] || null : null; };
+registerCommand({ id: "games:share", label: "Challenge a friend in FreeMessenger", icon: "chat", keywords: ["send", "share score", "beat my score", "card"], run: () => {
+  const c = currentGame(), g = gameOnPage();
+  const card = c && c.card ? c.card() : g ? inviteCard(g) || pickCard(g) : null;
+  if (card) sendGameCard(card);
   else sendToMessenger({ text: "Play games with me on FreeGames", url: location.origin + location.pathname });
 } });
+registerCommand({ id: "games:send-game", label: "Send this game to chat", icon: "chat", keywords: ["pick", "messenger", "let's play"], when: () => picking() && !!gameOnPage(), run: () => sendGameCard(pickCard(gameOnPage())) });
+registerCommand({ id: "games:invite", label: "Invite a friend to play this game (one device)", icon: "person", keywords: ["pass and play", "2 players", "messenger"], when: () => !!gameOnPage() && !!inviteCard(gameOnPage()), run: () => sendGameCard(inviteCard(gameOnPage())) });
+registerCommand({ id: "games:party-invite", label: "Invite friends to party mode in FreeMessenger", icon: "person", keywords: ["party", "game night", "messenger", "invite"], run: () => sendGameCard(partyCard()) });
 
 const notPlaying = () => (document.documentElement.dataset.route || "") !== "play";
 shortcut("/", "Search games", () => { if (location.hash.startsWith("#/game") || location.hash.startsWith("#/stats") || location.hash.startsWith("#/daily")) location.hash = "#/"; setTimeout(() => $("#game-search")?.focus(), 60); }, { when: notPlaying });
