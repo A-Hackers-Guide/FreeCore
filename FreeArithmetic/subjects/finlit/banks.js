@@ -37,7 +37,7 @@ export const SETS = {
       ["a credit card balance", "liability"], ["a student loan", "liability"], ["a car loan", "liability"], ["a mortgage", "liability"],
       ["money borrowed from a friend", "liability"], ["an unpaid medical bill", "liability"], ["a buy-now-pay-later balance", "liability"]],
     q1: "Is {x} an asset or a liability?",
-    qm: "Select ALL the **{c}s**.",
+    qm: "Select ALL the items in this group: **{c}**.",
     qo: "Three of these are the same kind. Which one is different?",
   },
 };

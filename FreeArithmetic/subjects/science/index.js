@@ -3,6 +3,7 @@ import * as life from "./life.js";
 import * as phys from "./physical.js";
 import * as moreElem from "./more-elem.js";
 import * as moreHigh from "./more-high.js";
+import { polishGenerators } from "./more-util.js";
 
 export const SUBJECT = {
   id: "science", name: "Science", categories: [
@@ -17,7 +18,7 @@ export const SUBJECT = {
     { id: "physics", name: "Physics" },
   ],
 };
-export const GENERATORS = { ...life.GENERATORS, ...phys.GENERATORS, ...moreElem.GENERATORS, ...moreHigh.GENERATORS };
+export const GENERATORS = polishGenerators({ ...life.GENERATORS, ...phys.GENERATORS, ...moreElem.GENERATORS, ...moreHigh.GENERATORS });
 export const SKILLS = [...life.SKILLS, ...phys.SKILLS, ...moreElem.SKILLS, ...moreHigh.SKILLS];
 export const VISUALS = { ...life.VISUALS, ...phys.VISUALS };
 export { ELEMENTS } from "./physical.js";

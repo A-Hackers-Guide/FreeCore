@@ -44,7 +44,7 @@ export const SETS = {
       ["candy", "sometimes", "🍬"], ["lollipop", "sometimes", "🍭"], ["doughnut", "sometimes", "🍩"], ["fizzy soda", "sometimes", "🥤"],
       ["cupcake", "sometimes", "🧁"], ["potato chips", "sometimes", ""], ["chocolate bar", "sometimes", "🍫"], ["cookie", "sometimes", "🍪"], ["ice cream", "sometimes", "🍦"]],
     q1: "Is {x} an everyday food or a sometimes food?",
-    qm: "Select ALL the foods that are a **{c}**.",
+    qm: "Select ALL the foods in this group: **{c}**.",
     qo: "Three of these go together. Which one is different?",
     note: { everyday: "It gives your body lots of what it needs.", sometimes: "It is a treat with lots of sugar, salt or fat, so we enjoy it now and then." },
   },

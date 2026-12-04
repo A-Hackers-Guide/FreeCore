@@ -240,7 +240,7 @@ export function romaji(s) {
 const romVariants = (r) => {
   const b = r.replace(/\s+/g, " ").trim();
   const nb = b.replace(/ /g, "");
-  const mac = (x) => x.replace(/ou/g, "ō").replace(/oo/g, "ō").replace(/uu/g, "ū");
+  const mac = (x) => x.replace(/ou/g, "ō").replace(/oo/g, "ō").replace(/uu/g, "ū").replace(/aa/g, "ā").replace(/ii/g, "ī").replace(/ee/g, "ē");
   return [b, nb, mac(b), mac(nb)];
 };
 
@@ -307,13 +307,13 @@ const timePhrase = (h, m) => `${HOURS[h]}${m === 0 ? "" : " " + (m === 30 ? "は
 /* --------------------------------------------------------- banks of text */
 const CLOZE = {
   particles: {
-    prompt: "Choose the particle that completes the sentence.",
+    prompt: "Choose the particle that completes the sentence.", showEn: true,
     hint: "は topic · を object · に time / destination / place where something is · で place of action / means · と with · の of / 's · も also · か question",
     lesson: `# Particles\n\nJapanese uses small words called **particles** after a word to show its job in the sentence. Word order is flexible, but the verb comes last.\n\n**は** (wa) marks the topic: *わたしは がくせいです* = As for me, I am a student.\n**を** (o) marks the object: *パンを たべます* = I eat bread.\n**に** marks a time, a destination, or where something exists: *しちじに おきます*, *がっこうに いきます*.\n**で** marks where an action happens or the means: *としょかんで よみます*, *バスで いきます*.\n**と** = with / and, **の** = of / 's, **も** = also, **か** at the end makes a question.\n\nThe particle は is written with the kana *ha* but pronounced *wa*; を is pronounced *o*.`,
     items: [
       ["わたし ___ がくせいです。", "は", ["を", "で", "へ"], "I am a student.", "**は** (wa) marks the topic: as for me..."],
       ["まいあさ パン ___ たべます。", "を", ["に", "へ", "の"], "I eat bread every morning.", "**を** (o) marks the thing you eat: the object."],
-      ["がっこう ___ いきます。", "に", ["を", "で", "の"], "I go to school.", "**に** marks the destination (へ is also possible)."],
+      ["がっこう ___ いきます。", "に", ["を", "で", "の"], "I go to school.", "**に** marks the destination (へ is also possible).", ["へ"]],
       ["としょかん ___ ほんを よみます。", "で", ["を", "へ", "が"], "I read books at the library.", "**で** marks the place where an action happens."],
       ["ともだち ___ えいがを みます。", "と", ["を", "で", "へ"], "I watch a film with a friend.", "**と** means *with* a person."],
       ["これは わたし ___ ほんです。", "の", ["を", "に", "で"], "This is my book.", "**の** links nouns: わたしの = my."],

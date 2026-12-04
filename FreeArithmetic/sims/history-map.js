@@ -113,6 +113,35 @@ export const model = {
   sortByStart: (ids) => ids.slice().sort((a, b) => byId(a).from - byId(b).from),
   isOrdered: (ids) => ids.every((id, i) => i === 0 || byId(ids[i - 1]).from <= byId(id).from),
   project: (lon, lat) => [(lon + 180) * 2, (78 - lat) * 2],
+  // Label boxes for the dots shown in one era: each label tries above, below, right, left,
+  // then further out, and takes the first spot that hits no other label, no dot and stays
+  // on the map (so neighbours like Egypt and Mesopotamia never overlap).
+  labelBox: (name, x, y, anchor) => {
+    const w = name.length * 6.6 + 4, h = 12;
+    const x0 = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
+    return { x0, x1: x0 + w, y0: y - h + 2, y1: y + 2 };
+  },
+  placeLabels(ids) {
+    const pts = ids.map((id) => { const it = byId(id); const [x, y] = model.project(it.lon, it.lat); return { id, name: it.name, x, y }; });
+    const dots = pts.map((p) => ({ x0: p.x - 8, x1: p.x + 8, y0: p.y - 8, y1: p.y + 8 }));
+    const hit = (b, c) => b.x0 < c.x1 && c.x0 < b.x1 && b.y0 < c.y1 && c.y0 < b.y1;
+    const placed = [];
+    return pts.map((p) => {
+      const mid = p.x < 60 ? "start" : p.x > 660 ? "end" : "middle";
+      const tries = [[0, -11, mid], [0, 19, mid], [11, 4, "start"], [-11, 4, "end"], [0, -25, mid], [0, 33, mid], [11, -10, "start"], [-11, -10, "end"], [11, 18, "start"], [-11, 18, "end"]];
+      let best = null;
+      for (const [dx, dy, anchor] of tries) {
+        const x = anchor === "middle" ? Math.max(4, Math.min(716, p.x + dx)) : p.x + dx, y = p.y + dy;
+        const box = model.labelBox(p.name, x, y, anchor);
+        const out = box.x0 < 0 || box.x1 > 720 || box.y0 < 0 || box.y1 > 268;
+        const n = (out ? 10 : 0) + placed.filter((b) => hit(box, b)).length + dots.filter((d) => hit(box, d)).length;
+        if (!best || n < best.n) best = { x, y, anchor, box, n };
+        if (n === 0) break;
+      }
+      placed.push(best.box);
+      return { id: p.id, x: best.x, y: best.y, anchor: best.anchor, box: best.box, clear: best.n === 0 };
+    });
+  },
   // a deck of n civilizations with distinct start years, never already in order
   makeDeck(r, n = 4) {
     const pool = ITEMS.filter((it) => it.kind === "civ").map((it) => it.id);
@@ -259,11 +288,12 @@ function mount(root, ctx = {}) {
     const kids = LAND.map((poly) => h("svg:polygon", { points: poly.map(([lo, la]) => P(lo, la).join(",")).join(" "), fill: "color-mix(in srgb,#84cc16 55%,var(--panel))", stroke: "var(--line)", "stroke-width": 1 }));
     if (d.active.includes("explore")) for (const rt of ROUTES) kids.push(h("svg:polyline", { points: rt.pts.map(([lo, la]) => P(lo, la).join(",")).join(" "), fill: "none", stroke: KCOL.route, "stroke-width": 2.5, "stroke-dasharray": "6 4" }));
     if (d.active.includes("silkroad")) kids.push(h("svg:polyline", { points: [[109, 34], [94, 40], [75, 40], [60, 38], [44, 35], [36, 34]].map(([lo, la]) => P(lo, la).join(",")).join(" "), fill: "none", stroke: KCOL.route, "stroke-width": 2.5, "stroke-dasharray": "2 4" }));
+    const labels = model.placeLabels(d.active);
     d.active.forEach((id, k) => {
-      const it = byId(id), [x, y] = P(it.lon, it.lat), sel = s.selected.includes(id);
+      const it = byId(id), [x, y] = P(it.lon, it.lat), sel = s.selected.includes(id), L = labels[k];
       const g = h("svg:g", { class: "mk", onclick: () => { s = model.select(s, id); changed(); } },
         h("svg:circle", { cx: x, cy: y, r: sel ? 9 : 6, fill: KCOL[it.kind], stroke: sel ? "var(--text)" : "var(--panel)", "stroke-width": sel ? 3 : 2 }),
-        h("svg:text", { x: Math.max(4, Math.min(716, x)), y: y + (k % 2 ? 18 : -10), "text-anchor": x < 60 ? "start" : x > 660 ? "end" : "middle" }, it.name));
+        h("svg:text", { x: L.x, y: L.y, "text-anchor": L.anchor }, it.name));
       kids.push(g);
     });
     kids.push(h("svg:text", { x: 10, y: 282, style: "font-size:16px" }, fmtYear(year)));

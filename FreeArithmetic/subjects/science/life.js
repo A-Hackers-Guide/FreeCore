@@ -1249,13 +1249,13 @@ It **${v}**.`,
   stages: {
     table: "stages", key: "stage", prop: "where",
     q: {
-      which: (o) => `Where in the cell does the **${o.stage}** take place?`,
+      which: (o) => `Where in the cell does ${o.stage === "glycolysis" ? "" : "the "}**${o.stage}** take place?`,
       pick: (v) => `Which stage takes place in the **${v}**?`,
       multi: (v) => `Select **all** the stages that take place in the **${v}**.`,
-      tf: (o, v) => `True or false: the ${o.stage} takes place in the ${v}.`,
+      tf: (o, v) => `True or false: ${o.stage === "glycolysis" ? "" : "the "}${o.stage} takes place in the ${v}.`,
     },
     rl: (o) => o.stage,
-    why: (o) => `The ${o.stage} (part of ${o.proc}) takes place in the **${o.where}**.`,
+    why: (o) => `${o.stage === "glycolysis" ? "Glycolysis" : `The ${o.stage}`} (part of ${o.proc}) takes place in the **${o.where}**.`,
     hint: "Glycolysis is outside the mitochondria; the rest of respiration is inside. Photosynthesis happens in chloroplasts.",
     lesson: "# Where the stages happen\n\n**Cellular respiration**\n1. **Glycolysis** in the cytoplasm splits glucose into two pyruvates (net 2 ATP, 2 NADH).\n2. **Pyruvate oxidation** in the mitochondrial matrix makes acetyl-CoA, CO₂ and NADH.\n3. The **Krebs cycle**, also in the matrix, releases CO₂ and loads NADH and FADH₂.\n4. The **electron transport chain** on the inner mitochondrial membrane uses those carriers to pump protons and make most of the ATP, with oxygen as the final electron acceptor.\n\n**Photosynthesis**\n- **Light-dependent reactions** on the thylakoid membranes split water, release O₂ and make ATP and NADPH.\n- The **Calvin cycle** in the stroma uses them to fix CO₂ into sugar.",
   },
@@ -2379,7 +2379,7 @@ G["sl.mutation"] = {
       return choiceProblem(r, {
         q: `${q0}\n\nWhat kind of mutation happened?`, correct: kind, wrongs: ["substitution", "insertion", "deletion"].filter((x) => x !== kind), n: 3,
         hints: ["Compare the lengths first: same length means a base was swapped.", "Longer means a base was added; shorter means one was removed."],
-        steps: [`Original length ${orig.length}, mutated length ${mut.length}.`, `So it is a **${kind}**.`], data: { orig, mut, effect: false }, eliminate: false,
+        steps: [`Original length ${orig.length}, mutated length ${mut.length}.`, `So it is ${/^[aeiou]/i.test(kind) ? "an" : "a"} **${kind}**.`], data: { orig, mut, effect: false }, eliminate: false,
       });
     }
     let effect;
@@ -2604,8 +2604,10 @@ const ISOTOPES = [["carbon-14", 5730, "years"], ["potassium-40", 1.25, "billion 
 G["sl.halfLife"] = {
   lesson: "# Half-life and radiometric dating\n\nA radioactive isotope decays at a steady rate. Its **half-life** is the time for half of any sample to decay.\n\nAfter 1 half-life, 1/2 remains; after 2, 1/4; after 3, 1/8; after n, $\\left(\\frac{1}{2}\\right)^n$.\n\nTo date a rock or fossil, measure the fraction of the parent isotope left, find the number of half-lives, and multiply by the half-life. Carbon-14 (half-life 5,730 years) dates once-living things up to about 50,000 years old; potassium-40 and uranium isotopes date rocks millions to billions of years old.\n\nFor fractions that are not powers of 1/2: $t = t_{1/2} \\times \\log_2\\!\\left(\\dfrac{N_0}{N}\\right) = t_{1/2} \\times \\dfrac{\\ln(N_0/N)}{\\ln 2}$.",
   gen(r, level) {
-    const n = r.int(1, L(level, [3, 4, 4, 5, 5]));
+    let n = r.int(1, L(level, [3, 4, 4, 5, 5]));
     const [iso, th, unit] = r.pick(ISOTOPES);
+    // Earth is ~4.5 billion years old: potassium-40 ages must stay below that (3 half-lives = 3.75 billion years).
+    if (iso === "potassium-40") n = Math.min(n, 3);
     const mode = L(level, ["pct", "grams", "age", "age2", "log"]);
     if (mode === "pct") {
       const P = roundTo(100 / 2 ** n, 4);
@@ -2618,15 +2620,16 @@ G["sl.halfLife"] = {
     }
     if (mode === "age") {
       const ans = roundTo(n * th, 4);
-      return { q: `A sample has **1/${2 ** n}** of its original ${iso} left. The half-life is ${fmt(th)} ${unit}. How old is the sample, in ${unit}?`, a: num(ans, { unit }), unit, hints: ["How many times do you halve 1 to reach this fraction?", `1/${2 ** n} = (1/2)^${n}.`], steps: [`$1/${2 ** n} = (1/2)^{${n}}$, so ${n} half-lives have passed.`, `$${n} \\times ${fmt(th)} = ${fmt(ans)}$ ${unit}`], data: { mode, n, th } };
+      return { q: `A sample has **1/${2 ** n}** of its original ${iso} left. The half-life is ${fmt(th)} ${unit}. How old is the sample, in ${unit}?`, a: num(ans, { unit }), unit, hints: ["How many times do you halve 1 to reach this fraction?", `1/${2 ** n} = (1/2)^${n}.`], steps: [`$1/${2 ** n} = (1/2)^{${n}}$, so ${n} half-li${n === 1 ? "fe has" : "ves have"} passed.`, `$${n} \\times ${fmt(th)} = ${fmt(ans)}$ ${unit}`], data: { mode, n, th } };
     }
     if (mode === "age2") {
       const g0 = 2 ** n * r.pick([3, 5, 10, 25]);
       const g = g0 / 2 ** n;
       const ans = roundTo(n * th, 4);
-      return { q: `A rock formed with **${g0} mg** of ${iso}; now **${fmt(g)} mg** remain. The half-life is ${fmt(th)} ${unit}. How old is the rock, in ${unit}?`, a: num(ans, { unit }), unit, hints: ["Find the fraction left, then the number of half-lives."], steps: [`$${fmt(g)} / ${g0} = 1/${2 ** n} = (1/2)^{${n}}$`, `$${n} \\times ${fmt(th)} = ${fmt(ans)}$ ${unit}`], data: { mode, n, th, g0 } };
+      const thing = iso === "carbon-14" ? ["A bone from an ancient animal had", "when the animal died", "bone"] : /^isotope/.test(iso) ? ["A lab sample started with", "", "sample"] : ["A rock formed with", "", "rock"];
+      return { q: `${thing[0]} **${g0} mg** of ${iso}${thing[1] ? " " + thing[1] : ""}; now **${fmt(g)} mg** remain. The half-life is ${fmt(th)} ${unit}. How old is the ${thing[2]}, in ${unit}?`, a: num(ans, { unit }), unit, hints: ["Find the fraction left, then the number of half-lives."], steps: [`$${fmt(g)} / ${g0} = 1/${2 ** n} = (1/2)^{${n}}$`, `$${n} \\times ${fmt(th)} = ${fmt(ans)}$ ${unit}`], data: { mode, n, th, g0 } };
     }
-    const left = r.pick([90, 80, 70, 60, 40, 30, 20, 10, 5]);
+    const left = r.pick(iso === "potassium-40" ? [90, 80, 70, 60, 40, 30, 20] : [90, 80, 70, 60, 40, 30, 20, 10, 5]);
     const t = th * Math.log(100 / left) / Math.log(2);
     const ans = roundTo(t, th >= 100 ? 0 : 2);
     return { q: `A sample retains **${left}%** of its original ${iso} (half-life ${fmt(th)} ${unit}). How old is it, in ${unit}? Round ${th >= 100 ? "to the nearest whole number" : "to two decimal places"}.`, a: { kind: "num", value: ans, tol: Math.max(Math.abs(ans) * 0.002, th >= 100 ? 0.5001 : 0.0101), unit }, unit, hints: ["Use $t = t_{1/2} \\log_2(N_0/N)$.", `$N_0/N = 100/${left}$.`], steps: [`$t = ${fmt(th)} \\times \\dfrac{\\ln(100/${left})}{\\ln 2}$`, `$t \\approx ${fmt(ans)}$ ${unit}`], data: { mode, left, th } };
@@ -2816,16 +2819,16 @@ G["sl.simpson"] = {
 };
 
 G["sl.stefan"] = {
-  lesson: "# Star luminosity\n\nA star's **luminosity** (total power output) depends on its size and surface temperature (the Stefan-Boltzmann law):\n\n$\\dfrac{L}{L_\\odot} = \\left(\\dfrac{R}{R_\\odot}\\right)^2 \\left(\\dfrac{T}{T_\\odot}\\right)^4$\n\nwhere $\\odot$ means 'compared with the Sun'. Doubling the radius gives 4 times the luminosity, but doubling the temperature gives $2^4 = 16$ times!\n\nRearranged for radius: $\\dfrac{R}{R_\\odot} = \\sqrt{\\dfrac{L/L_\\odot}{(T/T_\\odot)^4}}$.",
+  lesson: "# Star luminosity\n\nA star's **luminosity** (total power output) depends on its size and surface temperature (the Stefan-Boltzmann law):\n\n$\\dfrac{L}{L_{\\text{Sun}}} = \\left(\\dfrac{R}{R_{\\text{Sun}}}\\right)^2 \\left(\\dfrac{T}{T_{\\text{Sun}}}\\right)^4$\n\nwhere the subscript Sun means the Sun's value. Doubling the radius gives 4 times the luminosity, but doubling the temperature gives $2^4 = 16$ times!\n\nRearranged for radius: $\\dfrac{R}{R_{\\text{Sun}}} = \\sqrt{\\dfrac{L/L_{\\text{Sun}}}{(T/T_{\\text{Sun}})^4}}$.",
   gen(r, level) {
     const mode = L(level, ["R", "R", "T", "both", "findR"]);
     const R = r.pick([2, 3, 4, 5, 10, 0.5]);
     const T = r.pick([2, 0.5, 3, 1.5]);
-    if (mode === "R") { const ans = roundTo(R * R, 4); return { q: `A star has the same surface temperature as the Sun but **${fmt(R)} times** its radius. How many times the Sun's luminosity does it have?`, a: num(ans), unit: "× the Sun", hints: ["With equal temperature, L grows as the radius squared."], steps: [`$L/L_\\odot = ${fmt(R)}^2 = ${fmt(ans)}$`], data: { mode, R, T: 1 } }; }
-    if (mode === "T") { const ans = roundTo(T ** 4, 4); return { q: `A star is the same size as the Sun but its surface is **${fmt(T)} times** as hot. How many times the Sun's luminosity does it have?`, a: { kind: "num", value: ans, tol: 0.001 }, unit: "× the Sun", hints: ["With equal radius, L grows as temperature to the 4th power."], steps: [`$L/L_\\odot = ${fmt(T)}^4 = ${fmt(ans)}$`], data: { mode, R: 1, T } }; }
-    if (mode === "both") { const ans = roundTo(R * R * T ** 4, 4); return { q: `A star has **${fmt(R)} times** the Sun's radius and **${fmt(T)} times** its surface temperature. How many times the Sun's luminosity does it have?`, a: { kind: "num", value: ans, tol: 0.001 }, unit: "× the Sun", hints: ["$L/L_\\odot = (R/R_\\odot)^2 (T/T_\\odot)^4$"], steps: [`$${fmt(R)}^2 \\times ${fmt(T)}^4 = ${fmt(R * R)} \\times ${fmt(T ** 4)} = ${fmt(ans)}$`], data: { mode, R, T } }; }
+    if (mode === "R") { const ans = roundTo(R * R, 4); return { q: `A star has the same surface temperature as the Sun but **${fmt(R)} times** its radius. How many times the Sun's luminosity does it have?`, a: num(ans), unit: "× the Sun", hints: ["With equal temperature, L grows as the radius squared."], steps: [`$L/L_{\\text{Sun}} = ${fmt(R)}^2 = ${fmt(ans)}$`], data: { mode, R, T: 1 } }; }
+    if (mode === "T") { const ans = roundTo(T ** 4, 4); return { q: `A star is the same size as the Sun but its surface is **${fmt(T)} times** as hot. How many times the Sun's luminosity does it have?`, a: { kind: "num", value: ans, tol: 0.001 }, unit: "× the Sun", hints: ["With equal radius, L grows as temperature to the 4th power."], steps: [`$L/L_{\\text{Sun}} = ${fmt(T)}^4 = ${fmt(ans)}$`], data: { mode, R: 1, T } }; }
+    if (mode === "both") { const ans = roundTo(R * R * T ** 4, 4); return { q: `A star has **${fmt(R)} times** the Sun's radius and **${fmt(T)} times** its surface temperature. How many times the Sun's luminosity does it have?`, a: { kind: "num", value: ans, tol: 0.001 }, unit: "× the Sun", hints: ["$L/L_{\\text{Sun}} = (R/R_{\\text{Sun}})^2 (T/T_{\\text{Sun}})^4$"], steps: [`$${fmt(R)}^2 \\times ${fmt(T)}^4 = ${fmt(R * R)} \\times ${fmt(T ** 4)} = ${fmt(ans)}$`], data: { mode, R, T } }; }
     const Lv = roundTo(R * R * T ** 4, 6);
-    return { q: `A star has **${fmt(Lv)} times** the Sun's luminosity and **${fmt(T)} times** its surface temperature. How many times the Sun's radius does it have?`, a: { kind: "num", value: R, tol: 0.001 }, unit: "× the Sun", hints: ["Divide L by $(T/T_\\odot)^4$.", "Take the square root."], steps: [`$${fmt(Lv)} \\div ${fmt(T ** 4)} = ${fmt(R * R)}$`, `$\\sqrt{${fmt(R * R)}} = ${fmt(R)}$`], data: { mode, Lv, T } };
+    return { q: `A star has **${fmt(Lv)} times** the Sun's luminosity and **${fmt(T)} times** its surface temperature. How many times the Sun's radius does it have?`, a: { kind: "num", value: R, tol: 0.001 }, unit: "× the Sun", hints: ["Divide L by $(T/T_{\\text{Sun}})^4$.", "Take the square root."], steps: [`$${fmt(Lv)} \\div ${fmt(T ** 4)} = ${fmt(R * R)}$`, `$\\sqrt{${fmt(R * R)}} = ${fmt(R)}$`], data: { mode, Lv, T } };
   },
 };
 

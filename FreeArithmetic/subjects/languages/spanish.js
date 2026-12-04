@@ -484,8 +484,8 @@ const TENSE_HINT = {
   subjunctive: "Subjunctive: yo form minus -o, then -ar verbs take -e endings and -er/-ir verbs take -a endings.",
   impsubj: "Imperfect subjunctive: ellos preterite minus -ron, then -ra, -ras, -ra, -ramos, -rais, -ran.",
 };
-function conjSteps(v, tense, p) {
-  const form = conj(v, tense, p), pr = PRON[p].split(" / ")[0];
+function conjSteps(v, tense, p, pron) {
+  const form = conj(v, tense, p), pr = PRON[p].split(" / ")[0], who = pron || pr;
   const out = [];
   if (v.refl) out.push(`**${v.inf}** is reflexive: the pronoun **${REFL[p]}** goes before the verb for ${pr}.`);
   if (!v.irr) {
@@ -503,7 +503,7 @@ function conjSteps(v, tense, p) {
     if (v.stem && (tense === "present" || tense === "subjunctive")) out.push(`**${baseOf(v)}** is a stem-changing verb (${{ ie: "e → ie", ue: "o → ue", i: "e → i", jug: "u → ue" }[v.stem]}).`);
     out.push(`**${baseOf(v)}** is irregular in the ${TENSES[tense]}. Learn the whole table: ${PERSON_TABLE(v, tense)}.`);
   }
-  out.push(`${pr} → **${form}** ${say(TAG, `${tense === "subjunctive" || tense === "impsubj" ? "que " : ""}${pr} ${form}`)}`);
+  out.push(`${who} → **${form}** ${say(TAG, `${tense === "subjunctive" || tense === "impsubj" ? "que " : ""}${who} ${form}`)}`);
   return out;
 }
 
@@ -547,7 +547,7 @@ const CLOZE = {
       ["Necesito una mesa ___ la cocina.", "para", ["por"], "I need a table for the kitchen.", "The intended use of something takes **para**."],
       ["La novela fue escrita ___ una autora chilena.", "por", ["para"], "The novel was written by a Chilean author.", "The agent in a passive sentence takes **por**."],
     ] },
-  pretImp: { prompt: "Preterite or imperfect? Choose the verb form.", hint: "Completed events at a definite time → preterite. Background, habits, descriptions, age and time → imperfect.",
+  pretImp: { prompt: "Preterite or imperfect? Choose the verb form.", showEn: true, hint: "Completed events at a definite time → preterite. Background, habits, descriptions, age and time → imperfect.",
     lesson: `# Preterite or imperfect?\n\nThink of a film. The **imperfect** is the scenery and the background music: what was going on, what used to happen, descriptions, age, time and weather. The **preterite** is the action on screen: events that happened and finished.\n\nClue words for the preterite: *ayer, anoche, el año pasado, de repente, una vez*.\nClue words for the imperfect: *siempre, todos los días, mientras, de niño, cuando era joven*.\n\nOften both appear in one sentence: an action in progress (imperfect) is interrupted by an event (preterite). *Yo leía cuando sonó el teléfono.*`,
     items: [
       ["Cuando era niña, ___ en el campo.", "vivía", ["viví", "vivió", "vivíamos"], "When I was a girl, I lived in the countryside.", "A background situation in childhood takes the **imperfect**."],
@@ -565,7 +565,7 @@ const CLOZE = {
       ["Mientras mi padre cocinaba, nosotros ___ la tele.", "mirábamos", ["miramos", "miraron", "miraba"], "While my father was cooking, we were watching TV.", "Two actions in progress at the same time (*mientras*) take the **imperfect**."],
       ["El sábado pasado ___ al fútbol tres horas.", "jugamos", ["jugábamos", "jugaron", "jugaba"], "Last Saturday we played football for three hours.", "A completed action with a clear time limit takes the **preterite**."],
     ] },
-  subjTrig: { prompt: "Subjunctive or indicative? Choose the verb form.", hint: "Wishes, emotions, doubt, purpose (para que) and future time after cuando take the subjunctive. Certainty and belief take the indicative.",
+  subjTrig: { prompt: "Subjunctive or indicative? Choose the verb form.", showEn: true, hint: "Wishes, emotions, doubt, purpose (para que) and future time after cuando take the subjunctive. Certainty and belief take the indicative.",
     lesson: `# When to use the subjunctive\n\nThe subjunctive usually appears in a second clause introduced by **que**, when the first clause expresses something that colours reality rather than stating it.\n\n**W**ishes: quiero que, espero que, ojalá\n**E**motions: me alegro de que, siento que\n**D**oubt and denial: dudo que, no creo que\n**I**mpersonal opinions: es importante que, es necesario que\n**R**ecommendations: recomiendo que, te pido que\n\nCertainty takes the normal indicative: *Sé que*, *Creo que*, *Es verdad que*. After *cuando* the subjunctive is used for future events (*cuando llegue*), and *para que* always takes it.\n\nIf both clauses have the same subject, use an infinitive instead: *Quiero ir* (not *quiero que yo vaya*).`,
     items: [
       ["Quiero que tú ___ conmigo.", "vengas", ["vienes", "venir", "vendrás"], "I want you to come with me.", "A wish about someone else (*quiero que*) takes the **subjunctive**."],
@@ -614,10 +614,10 @@ const CLOZE = {
       ["¿De ___ eres?", "dónde", ["qué", "cuándo", "quién"], "Where are you from?", "*¿De dónde eres?* asks where someone is from."],
       ["¿___ vas al cine? El sábado.", "Cuándo", ["Dónde", "Cómo", "Por qué"], "When are you going to the cinema? On Saturday.", "The answer is a day, so the question is **cuándo**."],
     ] },
-  siClauses: { prompt: "Choose the verb form that completes the conditional sentence.", hint: "Si + present → present/future/command. Si + imperfect subjunctive → conditional. Si + pluperfect subjunctive → conditional perfect.",
+  siClauses: { prompt: "Choose the verb form that completes the conditional sentence.", showEn: true, hint: "Si + present → present/future/command. Si + imperfect subjunctive → conditional. Si + pluperfect subjunctive → conditional perfect.",
     lesson: `# Si clauses (conditional sentences)\n\nSpanish matches the tense after **si** with the tense of the result.\n\n1. Real or likely: **si + present → present, future or command**. *Si llueve, me quedo en casa.*\n2. Hypothetical now: **si + imperfect subjunctive → conditional**. *Si tuviera tiempo, leería más.*\n3. Impossible past: **si + pluperfect subjunctive → conditional perfect**. *Si hubiera sabido, habría venido.*\n\nNever put the present subjunctive or the conditional directly after *si*. The si-clause can come first or second: *Leería más si tuviera tiempo.*`,
     items: [
-      ["Si tengo tiempo, te ___ mañana.", "llamo", ["llamaría", "llamara", "llamé"], "If I have time, I'll call you tomorrow.", "Si + present (a real possibility) → present or future."],
+      ["Si tengo tiempo, te ___ mañana.", "llamo", ["llamaría", "llamara", "llamé"], "If I have time, I'll call you tomorrow.", "Si + present (a real possibility) → present or future.", ["llamaré"]],
       ["Si tuviera dinero, ___ por el mundo.", "viajaría", ["viajo", "viajaré", "viajara"], "If I had money, I would travel around the world.", "Si + imperfect subjunctive → **conditional**."],
       ["Si ___ más, sacarías mejores notas.", "estudiaras", ["estudias", "estudiarías", "estudies"], "If you studied more, you'd get better grades.", "The result is conditional, so the si-clause needs the **imperfect subjunctive**."],
       ["Si hubiera sabido la verdad, no ___ nada.", "habría dicho", ["diría", "dije", "digo"], "If I had known the truth, I wouldn't have said anything.", "Si + pluperfect subjunctive → **conditional perfect**."],
@@ -818,7 +818,7 @@ export const LANG = {
   conjPrompt: (v, tense, pron) => `Conjugate **${v.inf}** (*${v.en}*) in the **${TENSES[tense]}**${v.refl ? " (include the reflexive pronoun)" : ""}:\n\n**${tense === "subjunctive" || tense === "impsubj" ? "que " : ""}${pron}** [[blank]]`,
   conjAccept: (v, tense, p, pron) => { const f = conj(v, tense, p); return acceptList([f, `${pron} ${f}`, `que ${pron} ${f}`, `que ${f}`]); },
   conjTypeNote: "Type the verb form. Accents are welcome but not required.",
-  conjSteps: (v, tense, p) => conjSteps(v, tense, p),
+  conjSteps: (v, tense, p, pron) => conjSteps(v, tense, p, pron),
   conjHint: (v, tense) => TENSE_HINT[tense],
   conjHint2: (v, tense, p) => (v.irr ? `**${baseOf(v)}** is irregular or stem-changing in some tenses. ${tense === "present" && v.stem ? "Remember the boot: nosotros and vosotros keep the original stem." : ""}`.trim() : `Stem: **${stemOf(v)}-**. Now add the ending for ${PRON[p].split(" / ")[0]}.`),
   conjDistract(v, tense, p) {

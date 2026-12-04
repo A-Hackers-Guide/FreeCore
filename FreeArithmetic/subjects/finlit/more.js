@@ -629,7 +629,7 @@ G["fl.trip"] = {
 
 
 /* ============================================================ GRADE 6: unit conversion buys, commission, phone plans */
-const CONV = [["oz", "lb", 16, "peanuts", "ounces", "pound"], ["oz", "lb", 16, "coffee beans", "ounces", "pound"], ["qt", "gal", 4, "milk", "quarts", "gallon"], ["g", "kg", 1000, "rice", "grams", "kilogram"], ["mL", "L", 1000, "olive oil", "millilitres", "litre"], ["in", "ft", 12, "ribbon", "inches", "foot"]];
+const CONV = [["oz", "lb", 16, "peanuts", "ounces", "pound"], ["oz", "lb", 16, "coffee beans", "ounces", "pound"], ["qt", "gal", 4, "milk", "quarts", "gallon"], ["g", "kg", 1000, "rice", "grams", "kilogram"], ["mL", "L", 1000, "olive oil", "millilitres", "litre"], ["oz", "lb", 16, "cheddar cheese", "ounces", "pound"]];
 G["fl.unitConv"] = {
   lesson: "Packages are often labelled in **different units**, which makes the better buy hard to see. Convert to the **same unit** first.\n\n16 ounces = 1 pound, 4 quarts = 1 gallon, 1,000 grams = 1 kilogram, 1,000 millilitres = 1 litre.\n\nExample: peanuts cost \\$3.00 for a 12-oz jar or \\$7.20 for a 2-lb bag. The jar is 12 ÷ 16 = 0.75 lb, so it costs \\$3.00 ÷ 0.75 = \\$4.00 per pound. The bag costs \\$7.20 ÷ 2 = \\$3.60 per pound: the bag is the better buy.\n\nA lower **price per unit** means more for your money (if you will really use it all).",
   gen(r, level) {
@@ -734,7 +734,7 @@ G["fl.planCompare"] = {
 G["fl.markup"] = {
   lesson: "Stores buy goods at a **cost** and sell them at a higher **retail price**. The difference is the **markup**, often given as a percent of the cost.\n\nA store pays \\$20 for a lamp and marks it up 50%: markup = 0.50 × \\$20 = \\$10, retail price = \\$30.\n\nIf the lamp later goes on sale for 20% off, it sells for \\$30 × 0.80 = \\$24 and the store's profit per lamp shrinks to \\$4. Sales tax, if any, is added on top of the price the customer pays.",
   gen(r, level) {
-    const item = r.pick(["lamp", "backpack", "pair of headphones", "jacket", "desk chair", "board game"]);
+    const item = r.pick(["lamp", "backpack", "jacket", "desk chair", "board game"]);
     const m = r.pick([20, 25, 40, 50, 60, 75, 100]);
     const C = level === 3 ? r.int(8, 120) : draw(() => amt(r, 6, 120, 25), (c) => !isTie((c * m) / 100));
     const mu = r2((C * m) / 100), R = r2(C + mu);
@@ -773,7 +773,7 @@ G["fl.saveMonthly"] = {
     const v = ceilC((G_ - H) / n);
     const unit = level === 4 ? "week" : "month";
     return P(`${name} wants ${goal} costing **${usd(G_)}** in **${n} ${unit}s**.${H ? ` ${name} has already saved **${usd(H)}**.` : ""} How much must ${name} save each ${unit}?${level >= 3 ? " Round up to the next cent." : ""}`, cash(v),
-      [H ? "Subtract what is already saved." : `Divide the goal by ${n}.`, level >= 3 ? "Round up so the goal is reached." : `Divide by ${n}.`],
+      [H ? "Subtract what is already saved." : `Share the cost evenly over the ${n} ${unit}s.`, level >= 3 ? "Round up so the goal is reached." : `Divide by ${n}.`],
       [...(H ? [`Needed: ${usd(G_)} − ${usd(H)} = ${usd(G_ - H)}.`] : []), `${usd(G_ - H)} ÷ ${n} = ${fmt((G_ - H) / n, 4)}${level >= 3 ? ` → ${usd(v)}` : ""}.`, `**Answer:** ${usd(v)} per ${unit}`], { G: G_, H, n, ask: "per" });
   },
 };
@@ -1017,7 +1017,8 @@ G["fl.ownership"] = {
     const work = [`Depreciation: ${usd(c.P - c.resale)}.`, `Yearly running cost: ${usd(fuelOf(c))} + ${usd(c.ins)} + ${usd(c.mnt)} = ${usd(fuelOf(c) + c.ins + c.mnt)}.`, `× ${c.Y} years = ${usd(c.Y * (fuelOf(c) + c.ins + c.mnt))}.`, `Total: ${usd(totOf(c))}.`];
     if (level === 3) return P(`A car is ${desc(c)}. What is the total cost of owning it for those years?`, cash(totOf(c)), ["Total = depreciation + years × (fuel + insurance + maintenance).", "Find the yearly fuel cost first."], work, { A: c, ask: "total" });
     if (level === 4) return P(`A car is ${desc(c)}. What is the average cost of ownership **per year**? Round to the nearest cent.`, cash(totOf(c) / c.Y), ["Find the total cost of ownership.", `Divide by ${c.Y} years.`], [...work, `÷ ${c.Y} = ${usd(totOf(c) / c.Y)} per year.`], { A: c, ask: "perYear" });
-    const c2 = draw(() => ({ ...mkCar(), Y: c.Y }), (x) => x.P !== c.P && Math.abs(totOf(x) - totOf(c)) >= 100);
+    // Same years, gas price and yearly miles as Car A, so the comparison is fair.
+    const c2 = draw(() => { const x = mkCar(); const ok = [20, 25, 30, 35, 40, 50].filter((m) => m !== c.mpg && c.miles % m === 0); return { ...x, Y: c.Y, gas: c.gas, miles: c.miles, mpg: ok.length ? r.pick(ok) : c.mpg }; }, (x) => x.P !== c.P && Math.abs(totOf(x) - totOf(c)) >= 100);
     return P(`Compare two cars over the same years. **Car A** is ${desc(c)}. **Car B** is ${desc(c2)}. How much less does the cheaper one cost to own in total?`, cash(Math.abs(totOf(c) - totOf(c2))),
       ["Find each car's total cost of ownership.", "Subtract the smaller total from the larger."], [`Car A: ${usd(totOf(c))}.`, `Car B: ${usd(totOf(c2))}.`, `Difference: ${usd(Math.abs(totOf(c) - totOf(c2)))}.`], { A: c, B: c2, ask: "diff" });
   },

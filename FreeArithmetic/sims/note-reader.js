@@ -207,7 +207,7 @@ function mount(root, ctx = {}) {
   const changed = (msg) => { render(); if (msg) announce(msg); try { ctx.onChange && ctx.onChange(); } catch (e) { /* host */ } };
 
   const audio = () => {
-    if (S.muted) return null;
+    if (S.muted || (ctx && ctx.soundOn && !ctx.soundOn())) return null; // own toggle + app-wide mute
     if (!ac) {
       const AC = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
       if (!AC) return null;

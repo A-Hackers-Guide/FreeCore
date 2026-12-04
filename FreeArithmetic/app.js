@@ -193,6 +193,20 @@ import("./sims/index.js").then(({ SIMS }) => {
     if (s) registerCommand({ id: "fa:sim:" + id, label: `Open lab: ${s.title}`, icon: "rocket", searchOnly: true, keywords: ["lab", "sim", ...(s.topics || []).slice(0, 8)], run: () => { location.hash = "#/sim/" + id; } });
   }
 }).catch(() => {});
+// Round 5: parent/teacher reports and a quick learner switcher (all on this device).
+registerCommand({ id: "fa:report:print", icon: "file", label: "Print progress report (current learner)", keywords: ["report", "print", "parent", "teacher", "progress", "mastered", "time spent", "review queue", "recommendations"],
+  run: () => { location.hash = "#/parent?print=1&p=" + encodeURIComponent(store.me()?.id || ""); } });
+registerCommand({ id: "fa:report:all", icon: "file", label: "Print progress reports for every learner", keywords: ["report", "print", "class", "all learners", "teacher"],
+  when: () => store.profiles().length > 1, run: () => { location.hash = "#/parent?print=all"; } });
+registerCommand({ id: "fa:learner:switch", icon: "person", label: "Switch learner", keywords: ["profile", "learner", "child", "student", "change user", "who is learning"],
+  when: () => store.profiles().length > 0,
+  run: async () => {
+    const cur = store.me()?.id;
+    const pick = await dialog({ title: "Who's learning?", body: "Each learner's progress is kept separately on this device.",
+      actions: [...store.profiles().map((p) => ({ label: (p.id === cur ? "✓ " : "") + p.avatar + " " + p.name, value: p.id, primary: p.id === cur })), { label: "Add a learner", value: "+new" }] });
+    if (pick === "+new") { location.hash = "#/profiles?new=1"; return; }
+    if (pick && pick !== cur) { await store.switchProfile(pick); toast("Switched to " + store.me().name); router.render(); }
+  } });
 registerCommand({ id: "fa:solve", input: true, icon: "calc", label: (q) => `Solve "${q}" step by step`, run: (q) => { location.hash = `#/helper?text=${encodeURIComponent(q)}`; } });
 
 /* ------------------------------------------------------------------ start */

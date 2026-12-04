@@ -336,7 +336,7 @@ const TENSE_LESSON = {
 const TENSE_HINT = { present: "Endings: ich -e, du -st, er -t, wir -en, ihr -t, sie -en.", perfekt: "Perfekt = haben / sein (present) + past participle (ge...t or ge...en)." };
 
 const CLOZE = {
-  akkusativ: { prompt: "Choose the correct article.", hint: "The direct object is in the accusative. Only the masculine changes: der → den, ein → einen. die, das, eine stay the same.",
+  akkusativ: { prompt: "Choose the correct article.", showEn: true, hint: "The direct object is in the accusative. Only the masculine changes: der → den, ein → einen. die, das, eine stay the same.",
     lesson: `# The accusative case\n\nGerman marks the **direct object** (the thing or person the action is done to) with the accusative case. Luckily only the **masculine** articles change:\n\nder → **den**, ein → **einen**, kein → **keinen**\ndie, das, eine and the plural die stay the same.\n\n*Der Hund ist groß.* (subject) → *Ich sehe **den** Hund.* (object)\n\nVerbs like *haben, sehen, kaufen, brauchen, essen, trinken* and the phrase *es gibt* take the accusative. Ask "wen oder was?" (whom or what?) to find it.`,
     items: [
       ["Ich habe ___ Hund.", "einen", ["ein", "eine", "einem"], "I have a dog.", "*Hund* is masculine and the direct object: ein → **einen**."],
@@ -351,7 +351,7 @@ const CLOZE = {
       ["Kennst du ___ Lehrer?", "den", ["der", "dem", "das"], "Do you know the teacher?", "*Lehrer* is masculine and the object: **den**."],
       ["Ich habe ___ Bruder.", "keinen", ["kein", "keine", "keinem"], "I don't have a brother.", "*kein* works like *ein*: masculine accusative **keinen**."],
     ] },
-  dativ: { prompt: "Choose the correct article.", hint: "After mit, nach, bei, seit, von, zu, aus (and to the indirect object): der → dem, die → der, das → dem, plural die → den (+n).",
+  dativ: { prompt: "Choose the correct article.", showEn: true, hint: "After mit, nach, bei, seit, von, zu, aus (and to the indirect object): der → dem, die → der, das → dem, plural die → den (+n).",
     lesson: `# The dative case\n\nThe dative marks the **indirect object** (to / for whom?) and follows some prepositions: **aus, bei, mit, nach, seit, von, zu** (and *gegenüber*).\n\nder → **dem**, die → **der**, das → **dem**, plural die → **den** (and the noun adds -n)\nein → **einem**, eine → **einer**\n\n*Ich fahre **mit dem** Bus. Ich gebe **der** Frau das Buch.*\n\nShort forms are common: zu + dem = **zum**, zu + der = **zur**, bei + dem = **beim**, von + dem = **vom**.`,
     items: [
       ["Ich fahre mit ___ Bus.", "dem", ["den", "der", "das"], "I'm going by bus.", "*mit* takes the dative; *Bus* is masculine: **dem**."],
@@ -487,19 +487,19 @@ export const LANG = {
     return vs;
   },
   personPool: () => [0, 1, 2, 3, 4, 5],
-  pronoun: (r, p) => (p === 2 ? r.pick(["er", "sie", "es"]) : p === 5 ? r.pick(["sie (they)", "Sie"]) : ["ich", "du", "", "wir", "ihr"][p]),
+  pronoun: (r, p) => (p === 2 ? r.pick(["er", "sie (she)", "es"]) : p === 5 ? r.pick(["sie (they)", "Sie"]) : ["ich", "du", "", "wir", "ihr"][p]),
   conjPrompt: (v, tense, pron) => `Conjugate **${v.inf}** (*${v.en}*) in the **${tense === "perfekt" ? "Perfekt (haben / sein + participle)" : "present"}**:\n\n**${pron}** [[blank]]`,
-  conjAccept: (v, tense, p, pron) => { const f = conj(v, tense, p); const pr = pron.replace(" (they)", ""); return acceptList([f, `${pr} ${f}`]); },
+  conjAccept: (v, tense, p, pron) => { const f = conj(v, tense, p); const pr = pron.replace(/ \((they|she)\)/, ""); return acceptList([f, `${pr} ${f}`]); },
   conjTypeNote: "Umlauts can be typed as ae, oe, ue and ß as ss.",
   conjSteps(v, tense, p, pron) {
     const f = conj(v, tense, p), out = [];
     if (tense === "perfekt") {
-      out.push(`**${v.inf}** forms the Perfekt with **${v.aux === "sein" ? "sein" : "haben"}**: ${pron.replace(" (they)", "")} → ${(v.aux === "sein" ? SEIN : HABEN)[p]}.`);
+      out.push(`**${v.inf}** forms the Perfekt with **${v.aux === "sein" ? "sein" : "haben"}**: ${pron.replace(/ \((they|she)\)/, "")} → ${(v.aux === "sein" ? SEIN : HABEN)[p]}.`);
       out.push(v.pp && !isRegular(v, tense) ? `Its participle is strong / irregular: **${participle(v)}**.` : `Regular participle: ${/^(be|ver|er)/.test(v.inf) || /ieren$/.test(v.inf) ? "no ge- (inseparable prefix or -ieren)" : "ge-"} + ${stemOf(v)} + ${/[td]$/.test(stemOf(v)) ? "-et" : "-t"} = **${participle(v)}**.`);
     } else if (v.full) out.push(`**${v.inf}** is irregular: ich ${v.full[0]}, du ${v.full[1]}, er ${v.full[2]}, wir ${v.full[3]}, ihr ${v.full[4]}, sie ${v.full[5]}.`);
     else if (v.du && (p === 1 || p === 2)) out.push(`**${v.inf}** changes its stem vowel in the du and er / sie / es forms: du ${v.du}, er ${v.er}.`);
     else out.push(`Stem **${stemOf(v)}-** + ending **-${present(v, p).slice(stemOf(v).length)}**${v.du ? " (no vowel change for this person)" : ""}.`);
-    out.push(`${pron.replace(" (they)", "")} → **${f}** ${say(TAG, `${pron.replace(" (they)", "")} ${f}`)}`);
+    out.push(`${pron.replace(/ \((they|she)\)/, "")} → **${f}** ${say(TAG, `${pron.replace(/ \((they|she)\)/, "")} ${f}`)}`);
     return out;
   },
   conjHint: (v, tense) => TENSE_HINT[tense],

@@ -3,7 +3,9 @@
 import { h, icon, toast, shareOrCopy, sendToMessenger } from "../../core/core.js";
 import * as store from "./store.js";
 import { AREAS, areaById, GRADES } from "../engine/contract.js";
-import { loadArea, skill as getSkill, allSkills } from "../engine/curriculum.js";
+import { loadArea, skill as getSkill, allSkills, categoriesFor } from "../engine/curriculum.js";
+import { buildReport } from "../engine/report.js";
+import { inline } from "../engine/render.js";
 import { playerLevel } from "../engine/mastery.js";
 import { todayKey, addDays, randomSeed, seedToStr } from "../engine/rng.js";
 import { scopePicker } from "./scope.js";
@@ -18,7 +20,10 @@ export async function parentPage(root, params, q) {
   const tabs = h("div.chips.parent-tabs", store.profiles().map((p) => h("button.chip" + (p.id === who.id ? ".on" : ""), { type: "button", onclick: (e) => { who = p; tabs.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c === e.currentTarget)); paint(); } }, p.avatar + " " + p.name)));
   const classroom = h("input", { type: "checkbox", checked: !!store.mem.app.classroom, onchange: () => { store.setApp("classroom", classroom.checked); toast(classroom.checked ? "Classroom mode on: learners pick their name when the app opens." : "Classroom mode off."); } });
   root.replaceChildren(h("div.page.parent",
-    h("div.page-head.no-print", h("h1", "👪 Parents & teachers"), h("span.grow"), h("button.btn.primary.sm", { type: "button", onclick: () => print() }, h("span", { html: icon("file"), style: "display:contents" }), "Print report")),
+    h("div.page-head.no-print", h("h1", "👪 Parents & teachers"), h("span.grow"),
+      store.profiles().length > 1 ? h("button.btn.ghost.sm", { type: "button", onclick: () => printAll() }, "Print all learners") : null,
+      h("button.btn.primary.sm", { type: "button", onclick: () => print() }, h("span", { html: icon("file"), style: "display:contents" }), "Print report")),
+    h("p.small.muted.no-print", "Pick a learner, then print their progress report: skills mastered, time spent, the review queue and recommendations. Reports are made on this device; nothing is uploaded."),
     h("div.no-print", tabs),
     body,
     h("section.card.no-print", h("h2.section-h", "🧭 Assessment & planning"),
@@ -31,7 +36,17 @@ export async function parentPage(root, params, q) {
       h("label.row", h("span.grow", "Ask \"Who's learning?\" every time the app opens", h("span.small.muted.block", "For a shared family or classroom device. Each learner's progress stays separate.")), h("span.switch", classroom, h("i")))),
     h("section.card.no-print", h("h2.section-h", "📬 Make an assignment"), await assignBuilder())));
   function paint() { body.replaceChildren(report(who)); }
+  // One report per learner, each on its own printed page; the screen goes back afterwards.
+  function printAll() {
+    body.replaceChildren(...store.profiles().map((p) => report(p)));
+    const back = () => { window.removeEventListener("afterprint", back); paint(); };
+    window.addEventListener("afterprint", back);
+    print();
+  }
   paint();
+  // #/parent?print=1 (palette: "Print progress report") opens the print dialog straight away.
+  if (q.print === "1") setTimeout(() => print(), 300);
+  else if (q.print === "all") setTimeout(() => printAll(), 300);
 }
 
 function report(p) {
@@ -57,6 +72,7 @@ function report(p) {
       stat(fmtDuration(week.ms), "learning this week"), stat(String(week.q), "questions this week"),
       stat(week.q ? Math.round((week.c / week.q) * 100) + "%" : "–", "accuracy this week"),
       stat(String(t.mastered), "skills mastered"), stat(String(t.started), "skills started"), stat(String(store.streak(p)), "day streak")),
+    reportExtras(p),
     h("section", h("h3", "Activity, last 14 days"), h("div.chart", { html: `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H * 1.4}" role="img" aria-label="Questions per day"><g>${bars}</g></svg>` }), h("p.small.muted", "Grey: questions answered. Colour: answered correctly.")),
     h("section", h("h3", "By subject"),
       h("div.table-wrap", h("table.data", h("thead", h("tr", h("th", "Subject"), h("th", "Skills tried"), h("th", "Mastered"), h("th", "Avg Mastery score"), h("th", "Accuracy"))),
@@ -70,6 +86,30 @@ function report(p) {
     h("footer.small.muted", "FreeArithmetic keeps all progress on this device. No data is sent anywhere."));
 }
 const stat = (v, l) => h("div.stat", h("b", v), h("span", l));
+
+// Time spent, skills mastered, review queue and recommendations (engine/report.js).
+function reportExtras(p) {
+  const R = buildReport(p, { getSkill, categoriesFor });
+  const T = R.time;
+  const areaName = (id) => { const a = areaById(id); return a ? a.icon + " " + a.name : id; };
+  const timeAreas = Object.entries(T.byArea).filter(([, ms]) => ms >= 30000).sort((a, b) => b[1] - a[1]);
+  return h("div.rs-extras",
+    h("section.rs-time", h("h3", "⏱️ Time spent"),
+      h("div.stat-row", stat(fmtDuration(T.total), "in total"), stat(fmtDuration(T.week), "last 7 days"), stat(fmtDuration(T.month), "last 30 days"),
+        stat(String(T.activeDays), T.activeDays === 1 ? "day active" : "days active"), stat(fmtDuration(T.perActiveDay), "per active day")),
+      timeAreas.length ? h("p.small.muted", "Practice time by subject: " + timeAreas.map(([a, ms]) => `${areaName(a)} ${fmtDuration(ms)}`).join(" · ")) : null),
+    h("section.rs-mastered", h("h3", `🥇 Skills mastered (${R.mastered.count})`),
+      R.mastered.count ? h("div.rs-cols", AREAS.filter((a) => R.mastered.byArea[a.id]).map((a) => h("div.rs-col", h("b", `${a.icon} ${a.name} (${R.mastered.byArea[a.id].length})`),
+        h("ul.plain-list.small", R.mastered.byArea[a.id].slice(0, 40).map((m) => h("li", m.name, h("span.muted", ` · ${gradeLabel(m.grade)}${m.at ? " · " + new Date(m.at).toLocaleDateString() : ""}`))),
+          R.mastered.byArea[a.id].length > 40 ? h("li.muted", `and ${R.mastered.byArea[a.id].length - 40} more`) : null))))
+        : h("p.muted.small", "No skills mastered yet. A skill is mastered at a Mastery score of 100.")),
+    h("section.rs-review", h("h3", `🔁 Review queue (${R.review.length})`),
+      R.review.length ? h("div.table-wrap", h("table.data", h("thead", h("tr", h("th", "Skill"), h("th", "Subject"), h("th", "Why"), h("th", "Mastery score"), h("th", "Last practised"))),
+        h("tbody", R.review.map((r) => h("tr", h("td", r.name), h("td", areaName(r.area)), h("td", r.reason === "dropped" ? `dropped ${r.drop} from best` : "due for review"), h("td", `${r.score} (best ${r.best})`), h("td", r.daysAgo == null ? "–" : r.daysAgo === 0 ? "today" : `${r.daysAgo} day${r.daysAgo === 1 ? "" : "s"} ago`))))))
+        : h("p.muted.small", "Nothing to review right now. Skills join the queue when their Mastery score drops or a review date passes.")),
+    h("section.rs-recs", h("h3", "💡 Recommendations"),
+      R.recommendations.length ? h("ol.rs-rec-list", R.recommendations.map((r) => h("li", { html: inline(r.text) }))) : h("p.muted.small", "Keep practising: suggestions appear as progress builds.")));
+}
 
 async function assignBuilder() {
   let scope;

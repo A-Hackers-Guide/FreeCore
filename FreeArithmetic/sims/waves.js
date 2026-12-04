@@ -392,6 +392,7 @@ On a string the particles move up and down while the wave travels sideways (**tr
     function startTone() {
       try {
         const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+        if ((ctx && ctx.soundOn && !ctx.soundOn())) { toneBtn.title = "Sound is turned off in Settings"; return; }
         if (!ac) ac = new AC();
         if (ac.state === "suspended") Promise.resolve(ac.resume()).catch(() => {});
         osc = ac.createOscillator(); gain = ac.createGain();
@@ -456,6 +457,7 @@ On a string the particles move up and down while the wave travels sideways (**tr
     if (!K.reduced) loop.start();
 
     return {
+      silence() { stopTone(); },
       destroy() { stopTone(); loop.stop(); if (ac) { try { ac.close(); } catch (e) { /* closed */ } ac = null; } K.destroy(); },
       state() {
         const e = eff();

@@ -141,6 +141,7 @@ function mount(root, ctx = {}) {
     return ac;
   };
   const tone = (midi, dur = 0.5, when = 0) => {
+    if ((ctx && ctx.soundOn && !ctx.soundOn())) return; // app-wide mute
     const a = audio(); if (!a) return;
     const t = a.currentTime + when, o = a.createOscillator(), g = a.createGain();
     o.type = wave; o.frequency.value = model.freq(midi);
@@ -148,6 +149,7 @@ function mount(root, ctx = {}) {
     o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.05);
   };
   const click = (when, accent) => {
+    if ((ctx && ctx.soundOn && !ctx.soundOn())) return; // app-wide mute
     const a = audio(); if (!a) return;
     const o = a.createOscillator(), g = a.createGain();
     o.frequency.value = accent ? 1500 : 1000;

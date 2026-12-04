@@ -408,6 +408,7 @@ The **Mach number** is $M = v_s / v$. Above $M = 1$ the source outruns its sound
       try {
         const AC = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
         if (!AC) { msg.textContent = "Sound is not available in this browser."; return; }
+        if ((ctx && ctx.soundOn && !ctx.soundOn())) { msg.textContent = "Sound is turned off in Settings (Learning → Sound)."; return; }
         if (!audio) audio = new AC();
         if (audio.resume) Promise.resolve(audio.resume()).catch(() => {});
         osc = audio.createOscillator(); gain = audio.createGain();
@@ -450,6 +451,7 @@ The **Mach number** is $M = v_s / v$. Above $M = 1$ the source outruns its sound
     else draw();
 
     return {
+      silence() { stopTone(); },
       destroy() { loop.stop(); K.destroy(); },
       state() { return model.snapshot(S); },
     };

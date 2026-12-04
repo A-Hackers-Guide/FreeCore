@@ -233,7 +233,9 @@
      export const model = { ...pure functions (physics, chemistry, ...) for unit tests... };
    - A sim module must NOT touch the DOM at import time (node tests import it).
    - ctx = { reducedMotion: bool, lowEnd: bool, say(text, lang?), onChange() (call after the
-     learner changes something so challenges re-check), dark: bool }
+     learner changes something so challenges re-check), dark: bool, soundOn(): bool (the
+     app-wide mute: a lab that makes its own sound checks it before playing, and its mount
+     result may have silence() to stop a running tone when the learner mutes) }
    - Inject your CSS once via a <style data-sim="<id>"> element, class names prefixed "sim-<id>-",
      colours from CSS variables (--text, --muted, --panel, --panel-2, --line, --accent) so it
      works in light, dark and high-contrast themes. Layout must fit 360 px wide phones up to TVs,
@@ -250,9 +252,10 @@
      export const SKILL_LESSONS = { "<skill id>": "markup" };          // replaces a generator lesson
    Unit lessons (# Big idea / # Key words / # Worked example / # Tip, ~80-200 words) show on
    #/unit?area=&grade=&cat= and are linked from each unit header, the learn page and the
-   "New skill" card shown before a skill's first practice. Maths, science, English and social
-   studies have one for every unit in every grade (tests/lessons.test.mjs keeps it that way);
-   other areas fall back to a unit page built from their skill lessons.
+   "New skill" card shown before a skill's first practice. Every area (round 5 added languages,
+   CS, art & music, health, money and study skills) has one for every unit in every grade
+   (tests/lessons.test.mjs keeps it that way); a unit without one falls back to a page built
+   from its skill lessons.
 ============================================================================= */
 
 export const AREAS = [

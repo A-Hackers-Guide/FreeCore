@@ -133,3 +133,37 @@ export function orderGen(ORDERS) {
     },
   };
 }
+
+/* ---- answer-key polish (applied to every generator of the area in index.js) ----
+   1. A question that says "Round to two decimal places" shows its answer key as 7.90, not 7.9.
+   2. Counts of exactly 1 use the singular noun ("1 week", not "1 weeks"). */
+const ONE = { weeks: "week", months: "month", years: "year", days: "day", hours: "hour", minutes: "minute", cups: "cup", coins: "coin", points: "point", goals: "goal", "half-lives": "half-life", payments: "payment", servings: "serving", laps: "lap" };
+const ONE_RE = new RegExp("(^|[^\\d.,/\\-−])1(\\$|\\*\\*)? (" + Object.keys(ONE).join("|") + ")\\b", "g");
+const one = (s) => (typeof s === "string" ? s.replace(ONE_RE, (m, pre, close, w) => `${pre}1${close || ""} ${ONE[w]}`) : s);
+const fixedTx = (v, dp) => { const t = Math.abs(v).toFixed(dp), [i, f] = t.split("."); return (v < 0 && Number(t) !== 0 ? "-" : "") + i.replace(/\B(?=(\d{3})+(?!\d))/g, "{,}") + (f ? "." + f : ""); };
+export function polishProblem(p) {
+  if (!p || typeof p !== "object") return p;
+  p.q = one(p.q);
+  if (Array.isArray(p.hints)) p.hints = p.hints.map(one);
+  if (Array.isArray(p.steps)) p.steps = p.steps.map(one);
+  const a = p.a;
+  if (a && a.kind === "num" && !a.display && typeof a.value === "number" && Math.abs(a.value) < 1e15 && !/if needed/i.test(p.q || "")) {
+    const m = /\b(one|two|three|four|[1-4]) decimal places?\b/i.exec(String(p.q || ""));
+    if (m) {
+      const dp = { one: 1, two: 2, three: 3, four: 4 }[m[1].toLowerCase()] ?? Number(m[1]);
+      const unit = a.unit || p.unit;
+      p.a = { ...a, display: `$${fixedTx(a.value, dp)}$` + (unit ? " " + unit : "") };
+    }
+  }
+  return p;
+}
+// Wraps each generator's gen in place (keeps object identity; safe to call twice).
+export function polishGenerators(G) {
+  for (const g of Object.values(G)) {
+    if (!g || typeof g.gen !== "function" || g.gen.polished) continue;
+    const raw = g.gen;
+    g.gen = (...args) => polishProblem(raw(...args));
+    g.gen.polished = true;
+  }
+  return G;
+}

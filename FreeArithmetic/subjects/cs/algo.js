@@ -192,7 +192,7 @@ G["cs.tree"] = {
 /* ================================================================ hashing */
 export function hashInsert(keys, m) { const table = Array(m).fill(null), at = {}; for (const k of keys) { let i = k % m; while (table[i] !== null) i = (i + 1) % m; table[i] = k; at[k] = i; } return { table, at }; }
 G["cs.hash"] = {
-  lesson: "A **hash table** stores values in numbered slots. A **hash function** turns a key into a slot number; here it is $h(k) = k \\bmod m$, the remainder when $k$ is divided by the table size $m$.\n\nTwo keys can land on the same slot: a **collision**. With **linear probing**, if the slot is full you try the next slot, then the next, wrapping round to slot 0 after the last.\n\nWhen there are few collisions, hash tables find items in about one step, which is why they are everywhere: dictionaries, sets, databases and caches.",
+  lesson: "A **hash table** stores values in numbered slots. A **hash function** turns a key into a slot number; here it is $h(k) = k \\mod m$, the remainder when $k$ is divided by the table size $m$.\n\nTwo keys can land on the same slot: a **collision**. With **linear probing**, if the slot is full you try the next slot, then the next, wrapping round to slot 0 after the last.\n\nWhen there are few collisions, hash tables find items in about one step, which is why they are everywhere: dictionaries, sets, databases and caches.",
   gen(r, level) {
     const m = L(level, [5, 7, 7, 10, 11]), nk = L(level, [3, 4, 5, 6, 7]);
     for (let t = 0; t < 80; t++) {
@@ -202,7 +202,7 @@ G["cs.hash"] = {
       const collide = keys.some((k) => at[k] !== k % m);
       if (level >= 2 && (at[last] === last % m) && t < 60) continue;
       if (level === 1 && collide && t < 60) continue;
-      return { q: `Keys are inserted in this order into a hash table with **${m} slots** (0-${m - 1}), using $h(k) = k \\bmod ${m}$ and linear probing:\n\n**${keys.join(", ")}**\n\nIn which slot does **${last}** end up?`, a: num(at[last]), hints: [`${last} mod ${m} = ${last % m}.`, "If that slot is already taken, move to the next slot (wrapping round)."], steps: [...keys.map((k) => `${k} mod ${m} = ${k % m}${at[k] !== k % m ? `, taken, so probe on to slot ${at[k]}` : ` → slot ${at[k]}`}`), `**${last}** is in slot **${at[last]}**.`], data: { keys, m } };
+      return { q: `Keys are inserted in this order into a hash table with **${m} slots** (0-${m - 1}), using $h(k) = k \\mod ${m}$ and linear probing:\n\n**${keys.join(", ")}**\n\nIn which slot does **${last}** end up?`, a: num(at[last]), hints: [`${last} mod ${m} = ${last % m}.`, "If that slot is already taken, move to the next slot (wrapping round)."], steps: [...keys.map((k) => `${k} mod ${m} = ${k % m}${at[k] !== k % m ? `, taken, so probe on to slot ${at[k]}` : ` → slot ${at[k]}`}`), `**${last}** is in slot **${at[last]}**.`], data: { keys, m } };
     }
     throw new Error("hash");
   },

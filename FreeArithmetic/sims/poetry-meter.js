@@ -320,7 +320,7 @@ Read the line aloud, a little over-dramatically. In **Mark syllables**, tap each
     const out = K.readouts([["pct", "Last score"], ["perf", "Perfect lines"], ["feet", "Feet mastered"]]);
 
     function tick(strong) {
-      if (!tickTog.get()) return;
+      if (!tickTog.get() || (ctx && ctx.soundOn && !ctx.soundOn())) return;
       try {
         const AC = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
         if (!AC) return;

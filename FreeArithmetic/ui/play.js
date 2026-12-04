@@ -157,7 +157,7 @@ export async function simPage(root, params) {
       h("section.card", h("h2.section-h", "🧪 Quick quiz"), h("p.small.muted", "Check what you learned."), h("button.btn.primary", { type: "button", onclick: () => quiz() }, "Start quiz"), quizHost))),
     h("details.card.sim-lesson", { open: !prev.size }, h("summary", h("b", "📖 About this lab")), h("div.md", { html: md(sim.lesson || meta.desc) })), live));
   try {
-    inst = sim.mount(stage, { reducedMotion: reducedMotion(), lowEnd: !!device.lowEnd, say: (t, l) => say(t, l), onChange: () => { touched = true; recheck(); }, dark: isDark() });
+    inst = sim.mount(stage, { reducedMotion: reducedMotion(), lowEnd: !!device.lowEnd, say: (t, l) => say(t, l), onChange: () => { touched = true; recheck(); }, dark: isDark(), soundOn: () => !!store.setting("sound") });
   } catch (e) { console.error(e); stage.replaceChildren(emptyState("😵", "This lab couldn't start", String(e.message || e))); }
   paintChal();
   setTimeout(recheck, 300);
@@ -174,7 +174,9 @@ export async function simPage(root, params) {
     });
     quizHost.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
   }
-  return () => { if (sess) sess.stop(); if (inst) { try { inst.destroy(); } catch {} } };
+  // Labs with their own sound follow the app-wide mute: muting mid-tone stops it.
+  const offSound = store.onChange((what) => { if (what === "settings" && !store.setting("sound") && inst && inst.silence) { try { inst.silence(); } catch {} } });
+  return () => { offSound(); if (sess) sess.stop(); if (inst) { try { inst.destroy(); } catch {} } };
 }
 
 /* ------------------------------------------------------------------ tools */

@@ -5,7 +5,7 @@
 // Constants are always stated in the question. Exports: GENERATORS, SKILLS, BANKS, CLASSES, COVALENT,
 // OX_SPECIES, alkaneName, alkaneCondensed, ISOMER_COUNTS (tables/functions exported for tests).
 import { nCr, gcd } from "../../engine/num.js";
-import { L, cap, img, fmt, roundTo, numA, numX, mcProblem, bankGen, classifyGen } from "./more-util.js";
+import { L, cap, img, fmt, roundTo, numA, numX, mcProblem, bankGen, classifyGen, fixedTex } from "./more-util.js";
 
 const G = {};
 const numP = (o) => ({ keypad: "num", ...o });
@@ -18,7 +18,7 @@ const roundWord = (dp) => (dp === 0 ? "Round to the nearest whole number." : `Ro
 function calc(r, { q, exact, unit, sf = 3, dp, hints, steps, data, visual, prompt }) {
   const d = dp ?? dpFor(exact, sf);
   const v = roundTo(exact, d);
-  const p = { q: `${q} ${roundWord(d)}`, a: numA(exact, d, unit), keypad: "num", hints, steps: [...steps, `**Answer:** ${fmt(v)}${unit ? " " + unit : ""}`], data: { ...data, dp: d } };
+  const p = { q: `${q} ${roundWord(d)}`, a: numA(exact, d, unit), keypad: "num", hints, steps: [...steps, `**Answer:** ${d > 0 ? `$${fixedTex(v, d)}$` : fmt(v)}${unit ? " " + unit : ""}`], data: { ...data, dp: d } };
   if (unit) p.unit = unit;
   if (visual) p.visual = visual;
   if (prompt) p.prompt = prompt;
@@ -925,7 +925,7 @@ G["sc2.magForce"] = {
 };
 
 G["sc2.faraday"] = {
-  lesson: "# Faraday's law\n\nThe **magnetic flux** through a flat loop is $\\Phi = BA\\cos\\theta$ (θ between the field and the loop's normal), measured in webers (T·m²). Faraday's law says a coil of $N$ turns has an induced EMF\n\n$\\mathcal{E} = -N\\dfrac{\\Delta\\Phi}{\\Delta t}$,\n\nwhere the minus sign is Lenz's law (the EMF opposes the change). For magnitudes, use $|\\mathcal{E}| = N|\\Delta\\Phi|/\\Delta t$; if the coil has resistance $R$, the induced current is $I = |\\mathcal{E}|/R$.\n\nThe flux can change because B changes, the area changes, or the coil turns. Wireless chargers change B thousands of times a second to induce current in your phone's coil. Try the *Magnets & electromagnets* lab.",
+  lesson: "# Faraday's law\n\nThe **magnetic flux** through a flat loop is $\\Phi = BA\\cos\\theta$ (θ between the field and the loop's normal), measured in webers (T·m²). Faraday's law says a coil of $N$ turns has an induced EMF\n\n$\\epsilon = -N\\dfrac{\\Delta\\Phi}{\\Delta t}$,\n\nwhere the minus sign is Lenz's law (the EMF opposes the change). For magnitudes, use $|\\epsilon| = N|\\Delta\\Phi|/\\Delta t$; if the coil has resistance $R$, the induced current is $I = |\\epsilon|/R$.\n\nThe flux can change because B changes, the area changes, or the coil turns. Wireless chargers change B thousands of times a second to induce current in your phone's coil. Try the *Magnets & electromagnets* lab.",
   gen(r, level) {
     const N = r.int(1, 50) * 10, A = r.int(1, 50) / 1000, dt = r.pick([0.01, 0.02, 0.05, 0.1, 0.2, 0.5]);
     const ask = L(level, ["dB", "dB", "rot", "I", r.pick(["I", "rot", "dB"])]);
@@ -1019,7 +1019,7 @@ G["sc2.doppler"] = {
     const toward = level === 1 ? true : r.chance(0.5);
     const sS = toward ? vs : -vs, sO = level === 5 ? (r.chance(0.5) ? vo : -vo) : 0;
     const fp = (f * (v + sO)) / (v - sS);
-    const desc = `A ${f} Hz siren is on a vehicle moving at ${vs} m/s ${toward ? "toward" : "away from"} a listener` + (level === 5 ? `, who is moving at ${vo} m/s ${sO > 0 ? "toward" : "away from"} the vehicle` : " standing still");
+    const desc = `${f === 800 ? "An" : "A"} ${f} Hz siren is on a vehicle moving at ${vs} m/s ${toward ? "toward" : "away from"} a listener` + (level === 5 ? `, who is moving at ${vo} m/s ${sO > 0 ? "toward" : "away from"} the vehicle` : " standing still");
     return calc(r, { q: `${desc}. What frequency does the listener hear, in Hz? Use 343 m/s for the speed of sound.`, exact: fp, dp: 1, unit: "Hz", hints: ["f' = f (v + v_o) ÷ (v − v_s)", "Speeds toward the other are positive; away are negative."], steps: [`f' = ${f} × (343 ${sO >= 0 ? "+" : "−"} ${Math.abs(sO)}) ÷ (343 ${sS >= 0 ? "−" : "+"} ${Math.abs(sS)}) = ${fmt(roundTo(fp, 2))}`], data: { f, vs: sS, vo: sO } });
   },
 };
@@ -1057,7 +1057,7 @@ G["sc2.hubble"] = {
 
 /* =================================================================== COLLEGE: BIOLOGY */
 G["sc2.binomGen"] = {
-  lesson: "# Genetics and the binomial distribution\n\nEach child of the same parents is an independent \"trial\". If the chance a child shows a trait is $p$, the probability that exactly $k$ of $n$ children show it is\n\n$P = \\dbinom{n}{k}p^k(1-p)^{n-k}$.\n\nFor two carriers of a recessive condition (Aa × Aa), $p = 1/4$ for an affected child. For Aa × aa, $p = 1/2$. The binomial coefficient counts the different birth orders: for 2 affected out of 3 there are $\\binom{3}{2} = 3$ orders.\n\nGenetic counsellors use exactly this to explain risks to families. Example: Aa × Aa with 2 children: P(both unaffected) = (3/4)² = 9/16. Try the *Punnett squares* lab.",
+  lesson: "# Genetics and the binomial distribution\n\nEach child of the same parents is an independent \"trial\". If the chance a child shows a trait is $p$, the probability that exactly $k$ of $n$ children show it is\n\n$P = \\binom{n}{k}p^k(1-p)^{n-k}$.\n\nFor two carriers of a recessive condition (Aa × Aa), $p = 1/4$ for an affected child. For Aa × aa, $p = 1/2$. The binomial coefficient counts the different birth orders: for 2 affected out of 3 there are $\\binom{3}{2} = 3$ orders.\n\nGenetic counsellors use exactly this to explain risks to families. Example: Aa × Aa with 2 children: P(both unaffected) = (3/4)² = 9/16. Try the *Punnett squares* lab.",
   gen(r, level) {
     const cross = r.pick([["Aa × Aa", 1, 4, "recessive (aa)"], ["Aa × aa", 1, 2, "recessive (aa)"], ["Aa × Aa", 3, 4, "dominant (A_)"]]);
     const [label, pn, pd, trait] = cross;
@@ -1065,7 +1065,7 @@ G["sc2.binomGen"] = {
     const num = nCr(n, k) * pn ** k * (pd - pn) ** (n - k), den = pd ** n;
     const g = gcd(num, den);
     return { q: `Parents ${label} have ${n} children. Each child independently has probability ${pn}/${pd} of showing the ${trait} phenotype. What is the probability that **exactly ${k}** of the ${n} children show it? Give a fraction.`, a: { kind: "frac", n: num / g, d: den / g }, keypad: "frac",
-      hints: ["P = C(n,k) p^k (1−p)^(n−k)", `p = ${pn}/${pd}, 1 − p = ${pd - pn}/${pd}`], steps: [`C(${n},${k}) = ${nCr(n, k)}`, `P = ${nCr(n, k)} × (${pn}/${pd})^${k} × (${pd - pn}/${pd})^${n - k} = ${num}/${den} = ${num / g}/${den / g}`, `**Answer:** ${num / g}/${den / g}`], data: { pn, pd, n, k } };
+      hints: ["P = C(n,k) p^k (1−p)^(n−k)", `p = ${pn}/${pd}, 1 − p = ${pd - pn}/${pd}`], steps: [`C(${n},${k}) = ${nCr(n, k)}`, `P = ${nCr(n, k)} × (${pn}/${pd})^${k} × (${pd - pn}/${pd})^${n - k} = ${num}/${den}${g > 1 ? ` = ${num / g}/${den / g}` : ""}`, `**Answer:** ${num / g}/${den / g}`], data: { pn, pd, n, k } };
   },
 };
 

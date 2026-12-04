@@ -404,6 +404,7 @@ Sound in air travels at $v \\approx 331 + 0.6\\,T$ m/s ($T$ in °C), which is $3
       try {
         const AC = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
         if (!AC) { msg.textContent = "Sound is not available in this browser."; return; }
+        if ((ctx && ctx.soundOn && !ctx.soundOn())) { msg.textContent = "Sound is turned off in Settings (Learning → Sound)."; return; }
         if (!audio) audio = new AC();
         if (audio.resume) Promise.resolve(audio.resume()).catch(() => {});
         osc = audio.createOscillator(); gain = audio.createGain();
@@ -438,7 +439,7 @@ Sound in air travels at $v \\approx 331 + 0.6\\,T$ m/s ($T$ in °C), which is $3
     );
     refresh();
     if (!K.reduced) loop.start();
-    return { destroy() { loop.stop(); K.destroy(); }, state() { return model.snapshot(S); } };
+    return { silence() { stopTone(); }, destroy() { stopTone(); loop.stop(); K.destroy(); }, state() { return model.snapshot(S); } };
   },
 
   challenges: [

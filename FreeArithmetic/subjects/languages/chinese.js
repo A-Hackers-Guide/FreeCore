@@ -274,13 +274,13 @@ const CLOZE = {
       ["四___人", "个", ["本", "张", "杯"], "four people", "**个** (gè) is the general measure word, used for people."],
       ["一___衬衫", "件", ["张", "辆", "杯"], "a shirt", "Clothes for the upper body take **件** (jiàn)."],
       ["两___桌子", "张", ["条", "本", "只"], "two tables", "Tables have a flat surface: **张**."],
-      ["三___鱼", "条", ["本", "张", "杯"], "three fish", "Fish are long and thin: **条** (只 is also heard)."],
+      ["三___鱼", "条", ["本", "张", "杯"], "three fish", "Fish are long and thin: **条** (只 is also heard).", ["只"]],
       ["六___苹果", "个", ["张", "辆", "本"], "six apples", "Most round fruit takes **个**."],
       ["一___裤子", "条", ["件", "张", "本"], "a pair of trousers", "Trousers are long: **条**."],
     ],
   },
   questions: {
-    prompt: "Choose the word that completes the sentence.",
+    prompt: "Choose the word that completes the sentence.", showEn: true,
     hint: "吗 turns a statement into a yes/no question · 呢 asks 'and you?' · 什么 what · 谁 who · 哪里 where",
     lesson: `# Asking questions\n\nThe easiest way to ask a yes / no question is to add **吗** (ma) to the end of a statement: 你是学生 → 你是学生**吗**? (Are you a student?)\n\n**呢** (ne) asks "what about...?": 我很好，你**呢**? (I'm fine, and you?)\n\nQuestion words stay in the same place as the answer would: 你叫**什么**名字? (What is your name?) — 我叫李明. 他是**谁**? (Who is he?) 你去**哪里**? (Where are you going?)\n\nDon't use 吗 together with a question word.`,
     items: [
@@ -466,7 +466,7 @@ G["lang.zh.tones"] = {
     const t = level === 5 && r.chance(0.25) ? r.pick(NEUTRAL) : r.pick(SYLS);
     const mode = L(level, ["which", "which", "listen", "mark", "num"]);
     const data = { lang: "zh", gen: "tones", mode, char: t.h, base: t.base, tone: t.tone };
-    const steps = [`**${t.h}** is read **${t.p}** ${say(TAG, t.h)}: the ${TONE_NAME[t.tone]}.`, t.tone ? `The mark goes on **${[...t.p.normalize("NFC")].find((c) => toneOf(c))}** because ${/[ae]/.test(t.base) ? "a and e always take the mark" : t.base.includes("ou") ? "in *ou* the o takes the mark" : "it is the last vowel"}.` : "Neutral-tone syllables have no mark."];
+    const steps = [`**${t.h}** is read **${t.p}** ${say(TAG, t.h)}: the ${TONE_NAME[t.tone]}.`, t.tone ? `The mark goes on **${[...t.p.normalize("NFC")].find((c) => toneOf(c))}** because ${/[ae]/.test(t.base) ? "a and e always take the mark" : t.base.includes("ou") ? "in *ou* the o takes the mark" : (t.base.match(/[aeiouüv]/g) || []).length === 1 ? "it is the only vowel" : "it is the last vowel"}.` : "Neutral-tone syllables have no mark."];
     if (mode === "num") {
       steps.push(`Answer: ${t.tone}`);
       return { q: `**${t.h} ${t.p}** ${say(TAG, t.h)}\n\nWhich tone is this? Type **1**, **2**, **3** or **4**, or **0** for the neutral tone.`, a: { kind: "num", value: t.tone }, keypad: "num", data,

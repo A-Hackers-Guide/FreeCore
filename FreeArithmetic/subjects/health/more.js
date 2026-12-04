@@ -162,7 +162,7 @@ G["hl.reps"] = {
     if (p.mode === "add") {
       if (level === 1 || level === 2) {
         const max = level === 1 ? 10 : 20;
-        const a = r.int(1, max - 1), b = r.int(1, max - a);
+        const a = r.int(2, max - 2), b = r.int(1, max - a); // a >= 2: never "did 1 skips"
         return NP(`${who} did ${a} ${ex}, rested, then did ${b} more. How many ${ex} in all?`, a + b,
           ["Add the two numbers.", `Start at ${a} and count on ${b}.`], [`${a} + ${b} = ${a + b}`, `**Answer:** ${a + b}`],
           { kind: "sum", parts: [a, b], take: 0 });
@@ -467,7 +467,7 @@ G["hl.pace"] = {
         ["Time = distance × pace.", `${d} × ${pc} = ?`], [`${d} × ${pc} = ${pc * d}`, `**Answer:** ${pc * d} minutes`], { kind: "time", d, p: pc }, { unit: "minutes" });
     }
     if (level === 4) {
-      const v = r.int(3, 9), t = r.int(10, 60), d = v * t;
+      const v = r.int(4, 7), t = r.int(10, 30), d = v * t; // realistic school sprint: <= 210 m, <= 7 m/s
       return NP(`In a sprint test, ${who} ran ${d} m in ${t} seconds. What was the average speed in metres per second?`, v,
         ["Speed = distance ÷ time.", `${d} ÷ ${t} = ?`], [`${d} ÷ ${t} = ${v}`, `**Answer:** ${v} m/s`], { kind: "speed", d, t }, { unit: "m/s" });
     }

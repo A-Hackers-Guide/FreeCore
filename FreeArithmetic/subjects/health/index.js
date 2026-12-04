@@ -1,7 +1,7 @@
 // FreeArithmetic: Health & PE subject. Generator prefix "hl.", skill ids "hl-".
 // Pure ES module, no DOM. See engine/contract.js (sections 2-5 and 7).
 // Numeric generators are procedural; concept skills draw from original banks in ./banks.js.
-import { L, clamp, sum, num, mc, nChoices, esc, fmt, roundTo, NAMES, bankGen, classifyGen, orderGen } from "./util.js";
+import { L, clamp, sum, num, mc, nChoices, esc, fmt, roundTo, NAMES, bankGen, classifyGen, orderGen, polishGenerators } from "./util.js";
 import { BANKS, SETS, ORDERS, FOODS } from "./banks.js";
 import { GENERATORS as MORE_GENERATORS, SKILLS as MORE_SKILLS } from "./more.js";
 
@@ -507,7 +507,7 @@ G["hl.bmi"] = {
       return {
         q: `${adult} is **${hs}** tall with a mass of **${kg} kg**. Calculate the BMI${kind === "m2" ? ` (height squared is ${fmt(h * h)} m²)` : ""}. Round to one decimal place.`, a: num(ans, { tol: 0.051 }), unit: "kg/m²",
         hints: ["BMI = mass ÷ height², with height in metres.", kind === "cm" ? `Change ${hs} to metres first: ${fmt(h)} m.` : `Square the height: ${fmt(h)} × ${fmt(h)} = ${fmt(h * h, 4)}.`],
-        steps: [...(kind === "cm" ? [`$${Math.round(h * 100)}$ cm $= ${fmt(h)}$ m.`] : []), `Height squared: $${fmt(h)}^2 = ${fmt(h * h, 4)}$.`, `$${kg} \\div ${fmt(h * h, 4)} \\approx ${fmt(val, 3)}$, so BMI ≈ **${fmt(ans)}**.`],
+        steps: [...(kind === "cm" ? [`$${Math.round(h * 100)}$ cm $= ${fmt(h)}$ m.`] : []), `Height squared: $${fmt(h)}^2 = ${fmt(h * h, 4)}$.`, `$${kg} \\div ${fmt(h * h, 4)} \\approx ${fmt(val, 3)}$, so BMI ≈ **${ans.toFixed(1)}**.`],
         data: { kind, kg, h },
       };
     }
@@ -515,7 +515,7 @@ G["hl.bmi"] = {
     return {
       q: `${adult} is **${hs}** tall and weighs **${fmt(lb)} lb**. Use BMI = 703 × weight (lb) ÷ height (in)²${kind === "in2" ? ` (height squared is ${inch * inch} in²)` : ""}. Round to one decimal place.`, a: num(ans, { tol: 0.051 }), unit: "",
       hints: ["Height must be in inches.", kind === "ftin" ? `${Math.floor(inch / 12)} ft ${inch % 12} in = ${Math.floor(inch / 12)} × 12 + ${inch % 12} = ${inch} inches.` : `Square the height: ${inch} × ${inch} = ${inch * inch}.`],
-      steps: [...(kind === "ftin" ? [`Height: $${Math.floor(inch / 12)} \\times 12 + ${inch % 12} = ${inch}$ inches.`] : []), `$${inch}^2 = ${inch * inch}$.`, `$703 \\times ${fmt(lb)} \\div ${inch * inch} \\approx ${fmt(val, 3)}$, so BMI ≈ **${fmt(ans)}**.`],
+      steps: [...(kind === "ftin" ? [`Height: $${Math.floor(inch / 12)} \\times 12 + ${inch % 12} = ${inch}$ inches.`] : []), `$${inch}^2 = ${inch * inch}$.`, `$703 \\times ${fmt(lb)} \\div ${inch * inch} \\approx ${fmt(val, 3)}$, so BMI ≈ **${ans.toFixed(1)}**.`],
       data: { kind, lb, inch },
     };
   },
@@ -629,10 +629,10 @@ G["hl.score"] = {
     const sport = p.sport || "basketball";
     const [ta, tb] = r.sample(TEAMS, 2);
     if (sport === "soccer") {
-      const a1 = r.int(0, 3), a2 = r.int(0, 3);
-      if (level === 1) return { q: `[[img:⚽]]\n\nThe ${ta} scored **${a1}** goals in the first half and **${a2}** goals in the second half. How many goals did they score in the game?`, a: num(a1 + a2), unit: "goals",
+      const a1 = r.int(0, 3), a2 = r.int(0, 3), gl = (n) => (n === 1 ? "goal" : "goals");
+      if (level === 1) return { q: `[[img:⚽]]\n\nThe ${ta} scored **${a1}** ${gl(a1)} in the first half and **${a2}** ${gl(a2)} in the second half. How many goals did they score in the game?`, a: num(a1 + a2), unit: "goals",
         hints: ["Add the goals from both halves.", `${a1} + ${a2}`], steps: [`$${a1} + ${a2} = ${a1 + a2}$ goals.`], data: { sport, ask: "team", goals: [a1, a2] } };
-      const b = r.int(0, 4);
+      let b = r.int(0, 4); if (level === 2 && a1 + a2 === b) b++; // "beat" needs a winner
       let a = a1 + a2;
       if (level === 2) return { q: `[[img:⚽]]\n\nThe ${ta} beat the ${tb} **${Math.max(a, b)} to ${Math.min(a, b)}**. How many goals were scored in the game altogether?`, a: num(a + b), unit: "goals",
         hints: ["Add both teams' goals.", `${Math.max(a, b)} + ${Math.min(a, b)}`], steps: [`$${Math.max(a, b)} + ${Math.min(a, b)} = ${a + b}$ goals.`], data: { sport, ask: "both", goals: [a, b] } };
@@ -640,7 +640,7 @@ G["hl.score"] = {
         return { q: `The final score was **${hi}–${lo}**. By how many goals did the winning team win?`, a: num(hi - lo), unit: "goals",
           hints: ["Subtract the smaller score from the larger.", `${hi} − ${lo}`], steps: [`$${hi} - ${lo} = ${hi - lo}$ goals.`], data: { sport, ask: "margin", goals: [hi, lo] } }; }
       if (level === 4) { const fin = a1 + a2 + r.int(0, 2);
-        return { q: `The ${ta} had **${a1}** goals at half-time and finished with **${fin}** goals. How many goals did they score in the second half?`, a: num(fin - a1), unit: "goals",
+        return { q: `The ${ta} had **${a1}** ${gl(a1)} at half-time and finished with **${fin}** ${gl(fin)}. How many goals did they score in the second half?`, a: num(fin - a1), unit: "goals",
           hints: ["Final goals = first half + second half.", `${fin} − ${a1}`], steps: [`$${fin} - ${a1} = ${fin - a1}$ goals.`], data: { sport, ask: "second", half: a1, fin } }; }
       const games = Array.from({ length: r.int(3, 5) }, () => r.int(0, 5));
       return { q: `In a tournament the ${ta} scored ${games.join(", ")} goals in their ${games.length} games. How many goals did they score in all?`, a: num(sum(games)), unit: "goals",
@@ -1067,4 +1067,4 @@ export const SKILLS = [
 Object.assign(G, MORE_GENERATORS);
 SKILLS.push(...MORE_SKILLS);
 
-export const GENERATORS = G;
+export const GENERATORS = polishGenerators(G);

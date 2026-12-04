@@ -55,7 +55,7 @@ export const MORE_SETS = {
       ["concert tickets", "want"], ["a streaming subscription", "want"], ["dinner at a restaurant", "want"], ["the newest phone when yours works", "want"], ["designer sneakers", "want"], ["a weekend trip with friends", "want"],
       ["a deposit into an emergency fund", "saving"], ["a contribution to a retirement account", "saving"], ["money moved to a savings account for a future car", "saving"], ["an extra payment to pay off a credit card faster", "saving"], ["buying shares of an index fund for the long term", "saving"]],
     q1: "In a 50/30/20 budget, is {x} a need, a want or saving?",
-    qm: "Select ALL the items that count as a **{c}**.",
+    qm: "Select ALL the items in this 50/30/20 group: **{c}**.",
     qo: "Three of these belong in the same 50/30/20 group. Which one is different?",
   },
   liquidity: {

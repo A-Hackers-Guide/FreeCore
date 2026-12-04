@@ -181,6 +181,6 @@ export const GLOSSARY = [
   { term: "self-efficacy", def: "a person's confidence in their ability to carry out a behaviour", grade: "college", cat: "mind", ex: "Small wins built her self-efficacy for exercise." },
   { term: "thermic effect of food", def: "the energy used to digest, absorb and process a meal", grade: "college", cat: "nutrition", ex: "Protein has a larger thermic effect of food than fat." },
   { term: "ketone bodies", def: "fuel molecules made by the liver from fat when glucose is scarce", grade: "college", cat: "nutrition", ex: "During a long fast, the brain can use ketone bodies." },
-  { term: "incidence", def: "the number of new cases of a disease in a population over a period of time", grade: "college", cat: "choices", ex: "Flu incidence peaks in winter." },
+  { term: "incidence", def: "the number of new cases of a disease in a population over a period of time", grade: "college", cat: "choices", ex: "Counting only the new flu cases each week gives the flu incidence." },
   { term: "prevalence", def: "the share of a population that has a condition at a given time", grade: "college", cat: "choices", ex: "The prevalence of asthma in the school was 9%." },
 ];

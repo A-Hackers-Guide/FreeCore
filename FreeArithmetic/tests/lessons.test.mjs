@@ -1,5 +1,5 @@
-// Round 4 hand-written lessons (lessons/<area>.js): every unit in maths, science,
-// English and social studies has a worked unit lesson; skill overrides point at real
+// Hand-written lessons (lessons/<area>.js, rounds 4-5): every unit in every area has a worked
+// unit lesson; skill overrides point at real
 // skills; everything renders cleanly. Run: node --test tests/lessons.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -7,7 +7,7 @@ import { loadArea, categoriesFor, lessonFor, unitLessonFor, skill } from "../eng
 import { GRADES } from "../engine/contract.js";
 import { md } from "../engine/render.js";
 
-const AREAS = ["math", "science", "ela", "social"];
+const AREAS = ["math", "science", "ela", "social", "languages", "cs", "arts", "health", "finlit", "study"];
 const BAD = /\bNaN\b|undefined|\[object /;
 const unescapedDollars = (s) => (String(s).replace(/\\\$/g, "").match(/\$/g) || []).length;
 
@@ -54,9 +54,20 @@ for (const area of AREAS) {
   });
 }
 
-test("unitLessonFor is empty for unknown units and areas without lesson files", async () => {
+test("unitLessonFor is empty for unknown units and areas", async () => {
   await loadArea("cs");
   assert.equal(unitLessonFor("math", "3", "no-such-unit"), "");
-  assert.equal(unitLessonFor("cs", "5", "coding"), "");
+  assert.equal(unitLessonFor("cs", "5", "no-such-unit"), "");
   assert.equal(unitLessonFor("nope", "5", "x"), "");
+});
+
+test("every unit lesson uses the four-part format", async () => {
+  for (const area of AREAS) {
+    const L = await import(`../lessons/${area}.js`);
+    for (const [key, text] of Object.entries(L.UNIT_LESSONS)) {
+      if (["math", "science", "ela", "social"].includes(area)) continue; // round-4 files may use a "Try it" heading
+      const at = ["# Big idea", "# Key words", "# Worked example", "# Tip"].map((x) => text.indexOf(x));
+      assert.ok(at.every((i) => i >= 0) && at.every((i, n) => !n || i > at[n - 1]), `${area} ${key}: four headings in order`);
+    }
+  }
 });

@@ -27,6 +27,12 @@ const LESSON_LOADERS = {
   science: () => import("../lessons/science.js"),
   ela: () => import("../lessons/ela.js"),
   social: () => import("../lessons/social.js"),
+  languages: () => import("../lessons/languages.js"),
+  cs: () => import("../lessons/cs.js"),
+  arts: () => import("../lessons/arts.js"),
+  health: () => import("../lessons/health.js"),
+  finlit: () => import("../lessons/finlit.js"),
+  study: () => import("../lessons/study.js"),
 };
 
 const areas = {};        // id -> { SUBJECT, GENERATORS, SKILLS, UNIT_LESSONS, SKILL_LESSONS }

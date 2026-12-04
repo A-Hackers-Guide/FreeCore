@@ -538,6 +538,7 @@ In 4/4 say **1 e & a 2 e & a 3 e & a 4 e & a**: the number is the beat, "&" is t
     /* ---- audio (optional) ---- */
     let ac = null;
     function audio() {
+      if ((ctx && ctx.soundOn && !ctx.soundOn())) return null; // app-wide mute
       if (ac) return ac;
       try {
         const AC = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);

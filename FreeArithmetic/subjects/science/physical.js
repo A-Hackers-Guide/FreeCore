@@ -3,6 +3,7 @@
 // Exports: GENERATORS, SKILLS, VISUALS, ELEMENTS (all 118 elements), BANKS (conceptual question banks).
 // All question text, lessons and explanations are original writing.
 import { fmt, roundTo, gcd } from "../../engine/num.js";
+import { dpDisplay, fixedTex } from "./more-util.js";
 
 /* =============================================================== helpers */
 
@@ -1135,6 +1136,11 @@ G["sp.bank"] = {
 /* ================================================= numeric problem helper */
 function numP(o) {
   const p = { q: o.q, a: num(o.value, o.unit, o.tol), hints: o.hints, steps: o.steps, data: o.data };
+  // "Round to 2 decimal places" -> show 85.10, not 85.1 (dp passed in, else from the question wording;
+  // "... decimal places if needed" keeps the short form).
+  const w = /if needed/i.test(o.q || "") ? null : /(one|two|three|\d) decimal place/.exec(o.q || "");
+  const dp = o.dp ?? (w ? ({ one: 1, two: 2, three: 3 }[w[1]] ?? Number(w[1])) : null);
+  if (dp > 0 && typeof o.value === "number" && Math.abs(o.value) < 1e15) p.a.display = dpDisplay(o.value, dp, o.unit);
   if (o.unit) p.unit = o.unit;
   if (o.visual) p.visual = o.visual;
   if (o.prompt) p.prompt = o.prompt;
@@ -1575,7 +1581,7 @@ G["sp.ptable"] = {
       const cls = metalClass(e);
       return mc(r, { q: `Is ${e.name} (${e.sym}) a metal, a nonmetal or a metalloid?`, correct: cls, wrongs: ["metal", "nonmetal", "metalloid"].filter((x) => x !== cls), n: 3, fixed: ["metal", "nonmetal", "metalloid"],
         hints: ["Metals are on the left and centre; nonmetals on the upper right; metalloids lie along the staircase line.", `${e.name} is in group ${e.group}, period ${e.period}.`],
-        steps: [`${e.name} is classed as a ${e.cat}.`, `So it is a **${cls}**.`], data });
+        steps: [`${e.name} is classed as ${/^[aeiou]/i.test(e.cat) ? "an" : "a"} ${e.cat}.`, `So it is a **${cls}**.`], data });
     }
     const fam = FAMILY[e.cat];
     return mc(r, { q: `To which family does ${e.name} (${e.sym}) belong?`, correct: fam, wrongs: Object.values(FAMILY).filter((x) => x !== fam), n: Math.min(n, 5),
@@ -1962,7 +1968,10 @@ G["sp.molarity"] = {
       return numP({ q: `A solution is diluted. ${known.map((x) => `${cap(label[x])}: ${fmt(roundTo(vals[x], 4))} ${x.startsWith("M") ? "M" : "mL"}`).join("; ")}. Find the ${label[ask]}. Round to ${dp === 3 ? "3 decimal places" : "1 decimal place"}.`, value: ans, unit, tol: tolFor(dp),
         hints: ["Moles of solute stay the same: $M_1V_1 = M_2V_2$.", "Rearrange for the unknown."], steps: [`$M_1V_1 = M_2V_2$.`, `${ask} $= ${fmt(ans)}$ ${unit}.`], data: { mode: "dilution", ask, ...vals } });
     }
-    const f = r.pick(SOLUTES), Mm = molarMass(f), n = r.pick([0.1, 0.2, 0.25, 0.5, 0.75, 1, 1.5, 2]), V = r.pick([100, 200, 250, 400, 500, 1000, 2000]);
+    const f = r.pick(SOLUTES), Mm = molarMass(f);
+    let n, V, tries = 0;
+    do { n = r.pick([0.1, 0.2, 0.25, 0.5, 0.75, 1, 1.5, 2]); V = r.pick([100, 200, 250, 400, 500, 1000, 2000]); } while ((n * 1000) / V > 3 && ++tries < 40);
+    if ((n * 1000) / V > 3) V = 1000;
     const M = (n * 1000) / V;
     const ask = r.pick(L(level, [["M"], ["M", "n"], ["M", "n", "V"], ["massM"], ["massM", "massNeeded"]]));
     if (ask === "M") return numP({ q: `${fmt(n)} mol of ${m(chem(f))} is dissolved to make ${V} mL of solution. What is the molarity? Round to 3 decimal places.`, value: roundTo(M, 3), unit: "M", tol: 0.001, hints: ["Convert mL to L.", "$M = n / V$."], steps: [`$V = ${V}\\text{ mL} = ${fmt(V / 1000)}$ L.`, `$M = ${fmt(n)} / ${fmt(V / 1000)} = ${fmt(roundTo(M, 3))}$ M.`], data: { ask, n, V, f } });
@@ -2022,7 +2031,7 @@ G["sp.halfLife"] = {
     const tdp = 2, base = { data: { iso, T, m0, n, ask } };
     if (ask === "left") return numP({ q: `${iso} has a half-life of ${fmt(T)} ${unit}. A sample starts with ${m0} g. How much remains after ${fmt(t)} ${unit}? Round to 2 decimal places if needed.`, value: r2(left), unit: "g", tol: 0.01,
       hints: ["Find how many half-lives have passed: time ÷ half-life.", `That is ${n} half-li${n === 1 ? "fe" : "ves"}; halve the mass that many times.`], steps: [`$n = ${fmt(t)} / ${fmt(T)} = ${n}$.`, `$A = ${m0} \\times (\\tfrac{1}{2})^{${n}} = ${fmt(r2(left))}$ g.`], ...base });
-    if (ask === "frac") return numP({ q: `What percentage of a ${iso} sample remains after ${fmt(t)} ${unit}? (Half-life ${fmt(T)} ${unit}.) Round to 2 decimal places.`, value: r2(100 / 2 ** n), unit: "%", tol: 0.01,
+    if (ask === "frac") return numP({ q: `What percentage of ${/^[aeiou]/i.test(iso) ? "an" : "a"} ${iso} sample remains after ${fmt(t)} ${unit}? (Half-life ${fmt(T)} ${unit}.) Round to 2 decimal places.`, value: r2(100 / 2 ** n), unit: "%", tol: 0.01,
       hints: ["Count the half-lives.", "Each half-life halves the percentage: 100 → 50 → 25 ..."], steps: [`$n = ${n}$ half-lives.`, `$100\\% \\times (\\tfrac{1}{2})^{${n}} = ${fmt(r2(100 / 2 ** n))}\\%$.`], ...base });
     if (ask === "time") return numP({ q: `${iso} has a half-life of ${fmt(T)} ${unit}. How long does it take for ${m0} g to decay to ${fmt(left)} g?`, value: t, unit, tol: tolFor(tdp),
       hints: ["How many times must you halve the starting mass?", `${m0} → ${m0 / 2} → ... → ${fmt(left)}: count the halvings.`], steps: [`$${m0} / ${fmt(left)} = ${2 ** n} = 2^{${n}}$, so ${n} half-lives.`, `$t = ${n} \\times ${fmt(T)} = ${fmt(t)}$ ${unit}.`], ...base });
@@ -2064,7 +2073,7 @@ const KC_RX = [["H2 + I2", "2HI"], ["N2 + 3H2", "2NH3"], ["2SO2 + O2", "2SO3"], 
 const KC_PARSED = KC_RX.map(([a, b]) => ({ lhs: parseSide(a), rhs: parseSide(b) }));
 const conc = (f) => `[${chem(f)}]`;
 G["sp.kc"] = {
-  lesson: "At **equilibrium** the forward and reverse reaction rates are equal, so concentrations stop changing.\n\nFor $a\\text{A} + b\\text{B} \\rightleftharpoons c\\text{C} + d\\text{D}$ the equilibrium constant is $K_c = \\dfrac{[\\text{C}]^{c}[\\text{D}]^{d}}{[\\text{A}]^{a}[\\text{B}]^{b}}$, using equilibrium concentrations in mol/L. Coefficients become exponents. (Pure solids and liquids are left out; all species here are gases.)\n\nA large $K_c$ (≫ 1) means products are favoured; a small $K_c$ (≪ 1) means reactants are favoured.",
+  lesson: "At **equilibrium** the forward and reverse reaction rates are equal, so concentrations stop changing.\n\nFor $a\\text{A} + b\\text{B} \⇌ c\\text{C} + d\\text{D}$ the equilibrium constant is $K_c = \\dfrac{[\\text{C}]^{c}[\\text{D}]^{d}}{[\\text{A}]^{a}[\\text{B}]^{b}}$, using equilibrium concentrations in mol/L. Coefficients become exponents. (Pure solids and liquids are left out; all species here are gases.)\n\nA large $K_c$ (≫ 1) means products are favoured; a small $K_c$ (≪ 1) means reactants are favoured.",
   gen(r, level) {
     const pool = L(level, [[0, 3, 7], [0, 3, 4, 7], [0, 1, 3, 4, 7], [1, 2, 4, 5, 6], [1, 2, 5, 6]]);
     const ki = r.pick(pool), rx = KC_PARSED[ki];
@@ -2076,7 +2085,7 @@ G["sp.kc"] = {
     const K = num_ / den, ans = sig(K, 3);
     const species = [...rx.lhs, ...rx.rhs].map(([, f]) => f);
     const expr = `\\dfrac{${rx.rhs.map(([k, f]) => conc(f) + (k > 1 ? `^{${k}}` : "")).join("")}}{${rx.lhs.map(([k, f]) => conc(f) + (k > 1 ? `^{${k}}` : "")).join("")}}`;
-    const eqn = `${sideTex(rx.lhs)} \\rightleftharpoons ${sideTex(rx.rhs)}`;
+    const eqn = `${sideTex(rx.lhs)} ⇌ ${sideTex(rx.rhs)}`;
     return numP({ q: `For ${m(eqn)} at equilibrium: ${species.map((f, i) => `${m(conc(f))} = ${fmt(cs[i])} M`).join(", ")}. Calculate $K_c$. Give 3 significant figures.`, value: ans, tol: sigTol(K, 3),
       hints: ["Products over reactants, each raised to the power of its coefficient.", `$K_c = ${expr}$.`], steps: [`$K_c = ${expr}$.`, `Substitute and evaluate: $K_c = ${fmt(ans)}$.`], data: { ki, cs } });
   },
@@ -2155,11 +2164,12 @@ function solveFor(r, { ask, values, labels, formulaTex, rearr, dp, intro, data, 
   const exact = values[ask], val = dp == null ? exact : roundTo(exact, dp);
   const known = Object.keys(labels).filter((k) => k !== ask);
   const kTxt = known.map((k) => `${labels[k][0]} = ${fmt(values[k])} ${labels[k][1]}`).join(", ");
+  const same = rearr[ask].replace(/\s/g, "") === formulaTex.replace(/\s/g, "");
   return numP({
     q: `${intro ? intro + " " : ""}${known.length ? `Given ${kTxt}, find the ${labels[ask][0]}.` : ""}${dp != null ? " " + roundNote(dp) : ""}`.trim(),
-    value: val, unit: labels[ask][1] || undefined, tol: dp != null ? tolFor(dp) : undefined, visual,
-    hints: hints || [`Use ${m(formulaTex)}.`, `Rearranged: ${m(rearr[ask])}.`],
-    steps: [`${m(formulaTex)}, so ${m(rearr[ask])}.`, ...extraSteps, `${cap(labels[ask][0])} $= ${fmt(val)}$ ${labels[ask][1]}.`],
+    value: val, unit: labels[ask][1] || undefined, tol: dp != null ? tolFor(dp) : undefined, dp, visual,
+    hints: hints || [`Use ${m(formulaTex)}.`, same ? "Substitute the given values and calculate." : `Rearranged: ${m(rearr[ask])}.`],
+    steps: [same ? `${m(formulaTex)}.` : `${m(formulaTex)}, so ${m(rearr[ask])}.`, ...extraSteps, `${cap(labels[ask][0])} $= ${dp > 0 ? fixedTex(val, dp) : fmt(val)}$ ${labels[ask][1]}.`],
     data: { ask, ...data },
   });
 }

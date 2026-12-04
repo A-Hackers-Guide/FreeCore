@@ -1,7 +1,7 @@
 // FreeArithmetic: Money & life skills subject. Generator prefix "fl.", skill ids "fl-".
 // Pure ES module, no DOM. See engine/contract.js (sections 2-5 and 7).
 // Educational content only; examples use made-up people, prices and rates, never personal advice.
-import { L, sum, num, mc, nChoices, esc, fmt, roundTo, usd, usdRaw, NAMES, bankGen, classifyGen, orderGen } from "./util.js";
+import { L, sum, num, mc, nChoices, esc, fmt, roundTo, usd, usdRaw, NAMES, bankGen, classifyGen, orderGen, polishGenerators } from "./util.js";
 import { words } from "../../engine/num.js";
 import { BANKS, SETS, ORDERS } from "./banks.js";
 import { GENERATORS as MORE_GENERATORS, SKILLS as MORE_SKILLS } from "./more.js";
@@ -844,7 +844,7 @@ G["fl.stock"] = {
     while (nearHalf(ret, 1) && ++tries < 10) { sell = r2(sell + 0.01); ret = (((sell - buy) * sh + div * sh) / cost) * 100; }
     const g2 = r2((sell - buy) * sh);
     return { q: `An investor buys **${sh} shares** at **${usd(buy)}** and sells at **${usd(sell)}**${div ? `, receiving **${usd(div)} per share** in dividends along the way` : ""}. What is the ${div ? "total " : ""}percent return? Round to one decimal place${level === 5 ? " (a loss is negative)" : ""}.`, a: num(roundTo(ret, 1), { tol: 0.051 }), unit: "%",
-      hints: [`Cost: ${sh} × ${usd(buy)} = ${usd(cost)}.`, div ? "Return = (gain + dividends) ÷ cost × 100." : "Return = gain ÷ cost × 100."], steps: [`Gain: ${usd(g2)}${div ? `; dividends: ${usd(div * sh)}` : ""}.`, `${fmt(r2(g2 + div * sh))} ÷ ${fmt(cost)} × 100 ≈ **${fmt(roundTo(ret, 1))}%**.`], data: { buy, sell, sh, div, ask: "pct" } };
+      hints: [`Cost: ${sh} × ${usd(buy)} = ${usd(cost)}.`, div ? "Return = (gain + dividends) ÷ cost × 100." : "Return = gain ÷ cost × 100."], steps: [`Gain: ${usd(g2)}${div ? `; dividends: ${usd(div * sh)}` : ""}.`, `${fmt(r2(g2 + div * sh))} ÷ ${fmt(cost)} × 100 ≈ **${roundTo(ret, 1).toFixed(1)}%**.`], data: { buy, sell, sh, div, ask: "pct" } };
   },
 };
 
@@ -1194,4 +1194,4 @@ export const SKILLS = [
   ...MORE_SKILLS, // more.js: extra skills for every grade
 ];
 
-export const GENERATORS = Object.assign(G, MORE_GENERATORS);
+export const GENERATORS = polishGenerators(Object.assign(G, MORE_GENERATORS));

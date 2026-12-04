@@ -319,14 +319,16 @@ G["lang.cloze"] = {
     const items = B.items;
     const lim = level <= 2 ? Math.max(4, Math.ceil(items.length * 0.6)) : items.length;
     const i = r.int(0, lim - 1);
-    const [s, a, w, en, why] = items[i];
+    // An item may carry a 6th element: other answers that are also correct when typed (e.g. 只 for fish).
+    const [s, a, w, en, why, alt] = items[i];
     const filled = s.replace("___", a);
-    const showEn = level <= 3 && en;
+    // B.showEn: the English is needed to make the blank unambiguous (e.g. 吗 vs 吧), so show it at every level.
+    const showEn = (level <= 3 || B.showEn) && en;
     const q = `${B.prompt || "Choose the word that completes the sentence."}\n\n${s.replace("___", "[[blank]]")}${showEn ? `\n\n*${en}*` : ""}`;
     const steps = [why, `${filled} ${say(Lg.tag, Lg.sayClean ? Lg.sayClean(filled) : filled)}`, `Answer: **${a}**`];
     const data = { lang: p.lang, gen: "cloze", bank: p.bank, i };
     if (level === 5 && B.type !== false && !/\s/.test(a)) {
-      return { q, a: textAns(acceptList([a]), a), keypad: "text", hints: [B.hint, `It starts with **${a.charAt(0)}**.`], steps, data };
+      return { q, a: textAns(acceptList([a, ...(alt || [])]), a), keypad: "text", hints: [B.hint, `It starts with **${a.charAt(0)}**.`], steps, data };
     }
     const n = L(level, [2, 3, 4, 4, 4]);
     const { opts, index, labels } = choose(r, a, w, n, (x) => x);
