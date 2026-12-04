@@ -1,4 +1,4 @@
-import { h, icon, iconBtn, APPS, appIcon, boot, openSettings, install, canInstall, applyTheme, device, installSteps, storageInfo, fmt, toast } from "./core/core.js";
+import { h, icon, iconBtn, APPS, appIcon, boot, openSettings, install, canInstall, applyTheme, device, installSteps, storageInfo, fmt, toast, openPalette, backupDialog, registerCommand } from "./core/core.js";
 
 boot("hub");
 applyTheme();
@@ -44,6 +44,18 @@ storageInfo().then((s) => {
   storage.textContent = `Free apps are using ${fmt.bytes(s.used)} of ${fmt.bytes(s.quota)} available on this device${s.persisted ? " (protected from automatic clean-up)" : ""}.`;
 });
 
+// What's new (newest first) — shown on the hub so people discover features.
+const NEWS = [
+  ["Every app", "Search any action with Ctrl+K, one-file backup to move to a new device, high-contrast theme, colour and font choices."],
+  ["Every app", "Adapts to phone, tablet, computer, TV, VR headset and watch; drive it with a TV remote or game controller; install it on any device."],
+  ["FreeMusic", "Podcasts, free audiobooks, car mode, TV screensaver, smart playlists, listening stats, offline downloads, alarm clock and karaoke lyrics."],
+  ["FreeMaps", "Avoid tolls and motorways, multi-stop routes, public transit, weather, speed limits in driving mode, street-level photos and more map layers."],
+  ["FreeVideo", "Profiles with a Kids mode, recommendations, Wikimedia Commons and PeerTube, downloads, casting and a much more powerful player."],
+  ["FreeMessenger", "Now in the Free apps menu, so you can jump between every Free app."],
+];
+const appByName = Object.fromEntries(APPS.map((a) => [a.name, a]));
+registerCommand({ id: "hub:backup", label: "Backup all Free apps", icon: "backup", run: backupDialog });
+
 document.body.append(h("div.hub",
   h("header.hub-top",
     h("a.brand", { href: "./" }, h("span.logo", { html: icon("apps") }), "FreeCore"),
@@ -53,6 +65,8 @@ document.body.append(h("div.hub",
     h("h1", { html: "Everyday apps, <em>completely free.</em>" }),
     h("p", "FreeCore is a family of open-source apps for talking, listening, getting around and watching. No ads, no accounts, no tracking, and free for everyone, including the people who host it."),
     h("div.pills", ["No ads", "No sign-up", "Open source", "Works offline", "Every device"].map((t) => h("span.pill", { html: icon("check") + t })))),
+  h("button.hub-search", { type: "button", onclick: openPalette, "aria-label": "Search Free apps and actions" },
+    h("span", { html: icon("search"), style: "display:contents" }), h("span.grow", "Open an app or search any action…"), h("kbd.badge", device.apple ? "⌘K" : "Ctrl K")),
   h("div.section", h("h2", "The apps")),
   h("div.apps", apps.map((a) => h("a.app-card", { href: a.path, style: { "--c": a.color } },
     appIcon(a, 56), h("h3", a.name), h("p", a.desc), h("span.go", "Open ", h("span", { html: icon("back"), style: "display:contents" }))))),
@@ -64,6 +78,14 @@ document.body.append(h("div.hub",
     getApps, storage),
   h("div.section", h("h2", "Works on every device")),
   guide,
+  h("div.section", h("h2", "What's new")),
+  h("div.list.news", NEWS.map(([who, what]) => { const a = appByName[who]; return h(a ? "a.item" : "div.item", a ? { href: a.path } : {},
+    a ? appIcon(a, 36) : h("span.thumb", { html: icon("apps") }), h("div.meta", h("div.title", who), h("div.sub.wrap", what))); })),
+  h("div.section", h("h2", "Your stuff, your device")),
+  h("div.card.row.wrap",
+    h("span", { html: icon("backup"), style: "display:contents" }),
+    h("p.grow", "No accounts means nothing is stored on our side. Move everything (playlists, podcasts, places, watch history, profiles, settings) to a new phone or computer with one backup file."),
+    h("button.btn.primary", { type: "button", onclick: backupDialog }, "Backup & move")),
   h("div.section", h("h2", "Why FreeCore")),
   h("div.why", why.map(([i, t, d]) => h("div.card", h("span", { html: icon(i), style: "display:contents" }), h("h3", t), h("p", d)))),
   h("footer",
