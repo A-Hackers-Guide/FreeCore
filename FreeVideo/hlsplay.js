@@ -2,7 +2,7 @@ import { hlsErrorAction } from "./robust.js";
 
 // HLS (.m3u8) playback: hls.js (vendored, Apache-2.0, loaded only when a
 // stream needs it) wherever Media Source Extensions exist; the browser's own
-// HLS player otherwise (iPhone Safari). Streams must allow CORS for hls.js.
+// HLS player otherwise (phones and tablets with built-in HLS). Streams must allow CORS for hls.js.
 
 let loading = null;
 export const hasMSE = () => typeof window !== "undefined" && !!(window.MediaSource || window.ManagedMediaSource || window.WebKitMediaSource);

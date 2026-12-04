@@ -77,7 +77,7 @@ export function parseVideo(json, host) {
   };
   for (const f of json.files || []) add(f, "web");
   for (const pl of json.streamingPlaylists || []) for (const f of pl.files || []) add(f, "hls");
-  // HLS playlist as a last resort (plays natively in Safari).
+  // HLS playlist as a last resort (plays natively where the browser supports HLS).
   const hls = (json.streamingPlaylists || []).find((p) => p.playlistUrl);
   const seen = new Set();
   const qs = qualities.sort((a, b) => (b.height - a.height) || (a.rank - b.rank)).filter((q) => { if (seen.has(q.height)) return false; seen.add(q.height); return true; });

@@ -289,7 +289,7 @@ export function makeState(store, now = () => Date.now()) {
     clear() { store.set("plays", {}); },
   };
 
-  // Replay heatmaps ("most replayed", YouTube style) from your own viewing:
+  // Replay heatmaps ("most replayed") from your own viewing:
   // 100 bins per video counting how often each part was played.
   const HEAT_MAX = 150;
   const heat = {

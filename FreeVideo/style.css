@@ -388,7 +388,7 @@ input[type="range"].vp-range::-moz-range-progress { background: #a98bff; }
 .dl-q { cursor: pointer; gap: 12px; }
 .dl-q input { width: 18px; height: 18px; accent-color: var(--accent); }
 
-/* ---------- home feature banner (TV / Netflix style) ---------- */
+/* ---------- home feature banner (TV style) ---------- */
 .feature { position: relative; margin: 18px 0 6px; border-radius: var(--radius-lg); overflow: hidden; min-height: 220px; background: var(--panel); border: 1px solid var(--line); }
 .feature-bg { position: absolute; inset: -30px; background: var(--img) center/cover; filter: blur(28px) brightness(.45) saturate(1.3); }
 .feature-in { position: relative; display: flex; gap: 22px; align-items: center; padding: 22px; }
@@ -969,3 +969,36 @@ a.chip { text-decoration: none; display: inline-flex; align-items: center; }
   background: rgba(0,0,0,.6); color: #fff; font-size: 13px; padding: 4px 10px; border-radius: 999px; pointer-events: none; }
 .vp.mini.skipping-silence::after { display: none; }
 :root[data-form="tv"] .queue-btns .icon-btn { width: 48px; height: 48px; }
+
+/* ---------------------------------------------------------------- round 8 */
+/* Subtitle lines positioned at the top ({\an8} / "line:0"): signs, speaker names */
+.vp-subs.vp-subs-top { top: 6%; bottom: auto; }
+.vp:not(.idle):not(.hide-ui) .vp-subs.vp-subs-top { top: max(6%, 56px); bottom: auto; }
+.vp-subs.vp-subs-top:empty { display: none; }
+/* The up-next countdown waits while a dialog is open */
+.vp-upnext-label .held, .vp-upnext-label.held { opacity: .6; }
+.vp-upnext-label .held::after { content: " (paused)"; }
+/* Big grids and long home pages: tiles and shelves below the fold skip layout
+   and paint until they're near the screen (smoother scrolling on phones). */
+.vgrid .tile { contain: layout paint style; }
+.src-shelves > .shelf-sec { content-visibility: auto; contain-intrinsic-size: auto 280px; }
+/* Reduced motion: player and page animations become instant (spinners keep turning). */
+@media (prefers-reduced-motion: reduce) {
+  .vp *:not(.spinner):not(.vp-spin), .vp, .tile, .tile *, .shelf-sec, .skeleton, .home-hero, .dialog, .backdrop { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .vp-subs { transition: none !important; }
+}
+:root[data-reducemotion] .vp *:not(.spinner):not(.vp-spin), :root[data-reducemotion] .vp, :root[data-reducemotion] .tile, :root[data-reducemotion] .tile *,
+:root[data-reducemotion] .skeleton, :root[data-reducemotion] .dialog, :root[data-reducemotion] .backdrop { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+/* High contrast: strong focus rings inside the player and on its cards and menus */
+:root[data-theme="contrast"] .vp :focus-visible, :root[data-theme="contrast"] .vp:focus-visible { outline: 3px solid #ffd400 !important; outline-offset: 2px; }
+:root[data-theme="contrast"] .vp-card, :root[data-theme="contrast"] .vp-panel { background: #000 !important; border: 2px solid #fff; }
+:root[data-theme="contrast"] .vp-row.on, :root[data-theme="contrast"] .vp-row:focus-visible { background: #fff !important; color: #000 !important; }
+:root[data-theme="contrast"] .vp-time, :root[data-theme="contrast"] .vp-title { color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+:root[data-theme="contrast"] .empty p, :root[data-theme="contrast"] .muted { opacity: 1; }
+@media (prefers-contrast: more) {
+  .vp :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  .vp-card, .vp-panel { border: 1px solid #fff; }
+}
+/* Empty states that teach: a short list of things to try */
+.empty .try { text-align: left; margin: 8px auto 0; max-width: 34em; padding-left: 1.2em; line-height: 1.5; }
+.empty .try li { margin: 2px 0; }

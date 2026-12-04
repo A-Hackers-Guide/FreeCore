@@ -9,15 +9,15 @@ function explain() {
   return h("div.card.explain",
     h("h3", "Before you connect"),
     h("ul",
-      h("li", "Your Jellyfin server must be reachable from this browser: on the same home network as this device, or published through FreeMessenger's service gateway (or your own HTTPS reverse proxy)."),
+      h("li", "Your media server must be reachable from this browser: on the same home network as this device, or published through FreeMessenger's service gateway (or your own HTTPS reverse proxy)."),
       https ? h("li", "FreeVideo is open over HTTPS, so browsers only allow ", h("b", "https://"), " server addresses (plain http:// is blocked as mixed content, except http://localhost). Use your gateway/proxy's https:// address.") : null,
-      h("li", "Jellyfin allows browser apps by default. If you've restricted cross-origin requests (CORS) on the server or a proxy, allow this origin: ", h("code", location.origin)),
+      h("li", "The server allows browser apps by default. If you've restricted cross-origin requests (CORS) on the server or a proxy, allow this origin: ", h("code", location.origin)),
       h("li", "Your password is sent only to your server. FreeVideo keeps just the session token on this device.")));
 }
 
 function connectForm(onDone) {
   const info = jfInfo();
-  const url = h("input.input", { name: "server", type: "url", inputmode: "url", placeholder: "https://jellyfin.example.home or http://192.168.1.20:8096", required: true, value: (info && info.server) || "", autocomplete: "url" });
+  const url = h("input.input", { name: "server", type: "url", inputmode: "url", placeholder: "https://media.example.home or http://192.168.1.20:8096", required: true, value: (info && info.server) || "", autocomplete: "url" });
   const user = h("input.input", { name: "user", placeholder: "Username", required: true, autocomplete: "username", value: (info && info.userName) || "" });
   const pw = h("input.input", { name: "pw", type: "password", placeholder: "Password (may be empty)", autocomplete: "current-password" });
   const msg = h("div.form-msg", { role: "alert" });
@@ -41,7 +41,7 @@ function connectForm(onDone) {
   h("label.field", h("span", "Server address"), url),
   h("label.field", h("span", "Username"), user),
   h("label.field", h("span", "Password"), pw),
-  msg, h("div.row", go, h("span.muted.small", "Jellyfin 10.8 or newer")));
+  msg, h("div.row", go, h("span.muted.small", "Server version 10.8 or newer")));
 
   async function attempt(server) {
     go.disabled = true; go.replaceChildren(h("span.spinner.sm"), "Connecting…");
@@ -50,7 +50,7 @@ function connectForm(onDone) {
       const c = new Jellyfin({ server, deviceId, timeout: 10000 });
       msg.textContent = "Contacting " + server + "…";
       const pub = await c.publicInfo();
-      msg.textContent = `Found ${pub.name} (Jellyfin ${pub.version}). Signing in…`;
+      msg.textContent = `Found ${pub.name} (version ${pub.version}). Signing in…`;
       const a = await c.authenticate(user.value.trim(), pw.value);
       pw.value = "";
       jfSave({ server: c.server, token: a.token, userId: a.userId, userName: a.userName, serverName: pub.name, version: pub.version, serverId: a.serverId || pub.id });
@@ -72,7 +72,7 @@ export function serverPage(_, __, isCurrent) {
     const c = jf();
     if (!c) {
       root.replaceChildren(pageHead("My server"),
-        h("p.muted.lead", "Watch your own movies and shows from your Jellyfin media server, with resume and progress synced back to the server."),
+        h("p.muted.lead", "Watch your own movies and shows from your own media server, with resume and progress synced back to the server."),
         h("div.connect-grid", connectForm(draw), explain()));
       return;
     }
@@ -120,7 +120,7 @@ export function serverLibPage({ id }, query) {
 }
 
 function needServer() {
-  return h("div.page", emptyBox("server", "No server connected", "Connect your Jellyfin server to watch your own library.", h("a.btn.primary", { href: "#/server" }, "Connect a server")));
+  return h("div.page", emptyBox("server", "No server connected", "Connect your media server to watch your own library.", h("a.btn.primary", { href: "#/server" }, "Connect a server")));
 }
 
 export function serverItemPage({ id }, query) {

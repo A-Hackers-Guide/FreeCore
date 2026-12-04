@@ -67,7 +67,7 @@ export function chapterEditor(player) {
   }
   async function pasteDialog() {
     const ta = h("textarea.input", { rows: 8, placeholder: "0:00 Intro\n1:23 The heist\n12:05 Credits", onkeydown: (e) => e.stopPropagation() });
-    const v = await dialog({ title: "Paste chapters", body: h("div.stack", h("p.muted.small", "One per line: a time then a title (the format YouTube descriptions use)."), ta), actions: [{ label: "Cancel", value: null }, { label: "Add", primary: true, value: () => ta.value }] });
+    const v = await dialog({ title: "Paste chapters", body: h("div.stack", h("p.muted.small", "One per line: a time then a title (the format video descriptions often use)."), ta), actions: [{ label: "Cancel", value: null }, { label: "Add", primary: true, value: () => ta.value }] });
     if (!v) return;
     const ch = chaptersFromText(v);
     if (!ch.length) { toast("No “0:00 Title” lines found."); return; }

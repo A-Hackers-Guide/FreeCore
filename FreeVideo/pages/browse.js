@@ -59,7 +59,7 @@ export function pagedGrid(fetchPage, { ratio = "16/9", empty } = {}) {
       loaded += res.items.length;
       grid.append(...res.items.map((c) => tile(c)));
       done = !res.items.length || (res.hasNext === false) || (res.total && loaded >= res.total);
-      if (page === 1 && !res.items.length) wrap.replaceChildren(empty ? empty() : emptyBox("search", "Nothing here", "No videos found."));
+      if (page === 1 && !res.items.length) wrap.replaceChildren(empty ? empty() : emptyBox("search", "Nothing here right now", "This source returned no videos for this row. It may be busy or changing its catalogue; other rows and Search still work.", h("a.btn.primary", { href: "#/search" }, "Search"), h("a.btn.ghost", { href: "#/browse" }, "Browse")));
       if (done) loader.done(); else if (!loader.el.isConnected) wrap.append(loader.el);
     } catch (e) {
       sk.forEach((s) => s.remove());

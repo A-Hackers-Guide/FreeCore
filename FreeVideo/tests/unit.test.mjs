@@ -29,7 +29,8 @@ test("SRT -> VTT: BOM, CRLF, comma millis, multi-line cues, tags", () => {
   assert.ok(!vtt.includes("\r"));
   assert.ok(!vtt.includes("﻿"));
   assert.match(vtt, /00:00:01\.000 --> 00:00:04\.250\nHello <i>there<\/i>\nsecond line\n/);
-  assert.match(vtt, /00:00:05\.500 --> 00:00:07\.000\nTop text\n/);
+  // Round 8: {\an8} keeps its top position as a WebVTT line setting.
+  assert.match(vtt, /00:00:05\.500 --> 00:00:07\.000 line:5%\nTop text\n/);
   assert.match(vtt, /A → B/);
   const cues = parseVtt(vtt);
   assert.equal(cues.length, 3);
@@ -339,7 +340,7 @@ test("jellyfin: authenticate builds the right request and stores the session", a
   });
   const c = new Jellyfin({ server: "http://h:8096", deviceId: "dev", fetch: f });
   const info = await c.publicInfo();
-  assert.deepEqual(info, { name: "Home", version: "10.10.3", id: "srv", product: "Jellyfin Server" });
+  assert.deepEqual(info, { name: "Home", version: "10.10.3", id: "srv", product: "Media server" });
   const a = await c.authenticate("leo", "pw");
   assert.deepEqual(a, { token: "tok", userId: "u1", userName: "leo", serverId: "srv" });
   assert.equal(c.connected, true);

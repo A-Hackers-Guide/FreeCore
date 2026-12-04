@@ -329,8 +329,8 @@ export function nextEditorTime({ t = 0, dt = 0, busy = false, start = null, clip
   return Math.max(t, fromVideo);
 }
 
-// Browsers drop a clip's sound at very high speeds (Firefox and Safari mute
-// above 4×, Chrome's pitch keeping gives up near it), so the clip may be
+// Browsers drop a clip's sound at very high speeds (some browsers mute
+// above 4×, pitch keeping gives up near it), so the clip may be
 // silent in the preview and the export. -> a short note, or "".
 export const SOUND_SAFE_MAX = 4;
 export function clipSoundNote(c) {

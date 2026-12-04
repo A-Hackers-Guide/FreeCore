@@ -63,7 +63,7 @@ async function withOffline(r) {
   r.media.onError = (qi, code, tried) => (onErr ? (() => { const x = onErr(qi - 1, code, new Set([...tried].map((t) => t - 1))); return x >= 0 ? x + 1 : -1; })() : -1);
   if (rec.subs && rec.subs.length && !(r.media.subs || []).length) r.media.subs = rec.subs.map((s) => ({ label: s.label, lang: s.lang, name: s.name, load: async () => s.text }));
   r.info.offline = true;
-  // Smart downloads (Netflix style): finishing a downloaded episode fetches the next one.
+  // Smart downloads : finishing a downloaded episode fetches the next one.
   if (prefs.get("smartDownloads") && r.next) r.offlineNext = () => smartNext(r, rec);
   return r;
 }
@@ -171,7 +171,7 @@ async function resolveCommons(id) {
     qualities: ep.qualities.map((q) => ({ ...q, kind: "file" })), qualityIndex: chooseQuality(ep.qualities, prefOpts()),
     subs: ep.subs.map((s) => ({ label: s.label, lang: s.lang, name: s.name, url: s.url, load: () => getText(s.url) })),
     duration: ep.duration, hasNext: false, hasPrev: false, cors: true, downloadable: true,
-    errorHint: "Commons videos are WebM (VP9); very old Safari versions can't play them.",
+    errorHint: "Commons videos are WebM (VP9); some very old browsers can't play them.",
     onError: (qi, code, tried) => fallbackQuality(ep.qualities, tried, code),
   };
   return {
@@ -255,7 +255,7 @@ async function resolveLocal(id) {
 
 async function resolveJellyfin(id) {
   const c = jf();
-  if (!c) { const e = new Error("Connect your Jellyfin server first."); e.code = "noserver"; throw e; }
+  if (!c) { const e = new Error("Connect your media server first."); e.code = "noserver"; throw e; }
   const it = await c.item(id);
   if (!it.playable) { location.replace(`#/server/item/${id}`); const e = new Error("redirect"); e.code = "redirect"; throw e; }
   const ms = (it.mediaSources && it.mediaSources[0]) || { id: it.id, streams: [], container: "" };
@@ -533,7 +533,14 @@ export function watchPage({ source, id }, query, isCurrent) {
     document.title = "FreeVideo";
   };
 
+  // Each start() (first open, "Try again", "Allow access", a live channel
+  // retuning) gets a number; only the latest one may mount a player. Two quick
+  // presses of "Try again" used to mount two players, one of them orphaned
+  // but still playing sound.
+  let gen = 0;
   async function start() {
+    const my = ++gen;
+    const live = () => my === gen && isCurrent();
     stage.replaceChildren(h("div.vp.vp-loading", h("div.spinner")));
     let r;
     try {
@@ -554,13 +561,15 @@ export function watchPage({ source, id }, query, isCurrent) {
       const maxR = profiles.current().maxRating;
       if (maxR && r.info.rating && !ratingAllowed(r.info.rating, maxR)) { const e = new Error(`This video is rated ${r.info.rating}, above this profile's limit (${maxR}).`); e.code = "kids"; throw e; }
       applyPlaylist(r, query);
-    } catch (e) { if (isCurrent()) fail(e); return; }
-    if (!isCurrent()) return;
+    } catch (e) { if (live()) fail(e); return; }
+    if (!live()) return;
     mount(r);
   }
 
   function mount(r) {
     const { media, info } = r;
+    // Never two players: one left over from this page (a retry) goes first.
+    if (nav.player && nav.closeMini) nav.closeMini();
     let started = false;
     const saveInfo = { source: info.source, id: info.id, title: info.title, sub: info.sub, poster: info.source === "local" ? "" : info.poster, href: watchHref(info.source, info.id, info.ep), itemHref: info.itemHref };
     media.castUrl = (t) => appURL(watchPath(info.source, info.id, info.ep, t));
@@ -588,7 +597,14 @@ export function watchPage({ source, id }, query, isCurrent) {
         if (r.offlineNext) r.offlineNext();
         // Your queue comes first, then the series' / collection's own next video.
         const nx = queuedNext(media.key, resumeKey(info.source, info.id, info.ep)) || r.next;
-        if (nx) player.showUpNext(nx, prefs.get("autoplayNext") ? 5 : 0, () => { markAutoNext(); location.replace(nx.href); }, () => { player.seekTo(0); player.play(); });
+        // In the mini-player (you're browsing another screen) the next video is
+        // offered, not opened: the countdown used to pull you off the page you were on.
+        const goNext = () => {
+          if (player.destroyed || nav.player !== player) return;
+          if (player.mini) { toast(`Finished. Up next: ${nx.title || "the next video"}`, { action: "Play", onAction: () => { markAutoNext(); location.hash = nx.href.replace(/^#/, ""); }, ms: 9000, id: "fv-upnext" }); return; }
+          markAutoNext(); location.replace(nx.href);
+        };
+        if (nx) player.showUpNext(nx, prefs.get("autoplayNext") ? 5 : 0, goNext, () => { player.seekTo(0); player.play(); });
         else player.showEnded(() => { player.seekTo(0); player.play(); });
       },
       speedFor: (m) => S.speeds.get(m.key, m.seriesKey || ""),
@@ -632,6 +648,12 @@ export function watchPage({ source, id }, query, isCurrent) {
       }
     });
     stage.replaceChildren(player.el);
+    // First pause ever: a four-step tour of the player (shown once per device).
+    player.v.addEventListener("pause", function tourOnPause() {
+      if (player.v.ended || !started) return;
+      player.v.removeEventListener("pause", tourOnPause);
+      setTimeout(() => { if (player.v.paused && !player.destroyed && !player.mini && player.overlay.hidden && nav.player === player) import("../tour.js").then((m) => m.startPlayerTour(player)).catch(() => {}); }, 600);
+    });
 
     // Resume: explicit ?t= wins, then the saved local position, then the server's.
     const entry = S.resume.get(media.key);

@@ -26,7 +26,7 @@ export function programmePage({ id }) {
       if (!c) return null;
       return h("article.fest-film", tile(c, { ratio: "16/9" }), h("div.stack", h("h3", `${i + 1}. ${c.title}`), c.year ? h("div.muted.small", String(c.year)) : null, h("p", p.notes[iid] || "")));
     }).filter(Boolean));
-    if (!list.children.length) list.replaceChildren(emptyBox("warning", "Nothing to show", "These films couldn't be loaded right now."));
+    if (!list.children.length) list.replaceChildren(emptyBox("warning", "Nothing to show", "These films couldn't be loaded right now. The archive that hosts them may be busy; try again in a minute, or pick another programme.", h("button.btn.primary", { type: "button", onclick: load }, "Try again"), h("a.btn.ghost", { href: "#/festival" }, "All programmes")));
   }).catch((e) => list.replaceChildren(errorBox(e, load)));
   load();
   return h("div.page.festival",

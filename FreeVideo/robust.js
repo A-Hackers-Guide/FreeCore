@@ -145,3 +145,15 @@ export function trapIndex(len, cur, back = false) {
   if (cur < 0 || cur >= len) return back ? len - 1 : 0;
   return back ? (cur - 1 + len) % len : (cur + 1) % len;
 }
+
+/* ------------------------------------------------- up-next countdown */
+
+// The "Up next in 5 s" countdown waits while something else needs the viewer:
+// a dialog or menu is open (it used to navigate away underneath it), the tour
+// is showing, or the page is in the background. `doc` is a Document-like
+// object ({ hidden, querySelector }).
+export function upNextHeld(doc) {
+  if (!doc) return false;
+  if (doc.hidden || doc.visibilityState === "hidden") return true;
+  return !!doc.querySelector(".backdrop, .menu, .fc-tour-layer");
+}

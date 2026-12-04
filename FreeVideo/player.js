@@ -15,7 +15,8 @@
 // files (load WebVTT / FFmetadata / lists, save WebVTT).
 import { h, fmt, clamp, downloadBlob, pickFiles, keepAwake, device, haptic, shortcutsHelp } from "../core/core.js";
 import { vicon, vi } from "./ui.js";
-import { parseSubtitles, cueSegments } from "./subs.js";
+import { parseSubtitles, cueSegments, activeCues, readSubtitleFile } from "./subs.js";
+import { upNextHeld } from "./robust.js";
 import {
   SPEEDS, stepSpeed, clampSpeed, abLoopTarget, abNext, introSkipTarget, sortChapters, chapterIndex, chapterJump,
   ADJ_DEFAULTS, isDefaultAdj, filterCSS, transformCSS, SLEEP_CHOICES, sleepLabel, SUB_SIZES, SUB_SCALE, SUB_COLORS, SUB_BGS, SUB_POS,
@@ -26,7 +27,7 @@ import { EQ_PRESETS, presetOf } from "./extras.js";
 import { heatCurve, heatBin, HEAT_BINS } from "./state.js";
 import { CAPTION_PRESETS, SUB_FONTS, SUB_EDGES, captionPresetOf, nextCueChoices, tapSyncDelay } from "./a11y.js";
 import { SPEED_PRESETS } from "./learn.js";
-import { pickDefaultSub } from "./a11y.js";
+import { pickDefaultSub, timeAnnouncement } from "./a11y.js";
 import { cueNav, abAfterPass, abNudge, endsAt, nextTimeMode, silenceStep, silenceSaved, AB_COUNTS, AB_GAPS } from "./study.js";
 import { parseChapterFile, chaptersToVtt } from "./chapfile.js";
 
@@ -92,6 +93,8 @@ export class Player {
   /* ------------------------------------------------------------- DOM */
   build() {
     this.subsEl = h("div.vp-subs", { "aria-live": "off" });
+    // Lines positioned at the top ({\an8} in SRT, "line:0" in WebVTT): signs, speaker names.
+    this.subsTopEl = h("div.vp-subs.vp-subs-top", { "aria-live": "off" });
     this.osd = h("div.vp-osd", { "aria-hidden": "true" });
     // One polite live region for screen readers: play state, seeks, menus' results, errors.
     this.sr = h("div.sr-only.vp-sr", { role: "status", "aria-live": "polite", "aria-atomic": "true" });
@@ -168,7 +171,7 @@ export class Player {
     this.statsEl = h("div.vp-stats", { role: "status", "aria-label": "Playback statistics" });
     this.statsEl.hidden = true;
     this.el = h("div.vp", { tabindex: "-1", role: "region", "aria-label": "Video player" },
-      this.surface, this.subsEl, this.statsEl, this.spinner, this.rippleL, this.rippleR, this.bigPlay, this.osd, this.gestureEl, this.skipBtn,
+      this.surface, this.subsEl, this.subsTopEl, this.statsEl, this.spinner, this.rippleL, this.rippleR, this.bigPlay, this.osd, this.gestureEl, this.skipBtn,
       this.audioArt, this.top, this.controls, this.overlay, this.panel, this.miniBar, this.miniPlay, this.miniResize, this.sr);
     this.makeVideo();
     this.applySubStyle();
@@ -234,7 +237,7 @@ export class Player {
     on("error", () => this.onError());
     on("enterpictureinpicture", () => { this.syncNativeTrack(); this.say("Picture-in-picture"); });
     on("leavepictureinpicture", () => this.syncNativeTrack());
-    // iPhone: the native fullscreen player shows our subtitles through a text track.
+    // Phones whose browser only allows the video's own fullscreen player shows our subtitles through a text track.
     on("webkitbeginfullscreen", () => this.syncNativeTrack());
     on("webkitendfullscreen", () => { this.syncNativeTrack(); this.onFs && this.onFs(); });
     if (v.remote) {
@@ -280,6 +283,8 @@ export class Player {
       if (e.key === "End") { e.preventDefault(); this._userShift = performance.now(); this.seekTo(this.duration - 1); this.sayTime(); }
     });
     this.seek.addEventListener("blur", () => this.tip.classList.remove("on"));
+    // Focusing the seek bar reads its current value once (it then stays quiet while playing).
+    this.seek.addEventListener("focus", () => { this._ariaAt = performance.now(); this.updateTime(); });
 
     // surface: mouse click = play/pause, double click = fullscreen; touch = tap/double-tap
     let lastTap = 0, tapTimer = null, lastSide = "";
@@ -665,6 +670,17 @@ export class Player {
     this.mediaSessionPosition();
   }
   skip(s) { this._userShift = performance.now(); this.seekTo(this.time + s); this.flash(s < 0 ? "replay10" : "forward10", (s > 0 ? "+" : "") + s + "s"); this.sayTime(); this.poke(); }
+  // "Say the time" (key W, the time display's menu, the palette): the full
+  // position on demand, instead of a constantly changing live region.
+  announceTime() {
+    if (!this.media) return;
+    const live = this.isLive();
+    const e = live ? this.liveEdge() : null;
+    const behind = live && e != null && isFinite(e) ? Math.max(0, e - (this.v.currentTime || 0)) : 0;
+    const ch = this.chapters;
+    const ci = ch && ch.length ? chapterIndex(ch, this.time) : -1;
+    this.say(timeAnnouncement({ t: this.time, d: this.duration, live, behind, chapter: ci >= 0 ? ch[ci].title : "", rate: this.baseRate, fmtTime: fmt.time, fmtDur: fmt.duration }), 0);
+  }
   // Announces the position after keyboard seeks (debounced so held keys don't chatter).
   sayTime() {
     clearTimeout(this._sayTimeT);
@@ -1036,7 +1052,7 @@ export class Player {
     let f = file;
     if (!f) { const files = await pickFiles({ accept: ".srt,.vtt,.ass,.ssa,text/vtt", multiple: false }); if (!files.length) return; f = files[0]; }
     try {
-      const text = await f.text();
+      const text = await readSubtitleFile(f); // UTF-8, UTF-16 or Windows-1252
       const cues = parseSubtitles(text, f.name);
       if (!cues.length) throw new Error("No subtitles found in that file.");
       const entry = { label: f.name.replace(/\.(srt|vtt|ass|ssa)$/i, ""), lang: "", cues, name: f.name, load: async () => text, user: true };
@@ -1081,15 +1097,14 @@ export class Player {
   updateCues() {
     if (!this.cues.length && !this.cues2.length) { this.renderCues([]); return; }
     const t = this.time - this.subDelay;
-    const pick = (cues) => { const out = []; for (const c of cues) { if (c.start > t) break; if (t < c.end) out.push(c); } return out; };
-    this.renderCues(pick(this.cues), pick(this.cues2));
+    this.renderCues(activeCues(this.cues, t), activeCues(this.cues2, t));
   }
   renderCues(active, second = []) {
-    const key = active.map((c) => c.text).join("\u0001") + "\u0002" + second.map((c) => c.text).join("\u0001");
+    const key = active.map((c) => (c.top ? "^" : "") + c.text).join("\u0001") + "\u0002" + second.map((c) => c.text).join("\u0001");
     if (key === this._cueKey) return;
     this._cueKey = key;
     const all = [...second.map((c) => ({ c, sec2: true })), ...active.map((c) => ({ c, sec2: false }))];
-    this.subsEl.replaceChildren(...all.map(({ c, sec2 }) => {
+    const line = ({ c, sec2 }) => {
       const box = h("div.vp-cue");
       for (const seg of cueSegments(c.text)) {
         seg.text.split("\n").forEach((part, k) => {
@@ -1103,7 +1118,9 @@ export class Player {
         });
       }
       return h("div.vp-cue-line" + (sec2 ? ".second" : ""), box);
-    }));
+    };
+    this.subsEl.replaceChildren(...all.filter((x) => !x.c.top).map(line));
+    this.subsTopEl.replaceChildren(...all.filter((x) => x.c.top).map(line));
   }
   // A native text track mirrors the cues so subtitles also show in picture-in-picture.
   syncNativeTrack() {
@@ -1122,6 +1139,7 @@ export class Player {
       } else tr.mode = "hidden";
     } catch {}
     this.subsEl.hidden = pip;
+    this.subsTopEl.hidden = pip;
   }
   applySubStyle() {
     const size = this.prefs.get("subSize"), bg = this.prefs.get("subBg"), color = this.prefs.get("subColor"), pos = this.prefs.get("subPos") || "bottom";
@@ -1138,6 +1156,8 @@ export class Player {
     if (!this.media) return;
     if (fromButton && !this.panel.hidden && this.panelPage === page) { this.closePanel(); return; }
     const refresh = !this.panel.hidden && this.panelPage === page;
+    // Remember what had focus before the menu opened: closing it returns there.
+    if (this.panel.hidden && document.activeElement && !this.panel.contains(document.activeElement)) this._panelOpener = document.activeElement;
     const focusedIdx = refresh ? [...this.panel.querySelectorAll(FOCUSABLE)].indexOf(document.activeElement) : -1;
     this.panelPage = page;
     this.panelBack = "root";
@@ -1215,6 +1235,7 @@ export class Player {
         row("Off", null, () => { this.selectSub(-1); this.openPanel("subs"); }, { radio: true, on: this.subIndex < 0 }),
         ...subs.map((s, i) => row(s.label, null, () => { this.selectSub(i); this.openPanel("subs"); }, { radio: true, on: i === this.subIndex })),
         row("Load subtitle file…", ".srt .vtt .ass", () => { this.closePanel(); this.loadSubFile(); }, { icon: "upload" }),
+        row("Captions on for every video", this.prefs.get("subsAlways") ? "On" : "Off", () => { const on = !this.prefs.get("subsAlways"); this.prefs.set("subsAlways", on); if (on && this.subIndex < 0) this.autoSubs(); this.say(on ? "Captions will turn on for every video that has them" : "Captions only when you turn them on"); this.openPanel("subs"); }, { icon: "subtitles" }),
         subs.length > 1 ? row("Second subtitles", this.subIndex2 >= 0 ? subs[this.subIndex2].label : "Off", () => this.openPanel("subs2"), { icon: "subtitles", more: true }) : null,
         h("div.vp-offset", h("span.grow", "Offset"),
           h("button.btn.sm.ghost", { type: "button", onclick: () => this.setSubDelay(this.subDelay - 0.5), "aria-label": "Subtitles 0.5 s earlier" }, "−0.5"),
@@ -1259,12 +1280,12 @@ export class Player {
       } else if (native.length > 1) {
         body = [head("Audio track"), ...native.map((t, i) => row(t.label || t.language || "Track " + (i + 1), null, () => { native.forEach((x, j) => { x.enabled = j === i; }); this.openPanel("audio"); }, { radio: true, on: t.enabled }))];
       } else {
-        body = [head("Audio track"), h("p.vp-note", m.audioNote || "This video has a single audio track, or your browser doesn't let web pages switch audio tracks (only Safari does). Videos from your Jellyfin server can switch tracks through the server.")];
+        body = [head("Audio track"), h("p.vp-note", m.audioNote || "This video has a single audio track, or your browser doesn't let web pages switch audio tracks (only a few browsers do). Videos from your media server can switch tracks through the server.")];
       }
     } else if (page === "sound") {
       const ok = this.canProcessAudio();
       body = [head("Sound"),
-        ok ? null : h("p.vp-note", "This video's host doesn't allow web pages to process its sound, so boost and night mode can't work here. They work for your own videos, downloads, Wikimedia Commons, NASA, PeerTube and Jellyfin."),
+        ok ? null : h("p.vp-note", "This video's host doesn't allow web pages to process its sound, so boost and night mode can't work here. They work for your own videos, downloads, Wikimedia Commons, NASA, PeerTube and your media server."),
         slider("Volume boost", 1, 3, 0.05, this.boost, pct, (x) => { this.boost = x; this.applyAudio(); }),
         row("Night mode", this.night ? "On" : "Off", () => { this.setNight(!this.night); this.openPanel("sound"); }, { icon: "moon" }),
         h("p.vp-note", "Night mode evens out the volume: quiet dialogue gets louder, explosions quieter."),
@@ -1395,7 +1416,17 @@ export class Player {
   }
   unlock() { this.locked = null; this.hideOverlayIf("lock"); }
 
-  closePanel() { if (this.panel.hidden) return; this._panelClosedAt = Date.now(); this.panel.hidden = true; this.panelPage = ""; this.el.classList.remove("panel-open"); this.poke(); }
+  closePanel() {
+    if (this.panel.hidden) return;
+    const hadFocus = this.panel.contains(document.activeElement);
+    this._panelClosedAt = Date.now(); this.panel.hidden = true; this.panelPage = ""; this.el.classList.remove("panel-open"); this.poke();
+    // Focus inside the hidden menu was lost to <body>: give it back.
+    if (hadFocus && !this.mini) {
+      const o = this._panelOpener;
+      (o && o.isConnected && this.el.contains(o) && !o.closest("[hidden]") ? o : this.el).focus({ preventScroll: true });
+    }
+    this._panelOpener = null;
+  }
   nativeAudio() { const a = this.v.audioTracks; return a ? Array.from(a) : []; }
 
   /* --------------------------------------------------- display state */
@@ -1433,9 +1464,15 @@ export class Player {
     const p = d ? clamp(t / d, 0, 1) * 100 : 0;
     this.played.style.width = p + "%";
     this.knob.style.left = p + "%";
-    this.seek.setAttribute("aria-valuemax", String(Math.round(d)));
-    this.seek.setAttribute("aria-valuenow", String(Math.round(t)));
-    this.seek.setAttribute("aria-valuetext", fmt.time(t) + " of " + fmt.time(d));
+    // A focused slider whose value changes is read out every second by screen
+    // readers. While it plays with focus on it, keep it still (except right after
+    // the viewer seeks); "Say the time" (W) gives the position on demand.
+    const quiet = !this.v.paused && document.activeElement === this.seek && performance.now() - Math.max(this._userShift || 0, this._ariaAt || 0) > 1500;
+    if (!quiet) {
+      this.seek.setAttribute("aria-valuemax", String(Math.round(d)));
+      this.seek.setAttribute("aria-valuenow", String(Math.round(t)));
+      this.seek.setAttribute("aria-valuetext", fmt.time(t) + " of " + fmt.time(d));
+    }
     this.updateCues();
   }
   updateBuffered() {
@@ -1616,6 +1653,11 @@ export class Player {
     clearInterval(this._countT);
     if (autoplay) {
       this._countT = setInterval(() => {
+        // Hold while a dialog, menu or the tour is open, or the tab is hidden:
+        // it used to switch videos underneath an open dialog.
+        if (this.destroyed) { clearInterval(this._countT); return; }
+        if (upNextHeld(document)) { count.parentElement && count.parentElement.classList.add("held"); return; }
+        count.parentElement && count.parentElement.classList.remove("held");
         n--; count.textContent = String(n);
         if (n <= 0) { clearInterval(this._countT); this.hideOverlay(); onPlay(); }
       }, 1000);
@@ -1664,7 +1706,7 @@ export class Player {
   /* ------------------------------------------------ fullscreen & co */
 
   isFullscreen() { return (document.fullscreenElement || document.webkitFullscreenElement) === this.el; }
-  // Element fullscreen where allowed; iPhone (and anything that refuses the
+  // Element fullscreen where allowed; phones (and anything that refuses the
   // element) falls back to the video's own fullscreen player, which shows our
   // subtitles through a native text track.
   async toggleFullscreen() {
@@ -1707,7 +1749,7 @@ export class Player {
     this.o.onTheater && this.o.onTheater(on);
     this.updateButtons();
   }
-  // Cast: Remote Playback API (Chromecast on Android Chrome, AirPlay on Safari),
+  // Cast: Remote Playback API (TV sticks and speakers the browser knows about),
   // else the Presentation API with this video's link (opens it on the screen).
   async cast() {
     const v = this.v;
@@ -1727,7 +1769,7 @@ export class Player {
         this.flash("cast", "Opened on the other screen", 2500);
         return;
       }
-      this.flash("warning", local ? "Your own files can't be cast from the browser. Use your browser's “Cast tab” instead." : "Casting isn't supported by this browser. Try Chrome or Safari, or your browser's own “Cast…” menu.", 4000);
+      this.flash("warning", local ? "Your own files can't be cast from the browser. Use your browser's “Cast tab” instead." : "Casting isn't supported by this browser. Try another browser, or your browser's own “Cast…” menu.", 4000);
     } catch (e) {
       if (e && e.name === "NotAllowedError") return; // user closed the picker
       this.flash("warning", e && e.name === "NotFoundError" ? "No cast devices found on your network." : "Couldn't start casting: " + (e.message || e), 3500);
@@ -1774,7 +1816,7 @@ export class Player {
     set("seekto", (d) => { if (d.seekTime != null) this.seekTo(d.seekTime); });
     set("previoustrack", m.hasPrev ? () => this.o.onPrev && this.o.onPrev() : null);
     set("nexttrack", m.hasNext ? () => this.o.onNext && this.o.onNext() : null);
-    // Chrome's automatic picture-in-picture (when the tab is hidden while playing).
+    // The browser's automatic picture-in-picture (when the tab is hidden while playing).
     set("enterpictureinpicture", this.prefs.get("autoPiP") ? () => { if (!this.audioOnly) this.v.requestPictureInPicture().then(() => { this._autoPip = true; }).catch(() => {}); } : null);
   }
   mediaSessionPosition() {

@@ -83,6 +83,9 @@ export function emptyBox(iconName, title, text, ...actions) {
 export function errorText(e) {
   if (!e) return "Something went wrong.";
   if (typeof navigator !== "undefined" && navigator.onLine === false) return "You're offline. Connect to the internet and try again.";
+  if (e.code === "offline") return "You're offline. Connect to the internet and try again.";
+  if (e.code === "busy" || e.status === 429) return "This service is getting too many requests right now. FreeVideo waits a little between tries; try again in a minute.";
+  if (e.code === "server" || e.status >= 500) return "The service is having trouble right now (it isn't your connection). Try again in a few minutes.";
   if (e.code === "timeout") return "The request timed out. The service may be busy; try again.";
   if (e.code === "network") return e.message.startsWith("Network error") ? "Couldn't reach the service. Check your connection and try again." : e.message;
   return e.message || String(e);

@@ -4,7 +4,7 @@
 // Audio boost and night mode. WebAudio can only process media whose host
 // allows CORS (otherwise the browser outputs silence), so the player only
 // creates this for CORS-clean sources: your files, downloads, Commons, NASA,
-// PeerTube and (usually) Jellyfin.
+// PeerTube and (usually) your media server.
 //   source -> night compressor -> gain (up to 3x) -> loudness normaliser -> limiter -> speakers
 // The normaliser measures the level (RMS) and slowly rides a gain towards a
 // target, so quiet and loud videos play at a similar loudness.

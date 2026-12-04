@@ -5,7 +5,7 @@
 const MAX_CHANNELS = 20000;
 
 // What kind of stream a URL points at.
-//   hls: .m3u8 (native in Safari, hls.js elsewhere) | file: progressive MP4/WebM/...
+//   hls: .m3u8 (native where the browser plays HLS, hls.js elsewhere) | file: progressive MP4/WebM/...
 //   dash: .mpd (not supported) | unsupported: rtmp/rtsp/udp/... | unknown: try it
 export function streamKind(url = "") {
   const u = String(url).trim();
@@ -39,7 +39,7 @@ function resolveURL(u, base) {
 
 // M3U text -> { epgUrl, channels: [{ id, name, url, logo, group, tvgId, tvgName, duration, kind }], groups: [names] }
 // Handles extended M3U (#EXTINF attributes, #EXTGRP), plain URL lists, CRLF,
-// relative URLs (resolved against baseUrl), and skips comments / VLC options.
+// relative URLs (resolved against baseUrl), and skips comments / player-specific options.
 export function parseM3U(text, baseUrl = "") {
   const lines = String(text || "").replace(/^﻿/, "").split(/\r\n?|\n/);
   let epgUrl = "";

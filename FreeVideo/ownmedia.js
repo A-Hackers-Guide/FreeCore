@@ -1,4 +1,4 @@
-// Your own media, Kodi / Plex / Infuse style. Pure functions (unit-tested in
+// Your own media, media-center style. Pure functions (unit-tested in
 // node): TV-episode file-name parsing and grouping, "next up", .nfo and
 // sidecar-poster matching, and playlist files (M3U / XSPF) matched to the
 // library by file name.
@@ -116,7 +116,7 @@ const xmlDecode = (s) => String(s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, 
 const tag = (xml, name) => { const m = String(xml).match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "i")); return m ? xmlDecode(m[1]) : ""; };
 const tags = (xml, name) => [...String(xml).matchAll(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "gi"))].map((m) => xmlDecode(m[1])).filter(Boolean);
 
-// Kodi .nfo (movie / episodedetails / tvshow) -> { title, plot, year, rating (MPAA / certification), genres, season, episode, show }
+// Media-center .nfo (movie / episodedetails / tvshow) -> { title, plot, year, rating (MPAA / certification), genres, season, episode, show }
 export function parseNFO(text = "") {
   const t = String(text);
   if (!/<(movie|episodedetails|tvshow|musicvideo)\b/i.test(t)) return null;
@@ -132,7 +132,7 @@ export function parseNFO(text = "") {
 
 /* ------------------------------------------------------- playlist files */
 
-// XSPF (VLC's playlist format) -> [{ title, location, duration (s) }]
+// XSPF (an open playlist format) -> [{ title, location, duration (s) }]
 export function parseXSPF(text = "") {
   const out = [];
   for (const m of String(text).matchAll(/<track\b[^>]*>([\s\S]*?)<\/track>/gi)) {
@@ -186,7 +186,7 @@ export function matchPlaylist(entries = [], recs = []) {
   }
   return { matched, missing };
 }
-// A library list -> XSPF text (to open the same playlist in VLC / Kodi).
+// A library list -> XSPF text (to open the same playlist in other players).
 export function toXSPF(title = "FreeVideo playlist", items = []) {
   const esc = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<playlist version="1" xmlns="http://xspf.org/ns/0/">\n  <title>${esc(title)}</title>\n  <trackList>\n` +

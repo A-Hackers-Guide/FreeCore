@@ -22,7 +22,7 @@ export function registerAppCommands({ keysDialog, importPicked, importFolder, pr
   C("browse", "Browse", "movie", go("/browse"), { keywords: ["categories", "films"] });
   C("search", "Search videos", "search", () => { location.hash = "/search"; setTimeout(() => { const i = document.querySelector(".big-search input"); i && i.focus(); }, 60); }, { key: "/" });
   C("library", "My videos", "folder", go("/library"), { keywords: ["local", "files", "library"] });
-  C("server", "My server (Jellyfin)", "server", go("/server"), { keywords: ["jellyfin", "media server"] });
+  C("server", "My media server", "server", go("/server"), { keywords: ["media server", "home server", "library"] });
   C("later", "Watch later", "watchLater", go("/later"));
   C("queue", "Queue: what plays next", "next", go("/queue"), { keywords: ["up next", "play next", "playlist", "auto next"] });
   C("queue.play", "Play my queue", "play", () => { const it = S.queue.list()[0]; if (!it) { toast("Your queue is empty."); return; } location.hash = `/watch/${it.source}/${encodeURIComponent(it.id)}` + (it.ep ? "?ep=" + encodeURIComponent(it.ep) : ""); }, { keywords: ["queue", "start"], when: () => S.queue.size() > 0 });
@@ -32,7 +32,7 @@ export function registerAppCommands({ keysDialog, importPicked, importFolder, pr
   C("downloads", "Downloads (offline)", "download", go("/downloads"));
   C("history", "History", "history", go("/history"));
   C("stats", "Your stats", "timer", go("/stats"), { keywords: ["screen time", "watch time"] });
-  C("stream", "Open network stream…", "tv", go("/stream"), { hint: "MP4, WebM, HLS link or M3U playlist", keywords: ["url", "m3u", "m3u8", "hls", "iptv", "live", "vlc"] });
+  C("stream", "Open network stream…", "tv", go("/stream"), { hint: "MP4, WebM, HLS link or M3U playlist", keywords: ["url", "m3u", "m3u8", "hls", "iptv", "live"] });
   C("studio", "Studio: record screen or webcam", "record", go("/studio"), { keywords: ["recorder", "screen recording", "camera", "webcam"] });
   C("classics", "Classics explorer", "movie", go("/classics"), { keywords: ["old films", "decade", "genre", "archive"] });
   C("live", "Live TV", "tv", go("/live"), { keywords: ["channels", "pluto", "guide", "epg", "now playing"] });
@@ -41,7 +41,7 @@ export function registerAppCommands({ keysDialog, importPicked, importFolder, pr
   C("shows", "TV shows (your files)", "video", go("/shows"), { keywords: ["series", "episodes", "next up", "seasons"] });
   C("learn", "Learn: documentaries & courses", "book", go("/learn"), { keywords: ["mit", "lectures", "university", "documentary", "kanopy"] });
   C("goal", "Set a weekly watch goal…", "timer", go("/learn"), { keywords: ["goal", "habit"] });
-  C("importPlaylist", "Import a playlist file (M3U / XSPF)…", "playlist", () => importPlaylist(), { keywords: ["vlc", "xspf", "m3u", "kodi"] });
+  C("importPlaylist", "Import a playlist file (M3U / XSPF)…", "playlist", () => importPlaylist(), { keywords: ["xspf", "m3u", "playlist file"] });
   C("randomClassic", "Random classic film", "shuffle", go("/classics?random=1"), { keywords: ["surprise", "lucky"] });
   // Round 5: diary, editor, subtitle editor, festival, kids
   C("diary", "Diary: films you've watched", "today", go("/diary"), { keywords: ["letterboxd", "trakt", "log", "watched", "ratings", "reviews"] });
@@ -66,7 +66,7 @@ export function registerAppCommands({ keysDialog, importPicked, importFolder, pr
   C("src.loc", "Source: Library of Congress films", "library", go("/search?src=loc"), { keywords: ["loc", "national screening room"] });
   for (const t of LOC_TOPICS) C("src.loc." + t.id, "Library of Congress: " + t.title, "library", go("/browse/loc/" + t.id));
   C("src.local", "Source: My videos", "folder", go("/search?src=local"));
-  C("src.jellyfin", "Source: My Jellyfin server", "server", () => { location.hash = jfVisible() ? "/search?src=jellyfin" : "/server"; });
+  C("src.jellyfin", "Source: My media server", "server", () => { location.hash = jfVisible() ? "/search?src=jellyfin" : "/server"; });
   C("src.stream", "Source: Network streams & playlists", "tv", go("/stream"));
   // Actions
   C("addVideos", "Add videos from this device…", "add", () => importPicked(), { keywords: ["import", "open file"] });
@@ -114,7 +114,7 @@ export function registerPlayerCommands(player) {
     intro: "next", screenshot: "photo", menu: "settings", pip: "pip", theater: "tv", next: "next", prev: "prev", slower: "speed", faster: "speed", audioOnly: "music", note: "edit", live: "tv", party: "devices", clip: "movie",
     chUp: "next", chDown: "prev", stats: "info", ambient: "contrast", subSync: "subtitles", companion: "pip",
     bookmark: "bookmark", burst: "camera", view360: "globe", tools: "build", chapterEdit: "listView", autoChapters: "movie", loudNorm: "equalizer", diaryLog: "today",
-    prevLine: "subtitles", nextLine: "subtitles", repeatLine: "replay10", skipSilence: "speed", mono: "volume", timeMode: "timer", loadChapters: "upload", saveChapters: "download", queueNext: "playlist" };
+    prevLine: "subtitles", nextLine: "subtitles", repeatLine: "replay10", skipSilence: "speed", mono: "volume", timeMode: "timer", loadChapters: "upload", saveChapters: "download", queueNext: "playlist", sayTime: "timer" };
   for (const a of PLAYER_ACTIONS) {
     if (a.id === "toggleK") continue;
     P(a.id, a.desc, icons[a.id] || "play", a.run, { key: keyLabel(a.id) || undefined });
@@ -128,7 +128,7 @@ export function registerPlayerCommands(player) {
   for (const e of EQ_PRESETS) P("eq." + e.id, "Picture preset: " + e.label, "contrast", (p) => p.applyPreset(e.id));
   P("sleep", "Sleep timer…", "sleep", (p) => p.openPanel("sleep"));
   P("chapters", "Chapters…", "listView", (p) => p.openPanel("chapters"));
-  P("cast", "Cast to a TV", "cast", (p) => p.cast(), { keywords: ["chromecast", "airplay", "remote playback"] });
+  P("cast", "Cast to a TV", "cast", (p) => p.cast(), { keywords: ["tv", "remote playback", "second screen"] });
   P("notes", "Notes & transcript", "edit", (p) => p.o.onNotes && p.o.onNotes(), { keywords: ["transcript", "markdown"] });
   P("transcript", "Show the transcript", "subtitles", () => { const lp = nav.mini && nav.mini.learn; if (lp) lp.open("transcript"); }, { keywords: ["search captions"] });
   P("close", "Close the player", "close", (p) => p.o.onClose && p.o.onClose());

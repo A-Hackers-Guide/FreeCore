@@ -1,6 +1,7 @@
-// Shared app state for FreeVideo pages: stores, profiles, the Jellyfin
+// Shared app state for FreeVideo pages: stores, profiles, the media server
 // connection, cached source calls and helpers.
-import { makeStore, uid, cached, shareOrCopy } from "../core/core.js";
+import { makeStore, uid, shareOrCopy } from "../core/core.js";
+import { staleCached } from "./resilience.js";
 import { makeState, scopedStore, MAIN_PROFILE } from "./state.js";
 import { Jellyfin } from "./sources/jellyfin.js";
 import * as archive from "./sources/archive.js";
@@ -50,7 +51,7 @@ export const isKids = () => !!profiles.current().kids;
 
 export const deviceId = store.get("deviceId") || (() => { const id = "fv-" + uid() + uid(); store.set("deviceId", id); return id; })();
 
-/* ----------------------------------------------------------- Jellyfin */
+/* ----------------------------------------------------------- media server */
 
 let jfClient = null;
 export function jf() {
@@ -74,6 +75,18 @@ export const jfVisible = () => !!jf() && (!isKids() || !!profiles.current().allo
 /* -------------------------------------------------------- cached calls */
 
 const MIN = 60 * 1000;
+// Search results are kept for this browser session. Round 8: the same search
+// running twice at once (two shelves, a quick re-render) shares one request,
+// and when a host fails or rate-limits us the last good result (up to a day
+// old, this session) is shown instead of an error.
+const inflight = new Map();
+const session = () => { try { return typeof sessionStorage !== "undefined" ? sessionStorage : null; } catch { return null; } };
+function cached(key, ttl, fn) {
+  if (inflight.has(key)) return inflight.get(key);
+  const p = staleCached(session(), "fc.cache." + key, ttl, fn).finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
 const kidsFilter = (res) => (isKids() && res && res.items ? { ...res, items: res.items.filter((c) => kidsAllowed(c)) } : res);
 export const archiveSearch = (opts) => {
   const o = isKids() ? { ...opts, extra: [opts.extra, kidsArchiveQuery()].filter(Boolean).join(" AND ") } : opts;

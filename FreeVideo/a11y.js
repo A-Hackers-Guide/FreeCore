@@ -63,3 +63,19 @@ export function pickDefaultSub(subs = [], { want = "", always = false, langs = [
   const human = subs.findIndex((s) => !s.auto);
   return human >= 0 ? human : 0;
 }
+
+// What the "Say the time" key announces (on demand; the seek bar no longer
+// chatters while it has focus and the video plays):
+// "12:03 of 1:30:00, 1 h 18 min left, chapter: Results". Live: how far behind.
+export function timeAnnouncement({ t = 0, d = 0, live = false, behind = 0, chapter = "", rate = 1, fmtTime = (s) => String(Math.round(s)), fmtDur = (s) => Math.round(s / 60) + " min" } = {}) {
+  if (live) return behind > 8 ? `Live, ${fmtTime(behind)} behind` : "Live";
+  const parts = [d > 0 ? `${fmtTime(t)} of ${fmtTime(d)}` : fmtTime(t)];
+  if (d > 0) {
+    const left = Math.max(0, d - t) / (rate > 0 ? rate : 1);
+    const s = Math.round(left);
+    parts.push(left < 60 ? `${s} second${s === 1 ? "" : "s"} left` : `${fmtDur(left)} left`);
+  }
+  if (rate && Math.abs(rate - 1) > 0.01) parts.push(`at ${rate}× speed`);
+  if (chapter) parts.push(`chapter: ${chapter}`);
+  return parts.join(", ");
+}

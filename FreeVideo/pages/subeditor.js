@@ -8,14 +8,14 @@ import { h, fmt, toast, pickFiles, downloadBlob, confirmDialog, dialog } from ".
 import { store } from "../ctx.js";
 import * as local from "../local.js";
 import * as E from "../subedit.js";
-import { parseTimestamp } from "../subs.js";
+import { parseTimestamp, readSubtitleFile } from "../subs.js";
 import { emptyBox, vi, pageHead } from "../ui.js";
 import { setPageKeys, comboOf } from "../pagekeys.js";
 
 const ts = (s) => { const v = E.vttTime(s); return v.startsWith("00:") ? v.slice(3) : v; };
 const draftKey = (id) => "subdraft." + id;
 
-// On-device speech recognition (Chrome's processLocally + audio track input). null when not offered.
+// On-device speech recognition (the browser's processLocally + audio track input). null when not offered.
 export function onDeviceSpeech() {
   const SR = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition);
   if (!SR || typeof SR.available !== "function") return null;
@@ -130,7 +130,7 @@ function editorFor(id) {
   async function openFile() {
     const files = await pickFiles({ accept: ".srt,.vtt,.ass,.ssa,text/vtt" });
     if (!files || !files[0]) return;
-    const next = E.fromText(await files[0].text(), files[0].name);
+    const next = E.fromText(await readSubtitleFile(files[0]), files[0].name);
     if (!next.length) { toast("No subtitle lines found in that file."); return; }
     if (cues.length && !(await confirmDialog("Replace the current lines?", `The ${cues.length} lines you have now will be replaced by ${next.length} from “${files[0].name}”. (Undo brings them back.)`, "Replace"))) return;
     set(next, { sel: 0 });

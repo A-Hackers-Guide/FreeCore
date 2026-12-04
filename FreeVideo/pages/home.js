@@ -2,14 +2,15 @@
 // device, curated rows and the free sources. Profile-aware (Kids rows).
 import { h, fmt, device, devicePrefs } from "../../core/core.js";
 import { S, prefs, jf, jfInfo, jfVisible, isKids, profiles, archiveSearch, archiveCurated, archiveItem, nasaSearch, commonsSearch, peertubeSearch, watchHref } from "../ctx.js";
-import { liveShelf } from "./live.js";
-import { nextUpCards } from "./shows.js";
 import { COLLECTIONS, CURATED } from "../sources/archive.js";
 import { TOPICS as NASA_TOPICS } from "../sources/nasa.js";
 import { TOPICS as WC_TOPICS } from "../sources/commons.js";
 import { TOPICS as PT_TOPICS } from "../sources/peertube.js";
 import { buildTaste, becauseSeed, rankCandidates, cardTerms, topTerms } from "../recs.js";
-import * as local from "../local.js";
+import { thumbURL } from "../thumbs.js";
+// The live guide, your TV shows and the local library code load after the
+// first paint (they are big and only fill shelves further down).
+const localMod = () => import("../local.js");
 import { vicon } from "../ui.js";
 import { wbConfig, wellbeingCheck, limitState, dayKey as wbDay } from "../wellbeing.js";
 import * as dl from "../downloads.js";
@@ -20,7 +21,7 @@ import { queueHref } from "../queueui.js";
 export function resumeTiles(entries, localMap = new Map()) {
   return entries.map((e) => {
     const rec = e.source === "local" ? localMap.get(e.id) : null;
-    const card = { source: e.source, id: e.id, title: e.title || "Untitled", poster: rec ? local.thumbURL(rec) : e.poster, sub: e.sub || "", ratio: "16/9" };
+    const card = { source: e.source, id: e.id, title: e.title || "Untitled", poster: rec ? thumbURL(rec) : e.poster, sub: e.sub || "", ratio: "16/9" };
     const t = tile(card, { href: e.href, progress: e.dur ? e.pos / e.dur : 0, dur: 0, fit: e.source === "archive" ? "contain" : "cover",
       sub: [e.sub, e.dur ? fmt.time(Math.max(0, e.dur - e.pos)) + " left" : ""].filter(Boolean).join(" · ") });
     const x = vbtn("close", "Remove from Continue watching", (ev) => { ev.preventDefault(); ev.stopPropagation(); S.resume.remove(e.key); t.remove(); }, "tile-x");
@@ -31,7 +32,7 @@ export function resumeTiles(entries, localMap = new Map()) {
 
 const searchIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>';
 
-// Netflix-style muted preview in the banner, only when it costs little:
+// Muted preview in the banner, only when it costs little:
 // not with data saver / reduced data, low-end devices, reduced motion or TVs.
 function previewAllowed() {
   const dp = devicePrefs() || {};
@@ -71,7 +72,7 @@ function heroPreview(box, c) {
   setTimeout(start, 2500);
 }
 
-// Big featured banner (Netflix style), with a short muted preview where allowed.
+// Big featured banner , with a short muted preview where allowed.
 function featured(root) {
   const box = h("section.feature", { "aria-label": "Featured" });
   const row = CURATED.find((r) => r.id === (isKids() ? "toons" : "blender")) || CURATED[0];
@@ -125,7 +126,7 @@ export function homePage() {
     const row = h("div.shelf");
     root.append(h("section.shelf-sec", h("div.section", h("h2", "Continue watching"), h("a.small", { href: "#/continue" }, "See all")), row));
     const needLocal = cont.some((e) => e.source === "local");
-    (needLocal ? local.list() : Promise.resolve([])).then((recs) => {
+    (needLocal ? localMod().then((m) => m.list()) : Promise.resolve([])).then((recs) => {
       row.replaceChildren(...resumeTiles(cont, new Map(recs.map((r) => [r.id, r]))));
     }).catch(() => row.replaceChildren(...resumeTiles(cont)));
   }
@@ -139,15 +140,16 @@ export function homePage() {
   // Next episodes of your own TV shows.
   const nuSec = h("div");
   root.append(nuSec);
-  nextUpCards().then((cards) => {
+  import("./shows.js").then((m) => m.nextUpCards()).then((cards) => {
     if (!cards.length) return;
     nuSec.replaceWith(h("section.shelf-sec", h("div.section", h("h2", "Next up in your shows"), h("a.small", { href: "#/shows" }, "All shows")),
       h("div.shelf", cards.map((x) => tile(x.card, { href: x.href, progress: x.progress })))));
   }).catch(() => {});
 
   // Live channels, on right now.
-  const ls = liveShelf();
-  if (ls) root.append(ls);
+  const liveSlot = h("div");
+  root.append(liveSlot);
+  import("./live.js").then((m) => { const ls = m.liveShelf(); if (ls && liveSlot.isConnected) liveSlot.replaceWith(ls); else liveSlot.remove(); }).catch(() => liveSlot.remove());
 
   // Top 10 on this device (your own watch time lately; nothing leaves the device).
   const top10 = S.plays.top(10);
@@ -211,7 +213,8 @@ export function homePage() {
 
   // My videos
   if (!kids || prof.allowLocal) {
-    local.list().then((recs) => {
+    localMod().then(async (local) => {
+      const recs = await local.list();
       if (!recs.length) return;
       const recent = recs.sort((a, b) => b.added - a.added).slice(0, 16);
       const sec = h("section.shelf-sec", h("div.section", h("h2", "My videos"), h("a.small", { href: "#/library" }, "Library")),

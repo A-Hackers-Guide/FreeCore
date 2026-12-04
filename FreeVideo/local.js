@@ -6,9 +6,11 @@
 //   bigger ones are kept for this session and can be re-linked later.
 // - Thumbnails come from an offscreen <video> seeked to ~10% and drawn to a canvas.
 import { openDB, uid } from "../core/core.js";
-import { toVtt, subInfoFromName } from "./subs.js";
+import { toVtt, subInfoFromName, readSubtitleFile } from "./subs.js";
+import { makeBatcher, makeWorkQueue, chunk } from "./resilience.js";
 import { posterFor, nfoFor, parseNFO, parseEpisode } from "./ownmedia.js";
 import { isQuotaError } from "./robust.js";
+import { thumbURL, revokeThumb } from "./thumbs.js";
 
 export const db = openDB("freevideo", ["videos", "dirs"]);
 const COPY_LIMIT = 300 * 1024 * 1024;
@@ -44,7 +46,7 @@ async function subsFor(videoName, subFiles) {
     if (sb !== base && !sb.startsWith(base + ".") && !sb.startsWith(base + "_") && !sb.startsWith(base + "-")) continue;
     try {
       const file = s.getFile ? await s.getFile() : s;
-      const vtt = toVtt(await file.text(), s.name);
+      const vtt = toVtt(await readSubtitleFile(file), s.name); // UTF-8 / UTF-16 / Windows-1252
       const info = subInfoFromName(s.name, baseName(videoName));
       out.push({ label: info.label, lang: info.lang, name: s.name, vtt });
     } catch {}
@@ -108,9 +110,10 @@ export async function importHandles(handles) {
       added: Date.now(), folder: "", handle: hd, subs: await subsFor(f.name, subs), duration: 0, width: 0, height: 0, thumb: null,
     };
     session.set(rec.id, f);
-    await db.put("videos", rec.id, rec);
     added.push(rec);
   }
+  // One transaction per 200 records instead of one per file.
+  for (const part of chunk(added, 200)) await db.putMany("videos", part.map((r) => [r.id, r]));
   changed();
   queueThumbs(added);
   return { added };
@@ -160,7 +163,7 @@ export async function scanDir(dir, onProgress) {
   for await (const f of walk(dir.handle)) files.push(f);
   const subsByDir = new Map();
   for (const f of files) if (SUB_RE.test(f.entry.name)) { if (!subsByDir.has(f.dir)) subsByDir.set(f.dir, []); subsByDir.get(f.dir).push(f.entry); }
-  // Sidecar files (Kodi / Plex / Jellyfin style): posters and .nfo metadata.
+  // Sidecar files (the common media-center layout): posters and .nfo metadata.
   const sideByDir = new Map();
   for (const f of files) if (/\.(jpe?g|png|webp|nfo)$/i.test(f.entry.name)) { if (!sideByDir.has(f.dir)) sideByDir.set(f.dir, []); sideByDir.get(f.dir).push(f.entry); }
   const existing = (await list()).filter((r) => r.dirId === dir.id);
@@ -168,6 +171,10 @@ export async function scanDir(dir, onProgress) {
   const seen = new Set();
   const added = [];
   const vids = files.filter((f) => VIDEO_RE.test(f.entry.name));
+  // Writes are batched (200 records per IndexedDB transaction): a 2,000-file
+  // folder used to make 2,000 separate transactions.
+  let toPut = [];
+  const putSome = async (force = false) => { if (toPut.length && (force || toPut.length >= 200)) { const part = toPut; toPut = []; await db.putMany("videos", part.map((r) => [r.id, r])); } };
   let i = 0;
   for (const f of vids) {
     onProgress && onProgress(++i, vids.length);
@@ -182,7 +189,7 @@ export async function scanDir(dir, onProgress) {
         if (subs.length) { old.subs = subs; dirty = true; }
       }
       if (old.sideSig !== sideSig(sideByDir.get(f.dir))) { Object.assign(old, await sidecarsFor(file.name, f.dir, sideByDir.get(f.dir) || [])); dirty = true; }
-      if (dirty) await db.put("videos", old.id, old);
+      if (dirty) { toPut.push(old); await putSome(); }
       session.set(old.id, file);
       continue;
     }
@@ -194,9 +201,11 @@ export async function scanDir(dir, onProgress) {
       ...(await sidecarsFor(file.name, f.dir, sideByDir.get(f.dir) || [])),
     };
     session.set(rec.id, file);
-    await db.put("videos", rec.id, rec);
+    toPut.push(rec);
+    await putSome();
     added.push(rec);
   }
+  await putSome(true);
   for (const r of existing) if (!seen.has(r.path)) { await db.del("videos", r.id); revoke(r.id); }
   dir.scanned = Date.now();
   dir.count = vids.length;
@@ -262,7 +271,7 @@ export async function update(id, patch) { const r = await get(id); if (!r) retur
 export async function addSubtitle(id, file) {
   const r = await get(id);
   if (!r) return;
-  const vtt = toVtt(await file.text(), file.name);
+  const vtt = toVtt(await readSubtitleFile(file), file.name);
   const info = subInfoFromName(file.name, baseName(r.name));
   r.subs = [...(r.subs || []).filter((s) => s.name !== file.name), { label: info.lang ? info.label : baseName(file.name), lang: info.lang, name: file.name, vtt }];
   await db.put("videos", id, r);
@@ -315,7 +324,9 @@ export function probe(file, { width = 480 } = {}) {
       resolve(out);
     };
     const timer = setTimeout(() => finish({ duration: fin(v.duration), width: v.videoWidth, height: v.videoHeight, thumb: null, playable: !!v.videoWidth }), 15000);
-    v.muted = true; v.preload = "auto"; v.playsInline = true;
+    // "metadata": the frame is fetched by the seek below; "auto" buffered far
+    // more than needed for every file in a big folder.
+    v.muted = true; v.preload = "metadata"; v.playsInline = true;
     v.addEventListener("error", () => finish({ duration: 0, width: 0, height: 0, thumb: null, playable: false }));
     // Recorder WebM (screen recordings, editor exports) has no duration in its
     // header: seeking far past the end makes the browser work it out.
@@ -345,32 +356,46 @@ export function probe(file, { width = 480 } = {}) {
   });
 }
 
-const queue = [];
-let running = false;
-export const thumbsPending = () => queue.length + (running ? 1 : 0);
-export function queueThumbs(recs) {
-  for (const r of recs) if (!r.thumb && !queue.includes(r.id)) queue.push(r.id);
-  runQueue();
-}
-async function runQueue() {
-  if (running) return;
-  running = true;
-  while (queue.length) {
-    const id = queue.shift();
-    try {
-      const r = await get(id);
-      if (!r || r.thumb) continue;
-      let f;
-      try { f = await fileFor(r); } catch { continue; }
-      const p = await probe(f);
+// Thumbnail queue (round 8): one video at a time, deduplicated with a Set
+// (queueing 2,000 videos was quadratic), paused while the tab is hidden and,
+// on phones and small machines, while a video is playing (decoding two videos
+// at once stuttered playback). Results are saved in batches: one IndexedDB
+// transaction and one change notice per ~12 thumbnails instead of per video.
+const smallDevice = () => typeof navigator !== "undefined" && ((navigator.hardwareConcurrency || 8) <= 4 || (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches));
+const thumbsHeld = () => {
+  if (typeof document === "undefined") return false;
+  if (document.hidden) return true;
+  return smallDevice() && [...document.querySelectorAll("video.vp-video")].some((v) => !v.paused && !v.ended);
+};
+const thumbSaves = makeBatcher({
+  size: 12, delay: 1500,
+  flush: async (results) => {
+    const pairs = [];
+    for (const { id, p } of results) {
       const cur = await get(id);
       if (!cur) continue;
       Object.assign(cur, { duration: p.duration || cur.duration, width: p.width, height: p.height, thumb: p.thumb, playable: p.playable, probed: true });
-      await db.put("videos", id, cur);
-      changed([id]);
-    } catch {}
-  }
-  running = false;
+      pairs.push([id, cur]);
+    }
+    if (!pairs.length) return;
+    await db.putMany("videos", pairs);
+    changed(pairs.map(([id]) => id));
+  },
+});
+const thumbQueue = makeWorkQueue({
+  held: thumbsHeld,
+  run: async (id) => {
+    const r = await get(id);
+    if (!r || r.thumb) return;
+    let f;
+    try { f = await fileFor(r); } catch { return; }
+    const p = await probe(f);
+    await thumbSaves.add({ id, p });
+  },
+});
+export const thumbsPending = () => thumbQueue.size + thumbSaves.pending;
+export function queueThumbs(recs) {
+  thumbQueue.add(recs.filter((r) => !r.thumb).map((r) => r.id)).then(() => thumbSaves.flushNow()).catch(() => {});
 }
 
 // Re-probe anything without metadata (e.g. after permission was granted).
@@ -379,21 +404,8 @@ export async function refreshMissingThumbs() {
   queueThumbs(all.filter((r) => !r.probed && isAvailable(r)));
 }
 
-// id -> { k, url }: one object URL per video, revoked when the picture
-// changes or the video is removed (they used to pile up for the session).
-const thumbURLs = new Map();
-export function thumbURL(rec) {
-  const img = rec.art || rec.thumb; // a sidecar poster wins over the generated frame
-  if (!img) return "";
-  const k = (rec.art ? "a" : "t") + img.size;
-  const cur = thumbURLs.get(rec.id);
-  if (cur && cur.k === k) return cur.url;
-  if (cur) URL.revokeObjectURL(cur.url);
-  const url = URL.createObjectURL(img);
-  thumbURLs.set(rec.id, { k, url });
-  return url;
-}
-function revokeThumb(id) { const cur = thumbURLs.get(id); if (cur) { URL.revokeObjectURL(cur.url); thumbURLs.delete(id); } }
+// Thumbnail object URLs live in thumbs.js (Home uses them without this module).
+export { thumbURL };
 
 // noPoster: leave the picture out (big grids add it lazily, see vgrid.js lazyArt).
 export function toCard(rec, { noPoster = false } = {}) {

@@ -38,9 +38,14 @@ export function srtToVtt(text) {
     const m = lines[i].match(ARROW);
     const start = parseTimestamp(m[1]), end = parseTimestamp(m[2]);
     if (!isFinite(start) || !isFinite(end)) continue;
-    const body = lines.slice(i + 1).join("\n").replace(/\{\\[^}]*\}/g, "").trim();
+    let body = lines.slice(i + 1).join("\n");
+    // Positioning: {\an7} {\an8} {\an9} put the line at the top (signs, speaker names).
+    const top = /\{\\an[789]\}/.test(body);
+    // {\i1}...{\i0} (and b / u) inside SRT become tags we keep.
+    body = body.replace(/\{\\([ibu])1\}/g, "<$1>").replace(/\{\\([ibu])0?\}/g, "</$1>");
+    body = body.replace(/\{\\[^}]*\}/g, "").trim();
     if (!body) continue;
-    out.push(`${formatTimestamp(start)} --> ${formatTimestamp(end)}`, cleanText(body), "");
+    out.push(`${formatTimestamp(start)} --> ${formatTimestamp(end)}${top ? " line:5%" : ""}`, cleanText(body), "");
   }
   return out.join("\n");
 }
@@ -89,19 +94,57 @@ export function parseVtt(text) {
     const start = parseTimestamp(m[1]), end = parseTimestamp(m[2]);
     const body = lines.slice(i + 1).join("\n").trim();
     if (!isFinite(start) || !isFinite(end) || !body) continue;
-    cues.push({ start, end, text: body });
+    const cue = { start, end: Math.max(start, end), text: body };
+    if (cueOnTop(m[3])) cue.top = true;
+    cues.push(cue);
   }
-  cues.sort((a, b) => a.start - b.start);
+  cues.sort((a, b) => a.start - b.start || a.end - b.end);
   return cues;
 }
 
+// WebVTT cue settings: a line in the top part of the picture ("line:0",
+// "line:10%", "line:2") is drawn at the top instead of the bottom.
+export function cueOnTop(settings = "") {
+  const m = String(settings).match(/(?:^|\s)line:(-?[\d.]+)(%?)/);
+  if (!m) return false;
+  const v = +m[1];
+  return m[2] ? v < 40 : v >= 0 && v <= 3;
+}
+
+// The cues on screen at time t (cues sorted by start). Binary search, so a
+// 3,000-line file costs the same per frame as a short one; overlapping cues
+// are all returned (in start order) and exact duplicates only once.
+export function activeCues(cues, t) {
+  const out = [];
+  if (!cues || !cues.length) return out;
+  if (cues._maxDur == null) {
+    let m = 0;
+    for (const c of cues) m = Math.max(m, c.end - c.start);
+    Object.defineProperty(cues, "_maxDur", { value: m, writable: true, enumerable: false });
+  }
+  let lo = 0, hi = cues.length; // lo = first cue starting after t
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (cues[mid].start <= t) lo = mid + 1; else hi = mid; }
+  const seen = new Set();
+  for (let i = lo - 1; i >= 0 && cues[i].start >= t - cues._maxDur; i--) {
+    const c = cues[i];
+    if (t < c.end && !seen.has(c.text)) { seen.add(c.text); out.push(c); }
+  }
+  return out.reverse();
+}
+
+// Encoding detection lives in textcodec.js (net.js uses it without the parsers).
+export { decodeSubtitleBytes, readSubtitleFile } from "./textcodec.js";
+
 export function detectFormat(text, name = "") {
   const n = name.toLowerCase();
+  const t = norm(text).trimStart();
+  // Content that is already WebVTT wins over the file name: subtitles from
+  // your own .srt files are stored converted, and re-reading them as SubRip
+  // dropped their cue settings (top position).
+  if (t.startsWith("WEBVTT")) return "vtt";
   if (/\.(ass|ssa)$/.test(n)) return "ass";
   if (/\.vtt$/.test(n)) return "vtt";
   if (/\.srt$/.test(n)) return "srt";
-  const t = norm(text).trimStart();
-  if (t.startsWith("WEBVTT")) return "vtt";
   if (/^\[script info\]/i.test(t) || /\n\[events\]/i.test(t)) return "ass";
   return "srt";
 }
@@ -115,6 +158,7 @@ export function toVtt(text, name = "") {
 }
 export const parseSubtitles = (text, name = "") => parseVtt(toVtt(text, name));
 
+const safeChar = (n) => (n > 0 && n < 0x110000 ? String.fromCodePoint(n) : "");
 // Cue text -> safe segments: [{ text, i, b, u }] lines; only <i>/<b>/<u> kept.
 export function cueSegments(text) {
   const out = [];
@@ -126,7 +170,8 @@ export function cueSegments(text) {
       const tag = m[1].toLowerCase();
       if (tag in st) st[tag] = Math.max(0, st[tag] + (m[0][1] === "/" ? -1 : 1));
     } else if (m[2] != null || m[0] === "<") {
-      const t = (m[2] || "<").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ");
+      const t = (m[2] || "<").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lrm;|&rlm;/g, "")
+        .replace(/&#(\d+);/g, (_, n) => safeChar(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => safeChar(parseInt(n, 16))).replace(/&amp;/g, "&");
       out.push({ text: t, i: !!st.i, b: !!st.b, u: !!st.u });
     }
   }

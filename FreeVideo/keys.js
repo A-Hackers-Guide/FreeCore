@@ -68,6 +68,8 @@ export const PLAYER_ACTIONS = [
   { id: "loadChapters", desc: "Load a chapters file", key: "", run: (p) => p.loadChapterFile() },
   { id: "saveChapters", desc: "Save chapters as WebVTT", key: "", run: (p) => p.saveChapterFile() },
   { id: "queueNext", desc: "Play the next video in your queue", key: "", run: (p) => (p.o.onQueueNext ? p.o.onQueueNext() : toast("Your queue is empty.")) },
+  // Round 8
+  { id: "sayTime", desc: "Say the time and chapter (screen readers)", key: "w", run: (p) => p.announceTime() },
 ];
 export const DEFAULT_KEYS = Object.fromEntries(PLAYER_ACTIONS.map((a) => [a.id, a.key]));
 export const currentKeymap = () => mergeKeymap(DEFAULT_KEYS, prefs.get("keymap") || {});

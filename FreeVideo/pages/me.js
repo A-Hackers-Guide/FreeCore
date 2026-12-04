@@ -161,7 +161,7 @@ async function editProfile(p) {
       sw(kids, "Kids profile", "Only family-friendly sources and titles."),
       h("label.field", h("span", "PIN (to leave Kids, or to add screen time)"), pin),
       sw(allowLocal, "Allow “My videos” in Kids", "Your own files can't be checked automatically."),
-      jf() ? sw(allowServer, "Allow my Jellyfin server in Kids", "Only items rated G / TV-Y / TV-G / PG / U are shown.") : null,
+      jf() ? sw(allowServer, "Allow my media server in Kids", "Only items rated G / TV-Y / TV-G / PG / U are shown.") : null,
       h("h3", "Screen time & wellbeing"),
       h("p.muted.small", "Works for any profile. With a PIN set, adding time or staying up needs the PIN."),
       h("div.row.wrap.wb-fields",

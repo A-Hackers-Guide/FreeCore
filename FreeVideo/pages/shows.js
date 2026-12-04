@@ -1,4 +1,4 @@
-// TV shows from your own files (Plex / Infuse style): episodes found by file
+// TV shows from your own files (media-center style): episodes found by file
 // name (S01E02, 1x02, "Season 1" folders) grouped into shows and seasons,
 // with "Next up". Also playlist files (M3U / XSPF) for your own videos.
 import { h, fmt, toast, pickFiles, downloadBlob } from "../../core/core.js";
@@ -90,7 +90,7 @@ export function showPage({ key }, query) {
 function exportShow(s) {
   const items = s.episodes.map((e) => ({ location: e.rec.path || e.rec.name, title: s.show + " " + epTitle(e), duration: e.rec.duration || 0 }));
   downloadBlob(new Blob([toXSPF(s.show, items)], { type: "application/xspf+xml" }), s.show.replace(/[\\/:*?"<>|]+/g, " ").trim() + ".xspf");
-  toast("Saved a playlist you can open in VLC or Kodi");
+  toast("Saved a playlist (XSPF) you can open in other video players");
 }
 
 // Import an M3U / XSPF playlist of your own files as a collection.

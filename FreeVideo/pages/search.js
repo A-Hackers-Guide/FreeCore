@@ -91,7 +91,16 @@ export function searchPage(_, query) {
       }).catch((e) => { if (my === token) results.replaceChildren(emptyBox("warning", "Couldn't search your videos", errorText(e))); });
       return;
     }
-    const empty = () => emptyBox("search", "No results", `Nothing matched “${q}”. Try fewer or different words.`);
+    const empty = () => {
+      const box = emptyBox("search", "No results", `Nothing matched “${q}” here.`,
+        src !== "all" ? h("a.btn.primary", { href: "#/search?q=" + encodeURIComponent(q) }, "Search every source") : null,
+        h("a.btn.ghost", { href: "#/browse" }, "Browse instead"));
+      box.querySelector("p").after(h("ul.try",
+        h("li", "Use fewer words: “moon landing” finds more than “apollo 11 moon landing 1969 footage”."),
+        h("li", "Old films are often listed by their original title or year."),
+        h("li", "Your own files are searched by title, file name and folder (choose “My videos”).")));
+      return box;
+    };
     if (src === "archive") results.replaceChildren(pagedGrid((page) => archiveSearch({ q, rows: 36, page }), { empty }));
     else if (src === "nasa") results.replaceChildren(pagedGrid((page) => nasaSearch({ q, page, pageSize: 36 }), { empty }));
     else if (src === "commons") { let off = 0; results.replaceChildren(pagedGrid(async (page) => { if (page === 1) off = 0; const r = await commonsSearch({ q, limit: 36, offset: off }); off = r.next || off + 36; return r; }, { empty })); }

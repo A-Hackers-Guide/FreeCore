@@ -86,7 +86,7 @@ export class Jellyfin {
     if (r.status === 204) return null;
     const text = await r.text();
     if (!text) return null;
-    try { return JSON.parse(text); } catch { throw new JellyfinError("The server's answer wasn't understood. Is this a Jellyfin server?", "parse"); }
+    try { return JSON.parse(text); } catch { throw new JellyfinError("The server's answer wasn't understood. Is this a supported media server?", "parse"); }
   }
   get(path, params, opts) { return this.request("GET", path, params, undefined, opts); }
   post(path, body, params, opts) { return this.request("POST", path, params, body, opts); }
@@ -101,8 +101,8 @@ export class Jellyfin {
 
   async publicInfo(opts) {
     const info = await this.get("/System/Info/Public", {}, opts);
-    if (!info || !(info.Id || info.ServerName)) throw new JellyfinError("That address answered, but it isn't a Jellyfin server.", "parse");
-    return { name: info.ServerName || "Jellyfin", version: info.Version || "", id: info.Id || "", product: info.ProductName || "Jellyfin Server" };
+    if (!info || !(info.Id || info.ServerName)) throw new JellyfinError("That address answered, but it isn't a supported media server.", "parse");
+    return { name: info.ServerName || "Media server", version: info.Version || "", id: info.Id || "", product: info.ProductName || "Media server" };
   }
   async authenticate(username, password, opts) {
     const r = await this.post("/Users/AuthenticateByName", { Username: username, Pw: password }, {}, opts);
@@ -201,7 +201,7 @@ export class Jellyfin {
   streamURL(id, { mediaSourceId, playSessionId } = {}) {
     return this.url(`/Videos/${id}/stream`, { static: "true", mediaSourceId: mediaSourceId || id, playSessionId, deviceId: this.deviceId, api_key: this.token });
   }
-  // Transcoded HLS (Safari / native HLS players).
+  // Transcoded HLS (native HLS players).
   hlsURL(id, { mediaSourceId, playSessionId, bitrate = 8e6, audioStreamIndex, startSec, maxHeight } = {}) {
     return this.url(`/Videos/${id}/master.m3u8`, {
       mediaSourceId: mediaSourceId || id, playSessionId, deviceId: this.deviceId, api_key: this.token,

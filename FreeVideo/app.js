@@ -8,14 +8,11 @@ import { remoteAction, stickSeekRate } from "./remote.js";
 import { avatarSVG } from "./avatars.js";
 import { wbConfig, wbSummary } from "./wellbeing.js";
 import { shareTargetRoute, fileKind, SUB_SIZES, SUB_COLORS, SUB_BGS, SUB_POS } from "./logic.js";
-import * as local from "./local.js";
+// Big modules that the first screen doesn't need load on first use.
+const localMod = () => import("./local.js");
 import { homePage } from "./pages/home.js";
-import { livePage } from "./pages/live.js";
-import { showsPage, showPage, importPlaylistFile } from "./pages/shows.js";
-import { registerAppCommands } from "./commands.js";
 import { PLAYER_ACTIONS, currentKeymap, keysDialog } from "./keys.js";
 import { SUB_FONTS, SUB_EDGES } from "./a11y.js";
-import { channelsFor } from "./channels.js";
 import { installOverlayGuards } from "./overlays.js";
 import { startTour, resetTour } from "./tour.js";
 
@@ -29,6 +26,7 @@ const PAGES = {
   collections: () => import("./pages/collections.js"), me: () => import("./pages/me.js"), learn: () => import("./pages/learnhub.js"),
   diary: () => import("./pages/diary.js"), editor: () => import("./pages/editor.js"), subeditor: () => import("./pages/subeditor.js"),
   festival: () => import("./pages/festival.js"),
+  live: () => import("./pages/live.js"), shows: () => import("./pages/shows.js"),
 };
 const lazy = (mod, name) => async (params, query, isCurrent) => {
   let m;
@@ -46,6 +44,7 @@ const later = (mod, name) => async (...a) => (await PAGES[mod]())[name](...a);
 const importPicked = later("library", "importPicked"), importFolder = later("library", "importFolder");
 const profilesDialog = later("me", "profilesDialog");
 const exportAllCollections = later("collections", "exportAllCollections"), importCollectionsFile = later("collections", "importCollectionsFile");
+const importPlaylistFile = later("shows", "importPlaylistFile");
 
 /* --------------------------------------------------------------- profile */
 
@@ -148,9 +147,9 @@ router
   .add("/collection/:id", lazy("collections", "collectionPage"))
   .add("/downloads", lazy("me", "downloadsPage"))
   .add("/stats", lazy("me", "statsPage"))
-  .add("/live", livePage)
-  .add("/shows", showsPage)
-  .add("/show/:key", showPage)
+  .add("/live", lazy("live", "livePage"))
+  .add("/shows", lazy("shows", "showsPage"))
+  .add("/show/:key", lazy("shows", "showPage"))
   .add("/learn", lazy("learn", "learnPage"))
   .add("/item/:source/:id", lazy("item", "itemPage"))
   .add("/watch/:source/:id", lazy("watch", "watchPage"));
@@ -231,6 +230,7 @@ async function openFiles(files, handles = null) {
   }
   if (!vids.length) { toast("That isn't a video or subtitle file FreeVideo can open."); return; }
   try {
+    const local = await localMod();
     const res = handles && handles.length ? await local.importHandles(handles) : await local.importFiles(files);
     const first = res.added[0];
     if (!first) return;
@@ -266,6 +266,7 @@ if ("launchQueue" in window) {
 }
 
 router.render().then(() => {
+  (window.requestIdleCallback || ((f) => setTimeout(f, 300)))(() => appCommands().catch(() => {}), { timeout: 2000 });
   // First visit: a short tour of the main tabs (on Home only, never over a shared link).
   const onHome = () => (location.hash.slice(1) || "/").split("?")[0] === "/";
   // Only if the viewer is still on Home when it's due (not over another screen or a player).
@@ -329,8 +330,9 @@ nav.keysDialog = () => keysDialog(bindPlayerKeys);
 addEventListener("fv:profile", bindPlayerKeys);
 // Digits jump to 0–90 %; on a live channel they type a channel number like a TV remote (101, 102…).
 let chanBuf = "", chanTimer = 0;
-function channelDigit(p, d) {
+async function channelDigit(p, d) {
   chanBuf = (chanBuf + d).slice(-3);
+  const { channelsFor } = await import("./channels.js"); // already loaded by the channel page
   const list = channelsFor({ kids: isKids() });
   const go = () => {
     const n = +chanBuf; chanBuf = "";
@@ -347,7 +349,9 @@ const onChannel = () => !!(nav.mini && nav.mini.r && nav.mini.r.channel);
 for (let d = 0; d <= 9; d++) shortcut(String(d), d === 0 ? "Jump to 0–90% (keys 0–9); on live TV: channel number" : "", P((p) => (onChannel() ? channelDigit(p, d) : p.seekPercent(d / 10))), { when });
 shortcut("/", "Search", () => { location.hash = "/search"; setTimeout(() => { const i = document.querySelector(".big-search input"); i && i.focus(); }, 60); });
 shortcut("?", "Keyboard shortcuts", () => shortcutsHelp());
-registerAppCommands({ keysDialog: () => nav.keysDialog(), importPicked, importFolder, profilesDialog, exportCollections: exportAllCollections, importCollections: importCollectionsFile, importPlaylist: importPlaylistFile });
+// Command palette entries: registered right after the first screen is up
+// (commands.js pulls in the channel list and other tables).
+const appCommands = () => import("./commands.js").then((m) => m.registerAppCommands({ keysDialog: () => nav.keysDialog(), importPicked, importFolder, profilesDialog, exportCollections: exportAllCollections, importCollections: importCollectionsFile, importPlaylist: importPlaylistFile }));
 
 // TV remotes with channel keys (and media keys on keyboards) surf live channels.
 addEventListener("keydown", (e) => {
@@ -359,7 +363,7 @@ addEventListener("keydown", (e) => {
   }
 });
 // Folder watch: rescan saved folders in the background a little after start.
-setTimeout(() => { local.autoRescan({ maxAgeMin: 60 }).catch(() => {}); local.watchDirs(() => {}).catch(() => {}); }, 8000);
+setTimeout(() => { localMod().then((local) => { local.autoRescan({ maxAgeMin: 60 }).catch(() => {}); local.watchDirs(() => {}).catch(() => {}); }).catch(() => {}); }, 8000);
 
 // Game controllers (standard mapping): X subtitles, Y play/pause, LB/RB −10/+10 s,
 // LT/RT previous/next, Menu the player menu, View chapters, L3 A–B loop,
@@ -483,7 +487,7 @@ extraSettings.video = () => {
     h("div.row.setting", h("div.grow", h("div", "Screen time & wellbeing"), h("div.muted.small", wbSummary(wbConfig(p)) + " · set per profile (daily limit, bedtime, “still watching?”, breaks)")),
       isKids() ? null : h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); profilesDialog(); } }, "Edit profiles")),
     h("div.row.setting",
-      h("div.grow", h("div", "Jellyfin server"), h("div.muted.small", info ? `${info.serverName} · ${info.userName} · ${info.server}` : "Not connected")),
+      h("div.grow", h("div", "Media server"), h("div.muted.small", info ? `${info.serverName} · ${info.userName} · ${info.server}` : "Not connected")),
       info ? h("button.btn.ghost.sm", { type: "button", onclick: async () => { await jfDisconnect(); toast("Disconnected"); closeTopDialog(); router.render(); } }, "Disconnect")
         : h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); location.hash = "/server"; } }, "Connect")));
 };

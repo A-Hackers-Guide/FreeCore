@@ -1,4 +1,4 @@
-// Open network stream (like VLC's "Open Network Stream"): paste a link to an
+// Open network stream (like a desktop player's "Open network stream"): paste a link to an
 // MP4 / WebM / HLS stream, or open your own M3U playlist (file or URL) with
 // an optional XMLTV guide. Nothing is bundled: every link comes from you.
 import { h, fmt, toast, dialog, menu, promptDialog, confirmDialog, pickFiles, debounce } from "../../core/core.js";
@@ -108,7 +108,7 @@ export function streamPage() {
     listsBox, recentBox,
     h("details.stream-help", h("summary", "What works?"),
       h("ul.muted.small",
-        h("li", "HLS (.m3u8) live and on-demand streams: played with the browser's own player (Safari) or hls.js (Chrome, Edge, Firefox)."),
+        h("li", "HLS (.m3u8) live and on-demand streams: played with the browser's own player where it supports HLS, or with hls.js everywhere else."),
         h("li", "Direct MP4 / WebM / MP3 links."),
         h("li", "M3U / M3U8 playlists with #EXTINF names, group-title groups and tvg-logo logos; an XMLTV guide (url-tvg in the playlist, or added by you) adds now / next and a guide grid."),
         h("li", "Not possible in a browser: rtmp://, rtsp://, udp://, DASH with DRM. Streams whose server doesn't allow web pages (CORS) can't be loaded by hls.js."))));

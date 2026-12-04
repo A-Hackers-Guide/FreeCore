@@ -30,6 +30,21 @@ export function installOverlayGuards(router) {
 
   // A dialog that opened without focusing anything gets focus (screen readers announce it).
   new MutationObserver((muts) => {
+    // Round 8: a dialog closed and the button that opened it is gone (the
+    // screen changed, a list re-rendered, the player was replaced): focus
+    // used to fall back to <body>, so keyboard and screen reader users lost
+    // their place. Send it to the player, else the page heading.
+    for (const m of muts) for (const n of m.removedNodes) {
+      if (!(n instanceof HTMLElement) || !n.classList.contains("backdrop")) continue;
+      requestAnimationFrame(() => {
+        const a = document.activeElement;
+        if (document.querySelector(".backdrop") || (a && a !== document.body && a.isConnected)) return;
+        const target = document.querySelector(".vp:not(.mini)") || document.querySelector("main h1, .page h1, main");
+        if (!target) return;
+        if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+        target.focus({ preventScroll: true });
+      });
+    }
     for (const m of muts) for (const n of m.addedNodes) {
       if (!(n instanceof HTMLElement) || !n.classList.contains("backdrop")) continue;
       requestAnimationFrame(() => {
