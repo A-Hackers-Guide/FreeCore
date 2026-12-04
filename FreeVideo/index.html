@@ -1,7 +1,15 @@
 <!doctype html>
 <html lang="en" data-app="video">
 <head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; font-src 'self'; connect-src 'self' https: http:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'">
   <meta charset="utf-8">
+  <!-- CSP: "http:" in connect-src / media-src / img-src is only there for your own media server
+       (Jellyfin / Emby) and pasted stream links, which may be plain http:// on your home network.
+       A CSP can't say "any LAN address", so the choice is all http: or none. Over HTTPS (the
+       published site) browsers block http:// requests as mixed content anyway, except
+       http://localhost, so this mainly matters when FreeVideo itself is opened over http:// on a
+       LAN. The cost: the policy doesn't stop requests to plain-http hosts; it still blocks inline
+       script, eval, plugins, frames and foreign <base>/form targets. See core/README.md, Security. -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#7a4dff">
   <meta name="description" content="FreeVideo: classic films and TV, NASA videos, your own videos and your own media server. Free, no account, no ads.">

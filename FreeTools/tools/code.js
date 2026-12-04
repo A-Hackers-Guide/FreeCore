@@ -234,55 +234,102 @@ const PG_TEMPLATES = {
   card: { html: '<div class="card">\n  <h2>Card title</h2>\n  <p>Some text inside a card.</p>\n</div>', css: "body { display: grid; place-items: center; min-height: 90vh; background: linear-gradient(135deg, #a5b4fc, #f0abfc); font-family: system-ui; }\n.card { background: white; padding: 24px; border-radius: 16px; box-shadow: 0 10px 30px #0003; max-width: 280px; }", js: "" },
   canvas: { html: '<canvas id="c" width="300" height="200"></canvas>', css: "body { margin: 0; background: #111; display: grid; place-items: center; height: 100vh; }", js: "const g = document.getElementById('c').getContext('2d');\nlet t = 0;\n(function draw() {\n  g.fillStyle = '#111'; g.fillRect(0, 0, 300, 200);\n  for (let i = 0; i < 12; i++) {\n    g.fillStyle = `hsl(${i * 30 + t}, 80%, 60%)`;\n    g.beginPath(); g.arc(150 + Math.cos(t / 20 + i) * 80, 100 + Math.sin(t / 30 + i) * 60, 10, 0, 7); g.fill();\n  }\n  t++; requestAnimationFrame(draw);\n})();" },
 };
+// The preview is a static page of FreeTools (playground.html + playground-sandbox.js) in an
+// <iframe sandbox="allow-scripts allow-modals"> (no allow-same-origin: an opaque origin that can't
+// see FreeTools' storage or cookies) with its own Content Security Policy (inline script allowed,
+// no network). The code is sent with postMessage. Each run gets a fresh frame; one whose scripts
+// don't finish within PG_TIMEOUT is removed. Loops in the JavaScript tab are also guarded inside the
+// sandbox (playground-sandbox.js), since a sandboxed frame often shares this page's thread.
+// CSP round: it used to be a srcdoc string with inline scripts, which FreeTools' page policy
+// (script-src 'self') would block, since a srcdoc frame inherits the page's CSP. Code that arrives
+// from a shared link (or "Recent inputs") no longer runs by itself: it waits for a press of Run.
+const PG_URL = new URL("../playground.html", import.meta.url).href;
+const PG_TIMEOUT = 5000, PG_START_TIMEOUT = 10000;
 export function playground(ctx) {
   const st = ctx.pref("doc", PG_TEMPLATES.hello);
   let tab = "html", auto = ctx.pref("auto", true);
-  const token = Math.random().toString(36).slice(2);
   const eds = {};
   for (const k of ["html", "css", "js"]) eds[k] = mono({ rows: 14, value: st[k] || "", "aria-label": k.toUpperCase() + " code", spellcheck: "false", class: "input ta mono cdx-ed", wrap: "off" });
   const edBox = h("div.cdx-eds");
-  const frame = h("iframe.cdx-frame", { sandbox: "allow-scripts allow-modals", title: "Preview", referrerpolicy: "no-referrer" });
+  const newFrame = () => h("iframe.cdx-frame", { sandbox: "allow-scripts allow-modals", title: "Preview", referrerpolicy: "no-referrer" });
+  let frame = newFrame();
+  const prevBox = h("div.cdx-frame-box", frame);
   const logs = h("div.cdx-console.mono", { role: "log", "aria-live": "polite" });
   const showTab = () => { edBox.replaceChildren(eds[tab]); };
-  const shim = `<script>(function(){var T=${JSON.stringify(token)};function s(k,a){try{parent.postMessage({__fc:T,kind:k,args:[].map.call(a,function(x){try{return typeof x==="string"?x:x instanceof Error?String(x):JSON.stringify(x)}catch(e){return String(x)}})},"*")}catch(e){}}
-["log","info","warn","error","debug"].forEach(function(k){var o=console[k];console[k]=function(){s(k,arguments);o&&o.apply(console,arguments)}});
-addEventListener("error",function(e){s("error",[e.message+(e.lineno?" (line "+(e.lineno>(window.__fcOff||0)?e.lineno-(window.__fcOff||0):e.lineno)+")":"")])});addEventListener("unhandledrejection",function(e){s("error",["Unhandled promise rejection: "+(e.reason&&e.reason.message||e.reason)])});})();<\/script>`;
-  const doc = () => {
-    const pre = `<style>${eds.css.value.replace(/<\/style/gi, "<\\/style")}</style></head><body>${eds.html.value}<script>`;
-    // Error line numbers count from the start of the JavaScript tab.
-    const off = ((shim + pre).match(/\n/g) || []).length;
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${shim}<script>window.__fcOff=${off}<\/script>${pre}${eds.js.value.replace(/<\/script/gi, "<\\/script")}<\/script></body></html>`;
-  };
-  const run = () => {
-    ctx.setPref("doc", { html: eds.html.value, css: eds.css.value, js: eds.js.value });
-    logs.replaceChildren();
-    frame.srcdoc = doc();
-  };
-  const autoRun = debounce(() => { if (auto) run(); }, 700);
-  for (const k in eds) eds[k].addEventListener("input", () => { ctx.setPref("doc", { html: eds.html.value, css: eds.css.value, js: eds.js.value }); autoRun(); });
-  ctx.on(window, "message", (e) => {
-    if (e.source !== frame.contentWindow || !e.data || e.data.__fc !== token) return;
-    const line = h("div.cdx-log." + String(e.data.kind).replace(/[^a-z]/g, ""), (e.data.args || []).join(" "));
-    logs.append(line);
+  const log = (kind, text) => {
+    logs.append(h("div.cdx-log." + String(kind).replace(/[^a-z]/g, ""), String(text)));
     if (logs.children.length > 500) logs.firstChild.remove();
     logs.scrollTop = logs.scrollHeight;
+  };
+  let token = "", timer = 0, code = null;
+  const stop = () => { clearTimeout(timer); timer = 0; };
+  // Code from a shared link (or restored recent inputs) is held until Run is pressed.
+  let held = false;
+  const heldNote = h("div.card.cdx-held", { hidden: true, role: "status" },
+    h("p.small", h("strong", "This code came from a link. "), "It won't run until you've looked at it and pressed Run."),
+    btn("play", "Run it", () => run(), "primary sm"));
+  const hold = () => { held = true; stop(); heldNote.hidden = false; };
+  const save = () => ctx.setPref("doc", { html: eds.html.value, css: eds.css.value, js: eds.js.value });
+  const run = () => {
+    held = false; heldNote.hidden = true;
+    save();
+    logs.replaceChildren();
+    stop();
+    token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    code = { __fcRun: 1, token, html: eds.html.value, css: eds.css.value, js: eds.js.value };
+    const f = newFrame();
+    frame.replaceWith(f); // a fresh page each run (also stops whatever the last run was doing)
+    frame = f;
+    frame.src = PG_URL;
+    timer = setTimeout(() => { log("error", "The preview didn't start. Reload FreeTools and try again."); stop(); }, PG_START_TIMEOUT);
+  };
+  const autoRun = debounce(() => { if (auto && !held) run(); }, 700);
+  for (const k in eds) eds[k].addEventListener("input", (e) => {
+    save();
+    // Inputs filled in by FreeTools itself (a shared link, recent inputs) aren't trusted events.
+    if (!e.isTrusted) { hold(); return; }
+    autoRun();
   });
+  ctx.on(window, "message", (e) => {
+    if (!frame || e.source !== frame.contentWindow || !e.data) return;
+    const d = e.data;
+    if (d.kind === "ready" && code) {
+      // The page is up: send the code (its origin is opaque, so "*" is the only target) and start the clock.
+      stop();
+      frame.contentWindow.postMessage(code, "*");
+      code = null;
+      timer = setTimeout(() => {
+        stop();
+        const f = newFrame();
+        frame.replaceWith(f); frame = f;
+        log("error", `Stopped after ${PG_TIMEOUT / 1000} seconds: the code didn't finish (an endless loop?).`);
+      }, PG_TIMEOUT);
+      return;
+    }
+    if (d.__fc !== token) return;
+    if (d.kind === "done") { stop(); return; }
+    log(d.kind, (Array.isArray(d.args) ? d.args : []).map(String).join(" "));
+  });
+  ctx.cleanup(stop);
   // Tab inserts spaces in the editors.
   for (const k in eds) eds[k].addEventListener("keydown", (e) => {
-    if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && device.form !== "tv") { e.preventDefault(); const t = e.target, s = t.selectionStart; t.setRangeText("  ", s, t.selectionEnd, "end"); t.dispatchEvent(new Event("input")); }
+    if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && device.form !== "tv") { e.preventDefault(); const t = e.target, s = t.selectionStart; t.setRangeText("  ", s, t.selectionEnd, "end"); save(); autoRun(); }
   });
   ctx.key("ctrl+enter", "Run the playground", run);
   showTab();
-  setTimeout(run, 50);
+  setTimeout(() => { if (!held) run(); }, 50);
   return h("div.stack",
     h("div.row.wrap", seg([["html", "HTML"], ["css", "CSS"], ["js", "JavaScript"]], tab, (t) => { tab = t; showTab(); }, "Editor"),
-      btn("play", "Run", run, "primary"), toggle("Auto-run", auto, (v) => { auto = v; ctx.setPref("auto", v); }),
-      select([["", "Templates…"], ["hello", "Hello button"], ["card", "Card"], ["canvas", "Canvas animation"], ["blank", "Blank"]], "", async (v) => {
+      btn("play", "Run", run, "primary"),
+      // Not part of shared-link inputs: a link can't switch auto-run on or pick a template.
+      h("span", { "data-noshare": "" }, toggle("Auto-run", auto, (v) => { auto = v; ctx.setPref("auto", v); })),
+      h("span", { "data-noshare": "" }, select([["", "Templates…"], ["hello", "Hello button"], ["card", "Card"], ["canvas", "Canvas animation"], ["blank", "Blank"]], "", async (v) => {
         if (!v) return;
         if (Object.values(eds).some((e) => e.value.trim()) && !(await confirmDialog("Replace your code?", "The editors will be replaced by the template.", "Replace"))) return;
         for (const k in eds) eds[k].value = PG_TEMPLATES[v][k]; run();
-      }, { "aria-label": "Templates", style: "max-width:170px" })),
-    h("div.cdx-pg", edBox, h("div.stack.cdx-prev", frame, h("div.row", h("strong.small.grow", "Console"), btn("delete", "Clear", () => logs.replaceChildren(), "ghost sm")), logs)),
+      }, { "aria-label": "Templates", style: "max-width:170px" }))),
+    heldNote,
+    h("div.cdx-pg", edBox, h("div.stack.cdx-prev", prevBox, h("div.row", h("strong.small.grow", "Console"), btn("delete", "Clear", () => logs.replaceChildren(), "ghost sm")), logs)),
     h("div.row.wrap",
       btn("download", "Download .html", () => downloadBlob(new Blob([`<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<style>\n${eds.css.value}\n</style>\n</head>\n<body>\n${eds.html.value}\n<script>\n${eds.js.value}\n<\/script>\n</body>\n</html>\n`], { type: "text/html" }), "playground.html"), "ghost sm"),
       openFileBtn(".html,.htm", (t) => {
@@ -291,7 +338,7 @@ addEventListener("error",function(e){s("error",[e.message+(e.lineno?" (line "+(e
         const body = (/<body[^>]*>([\s\S]*)<\/body>/i.exec(t)?.[1] ?? t).replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, "").trim();
         eds.html.value = body; eds.css.value = css; eds.js.value = js; run();
       }, "Open .html")),
-    h("p.small.muted", "Code runs in a locked-down sandbox: it can't read FreeTools' data, your cookies or other sites' logins. Ctrl+Enter runs it. Your draft is kept on this device."));
+    h("p.small.muted", `Code runs in a locked-down sandbox: it can't read FreeTools' data, your cookies or other sites' logins, and it has no network access (images and media only from data: or blob: addresses). A loop that runs for more than a few seconds is stopped. Ctrl+Enter runs it. Your draft is kept on this device.`));
 }
 
 /* ============================================================ string escaper */

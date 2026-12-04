@@ -3,8 +3,8 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freenotes",
-  version: 8,
-  shell: ["./", "index.html", "style.css", "app.js", "store.js", "ui.js", "md.js", "nlp.js", "recur.js", "ics.js", "dates.js", "diff.js", "crypto.js",
+  version: 9,
+  shell: ["./", "index.html", "style.css", "msgcard.js", "app.js", "store.js", "ui.js", "md.js", "nlp.js", "recur.js", "ics.js", "dates.js", "diff.js", "crypto.js",
     "lock.js", "editor.js", "notes.js", "tasks.js", "calendar.js", "views.js", "io.js", "media.js", "templates.js",
     "highlight.js", "diagram.js", "math.js", "outline.js", "dbcore.js", "search.js", "writing.js", "track.js", "merge.js",
     "slash.js", "outliner.js", "edtools.js", "organize.js", "collections.js", "canvas.js", "habits.js", "pomodoro.js",

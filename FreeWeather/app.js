@@ -7,14 +7,14 @@ import { store, UNIT_OPTS, units } from "./wx.js";
 import * as places from "./places.js";
 import * as data from "./data.js";
 import { clearCache } from "./api.js";
-import { homePage, dayPage, share, placeUrl } from "./home.js";
+import { homePage, dayPage, share, placeUrl, sendWeather, sendLabel } from "./home.js";
 import { placesPage, chartsPage, airPage, marinePage, skiPage, climatePage, comparePage, activitiesPage, alertsPage } from "./pages.js";
 import { shareText } from "./model.js";
 import { empty, loading, go } from "./ui.js";
 import { enableNotify, notifyOn } from "./alerts.js";
 import { startNudges } from "./nudges.js";
 import { rulesPage, checkRules } from "./rules-ui.js";
-import { parseLaunch } from "./safe.js";
+import { parseLaunch, parseHashLaunch, keepPickParams } from "./safe.js";
 
 // Heavy or rarely used screens load on first visit (the maps, wind particles,
 // models, history, energy, mountain...): the first paint only needs Today.
@@ -327,16 +327,29 @@ async function openPoint(lat, lon) {
 // (?text / ?url / ?title from other apps: coordinates or a place name).
 // Coordinates must be valid (refused, not clamped onto a pole), names are
 // plain text, and the share-target text is capped (safe.js parseLaunch).
+// The same link in the hash, "#/?lat=..&lon=..&name=.." (FreeMessenger cards
+// only carry a hash route), is read too, with the same checks (parseHashLaunch).
+// Clearing the query keeps FreeMessenger's pick parameters (keepPickParams):
+// boot() normally reads and removes them first, but pick mode must survive
+// whichever runs first.
 async function handleLaunch() {
-  const r = parseLaunch(location.search);
+  const hashLaunch = parseHashLaunch(location.hash);
+  const r = parseLaunch(location.search) || hashLaunch;
   let handled = false;
   if (r?.place) handled = !!places.setTemp(r.place);
   else if (r?.search) {
     try { const { searchPlaces } = await import("./api.js"); const hits = await searchPlaces(r.search); if (hits[0]) handled = !!places.setTemp(hits[0]); } catch {}
   }
-  if (location.search) history.replaceState(null, "", location.pathname + location.hash);
+  if (location.search || hashLaunch) history.replaceState(null, "", location.pathname + keepPickParams(location.search) + (hashLaunch ? "#/" : location.hash));
   return handled;
 }
+// A card opened while FreeWeather is already open only changes the hash.
+addEventListener("hashchange", () => {
+  const r = parseHashLaunch(location.hash);
+  if (!r) return;
+  history.replaceState(null, "", location.pathname + location.search + "#/");
+  places.setTemp(r.place);
+});
 
 /* ------------------------------------------------------------ commands */
 const SCREENS = [
@@ -385,7 +398,7 @@ registerCommand({ id: "wx:next", label: "Next place", icon: "next", key: "]", ru
 registerCommand({ id: "wx:prev", label: "Previous place", icon: "prev", key: "[", run: () => places.step(-1) });
 registerCommand({ id: "wx:units", label: "Switch °C / °F", icon: "tune", key: "U", keywords: ["celsius", "fahrenheit", "units"], run: toggleTemp });
 registerCommand({ id: "wx:share", label: "Share this forecast", icon: "share", run: shareCurrent });
-registerCommand({ id: "wx:messenger", label: "Send forecast in FreeMessenger", icon: "chat", run: messengerCurrent });
+registerCommand({ id: "wx:messenger", label: () => sendLabel("this forecast "), icon: "chat", keywords: ["messenger", "message", "chat", "share", "card"], run: messengerCurrent });
 registerCommand({ id: "wx:notify", label: "Weather alert notifications on/off", icon: "warning", run: async () => { if (notifyOn()) { store.set("notify", false); toast("Alert notifications off."); } else if (await enableNotify()) toast("Alert notifications on."); } });
 registerCommand({ id: "wx:play", label: "Radar / map: play / pause", icon: "play", key: "Space", run: () => radarDo((r) => r.toggle()) });
 registerCommand({ id: "wx:tour", label: "Show the FreeWeather tour", icon: "info", keywords: ["help", "onboarding", "getting started", "intro"], run: () => { if (route() !== "home" && route() !== "places") go("#/"); setTimeout(() => startTour(true), 500); } });
@@ -430,7 +443,8 @@ function toggleTemp() {
 }
 function openWallpaper() { const p = places.current(), s = p && data.get(p); if (s) import("./wallpaper.js").then((m) => m.wallpaperDialog(p, s)); else toast("Pick a place first."); }
 function shareCurrent() { const p = places.current(), s = p && data.get(p); if (s) share(p, s); }
-function messengerCurrent() { const p = places.current(), s = p && data.get(p); if (s) sendToMessenger({ text: shareText(p, s.fc), url: placeUrl(p) }); }
+// FreeMessenger card for the current place (home.js sendWeather; "Send to chat" in pick mode).
+function messengerCurrent() { const p = places.current(), s = p && data.get(p); if (s) sendWeather(p, s); else toast("Pick a place first."); }
 const radarDo = (f) => { const r = main.querySelector(".radar"); if (r) f(r); };
 
 /* ------------------------------------------------------------ shortcuts */

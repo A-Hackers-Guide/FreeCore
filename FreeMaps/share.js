@@ -5,6 +5,7 @@ import { h, clear, dialog, shareOrCopy, sendToMessenger, downloadBlob, toast } f
 import { app, ico, copyText } from "./ui.js";
 import { qrSVG, qrPNG } from "./qr.js";
 import { olcEncode } from "./geo.js";
+import { placeCard } from "./msgcard.js";
 
 // Plain-text location that reads well in a text message (works with no app at all).
 export function plainText({ name, text, lat, lon, url }) {
@@ -26,7 +27,9 @@ export function shareSheet(opts) {
   const done = (fn) => () => { close && close(); fn(); };
   const body = h("div.fm-share",
     h("div.list",
-      opt("chat", "Send in FreeMessenger", "Opens a chat with the link ready to send", done(() => sendToMessenger({ text: text || title, url }))),
+      // With a card (msgcard.js) FreeMessenger shows a rich "Open in FreeMaps" card; in pick mode it goes back to that chat.
+      opts.card ? opt("chat", app.sendLabel(), "Opens a chat with this place ready to send", done(() => app.sendCard(opts.card)))
+        : opt("chat", "Send in FreeMessenger", "Opens a chat with the link ready to send", done(() => sendToMessenger({ text: text || title, url }))),
       navigator.share ? opt("share", "Share…", "Other apps on this device", done(() => navigator.share({ title, text, url }).catch(() => {}))) : null,
       opt("link", "Copy link", "Opens this in FreeMaps", done(() => copyText(url, "Link copied"))),
       hasPt ? opt("openInNew", "Open in another map app", "geo: link", done(() => { location.href = geoLink(lat, lon, name || title); })) : null,
@@ -39,13 +42,14 @@ export function shareSheet(opts) {
 
 export function sharePlace(p) {
   const name = p.pin ? p.title || "Dropped pin" : p.name;
-  shareSheet({ title: `Share “${name}”`, text: [name, p.address].filter(Boolean).join(", "), url: app.placeUrl(p), lat: p.lat, lon: p.lon, name, kind: "place" });
+  shareSheet({ title: `Share “${name}”`, text: [name, p.address].filter(Boolean).join(", "), url: app.placeUrl(p), lat: p.lat, lon: p.lon, name, kind: "place", card: app.placeCard(p) });
 }
 export async function shareMyLocation() {
   let p;
   try { p = await app.locate(); } catch { return; }
   const url = app.placeUrl({ lat: p.lat, lon: p.lon, name: "My location" }).replace(/,\d+z\?/, ",17z?");
-  shareSheet({ title: "Share my location", text: `I'm here (±${Math.round(p.accuracy || 0)} m)`, url, lat: p.lat, lon: p.lon, name: "My location", kind: "location" });
+  const text = `I'm here (±${Math.round(p.accuracy || 0)} m)`;
+  shareSheet({ title: "Share my location", text, url, lat: p.lat, lon: p.lon, name: "My location", kind: "location", card: placeCard({ name: "My location", address: text, lat: p.lat, lon: p.lon, z: 17 }) });
 }
 export function shareRoute(destLabel, url) {
   shareSheet({ title: "Share this route", text: `Directions to ${destLabel || "the destination"}`, url, kind: "route" });

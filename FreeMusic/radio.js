@@ -1,10 +1,11 @@
 // Radio pages: browse by genre / country / language, near me, favourites,
 // recently played, search, and a page per station.
-import { h, icon, iconBtn, dialog, debounce, clear, fmt, toast, menu, shareOrCopy, downloadBlob, pickFiles } from "../core/core.js";
+import { h, icon, iconBtn, dialog, debounce, clear, fmt, toast, menu, shareOrCopy, downloadBlob, pickFiles, registerCommand, isPicking } from "../core/core.js";
 import * as P from "./player.js";
 import { favStations, history, stationTrack, compactStation, onWhile, store, emit, hashStr, plural } from "./store.js";
 import { searchStations, topStations, stationTags, stationCountries, stationLanguages, stationsByUuid, stationsNear, nearCountry, countryName, flag, GENRES, isInsecure } from "./sources.js";
-import { stationList, stationRow, skeletonRows, emptyState, errorState, loadInto, section, btn, likeButton, artBox, friendly, go } from "./ui.js";
+import { stationList, stationRow, skeletonRows, emptyState, errorState, loadInto, section, btn, likeButton, artBox, friendly, go, sendCard, sendLabel } from "./ui.js";
+import { stationCard } from "./msgcard.js";
 import { parseM3U, parsePLS, toM3U } from "./library.js";
 import { startRadio } from "./radiofrom.js";
 
@@ -274,6 +275,9 @@ export function stationPage({ id }) {
     const t = stationTrack(s);
     const tags = s.tags.split(",").map((x) => x.trim()).filter(Boolean);
     const similar = h("div");
+    // FreeMessenger card for this station (palette too, while this page is open).
+    const card = stationCard(s);
+    if (card) registerCommand({ id: "music:send-station", label: () => sendLabel("this station "), icon: "chat", keywords: ["messenger", "message", "chat", "share", "radio"], when: () => page.isConnected, run: () => sendCard(card) });
     if (tags[0]) loadInto(similar, skeletonRows(5), async () => {
       const { items } = await searchStations({ tag: tags[0], tagExact: "true" }, { limit: 16 });
       const list = items.filter((x) => x.stationuuid !== s.stationuuid).slice(0, 12);
@@ -292,6 +296,7 @@ export function stationPage({ id }) {
             likeButton(t),
             btn("radio", "Station radio", () => startRadio(t), "ghost"),
             btn("record", "Record", () => import("./radiorec.js").then((m) => m.recordStation(t)), "ghost"),
+            card ? btn("chat", isPicking() ? "Send to chat" : "Send in FreeMessenger", () => sendCard(card), isPicking() ? "primary msg-send" : "ghost msg-send") : null,
             iconBtn("share", "Share station", () => shareOrCopy({ title: s.name, text: `${s.name} (live radio)`, url: location.origin + location.pathname + "#/radio/station/" + encodeURIComponent(s.stationuuid) })),
             s.homepage ? h("a.btn.ghost", { href: s.homepage, target: "_blank", rel: "noopener noreferrer" }, h("span", { html: icon("link"), style: "display:contents" }), "Website") : null),
           isInsecure(s) ? h("p.note.small", h("span", { html: icon("warning") }), "Streams over plain HTTP only; it may be blocked on secure pages.") : null)),

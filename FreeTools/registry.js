@@ -202,7 +202,7 @@ export const TOOLS = [
   T("minify", "dev", "code", "{·}", "CSS · JS · HTML beautify & minify", "Tidy up or shrink CSS, JavaScript and HTML.", "minify beautify prettify format css javascript js html compress uglify whitespace",
     "Pick the language and Beautify or Minify. The size before and after is shown. JavaScript minify is safe and light: it removes comments and spaces but never renames anything."),
   T("playground", "dev", "code", "▶", "HTML playground", "Write HTML, CSS and JavaScript and see it run live.", "html css javascript playground sandbox codepen jsfiddle editor preview live run test",
-    "Type in the HTML, CSS and JavaScript tabs; the preview updates as you type (or press Run / Ctrl+Enter). console.log output appears below. The code runs in a sealed sandbox, and your draft is kept on this device."),
+    "Type in the HTML, CSS and JavaScript tabs; the preview updates as you type (or press Run / Ctrl+Enter). console.log output appears below. The code runs in a sealed sandbox with no network, endless loops are stopped, and your draft is kept on this device. Code from a shared link waits until you press Run."),
   T("escape", "dev", "code", "\\\"", "String escaper & slugify", "Escape or unescape text for JSON, JavaScript, Python, C, SQL, shell, CSV, XML and more.", "escape unescape string json javascript java csharp python c go sql shell bash powershell csv xml html regex url unicode slug slugify",
     "Type text, pick a language and choose Escape or Unescape. Open “every language” to see them all at once. Slugify turns a title into a clean URL part."),
   T("jsondiff", "dev", "code", "{±}", "JSON diff", "Compare two JSON documents and list exactly what changed.", "json diff compare difference patch rfc 6902 structural",

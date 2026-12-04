@@ -9,7 +9,7 @@ import { plural, stationTrack } from "./store.js";
 import { stationsByUuid } from "./sources.js";
 import { playlists, exportPlaylist } from "./library.js";
 import { shareRef, fromShareRef, packShare, unpackShare } from "./formats.js";
-import { trackList, emptyState, skeletonRows, btn, go, totalTime } from "./ui.js";
+import { trackList, emptyState, skeletonRows, btn, go, totalTime, sendPlaylist } from "./ui.js";
 
 const MAX = 400;
 export const appBase = () => location.origin + location.pathname;
@@ -35,7 +35,7 @@ export async function sharePlaylist(name, tracks) {
     actions: [{ label: "Close" }, { label: "Save as file", value: "file" }, { label: "FreeMessenger", value: "fm" }, { label: "Share / copy", value: "share", primary: true }],
   });
   if (v === "share") shareOrCopy({ title: name, text: `Playlist “${name}” on FreeMusic`, url: r.url });
-  if (v === "fm") sendToMessenger({ text: `Playlist “${name}” (${plural(r.shared, "song")})`, url: r.url });
+  if (v === "fm") sendPlaylist(name, tracks); // a FreeMessenger card (ui.js): as many songs as fit, or the whole link as text
   if (v === "file") exportPlaylist(name, tracks.filter((t) => shareRef(t)), "json");
 }
 

@@ -3,7 +3,9 @@ import {
   h, clear, toast, dialog, menu, makeRouter, boot, openSettings, openSwitcher, extraSettings, settings, fmt,
   shortcut, shareOrCopy, pickFiles, debounce, shortcutsHelp, closeTopDialog,
   device, haptic, gamepadMap, persistStorage, storageInfo, confirmDialog, registerCommand,
+  sendToMessenger, isPicking, returnCard,
 } from "../core/core.js";
+import { placeCard, meetCard, placeFromLink } from "./msgcard.js";
 import { MapView, LAYERS, OVERLAYS } from "./map.js";
 import { mi } from "./icons.js";
 import * as api from "./api.js";
@@ -714,6 +716,18 @@ app.osmUrl = (p) => {
   if (osmRef(p.osm)) return `https://www.openstreetmap.org/${{ N: "node", W: "way", R: "relation" }[p.osm[0]]}/${p.osm.slice(1)}`;
   return `https://www.openstreetmap.org/?mlat=${(+p.lat).toFixed(6)}&mlon=${(+p.lon).toFixed(6)}#map=18/${(+p.lat).toFixed(6)}/${(+p.lon).toFixed(6)}`;
 };
+// FreeMessenger cards (msgcard.js). A dropped pin is sent as "Meet here".
+// In pick mode (FreeMessenger opened FreeMaps to choose a place) the same
+// buttons hand the card back to the chat instead of opening a new one.
+const cardZoom = () => Math.max(15, Math.round(map.zoom));
+app.placeCard = (p) => (p.pin ? meetCard({ lat: p.lat, lon: p.lon, z: cardZoom(), near: p.address || p.title })
+  : placeCard({ name: p.name, address: p.address, lat: p.lat, lon: p.lon, z: cardZoom(), osm: p.osm }));
+app.sendLabel = (what = "") => (isPicking() ? `Send ${what}to chat` : `Send ${what}in FreeMessenger`);
+app.sendCard = (card) => {
+  if (!card) { toast("This place can't be sent: its position isn't valid."); return; }
+  if (isPicking()) { if (!returnCard(card)) toast("Couldn't hand this back to FreeMessenger."); return; }
+  sendToMessenger({ card });
+};
 app.geoUrl = (p) => `geo:${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}?q=${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}(${enc(text(p.name, 200) || "Place")})`;
 app.distanceFromMe = (lon, lat) => (Loc.last ? haversine([Loc.last.lon, Loc.last.lat], [lon, lat]) : null);
 // The last GPS fix if it's recent (10 min), else null.
@@ -782,10 +796,10 @@ app.openAtCentre = openAtCentre;
 
 function atView(params, query, isCurrent) {
   // Coordinates, zoom and bearing from a link are checked (finite, on Earth); anything else opens the home view.
-  const at = parseAtPath(params.at);
+  // (msgcard.js placeFromLink: the same parsing the FreeMessenger card tests run.)
+  const at = placeFromLink(params.at, query);
   if (!at) return homeView();
-  const { lat, lon, z, b } = at;
-  const osm = osmRef(query.osm), q = text(query.q, 200);
+  const { lat, lon, z, b, osm, q } = at;
   if (q || osm) {
     // Shared place link: open the place sheet.
     const id = osm ? "osm:" + osm : `pt:${lat.toFixed(6)},${lon.toFixed(6)}`;
@@ -1020,8 +1034,10 @@ function renderPlace(p, state, rerender) {
   // "lang:Title": the language becomes part of the host name, so only real language codes are linked.
   const wp = wikipediaRef(t.wikipedia);
   if (wp) facts.push(["Wikipedia", h("a", { href: wp.href, target: "_blank", rel: "noopener" }, wp.title)]);
+  app.currentPlace = p; // the palette's "Send this place" command
   const more = (e) => menu(e, [
     { label: "Share", icon: "share", onclick: () => sharePlace(p) },
+    { label: p.pin ? app.sendLabel("“Meet here” ") : app.sendLabel(), icon: "chat", onclick: () => app.sendCard(app.placeCard(p)) },
     { label: "Copy coordinates", icon: "copy", onclick: () => copyText(coords, "Coordinates copied") },
     { label: "Directions from here", icon: "directions", onclick: () => setDirections({ from: p }) },
     app.directionsActive && app.directionsActive() ? { label: "Add as a stop", icon: "add", onclick: () => setDirections({ addStop: p }) } : null,
@@ -1052,6 +1068,9 @@ function renderPlace(p, state, rerender) {
       h("button.btn.primary", { type: "button", onclick: () => setDirections({ to: p }) }, ico("directions"), h("span", "Directions")),
       h("button.btn" + (saved ? ".on" : ""), { type: "button", onclick: () => saveDialog(p, state.saved), "aria-pressed": saved ? "true" : "false" }, ico("bookmark"), h("span", saved ? "Saved" : "Save")),
       h("button.btn", { type: "button", onclick: () => sharePlace(p) }, ico("share"), h("span", "Share")),
+      h("button.btn.fm-sendcard", { type: "button", onclick: () => app.sendCard(app.placeCard(p)),
+        title: p.pin ? app.sendLabel("“Meet here” ") : app.sendLabel("this place "), "data-card": p.pin ? "meet" : "place" },
+        ico("chat"), h("span", isPicking() ? (p.pin ? "Send “Meet here” to chat" : "Send to chat") : p.pin ? "Meet here" : "Send in FreeMessenger")),
       ibtn("volume", "Read this place aloud", () => speakPlace(p)),
       ibtn("more", "More actions", more)),
     state.error ? errorBox(state.error, state.retry) : null,
@@ -1196,6 +1215,7 @@ function mapMenu(at, lon, lat) {
     { label: "Directions from here", icon: "directions", onclick: () => setDirections({ from: pin }) },
     { label: "Directions to here", icon: "flag", onclick: () => setDirections({ to: pin }) },
     app.directionsActive && app.directionsActive() ? { label: "Add as a stop", icon: "add", onclick: () => setDirections({ addStop: pin }) } : null,
+    { label: isPicking() ? "Meet here: send to chat" : "Meet here: send in FreeMessenger", icon: "chat", onclick: () => app.sendCard(meetCard({ lat, lon, z: cardZoom() })) },
     { label: "How far can I get from here?", icon: "reach", onclick: () => app.go(`/reach?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`) },
     { label: "Weather here", icon: "cloud", onclick: () => app.go(`/weather?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`) },
     { label: "Measure distance from here", icon: "straighten", onclick: () => { app.measureStart = [lon, lat]; app.go("/measure"); } },
@@ -1525,6 +1545,11 @@ function registerCommands() {
   c("transit", "Transit stops nearby", "bus", () => app.go("/category/transit"), { keywords: ["bus", "train", "departures"] });
   c("parking", "Find my parked car / save parking spot", "parking", () => (app.parking() ? openParking() : saveParking()), { key: "P", keywords: ["car"] });
   c("share", "Share my location", "share", () => shareMyLocation(), { key: "Shift+S", keywords: ["send", "messenger", "qr"] });
+  // FreeMessenger cards (in pick mode they go back to the chat that asked).
+  c("send-place", () => app.sendLabel("this place "), "chat", () => app.currentPlace && app.sendCard(app.placeCard(app.currentPlace)),
+    { keywords: ["messenger", "message", "chat", "share", "card"], when: () => root.dataset.view === "place" && !!app.currentPlace });
+  c("meet-here", () => (isPicking() ? "Meet at the map centre: send to chat" : "Meet at the map centre: send in FreeMessenger"), "chat",
+    () => { const [lon, lat] = map.getCenter(); app.sendCard(meetCard({ lat, lon, z: cardZoom() })); }, { keywords: ["messenger", "meet here", "meeting point", "chat"] });
   c("import", "Import GPX, KML or GeoJSON…", "upload", async () => importFiles(await pickFiles({ accept: IMPORT_ACCEPT })), { keywords: ["open file"] });
   c("layers", "Map layers", "layers", () => layersDialog(), { key: "V", keywords: ["style", "satellite", "base map"] });
   c("maplist", "List what's on the map", "listView", () => openMapList(), { key: "Shift+L", keywords: ["accessible", "screen reader", "text", "nearby", "pins"] });

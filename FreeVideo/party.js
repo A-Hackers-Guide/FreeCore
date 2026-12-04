@@ -8,7 +8,8 @@
 //     "Same network only" to use none. Video never goes through the
 //     connection: each side plays its own copy.
 import { h, toast, dialog, fmt, sendToMessenger, shareOrCopy } from "../core/core.js";
-import { appURL, watchPath, nav } from "./ctx.js";
+import { appURL, watchPath, nav, profiles } from "./ctx.js";
+import { watchCard, sendCard, sendLabel } from "./cards.js";
 import { syncDecision, clockSkew, syncedStartPos, packSignal, unpackSignal, slimSDP } from "./extras.js";
 import { qrSVG } from "./qr.js";
 import { peerMessage, rateLimiter } from "./safe.js";
@@ -224,7 +225,15 @@ export function partyDialog(info, player) {
         h("h3", "Send a “start together” link"),
         h("p.muted.small", `Everyone who opens it starts at ${fmt.time(t)}, at the same moment.`), chips,
         h("div.row.wrap",
-          h("button.btn.primary", { type: "button", onclick: () => { const { at, url } = startLink(); sendToMessenger({ text: `Watch “${info.title}” with me (starts ${delay ? "in " + (delay >= 60 ? delay / 60 + " min" : delay + " s") : "now"}):`, url }); goSelf(at); close && close(); } }, vi("chat"), "Send in FreeMessenger"),
+          h("button.btn.primary", { type: "button", dataset: { card: "watch" }, onclick: () => {
+            const { at, url } = startLink();
+            // A "watch" card (cards.js); plain text + link where a card can't go (e.g. live channels).
+            const card = watchCard(info, t, at, profiles.current());
+            if (card) sendCard(card);
+            else if (sendLabel() === "Send to chat") { toast("This video can't be sent to a chat."); return; }
+            else sendToMessenger({ text: `Watch “${info.title}” with me (starts ${delay ? "in " + (delay >= 60 ? delay / 60 + " min" : delay + " s") : "now"}):`, url });
+            goSelf(at); close && close();
+          } }, vi("chat"), sendLabel()),
           h("button.btn.ghost", { type: "button", onclick: () => { const { at, url } = startLink(); shareOrCopy({ title: info.title, text: "Watch with me:", url }); goSelf(at); } }, vi("share"), "Share / copy link"))) :
         h("p.muted.small", "This video is on your device or server, so friends can't open a link to it. A live session still works if they have the same video."),
       h("hr"),

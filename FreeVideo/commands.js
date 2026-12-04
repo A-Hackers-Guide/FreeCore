@@ -11,12 +11,14 @@ import { EQ_PRESETS } from "./extras.js";
 import { SPEED_PRESETS } from "./learn.js";
 import { PLAYER_ACTIONS, keyLabel } from "./keys.js";
 import { CHANNELS } from "./channels.js";
+import { cardCommand } from "./cards.js";
 
 const go = (path) => () => { location.hash = path; };
 let profileOffs = [];
 
 export function registerAppCommands({ keysDialog, importPicked, importFolder, profilesDialog, exportCollections, importCollections, importPlaylist }) {
   const C = (id, label, icon, run, extra = {}) => registerCommand({ id: "video." + id, label, icon, run, ...extra });
+  registerCommand(cardCommand()); // "Send this video in FreeMessenger" / "…to chat" on item and watch pages
   // Screens
   C("home", "Home", "home", go("/"), { hint: "FreeVideo", keywords: ["start"] });
   C("browse", "Browse", "movie", go("/browse"), { keywords: ["categories", "films"] });

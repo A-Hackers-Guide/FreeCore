@@ -7,7 +7,8 @@ import { h, icon, iconBtn, clear, debounce, menu, toast, shareOrCopy, sendToMess
 import * as P from "./player.js";
 import { store, onWhile, plural } from "./store.js";
 import { archiveSearch, archiveItem, archiveArt, archiveDetails } from "./sources.js";
-import { tile, trackList, emptyState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, addToPlaylist, totalTime, pageHead, friendly, go } from "./ui.js";
+import { tile, trackList, emptyState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, addToPlaylist, totalTime, pageHead, friendly, go, sendCard, sendLabel } from "./ui.js";
+import { albumCard } from "./msgcard.js";
 import { download } from "./offline.js";
 
 const ETREE = "collection:(etree) AND mediatype:(etree)";
@@ -202,7 +203,7 @@ export function concertBody(a) {
             { label: "Download show for offline", icon: "download", onclick: () => download(tracks) },
             band ? { label: "More shows by this band", icon: "album", onclick: () => go("#/concerts/band/" + encodeURIComponent(band)) } : null,
             { label: "Share", icon: "share", onclick: () => shareOrCopy({ title: a.title, text: a.title, url: location.origin + location.pathname + "#/album/" + encodeURIComponent(a.id) }) },
-            { label: "Send in FreeMessenger", icon: "chat", onclick: () => sendToMessenger({ text: a.title, url: location.origin + location.pathname + "#/album/" + encodeURIComponent(a.id) }) },
+            { label: sendLabel(), icon: "chat", onclick: () => sendCard(albumCard(a)) },
             { label: "Open on archive.org", icon: "link", onclick: () => window.open(archiveDetails(a.id), "_blank", "noopener") },
           ]))) : null)),
     tracks.length ? section("Setlist", null, trackList(tracks, { numbers: true, art: false, numberOf: (t, i) => (sets && t.disc ? "S" + t.disc + "·" : "") + (i + 1), sub: "" }))

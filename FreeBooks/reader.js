@@ -16,6 +16,7 @@ import { customFonts, loadCustomFonts, importFonts, removeFont } from "./fonts.j
 import { translateDialog } from "./translate.js";
 import { xrayDialog } from "./xray.js";
 import { quoteCardDialog, highlightsCsv } from "./review.js";
+import { quoteCard, sendCard, sendLabel, picking } from "./cards.js";
 import { starPicker } from "./journal.js";
 import * as AB from "./audio.js";
 import { openRsvp, closeRsvp, rsvpOpen } from "./rsvp.js";
@@ -1482,6 +1483,7 @@ function onSelection() {
     selBtn("book", word ? "Define" : "Look up", () => lookup(word || info.text, !!word, { start: info.start, end: info.end })),
     selBtn("copy", "Copy", () => { navigator.clipboard.writeText(info.text).then(() => toast("Copied."), () => toast("Couldn't copy.")); clearSel(); }),
     selBtn("share", "Share", () => { shareQuote(info.text); clearSel(); }),
+    ...(picking() ? [selBtn("chat", "Send to chat", () => { sendQuote(info.text); clearSel(); })] : []),
     selBtn("globe", "Translate", () => { clearSel(); translateDialog(info.text, st.flow.lang); }),
     selBtn("photo", "Card", () => { clearSel(); quoteCardDialog(info.text, st.record); }),
     selBtn("volume", "Read from here", () => { clearSel(); startTTS(info.start); }));
@@ -1531,6 +1533,7 @@ function highlightMenu(id, el) {
     { label: "Copy", icon: "file", onclick: () => navigator.clipboard.writeText(hl.text + (hl.note ? "\n\nNote: " + hl.note : "")).then(() => toast("Copied.")) },
     { label: "Look up", icon: "book", onclick: () => lookup(hl.text, hl.text.split(/\s+/).length === 1) },
     { label: "Share quote", icon: "share", onclick: () => shareQuote(hl.text, hl.note) },
+    { label: sendLabel(), icon: "chat", onclick: () => sendQuote(hl.text, hl.note) },
     { label: "Quote image card", icon: "photo", onclick: () => quoteCardDialog(hl.text, st.record, hl.note) },
     { label: "Translate", icon: "globe", onclick: () => translateDialog(hl.text, st.flow.lang) },
     { label: "Read aloud from here", icon: "volume", onclick: () => startTTS(hl.start) },
@@ -1545,8 +1548,11 @@ function quoteText(text, note) {
 function shareQuote(text, note) {
   const q = quoteText(text, note);
   if (navigator.share) navigator.share({ text: q }).catch(() => {});
-  else navigator.clipboard.writeText(q).then(() => toast("Quote copied.", { action: "Send in FreeMessenger", onAction: () => sendToMessenger({ text: q }) }), () => sendToMessenger({ text: q }));
+  else navigator.clipboard.writeText(q).then(() => toast("Quote copied.", { action: "Send in FreeMessenger", onAction: () => sendQuote(text, note) }), () => sendQuote(text, note));
 }
+// A "quote" card (cards.js) when the book has a public catalogue key (the note
+// stays on this device); otherwise the quote as plain text, as before.
+function sendQuote(text, note) { sendCard(quoteCard(text, S.record), quoteText(text, note)); }
 
 /* ============================================================ lookups */
 
@@ -1635,6 +1641,7 @@ function notesDialog() {
         iconBtn("more", "Options", (e) => menu(e, [
           { label: x.note ? "Edit note" : "Add note", icon: "note", onclick: async () => { const v = await noteDialog(x.note, x.text); if (v == null) return; x.note = v; await saveHighlight(x); if (x.ch === st.ch) repaint(); render(); } },
           { label: "Share", icon: "share", onclick: () => shareQuote(x.text, x.note) },
+          { label: sendLabel(), icon: "chat", onclick: () => sendQuote(x.text, x.note) },
           { label: "Delete", icon: "delete", danger: true, onclick: async () => { await deleteHighlight(x.id); st.hl = st.hl.filter((y) => y.id !== x.id); if (x.ch === st.ch) repaint(); render(); } },
         ])))))) : emptyState("note", "No highlights yet", "Select some text, then pick a colour. Add notes to remember why it mattered.");
     } else {

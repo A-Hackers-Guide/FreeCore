@@ -2,7 +2,8 @@
 // 15-minute precipitation, the 16-day list with temperature range bars and
 // detail tiles (UV, sun, moon, wind, humidity, pressure, visibility, air...).
 // Also the day detail page.
-import { h, icon, iconBtn, fmt, toast, shareOrCopy, sendToMessenger, menu, clear } from "../core/core.js";
+import { h, icon, iconBtn, fmt, toast, shareOrCopy, sendToMessenger, menu, clear, isPicking, returnCard } from "../core/core.js";
+import { weatherCard } from "./msgcard.js";
 import * as W from "./wx.js";
 import { codeLabel, T, P, PR, D, tTime, tHour, tDay, tDayLong, tDate, moon, moonSVG, uvInfo, usAqi, euAqi, dewComfort, visLabel, dirName, BFT, beaufort } from "./wx.js";
 import { hourIndex, dayIndex, nextHours, summary, pressureTrend, daylight, dayRange, shareText, nowcast } from "./model.js";
@@ -32,7 +33,7 @@ function hero(place, s, { onRefresh }) {
   const placeBtn = h("button.hero-place", { type: "button", title: "Switch place", onclick: (e) => placeMenu(e) },
     place.gps ? h("span", { html: icon("myLocation"), class: "pin" }) : null, h("span.ellipsis", place.name), h("span", { html: icon("chevron"), class: "chev" }));
   el.append(scene.el, h("div.hero-in",
-    h("div.hero-top", placeBtn, h("span.grow"), iconBtn("history", "Refresh", onRefresh, "hero-btn")),
+    h("div.hero-top", placeBtn, h("span.grow"), iconBtn("chat", sendLabel("this forecast "), () => sendWeather(place, s), "hero-btn wx-send"), iconBtn("history", "Refresh", onRefresh, "hero-btn")),
     h("p.hero-sub", places.label(place)),
     h("div.hero-main",
       h("div.hero-temp", T(c.temperature_2m)),
@@ -238,7 +239,7 @@ export function homePage(place, s, { onRefresh }) {
       h("div.row.wrap.share-row",
         h("button.btn.ghost.sm", { type: "button", onclick: () => share(place, s) }, h("span", { html: icon("share"), style: "display:contents" }), "Share forecast"),
         h("button.btn.ghost.sm", { type: "button", onclick: () => import("./sharecard.js").then((m) => m.shareCardDialog(place, s)) }, h("span", { html: icon("photo"), style: "display:contents" }), "Share as image"),
-        h("button.btn.ghost.sm", { type: "button", onclick: () => sendToMessenger({ text: shareText(place, fc), url: placeUrl(place) }) }, h("span", { html: icon("chat"), style: "display:contents" }), "Send in FreeMessenger"),
+        h("button.btn.ghost.sm.wx-send", { type: "button", onclick: () => sendWeather(place, s) }, h("span", { html: icon("chat"), style: "display:contents" }), isPicking() ? "Send to chat" : "Send in FreeMessenger"),
         h("button.btn.ghost.sm", { type: "button", onclick: () => import("./export.js").then((m) => m.exportCSV(place, s)) }, h("span", { html: icon("download"), style: "display:contents" }), "Export CSV")),
       a11yCard(place, s))));
   page.append(h("p.small.muted.credit", { html: 'Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0)' + (s.official?.length ? ' · Alerts: <a href="https://www.weather.gov" target="_blank" rel="noopener">NWS</a>' : "") }));
@@ -257,6 +258,22 @@ export function placeUrl(p) {
   const u = new URL(location.href.split("#")[0].split("?")[0]);
   u.searchParams.set("lat", (+p.lat).toFixed(4)); u.searchParams.set("lon", (+p.lon).toFixed(4)); u.searchParams.set("name", p.name);
   return u.toString();
+}
+// FreeMessenger card (msgcard.js): the place, now and today; it opens this
+// forecast (#/?lat=&lon=&name=). In pick mode it goes back to the chat that asked.
+export const sendLabel = (what = "") => (isPicking() ? `Send ${what}to chat` : `Send ${what}in FreeMessenger`);
+export function weatherCardFor(place, s) {
+  const c = s?.fc?.current, dl = s?.fc?.daily;
+  if (!c) return weatherCard(place);
+  const d = dayIndex(s.fc);
+  const today = dl && dl.temperature_2m_max?.[d] != null ? `H ${T(dl.temperature_2m_max[d])} · L ${T(dl.temperature_2m_min[d])}` : "";
+  return weatherCard(place, { temp: c.temperature_2m, code: c.weather_code, summary: [T(c.temperature_2m), codeLabel(c.weather_code), today].filter(Boolean).join(" · ") });
+}
+export function sendWeather(place, s) {
+  const card = weatherCardFor(place, s);
+  if (!card) { toast("This place can't be sent: its position isn't valid."); return; }
+  if (isPicking()) { if (!returnCard(card)) toast("Couldn't hand this back to FreeMessenger."); return; }
+  sendToMessenger({ card, text: shareText(place, s.fc), url: placeUrl(place) });
 }
 export function share(place, s) {
   shareOrCopy({ title: `Weather in ${place.name}`, text: shareText(place, s.fc), url: placeUrl(place) });

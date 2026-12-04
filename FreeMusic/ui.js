@@ -1,6 +1,7 @@
 // Shared FreeMusic UI pieces: artwork, track/station rows, tiles, menus,
 // dialogs, drag-to-reorder, loading / empty / error states.
-import { h, icon, iconBtn, menu, dialog, toast, promptDialog, confirmDialog, lazyImg, hashColor, fmt, shareOrCopy, sendToMessenger, clear, $$ } from "../core/core.js";
+import { h, icon, iconBtn, menu, dialog, toast, promptDialog, confirmDialog, lazyImg, hashColor, fmt, shareOrCopy, sendToMessenger, clear, $$, isPicking, returnCard } from "../core/core.js";
+import { trackCard, playlistCard } from "./msgcard.js";
 import * as P from "./player.js";
 import { liked, favStations, stationTrack, onWhile, on, trackSub, compactStation, plural, hrefFor } from "./store.js";
 import { artURL, playlists, albumKey, removeTracks } from "./library.js";
@@ -12,6 +13,40 @@ import { visibleRange } from "./libindex.js";
 import { hasNote, editNote, resetPlayCount } from "./notes.js";
 
 export const go = (hash) => { location.hash = hash; };
+
+/* --------------------------------------------------- FreeMessenger cards */
+// msgcard.js builds the cards. Normally they open FreeMessenger with the card
+// ready to check and send; in pick mode (FreeMessenger opened FreeMusic to
+// choose something) the same buttons say "Send to chat" and hand it back.
+export const sendLabel = (what = "") => (isPicking() ? `Send ${what}to chat` : `Send ${what}in FreeMessenger`);
+export const LOCAL_NOTE = "Songs from your own files stay on this device, so they can't be sent. Free music, stations, audiobooks and podcasts can.";
+export function sendCard(card, { fallbackText = "" } = {}) {
+  if (!card) { toast(LOCAL_NOTE); return false; }
+  if (isPicking()) { if (!returnCard(card)) toast("Couldn't hand this back to FreeMessenger."); return true; }
+  sendToMessenger(fallbackText ? { card, text: fallbackText } : { card });
+  return true;
+}
+export const sendTrack = (t) => sendCard(trackCard(t));
+// A playlist travels inside the card's link; a card holds about a handful of
+// songs, so a longer list asks: send the first ones as a card, or (outside
+// pick mode) the full list as a link in the message text.
+export async function sendPlaylist(name, tracks) {
+  const r = await playlistCard(name, tracks);
+  if (!r.card) { toast(r.total ? LOCAL_NOTE : "This playlist is empty."); return; }
+  const own = r.skipped ? ` ${plural(r.skipped, "song")} from your own files ${r.skipped === 1 ? "stays" : "stay"} on this device.` : "";
+  if (r.shared < r.total - r.skipped) {
+    const picking = isPicking();
+    const v = await dialog({
+      title: sendLabel("“" + r.card.title + "” "),
+      body: h("div.stack", h("p", `A chat card holds the first ${plural(r.shared, "item")} of this list.${own}`),
+        picking ? null : h("p.muted.small", "Or send a link to the whole list as text (long links may be cut short by some chat apps).")),
+      actions: [{ label: "Cancel" }, picking ? null : { label: "Whole list as a link", value: "link" }, { label: `Send first ${r.shared}`, value: "card", primary: true }].filter(Boolean),
+    });
+    if (v === "link") { const m = await import("./share.js"); const l = await m.shareLink(name, tracks); if (l) sendToMessenger({ text: `Playlist “${r.card.title}” (${plural(l.shared, "item")})`, url: l.url }); return; }
+    if (v !== "card") return;
+  } else if (own) toast(own.trim());
+  sendCard(r.card);
+}
 // The party module is only loaded once a party starts; it announces itself with "party" events.
 let partyMod = null;
 on("party", () => { if (!partyMod) import("./party.js").then((m) => { partyMod = m; }); });
@@ -91,7 +126,8 @@ export function trackMenu(e, t, ctx = {}) {
   const href = hrefFor(t);
   const shareText = t.kind === "radio" ? `${t.title} (live radio)` : `${t.title}${t.artist ? " · " + t.artist : ""}`;
   if (href && t.kind !== "local") items.push({ label: "Share", icon: "share", onclick: () => shareOrCopy({ title: t.title, text: shareText, url: location.origin + location.pathname + href }) });
-  items.push({ label: "Send in FreeMessenger", icon: "chat", onclick: () => sendToMessenger({ text: shareText + (href && t.kind !== "local" ? "" : " (FreeMusic)"), url: href && t.kind !== "local" ? location.origin + location.pathname + href : "" }) });
+  // FreeMessenger card (msgcard.js): stations, free music, audiobooks, podcasts. Your own files have no card.
+  if (trackCard(t)) items.push({ label: sendLabel(), icon: "chat", onclick: () => sendTrack(t) });
   if (t.kind === "local" && !t.fileId) items.push({ label: "Edit tags…", icon: "edit", onclick: () => import("./libtools.js").then((m) => m.editTags([t])) });
   if (t.kind === "local" && !t.fileId) items.push({ label: "Change cover…", icon: "photo", onclick: () => import("./library.js").then((m) => m.setCover([t])) });
   if (t.kind !== "radio" && t.kind !== "url" && t.kind !== "podcast" && t.kind !== "book") items.push({ label: "Edit / sync lyrics…", icon: "lyrics", onclick: () => import("./lrcsync.js").then(async (m) => m.openLyricsEditor(t, await import("./sources.js").then((x) => x.getLyrics(t).catch(() => null)))) });

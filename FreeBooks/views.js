@@ -11,6 +11,7 @@ import { highlightOfTheDay, dueToday, quoteCardDialog } from "./review.js";
 import { bornTodaySection, similarSection, LISTS } from "./discover.js";
 import { reviewBlock, starsText } from "./journal.js";
 import { chooseAudiobook, playAudiobook, audioPos } from "./audio.js";
+import { bookCard, sendCard, sendLabel, picking, offerCard } from "./cards.js";
 
 const searchBox = (value = "", autofocus = false) => {
   const input = h("input.input", { type: "search", name: "q", value, placeholder: "Search 70,000+ free books, authors, subjects", "aria-label": "Search books", enterkeyhint: "search", autocomplete: "off" });
@@ -271,6 +272,9 @@ export async function bookPage({ key }) {
   const olBox = h("div");
   const progLine = h("p.small");
 
+  // A "book" card (cards.js): catalogue books, or an import that kept its catalogue id.
+  const cardOf = () => bookCard({ id: key, title, author: authors[0] ? authors[0].name : "", source: rec && rec.source });
+  offerCard(cardOf);
   const renderActions = async () => {
     const r = await getBook(key);
     actions.replaceChildren(
@@ -285,6 +289,8 @@ export async function bookPage({ key }) {
         renderActions();
       }),
       btn("ghost", "podcast", audioPos(key) ? "Keep listening" : "Listen free", () => listen()),
+      // While FreeMessenger is choosing, "Send to chat" is right here (otherwise it's in More).
+      picking() && cardOf() ? btn("primary", "chat", "Send to chat", () => sendCard(cardOf()), { dataset: { card: "book" } }) : null,
       h("button.icon-btn", { type: "button", title: "More", "aria-label": "More options", html: icon("more"), onclick: (e) => moreMenu(e) }));
     statusRow.replaceChildren(...(r ? [h("span.badge", r.status ? STATUS[r.status] : "In your library"), r.rating ? h("span.badge.stars-badge", { "aria-label": r.rating + " stars" }, starsText(r.rating)) : null, r.downloaded ? h("span.badge.ok", "Downloaded · " + fmt.bytes(r.size || 0)) : null, r.series && r.series.name ? h("a.badge", { href: "#/series?name=" + encodeURIComponent(r.series.name) }, r.series.name + (r.series.n ? " #" + r.series.n : "")) : null, r.note ? h("span.small.muted", r.note) : null] : []));
   };
@@ -315,6 +321,7 @@ export async function bookPage({ key }) {
       { label: "Cite, summaries & study guide…", icon: "note", onclick: async () => { if (!r) await addToLibrary(it, null); (await import("./study.js")).studyDialog(key); } },
       { label: "Start a book club…", icon: "chat", onclick: async () => { if (!r) await addToLibrary(it, null); (await import("./club.js")).newClubDialog(key); } },
       { label: "Share", icon: "share", onclick: () => shareOrCopy({ title, text: `${title}${authors[0] ? " by " + authors[0].name : ""} — free in FreeBooks`, url: location.href }) },
+      cardOf() ? { label: sendLabel(), icon: "chat", onclick: () => sendCard(cardOf()) } : null,
       webUrl(it.url) ? { label: it.source === "se" ? "Open on Standard Ebooks" : it.source === "gutenberg" ? "Open on Project Gutenberg" : "Open source page", icon: "link", onclick: () => openWeb(it.url) } : null,
       r && r.downloaded ? { label: "Remove download (keep notes)", icon: "delete", onclick: async () => { await removeBook(key, { keepRecord: true }); toast("Download removed."); renderActions(); } } : null,
       r ? { label: "Remove from library", icon: "delete", danger: true, onclick: async () => { await removeBook(key); toast("Removed from your library."); renderActions(); } } : null,

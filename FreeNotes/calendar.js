@@ -12,6 +12,51 @@ import { parseQuickAdd } from "./nlp.js";
 import { subEvents, manageSubscriptions, showSubEvent } from "./subs.js";
 import { freeSlots, slotText } from "./track.js";
 import { tzOccurrence, detachOccurrence } from "./ics.js";
+import { isPicking, returnCard, sendToMessenger, registerCommand, confirmDialog } from "../core/core.js";
+import { eventCard, readInvite, inviteToEvent, whenText } from "./msgcard.js";
+import { appLockOn, isAppLocked, whenUnlocked } from "./applock.js";
+
+/* ------------------------------------------------- FreeMessenger invites */
+// An event goes out as a card (msgcard.js eventCard) whose link is
+// #/calendar?add=…; opening it shows the event and saves nothing until
+// "Add to my calendar". With the app lock on, nothing is offered for sending.
+export const canSend = () => !appLockOn() && !isAppLocked();
+export const sendLabel = (what = "") => (isPicking() ? `Send ${what}to chat` : `Send ${what}in FreeMessenger`);
+export function sendCard(card) {
+  if (!card || !canSend()) { if (!card) toast("This can't be sent."); return; }
+  if (isPicking()) { if (!returnCard(card)) toast("Couldn't hand this back to FreeMessenger."); return; }
+  sendToMessenger({ card });
+}
+// `e` may be an occurrence copy (instances()): its times are that occurrence's.
+export const sendInvite = (e, occurrence) => sendCard(eventCard(e, { occurrence }));
+
+// #/calendar?add=<invite>: show it (text only), save only after the user says so.
+let inviteShown = "";
+export async function openInvite(code) {
+  if (code === inviteShown) return;
+  inviteShown = code;
+  await whenUnlocked(); // never over the app-lock screen
+  const inv = readInvite(code);
+  const leave = (d) => { inviteShown = ""; location.replace(d ? `#/calendar/agenda?d=${d}` : "#/calendar"); };
+  if (!inv) { toast("This invite link is damaged or incomplete."); leave(); return; }
+  const ev = inviteToEvent(inv);
+  const same = [...state.events.values()].some((x) => x.title === ev.title && x.start === ev.start && (x.startTime || null) === ev.startTime);
+  const timeLine = ev.allDay ? "All day" : `${fmtTime(ev.startTime)} – ${fmtTime(ev.endTime)}`;
+  const body = h("div.stack.invite-view",
+    h("p.small.muted", "Someone sent you an event. Nothing is saved unless you add it."),
+    h("h3.invite-title", ev.title),
+    h("p", fmtDate(ev.start, { weekday: "long", month: "long", day: "numeric", year: "numeric" }) + (ev.end !== ev.start ? " – " + fmtDate(ev.end, { weekday: "short", month: "short", day: "numeric" }) : "")),
+    h("p", timeLine),
+    ev.location ? h("p", h("span", { html: ico("place"), style: "display:contents" }), " ", ev.location) : null,
+    ev.notes ? h("p.small.muted", `Sent as ${whenText(inv)} (${inv.tz}); shown in your time.`) : null,
+    same ? h("p.small.warn-text", "You already have an event with this title at this time.") : null);
+  const ok = await confirmDialog("Add to my calendar?", body, "Add to my calendar");
+  if (!ok) { leave(); return; }
+  const e = newEvent(ev);
+  await saveEvent(e);
+  toast(`Added “${e.title}” · ${relDay(e.start)}${e.startTime && !e.allDay ? " " + fmtTime(e.startTime) : ""}`);
+  leave(e.start);
+}
 
 const HOUR = 48; // px per hour in week/day views
 const weekStart = () => prefs.get("weekStart", 1);
@@ -391,10 +436,12 @@ function agendaView(from) {
       h("h2.group-title", relDay(d), h("span.small.muted", " " + fmtDate(d, { weekday: "short", month: "short", day: "numeric" }))),
       h("div.list", evs.map((x) => {
         const e = x.ev;
-        return h("button.item.ag-item", { type: "button", onclick: () => editEvent(e, x.date, x.rdate), style: { "--ec": colorOf(e) } },
+        const row = h("button.item.ag-item", { type: "button", onclick: () => editEvent(e, x.date, x.rdate), style: { "--ec": colorOf(e) } },
           h("span.ag-bar"),
           h("div.meta", h("div.title", e.title || "(No title)"), h("div.sub", (e.allDay || !e.startTime ? "All day" : `${fmtTime(e.startTime)} – ${fmtTime(e.endTime)}`) + (e.location ? " · " + e.location : "") + (e.recur ? " · " + describeRule(e.recur) : ""))),
           h("span.small.muted", e.category || ""));
+        // "Send invite": this occurrence as a FreeMessenger card (not with the app lock on).
+        return canSend() ? h("div.ag-row", row, ibtn("chat", sendLabel("invite for “" + (e.title || "event") + "” "), () => sendInvite(e, x.date), "ag-send")) : row;
       }), ts.map((t) => h("button.item.ag-item", { type: "button", onclick: () => openTask(t) },
         h("span.tc-box", { style: { "--pc": PRIORITY[t.priority || 0].color }, html: t.done ? ico("check") : "" }),
         h("div.meta", h("div.title", { class: t.done ? "done" : "" }, t.title), h("div.sub", "Task" + (t.time ? " · " + fmtTime(t.time) : "") + (t.list && t.list !== "Inbox" ? " · @" + t.list : ""))))))));
@@ -452,12 +499,18 @@ export async function editEvent(e, occurrence, rdate) {
   const shift = (n) => { sd.value = addDays(sd.value, n); ed.value = addDays(ed.value, n); };
   const moveRow = h("div.row.wrap.move-row", h("span.small.muted", "Move:"), btn(null, "−1 day", () => shift(-1), "ghost sm"), btn(null, "+1 day", () => shift(1), "ghost sm"), btn(null, "+1 week", () => shift(7), "ghost sm"),
     btn(null, "−1 h", () => { st.value = hhmm(minutes(st.value) - 60); et.value = hhmm(minutes(et.value) - 60); }, "ghost sm"), btn(null, "+1 h", () => { st.value = hhmm(minutes(st.value) + 60); et.value = hhmm(minutes(et.value) + 60); }, "ghost sm"));
-  const body = h("div.stack.event-form", title, h("label.row", h("span.switch", allDay, h("i")), "All day"), times, moveRow,
+  // "Send invite": what the form shows now, as a FreeMessenger card (hidden with the app lock on).
+  const formEvent = () => ({ title: title.value.trim() || e.title, start: sd.value, end: ed.value || sd.value, allDay: allDay.checked, startTime: st.value, endTime: et.value, location: loc.value.trim() });
+  const inviteRow = canSend() ? h("div.row.wrap.invite-row", btn("chat", isPicking() ? "Send invite to chat" : "Send invite", () => sendInvite(formEvent(), occurrence), "ghost sm"),
+    h("span.small.muted", "Sends the title, time and place, not your notes.")) : null;
+  const body = h("div.stack.event-form", title, h("label.row", h("span.switch", allDay, h("i")), "All day"), times, moveRow, inviteRow,
     h("div.grid2", f("Repeat", h("div.stack", rep, ruleInfo)), f("Reminder", remind), f("Category", h("div", cat, dl)), f("Location", loc)),
     f("Colour", colors), f("Notes", notes),
     occurrence && e.recur ? h("p.small.muted", `This is the ${fmtDate(occurrence)} occurrence of a repeating event. Changes apply to the whole series.`) : null);
+  const offCmd = canSend() ? registerCommand({ id: "notes:send-invite", label: () => sendLabel("invite "), icon: "chat", keywords: ["messenger", "invite", "event", "share", "chat"], when: () => body.isConnected, run: () => sendInvite(formEvent(), occurrence) }) : () => {};
   const v = await dialog({ title: isNew ? "New event" : "Edit event", body, wide: true, actions: [
     isNew ? null : { label: "Delete", value: "delete", danger: true }, { label: "Cancel", value: null }, { label: "Save", value: "save", primary: true }].filter(Boolean) });
+  offCmd();
   if (v === "delete") {
     if (e.recur && occurrence) {
       const which = await dialog({ title: "Delete repeating event", body: "Delete only this occurrence, or every occurrence?", actions: [{ label: "Cancel", value: null }, { label: "All", value: "all", danger: true }, { label: "Only this one", value: "one", primary: true }] });

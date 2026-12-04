@@ -32,6 +32,7 @@ import { queueKey } from "../queue.js";
 import { readEmbeddedChapters } from "../chapfile.js";
 import { errorBox, emptyBox, vi, vbtn, paragraphs } from "../ui.js";
 import { addToCollection, shareDialog, downloadDialog, ratingButtons } from "./collections.js";
+import { syncedAt, videoCard, offerCard } from "../cards.js";
 
 const prefOpts = () => ({ quality: prefs.get("quality"), dataSaver: prefs.get("dataSaver") || device.lowEnd });
 const notFound = (msg) => { const e = new Error(msg); e.code = "notfound"; return e; };
@@ -669,7 +670,10 @@ export function watchPage({ source, id }, query, isCurrent) {
     else if (r.serverPos > MIN_RESUME) askResume = r.serverPos;
     // Chapters written in the description ("0:00 Intro") when the source has none.
     if (!(media.chapters && media.chapters.length) && info.description) { const ch = chaptersFromText(info.description); if (ch.length) media.chapters = ch; }
-    const at = +query.at || 0;
+    // "Start together" links (?at=, cards.js syncedAt): a plain epoch-ms time no
+    // more than an hour ahead or six hours behind; anything else is ignored.
+    const at = r.channel ? 0 : syncedAt(query.at);
+    if (!at && !r.channel && query.at != null && query.at !== "") toast("That “start together” time is out of date, so the video starts on its own.");
     // Channels: the start point is taken from the clock when the file is ready
     // (liveTune), not now, so slow loading doesn't leave the viewer behind.
     player.load(media, { startAt, askResume, autoplay: !at, liveTune: !!r.channel });
@@ -735,6 +739,8 @@ export function watchPage({ source, id }, query, isCurrent) {
 
   function drawInfo(r) {
     const { info } = r;
+    // Palette "Send this video in FreeMessenger" (cards.js); null for local / server / stream items.
+    offerCard(() => (info.noShare ? null : videoCard({ ...info.card, ep: info.ep }, profiles.current(), nav.player ? nav.player.time : 0)));
     const laterOn = () => S.later.has(info.card.source, info.card.id);
     const laterBtn = h("button.btn.ghost.sm", { type: "button", onclick: () => { const on = S.later.toggle(info.card); laterBtn.replaceChildren(vi(on ? "check" : "watchLater"), on ? "In Watch later" : "Watch later"); toast(on ? "Added to Watch later" : "Removed from Watch later"); haptic("select"); } },
       vi(laterOn() ? "check" : "watchLater"), laterOn() ? "In Watch later" : "Watch later");

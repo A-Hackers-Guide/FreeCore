@@ -1,5 +1,5 @@
 import { h, fmt, toast, pickFiles } from "../../core/core.js";
-import { S, archiveItem, nasaItem, commonsItem, peertubeItem, locItem, watchHref, resumeKey } from "../ctx.js";
+import { S, archiveItem, nasaItem, commonsItem, peertubeItem, locItem, watchHref, resumeKey, profiles } from "../ctx.js";
 import { htmlToText } from "../sources/net.js";
 import { externalHref } from "../safe.js";
 import { collectionTitle } from "../sources/archive.js";
@@ -9,6 +9,8 @@ import { itemMenu } from "./library.js";
 import { addToCollection, shareDialog, downloadDialog, ratingButtons } from "./collections.js";
 import { logButton } from "./diary.js";
 import { addToQueue, canQueue } from "../queueui.js";
+import { videoCard, sendCard, sendLabel, offerCard } from "../cards.js";
+import { isPicking } from "../../core/messenger.js";
 
 // Rate / Save to collection / Share (with QR) / Download for offline.
 function moreActions(card, { download = true, ep = "" } = {}) {
@@ -18,6 +20,7 @@ function moreActions(card, { download = true, ep = "" } = {}) {
     canQueue(card) ? h("button.btn.ghost", { type: "button", onclick: () => addToQueue({ ...card, ep }) }, vi("playlistAdd"), "Add to queue") : null,
     h("button.btn.ghost", { type: "button", onclick: (e) => addToCollection(e, { ...card, ep }) }, vi("playlistAdd"), "Save"),
     h("button.btn.ghost", { type: "button", onclick: () => shareDialog(info, 0) }, vi("share"), "Share"),
+    sendButton(card),
     download ? h("button.btn.ghost", { type: "button", onclick: async (e) => {
       const b = e.currentTarget; b.disabled = true;
       try { const { resolveMedia } = await import("./watch.js"); await downloadDialog(await resolveMedia(card.source, card.id, ep ? { ep } : {})); } catch (err) { toast(err.message || "Can't download this video."); } finally { b.disabled = false; }
@@ -25,6 +28,15 @@ function moreActions(card, { download = true, ep = "" } = {}) {
     ratingButtons(resumeKey(card.source, card.id, ep)),
     logButton(card, ep),
   ];
+}
+
+// "Send in FreeMessenger" (a video card), or "Send to chat" while FreeMessenger
+// is choosing. Hidden when the item can't be a card (cards.js cardBlocked).
+function sendButton(card) {
+  const make = () => videoCard(card, profiles.current());
+  offerCard(make);
+  if (!make()) return null;
+  return h("button.btn" + (isPicking() ? ".primary" : ".ghost"), { type: "button", dataset: { card: "video" }, onclick: () => sendCard(make()) }, vi("chat"), sendLabel());
 }
 
 function laterButton(card) {

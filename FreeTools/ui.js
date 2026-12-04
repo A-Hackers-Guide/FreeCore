@@ -1,7 +1,9 @@
 // Shared UI pieces for FreeTools' tools: form controls, result rows, copy /
 // share, file drop zones and alarm sounds. Built on core's h() and tokens.
-import { h, icon, toast, sendToMessenger, downloadBlob, pickFiles, haptic, rangeFill } from "../core/core.js";
+import { h, icon, toast, sendToMessenger, downloadBlob, pickFiles, haptic, rangeFill, registerCommand } from "../core/core.js";
+import { isPicking } from "../core/messenger.js";
 import { formatNumber } from "./lib/expr.js";
+import { sendResult, sendLabel } from "./cards.js";
 
 export const ic = (n) => h("span.ic", { html: icon(n), "aria-hidden": "true" });
 // `attrs` (optional) adds e.g. { "aria-label": "Download page 3" } for buttons whose text is short.
@@ -67,10 +69,16 @@ export const copyBtn = (get, label = "Copy", cls = "ghost sm") => btn("check", l
 // Copy · Share · FreeMessenger for a text result.
 export function shareRow(get, { title = "FreeTools" } = {}) {
   const text = () => String(typeof get === "function" ? get() : get || "");
-  return h("div.row.wrap.share-row",
+  // "Send result" (cards.js): a result card for a short result, with the tool's
+  // inputs when that tool allows share links; "Send to chat" in pick mode.
+  const send = btn("chat", sendLabel(), (e) => sendResult(e.currentTarget, text()), (isPicking() ? "primary" : "ghost") + " sm", { "data-card": "result" });
+  const row = h("div.row.wrap.share-row",
     copyBtn(text),
     navigator.share ? btn("share", "Share", async () => { try { await navigator.share({ title, text: text() }); } catch {} }, "ghost sm") : null,
-    btn("chat", "Send in FreeMessenger", () => sendToMessenger({ text: text() }), "ghost sm"));
+    send);
+  registerCommand({ id: "tools:card", icon: "chat", keywords: ["result", "message", "chat", "friend", "send", "share", "pick"],
+    label: () => (isPicking() ? "Send this result to chat" : "Send this result in FreeMessenger"), when: () => row.isConnected && !!text(), run: () => sendResult(send, text()) });
+  return row;
 }
 // A result line: label, big value, copy on click.
 export function kv(label, value, { big = false, mono = false, copy = true } = {}) {

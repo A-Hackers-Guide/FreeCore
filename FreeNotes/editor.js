@@ -15,6 +15,29 @@ import { openSketch, recordVoice, canRecord } from "./media.js";
 import { saveAsTemplate } from "./templates.js";
 import { lineDiff, compact, diffStats } from "./diff.js";
 import { exportNoteMd, exportNoteTxt, printNote, shareNote, noteToMarkdown } from "./io.js";
+import { noteCard } from "./msgcard.js";
+import { canSend, sendCard, sendLabel } from "./calendar.js";
+import { isPicking, registerCommand } from "../core/core.js";
+
+// Notes stay on this device: sending one is always a copy of its text, and the
+// user chooses how much. The card (msgcard.js noteCard) carries only the title
+// and first line and opens the receiver's own notes list; the whole text goes as
+// a plain message (not in pick mode: a chat card can't carry it).
+export async function sendNoteDialog(note) {
+  if (!canSend() || note.locked) return;
+  const card = noteCard({ ...note, body: bodyOf(note) ?? "" });
+  if (!card) { toast("This note can't be sent."); return; }
+  const picking = isPicking();
+  const v = await dialog({
+    title: sendLabel("“" + card.title + "” "),
+    body: h("div.stack",
+      h("p", "Your notes stay on this device. This sends a copy of the text you choose; the note itself isn't shared or linked."),
+      h("div.card.note-card-preview", h("strong", card.title), card.subtitle ? h("div.small.muted", card.subtitle) : null)),
+    actions: [{ label: "Cancel", value: null }, picking ? null : { label: "Whole note as text", value: "text" }, { label: "Title and first line", value: "card", primary: true }].filter(Boolean),
+  });
+  if (v === "card") sendCard(card);
+  else if (v === "text") sendToMessenger({ text: noteToMarkdown(note, { frontMatter: false }).slice(0, 6000) });
+}
 import { slashMenu } from "./slash.js";
 import { outliner } from "./outliner.js";
 import { linkFirstMention, moveBlockLines } from "./outline.js";
@@ -798,11 +821,12 @@ export function noteEditor(note, { onBack } = {}) {
     { label: mode === "outline" ? "Leave outline mode" : "Outline mode", icon: "outline", onclick: () => setMode(mode === "outline" ? prefs.get("mode", "edit") : "outline") },
     "-",
     { label: "Share…", icon: "share", onclick: () => flush().then(() => shareNote(note)) },
-    { label: "Send in FreeMessenger", icon: "chat", onclick: () => {
+    // FreeMessenger: notes stay on this device, so the user picks what text goes (sendNoteDialog). Not offered with the app lock on.
+    canSend() ? { label: sendLabel() + "…", icon: "chat", onclick: () => {
       // Round 7: the text would travel in a link and stay in the browser history
       if (note.locked) { toast("A locked note's text isn't sent as a link. Use Share or Copy as Markdown instead."); return; }
-      flush().then(() => sendToMessenger({ text: noteToMarkdown(note, { frontMatter: false }).slice(0, 6000) }));
-    } },
+      flush().then(() => sendNoteDialog(note));
+    } } : null,
     { label: "Copy as Markdown", icon: "copy", onclick: () => navigator.clipboard.writeText(noteToMarkdown(note, { frontMatter: false })).then(() => toast("Copied."), () => toast("Couldn't copy.")) },
     { label: "Download .md", icon: "download", onclick: () => flush().then(() => exportNoteMd(note)) },
     { label: "Download .txt", icon: "download", onclick: () => flush().then(() => exportNoteTxt(note)) },
@@ -815,6 +839,9 @@ export function noteEditor(note, { onBack } = {}) {
     { label: note.archived ? "Unarchive" : "Archive", icon: "archive", onclick: async () => { note.archived = !note.archived; await saveNote(note, { touch: false }); toast(note.archived ? "Archived." : "Back in your notes."); } },
     { label: "Move to trash", icon: "delete", danger: true, onclick: async () => { await flush(); await trashNote(note); toast("Moved to trash. Restore it within 30 days.", { action: "Undo", onAction: async () => { note.trashed = null; await saveNote(note, { touch: false }); go("#/note/" + note.id); } }); onBack ? onBack(true) : go("#/notes"); } },
   ]));
+  // One palette entry, always for the editor that's open (another editor replaces it; `when` hides a closed one).
+  registerCommand({ id: "notes:send-note", label: () => sendLabel("this note ") + "…", icon: "chat", keywords: ["messenger", "message", "chat", "share", "card"],
+    when: () => root.isConnected && canSend() && !note.locked, run: () => flush().then(() => sendNoteDialog(note)) });
   const folderChip = h("button.chip.small.folder-chip", { type: "button", onclick: () => moveToFolder(note), title: "Folder" }, h("span", { html: ico("folder"), style: "display:contents" }), note.folder || "No folder");
   // Our own saves (every pause while typing) only refresh the side panel after
   // a quiet moment: rebuilding backlinks + mentions over 5k notes each time was the

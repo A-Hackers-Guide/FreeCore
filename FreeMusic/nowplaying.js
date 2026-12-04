@@ -5,7 +5,8 @@ import * as P from "./player.js";
 import { on, onWhile, store, isStream, isSpoken, snapshot, plural, hrefFor } from "./store.js";
 import { getLyrics, lyricsSearch, setLyricsChoice, asksBeforeLookup } from "./sources.js";
 import { albumKey, playlists } from "./library.js";
-import { artBox, likeButton, toggleLike, trackRow, trackMenu, addToPlaylist, emptyState, errorState, sortable, refocus, chunked, btn, go } from "./ui.js";
+import { artBox, likeButton, toggleLike, trackRow, trackMenu, addToPlaylist, emptyState, errorState, sortable, refocus, chunked, btn, go, sendTrack, sendLabel } from "./ui.js";
+import { trackCard } from "./msgcard.js";
 import { canPiP, openPiP } from "./pip.js";
 import { startRadio } from "./radiofrom.js";
 import { stars } from "./ratings.js";
@@ -210,6 +211,8 @@ export function nowPage(query) {
   const speedB = h("button.btn.ghost.sm.speed", { type: "button", "aria-label": "Playback speed", onclick: (e) => speedMenu(e) });
   const sleepB = iconBtn("sleep", "Sleep timer", (e) => sleepMenu(e));
   const vizB = iconBtn("equalizer", "Visualizer (right-click for styles)", () => toggleViz());
+  // FreeMessenger card for what's playing; hidden for your own files and web streams (no card).
+  const sendB = iconBtn("chat", sendLabel(), () => sendTrack(P.player.current), "msg-send");
   vizB.addEventListener("contextmenu", (e) => { e.preventDefault(); vizStyleMenu(e, () => { if (vizOn) { viz.stop(); applyViz(); } }); });
   const eqB = iconBtn("tune", "Equalizer", () => openEQ());
   // A-B repeat: tap at A, tap at B, tap again to clear.
@@ -229,7 +232,7 @@ export function nowPage(query) {
     bg,
     h("div.np-main",
       h("div.np-top", iconBtn("back", "Close", () => (history.length > 1 ? history.back() : go("#/"))), h("span.np-from.muted.small"),
-        h("div.row.np-top-actions", iconBtn("car", "Car mode (C)", () => go("#/car"), "hide-xs"), canPiP() ? iconBtn("pip", "Mini player window (P)", () => openPiP()) : null, iconBtn("more", "More options", (e) => playerMenu(e)))),
+        h("div.row.np-top-actions", iconBtn("car", "Car mode (C)", () => go("#/car"), "hide-xs"), canPiP() ? iconBtn("pip", "Mini player window (P)", () => openPiP()) : null, sendB, iconBtn("more", "More options", (e) => playerMenu(e)))),
       stage,
       h("div.np-meta", h("div.grow", titleEl, subEl, onAirLine(), starSlot, noteSlot), likeSlot),
       h("div.np-seekrow", timeEl, wave.el, durEl),
@@ -274,6 +277,7 @@ export function nowPage(query) {
       t.album && ah && !(isSpoken(t) && t.artist === t.album) ? h("span.muted", " · ") : null, t.album && ah ? h("a", { href: ah }, t.album) : null);
     page.querySelector(".np-from").textContent = { radio: "Live radio", archive: "Internet Archive", local: "Your library", podcast: "Podcast", book: "Audiobook · LibriVox" }[t.kind] || "Web stream";
     clear(likeSlot).append(likeOrMark(t, "lg2"));
+    sendB.hidden = !trackCard(t);
     clear(starSlot).append(!isStream(t) && !isSpoken(t) ? stars(t, { size: "sm" }) : "");
     drawNote();
     wave.load(t);

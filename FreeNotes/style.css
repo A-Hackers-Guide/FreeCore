@@ -384,6 +384,13 @@ mark { background: color-mix(in srgb, #ffd43b 60%, transparent); color: inherit;
 .now-line::before { content: ""; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: #e5484d; }
 .agenda { display: grid; gap: 4px; max-width: 900px; }
 .ag-item { position: relative; }
+/* FreeMessenger "Send invite" next to an agenda event (calendar.js) */
+.ag-row { display: flex; align-items: center; gap: 4px; }
+.ag-row > .ag-item { flex: 1; min-width: 0; }
+.ag-row > .ag-send { flex: none; }
+.invite-row { align-items: center; gap: 8px; }
+.invite-view .invite-title { margin: 0; overflow-wrap: anywhere; }
+.invite-view p { margin: 0; overflow-wrap: anywhere; }
 .ag-bar { width: 4px; align-self: stretch; border-radius: 2px; background: var(--ec, var(--accent)); flex: none; }
 .ag-day.today .group-title { color: var(--accent); }
 .ag-item .title.done { text-decoration: line-through; color: var(--muted); }

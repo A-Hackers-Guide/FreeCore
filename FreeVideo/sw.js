@@ -5,7 +5,7 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freevideo",
-  version: 10,
+  version: 11,
   shell: [
     "./", "index.html", "style.css", "manifest.webmanifest", "icon.svg",
     "icons/continue.svg", "icons/search.svg", "icons/download.svg", "icons/library.svg",
@@ -17,7 +17,7 @@ freecoreSW({
     "timeline.js", "editor.js", "diary.js", "subedit.js", "scenes.js", "tools.js", "vr360.js", "pagekeys.js",
     "robust.js", "overlays.js", "tour.js", "vgrid.js",
     "study.js", "queue.js", "queueui.js", "chapfile.js", "remote.js",
-    "thumbs.js", "resilience.js", "textcodec.js", "safe.js",
+    "thumbs.js", "resilience.js", "textcodec.js", "safe.js", "cards.js",
     "allow.js", "tonight.js", "groups.js", "insights.js", "bookmarks.js", "dlqueue.js", "quick.js",
     "sources/net.js", "sources/archive.js", "sources/nasa.js", "sources/jellyfin.js", "sources/commons.js", "sources/peertube.js", "sources/loc.js", "sources/classics.js", "sources/festival.js",
     "pages/home.js", "pages/browse.js", "pages/search.js", "pages/library.js", "pages/server.js",

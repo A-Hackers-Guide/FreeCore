@@ -342,3 +342,27 @@ export function parseLaunch(search) {
   const name = text((q.get("title") || q.get("text") || "").replace(/https?:\/\/\S+/g, ""), 80);
   return name ? { search: name } : null;
 }
+
+// The same forecast link in the address's hash: "#/?lat=..&lon=..&name=.."
+// (FreeMessenger cards, msgcard.js, can only carry a hash route). Only the
+// Today route and only coordinates (checked like parseLaunch) → { place } | null.
+export function parseHashLaunch(hash) {
+  if (typeof hash !== "string" || hash.length > 4000) return null;
+  const m = /^#\/?\?(.*)$/.exec(hash);
+  if (!m) return null;
+  let q;
+  try { q = new URLSearchParams(m[1]); } catch { return null; }
+  if (q.get("lat") == null && q.get("lon") == null) return null;
+  const ll = latLon(q.get("lat"), q.get("lon"));
+  return ll ? { place: { lat: ll.lat, lon: ll.lon, name: text(q.get("name"), 120) } } : null;
+}
+// What's left of ?… once a launch link has been read: only FreeMessenger's
+// pick parameters (?pick=1&return=messenger&pid=…), so clearing the launch
+// query never ends pick mode, whichever of the two runs first.
+export function keepPickParams(search) {
+  let q;
+  try { q = new URLSearchParams(typeof search === "string" ? search.slice(0, 4000) : ""); } catch { return ""; }
+  const pid = q.get("pid") || "";
+  if (q.get("pick") !== "1" || q.get("return") !== "messenger" || !/^[A-Za-z0-9_-]{16,64}$/.test(pid)) return "";
+  return "?pick=1&return=messenger&pid=" + pid;
+}

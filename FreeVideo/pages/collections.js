@@ -2,7 +2,8 @@
 // details pages: save to collection, share at a timestamp (with QR code),
 // download for offline, thumbs up/down.
 import { h, fmt, toast, menu, dialog, promptDialog, confirmDialog, haptic, storageInfo, shareOrCopy, sendToMessenger, downloadBlob, pickFiles } from "../../core/core.js";
-import { S, appURL, watchPath, watchHref, resumeKey } from "../ctx.js";
+import { S, appURL, watchPath, watchHref, resumeKey, profiles } from "../ctx.js";
+import { videoCard, sendCard, sendLabel } from "../cards.js";
 import * as local from "../local.js";
 import { smartCollections, exportCollections, parseCollectionsImport, mergeCollections } from "../extras.js";
 import * as dl from "../downloads.js";
@@ -205,7 +206,13 @@ export function shareDialog(info, t = 0) {
       t > 5 ? h("label.row.setting", h("span.grow", "Start at " + fmt.time(t)), h("span.switch", withTime, h("i"))) : null,
       link, qr, h("p.muted.small.center", "Scan with a phone to keep watching there (same spot, if “Start at” is on).")),
     actions: [
-      { label: "FreeMessenger", value: () => sendToMessenger({ text: info.title + (withTime.checked && t > 5 ? ` (from ${fmt.time(t)})` : ""), url: link.value }) },
+      { label: sendLabel() === "Send to chat" ? "Send to chat" : "FreeMessenger", value: () => {
+        // A video card (item page, or the player at "Start at"); text + link for what can't be a card.
+        const card = videoCard(info, profiles.current(), withTime.checked && t > 5 ? t : 0);
+        if (card) sendCard(card);
+        else if (sendLabel() === "Send to chat") toast("This video can't be sent to a chat.");
+        else sendToMessenger({ text: info.title + (withTime.checked && t > 5 ? ` (from ${fmt.time(t)})` : ""), url: link.value });
+      } },
       { label: "Copy link", value: () => { navigator.clipboard && navigator.clipboard.writeText(link.value).then(() => toast("Link copied")).catch(() => toast("Couldn't copy")); } },
       { label: "Share…", primary: true, value: () => shareOrCopy({ title: info.title + " — FreeVideo", text: info.title, url: link.value }) },
     ],

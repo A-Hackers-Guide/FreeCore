@@ -4,7 +4,7 @@
 import { registerCommand, toast, pickFiles, shareOrCopy, sendToMessenger } from "../core/core.js";
 import * as P from "./player.js";
 import { isSpoken, isStream, hrefFor, store } from "./store.js";
-import { toggleLike, go } from "./ui.js";
+import { toggleLike, go, sendTrack } from "./ui.js";
 import { openEQ } from "./nowplaying.js";
 import { openKaraoke, openAmbient } from "./karaoke.js";
 import { canPiP, openPiP } from "./pip.js";
@@ -107,7 +107,8 @@ add({ id: "radiofrom", label: "Start radio from this song", icon: "radio", keywo
 add({ id: "bookmark", label: "Bookmark this spot", icon: "bookmark", key: "B", keywords: ["podcast", "audiobook"], run: need(() => bookmarkNow()) });
 add({ id: "chapters", label: "Chapters of this episode", icon: "listView", keywords: ["podcast", "audiobook", "chapter marks"], run: need(() => chaptersSheet()) });
 add({ id: "share", label: "Share what's playing", icon: "share", run: need(() => { const t = P.player.current, href = hrefFor(t); shareOrCopy({ title: t.title, text: `${t.title}${t.artist ? " · " + t.artist : ""}`, url: href ? location.origin + location.pathname + href : "" }); }) });
-add({ id: "messenger", label: "Send what's playing in FreeMessenger", icon: "chat", keywords: ["message", "text", "friend"], run: need(() => { const t = P.player.current, href = hrefFor(t); sendToMessenger({ text: `Listening to ${t.title}${t.artist && !isStream(t) ? " · " + t.artist : ""}`, url: href && t.kind !== "local" ? location.origin + location.pathname + href : "" }); }) });
+// A FreeMessenger card (msgcard.js); your own files have none (the toast explains). In pick mode it goes back to the chat.
+add({ id: "messenger", label: "Send what's playing in FreeMessenger", icon: "chat", keywords: ["message", "text", "friend", "chat", "card", "station", "song"], run: need(() => sendTrack(P.player.current)) });
 
 add({ id: "note", label: "Add / edit a note for this song", icon: "edit", keywords: ["notes", "memo", "comment", "chords"], run: need(() => import("./notes.js").then((m) => m.editNote(P.player.current))) });
 add({ id: "resetcount", label: "Reset this song's play count", icon: "history", keywords: ["plays", "most played", "zero"], run: need(() => import("./notes.js").then((m) => { m.resetPlayCount([P.player.current.id]); toast("Play count reset."); })) });

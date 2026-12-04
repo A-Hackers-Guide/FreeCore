@@ -566,7 +566,7 @@ export async function install(app) { return installGuide(metaOf(app), ui()); }
 
 export function registerSW(url = "sw.js") {
   if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
-  addEventListener("load", () => {
+  const go = () => {
     navigator.serviceWorker.register(url).then((reg) => {
       reg.addEventListener("updatefound", () => {
         const nw = reg.installing;
@@ -575,7 +575,9 @@ export function registerSW(url = "sw.js") {
         });
       });
     }).catch(() => {});
-  });
+  };
+  // Apps that boot after the page's load event (slow imports) would otherwise never register.
+  if (document.readyState === "complete") go(); else addEventListener("load", go);
 }
 
 /* ----------------------------------------------------------- shortcuts */

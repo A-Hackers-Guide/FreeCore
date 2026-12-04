@@ -10,6 +10,7 @@ import { dayRange } from "./model.js";
 import * as places from "./places.js";
 import { dayKind, kindLabel } from "./precip.js";
 import { makeCycler } from "./tvcycle.js";
+import { sendWeather, sendLabel } from "./home.js";
 
 function clockTicker(el, tz, withDate) {
   const tick = () => {
@@ -47,6 +48,8 @@ export function tvPage(place, s) {
     h("div.tv-days", Array.from({ length: 7 }, (_, k) => d0 + k).filter((d) => d < dl.time.length).map((d, k) => h("a.tv-day", { href: "#/day/" + k, tabindex: "0" },
       h("span", k ? tDay(dl.time[d], tz) : "Today"), wxIcon(dl.weather_code[d], true), h("span.lo", T(dl.temperature_2m_min[d])), rangeBar(dl.temperature_2m_min[d], dl.temperature_2m_max[d], min, max), h("span.hi", T(dl.temperature_2m_max[d]))))),
     h("div.tv-actions", h("a.btn", { href: "#/full" }, "Full forecast"), h("a.btn", { href: "#/places" }, "Places"), h("a.btn", { href: "#/radar" }, "Radar"), h("a.btn", { href: "#/maps" }, "Wind map"), h("a.btn", { href: "#/ambient" }, "Ambient clock"), h("button.btn", { type: "button", onclick: () => places.step(1) }, "Next place"),
+      // FreeMessenger card for this place ("Send to chat" when FreeMessenger is choosing).
+      h("button.btn.wx-send", { type: "button", onclick: () => sendWeather(place, s) }, sendLabel("")),
       places.all().length > 1 ? toggleBtn("tvCycle", false, "Cycle places", () => tvCycle(el)) : null,
       toggleBtn("tvDim", true, "Dim at night", () => tvDim(el, tz))),
     h("p.tv-upd", updated(s.t, s))));

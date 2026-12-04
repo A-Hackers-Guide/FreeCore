@@ -5,7 +5,9 @@ import { store, history as hist, favStations, liked, onWhile, stationTrack, norm
 import { libraryTracks, albumsOf, albumKey, playlists, exportPlaylist, importPlaylistFile } from "./library.js";
 import { searchTracks } from "./libindex.js";
 import { trendingStations, searchStations, archiveSearch, archiveText, archiveItem, archiveDetails, SHELVES, ARCHIVE_SORTS, GENRES } from "./sources.js";
-import { trackList, tile, stationTile, stationList, emptyState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, addToPlaylist, playlistArt, totalTime, sortable, refocus, errorState, friendly, go } from "./ui.js";
+import { trackList, tile, stationTile, stationList, emptyState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, addToPlaylist, playlistArt, totalTime, sortable, refocus, errorState, friendly, go, sendCard, sendLabel, sendPlaylist } from "./ui.js";
+import { albumCard } from "./msgcard.js";
+import { registerCommand, isPicking } from "../core/core.js";
 import { download, canDownload } from "./offline.js";
 import { startRadio } from "./radiofrom.js";
 // Loaded on first use, not with the home screen.
@@ -259,6 +261,9 @@ export function archiveAlbumPage({ id }) {
     if (a.collection.includes("etree")) return (await import("./concerts.js")).concertBody(a);
     const tracks = a.tracks;
     const desc = a.description;
+    // FreeMessenger card for this album (a button, the menu, and the palette while this page is open).
+    const card = albumCard(a);
+    if (card) registerCommand({ id: "music:send-album", label: () => sendLabel("this album "), icon: "chat", keywords: ["messenger", "message", "chat", "share"], when: () => page.isConnected, run: () => sendCard(card) });
     return h("div",
       h("a.back-link", { href: "#/", onclick: (e) => { if (history.length > 1) { e.preventDefault(); history.back(); } } }, h("span", { html: icon("back"), style: "display:contents" }), "Back"),
       h("div.hero",
@@ -273,12 +278,13 @@ export function archiveAlbumPage({ id }) {
             btn("shuffle", "Shuffle", () => P.setQueue(tracks, 0, { shuffle: true })),
             btn("queue", "Add to queue", () => P.addToQueue(tracks), "ghost"),
             btn("playlistAdd", "Save to playlist", () => addToPlaylist(tracks), "ghost"),
+            card ? btn("chat", isPicking() ? "Send to chat" : "Send in FreeMessenger", () => sendCard(card), isPicking() ? "primary msg-send" : "ghost msg-send") : null,
             iconBtn("more", "More", (e) => menu(e, [
               { label: "Download album for offline", icon: "download", onclick: () => download(tracks) },
               { label: "Start radio from this album", icon: "radio", onclick: () => startRadio(tracks[0]) },
               { label: "Like all songs", icon: "heart", onclick: () => { const have = new Set(liked.all().map((t) => t.id)); const add = tracks.filter((t) => !have.has(t.id)); liked.set([...add.map((t) => ({ ...t, likedAt: Date.now() })), ...liked.all()]); toast(add.length ? `Added ${plural(add.length, "song")} to Liked songs.` : "All of these are already liked."); } },
               { label: "Share", icon: "share", onclick: () => shareOrCopy({ title: a.title, text: `${a.title}${a.creator ? " by " + a.creator : ""}`, url: location.origin + location.pathname + "#/album/" + encodeURIComponent(a.id) }) },
-              { label: "Send in FreeMessenger", icon: "chat", onclick: () => sendToMessenger({ text: `${a.title}${a.creator ? " by " + a.creator : ""}`, url: location.origin + location.pathname + "#/album/" + encodeURIComponent(a.id) }) },
+              { label: sendLabel(), icon: "chat", onclick: () => sendCard(albumCard(a)) },
               { label: "Open on archive.org", icon: "link", onclick: () => window.open(archiveDetails(a.id), "_blank", "noopener") },
             ]))) : null)),
       desc ? h("details.desc", h("summary", "About this recording"), h("p.pre", desc), a.license ? h("p.small", h("a", { href: a.license, target: "_blank", rel: "noopener noreferrer" }, "License")) : null) : null,
@@ -341,6 +347,7 @@ export function playlistPage({ id }) {
     const typing = bar.el.contains(document.activeElement) ? document.activeElement : null;
     const p = await playlists.get(id);
     if (!p) { clear(page).append(emptyState("playlist", "Playlist not found", "It may have been deleted.", h("a.btn", { href: "#/playlists" }, "All playlists"))); return; }
+    registerCommand({ id: "music:send-playlist", label: () => sendLabel("this playlist "), icon: "chat", keywords: ["messenger", "message", "chat", "share"], when: () => page.isConnected, run: () => sendPlaylist(p.name, p.tracks) });
     const more = iconBtn("more", "Playlist options", (e) => menu(e, [
       { label: "Add to queue", icon: "queue", onclick: () => p.tracks.length && P.addToQueue(p.tracks) },
       { label: "Rename", icon: "edit", onclick: async () => { const n = await promptDialog("Rename playlist", { label: "Name", value: p.name }); if (n != null && n.trim()) playlists.rename(p.id, n); } },
@@ -352,7 +359,7 @@ export function playlistPage({ id }) {
       { label: "Share as a link", icon: "share", onclick: () => import("./share.js").then((m) => m.sharePlaylist(p.name, p.tracks)) },
       { label: "Playback settings…", icon: "tune", onclick: () => playlistSettings(p) },
       { label: p.coverId ? "Change cover…" : "Make a cover…", icon: "photo", onclick: () => import("./cards.js").then((m) => m.coverMaker(p)) },
-      { label: "Send list in FreeMessenger", icon: "chat", onclick: () => sendToMessenger({ text: `${p.name}:\n` + p.tracks.slice(0, 40).map((t) => `${t.title} · ${t.artist || ""}`).join("\n") }) },
+      { label: sendLabel(), icon: "chat", onclick: () => sendPlaylist(p.name, p.tracks) },
       p.tracks.some(canDownload) ? { label: "Download for offline", icon: "download", onclick: () => download(p.tracks) } : null,
       "-",
       { label: "Delete playlist", icon: "delete", danger: true, onclick: async () => { if (await confirmDialog(`Delete "${p.name}"?`, "The songs themselves aren't deleted.", "Delete", true)) { await playlists.remove(p.id); go("#/playlists"); } } },
@@ -421,7 +428,7 @@ export function likedPage() {
           { label: "Save as a playlist…", icon: "playlistAdd", onclick: () => tracks.length && addToPlaylist(tracks) },
           { label: "Export as M3U", icon: "download", onclick: () => exportPlaylist("Liked songs", tracks, "m3u") },
           { label: "Export as JSON", icon: "download", onclick: () => exportPlaylist("Liked songs", tracks, "json") },
-          { label: "Send list in FreeMessenger", icon: "chat", onclick: () => sendToMessenger({ text: "My liked songs:\n" + tracks.slice(0, 40).map((t) => `${t.title} · ${t.artist || ""}`).join("\n") }) },
+          { label: sendLabel(), icon: "chat", onclick: () => sendPlaylist("Liked songs", tracks) },
         ]))] }),
       tracks.length > 5 ? bar.el : null,
       listBox);

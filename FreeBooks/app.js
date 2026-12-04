@@ -31,6 +31,7 @@ import { startSelect } from "./libview.js";
 import { importFonts } from "./fonts.js";
 import { CURATED } from "./sources.js";
 import { emptyState, go, readHref } from "./ui.js";
+import { cardCommand } from "./cards.js";
 import { vocabPage, flashcards } from "./vocab.js";
 import { wikisourcePage, pasteDialog } from "./wikisource.js";
 import { importClippingsDialog } from "./clippings.js";
@@ -172,6 +173,7 @@ cmd("randompage", "Open one of my books at a random page", "book", () => randomP
 cmd("profiles", "Profiles (family & kids)", "person", () => profilesDialog(), ["family", "child", "user", "account"]);
 cmd("fonts", "Add a reading font from this device", "textsize", () => importFonts(), ["font", "ttf", "otf", "woff"]);
 cmd("audio", "Audiobook: play / pause", "podcast", () => audioToggle(), ["librivox", "listen"]);
+registerCommand(cardCommand()); // "Send this book in FreeMessenger" / "…to chat" on a book page
 registerCommand({ id: "books:audiostop", label: "Stop the audiobook", icon: "stop", run: () => stopAudio(), when: () => !!audioCurrent(), keywords: ["books", "librivox"] });
 registerCommand({ id: "books:profile-switch", input: true, label: (q) => `Switch to profile "${q}"`, run: (q) => { const p = profiles().find((x) => x.name.toLowerCase().startsWith(q.trim().toLowerCase())); if (p) switchProfile(p.id); else toast("No profile called " + q); }, when: () => profiles().length > 1, keywords: ["books"] });
 registerCommand({ id: "books:search-input", input: true, label: (q) => `Search free books for "${q}"`, run: (q) => go("#/search?q=" + encodeURIComponent(q.trim())), keywords: ["books"] });

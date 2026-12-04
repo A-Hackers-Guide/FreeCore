@@ -5,6 +5,7 @@ import { h, icon, toast, dialog, fmt, clamp, downloadBlob, sendToMessenger, hash
 import { store, allHighlights, allBooks, saveHighlight, today } from "./store.js";
 import { visible } from "./profiles.js";
 import { emptyState, btn, go, bookHref, cover, plural } from "./ui.js";
+import { quoteCard as chatQuoteCard, sendCard, sendLabel } from "./cards.js";
 
 const STEPS = [1, 3, 7, 14, 30, 60, 120, 240]; // days until the next showing
 const srsAll = () => store.get("srs", {});
@@ -171,9 +172,9 @@ export function quoteCardDialog(text, book = {}, note = "") {
   const blob = () => new Promise((r) => canvas.toBlob(r, "image/png"));
   const qText = `"${text}"\n— ${book.title || ""}${book.author ? ", " + book.author : ""}`;
   dialog({ title: "Quote card", wide: true, body: h("div.stack", holder, seg, h("p.small.muted", "Made on this device. FreeMessenger gets the quote as text; use Share or Save to send the image.")),
-    actions: [{ label: "Close" }, { label: "Send in FreeMessenger", value: "msg" }, { label: "Save", value: "save" }, { label: "Share", value: "share", primary: true }] }).then(async (v) => {
+    actions: [{ label: "Close" }, { label: sendLabel(), value: "msg" }, { label: "Save", value: "save" }, { label: "Share", value: "share", primary: true }] }).then(async (v) => {
     if (v === "save") downloadBlob(await blob(), name);
-    else if (v === "msg") sendToMessenger({ text: qText });
+    else if (v === "msg") sendCard(chatQuoteCard(text, book), qText); // a quote card for catalogue books (cards.js), else text
     else if (v === "share") {
       const f = new File([await blob()], name, { type: "image/png" });
       if (navigator.canShare && navigator.canShare({ files: [f] })) navigator.share({ files: [f], text: qText }).catch(() => {});

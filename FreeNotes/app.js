@@ -9,7 +9,7 @@ import { h, shell, makeRouter, boot, shortcut, extraSettings, registerCommand, t
 import { state, prefs, load, on, newNote, saveNote, wipeAll, newTask } from "./store.js";
 import { notesPage, notesView, notesMounted } from "./notes.js";
 import { tasksPage, openTask, VIEWS, deleteListDialog } from "./tasks.js";
-import { calendarPage, editEvent } from "./calendar.js";
+import { calendarPage, editEvent, openInvite } from "./calendar.js";
 import { searchPage, watchPage, openDaily, startReminders, askNotifications, carryOverNow, rolloverSettings } from "./views.js";
 import { comfortDialog, applyComfort } from "./comfort.js";
 import { runCodeAllowed, setRunCode } from "./runner.js";
@@ -153,7 +153,8 @@ router
   .add("/tasks/list/:name", (p) => tasksPage({ view: "list", name: p.name }))
   .add("/tasks/tag/:name", (p) => tasksPage({ view: "tag", name: p.name }))
   .add("/tasks/:view", (p) => tasksPage(p))
-  .add("/calendar", (p, q) => calendarPage({}, q))
+  // #/calendar?add=<invite> (a FreeMessenger event card): asks before saving anything.
+  .add("/calendar", (p, q) => { if (q.add) openInvite(q.add); return calendarPage({}, q); })
   .add("/calendar/:mode", (p, q) => calendarPage(p, q))
   .add("/journal", (p, q) => journalPage({}, q))
   .add("/journal/:date", (p) => journalPage(p, {}))
