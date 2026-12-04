@@ -170,7 +170,7 @@ export default {
         }
       },
       serialize: () => ({ secret: st.secret, hist: st.hist.map((h) => ({ guess: h.guess })), entry: st.entry, sel: st.sel, hints: st.hints, revealed: st.revealed, remaining: st.remaining }),
-      get debug() { return { secret: st.secret.slice(), hist: st.hist, entry: st.entry.slice() }; },
+      get debug() { return { secret: st.secret.slice(), hist: st.hist, entry: st.entry.slice(), done, tray: Array.from({ length: K }, (_, s) => trayPos(s)), btns }; },
       draw(g) { drawAll(g); },
     };
 

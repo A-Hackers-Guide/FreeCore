@@ -144,11 +144,11 @@ function randomLayout(rng, count) {
   return ps;
 }
 
-// → { pieces, par } with par inside the difficulty's range (Hard: the hardest found). Deterministic.
+// → { pieces, par } with par inside the difficulty's range (Hard: the deeper of two that reach it). Deterministic.
 export function generate(seed, diff = 1) {
   const rng = rngOf(seed);
   const [lo, hi] = RANGES[diff] || RANGES[1];
-  let best = null;
+  let best = null, hardFound = 0;
   for (let attempt = 0; attempt < 400; attempt++) {
     const ps = randomLayout(rng, 8 + Math.floor(rng() * 5) + (diff === 2 ? 1 : 0));
     const gd = goalDistances(ps);
@@ -162,8 +162,10 @@ export function generate(seed, diff = 1) {
     }
     if (pick == null) continue;
     const level = C.toPieces(pick);
-    if (pickD >= lo && pickD <= hi) return { pieces: clonePieces(level), par: pickD };
+    if (diff !== 2 && pickD >= lo && pickD <= hi) return { pieces: clonePieces(level), par: pickD };
     if (!best || pickD > best.par) best = { pieces: clonePieces(level), par: pickD };
+    // Hard: the deeper of the first two jams that reach the range (a single one was often only just 16)
+    if (diff === 2 && pickD >= lo && ++hardFound >= 2) return best;
     if (diff !== 2 && attempt > 150 && best) break;
   }
   return best;

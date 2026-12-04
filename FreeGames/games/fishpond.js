@@ -16,6 +16,9 @@ export default {
     let showNums = labelsOpt === "nums";
     const calm = () => ctx.reducedMotion;
     const name = (p) => (p === 0 ? "You" : BUDDIES[p - 1]);
+    // The computers play a little quicker than the player's own turns (with three of them, waiting for
+    // your turn took half a minute); more computers = quicker still.
+    const pace = (p, ms) => (p === 0 ? ms : Math.round(ms * (N > 2 ? 0.6 : 0.75)));
     const fx = particles(ctx.lowFx ? 60 : 200);
 
     let s = cleanState(saved?.s, N) || newGame(ctx.rng, N);
@@ -67,7 +70,7 @@ export default {
       say(p, p === 0 ? `${name(to)}, do you have any ${PLURAL[k]}?` : to === 0 ? `Do you have any ${PLURAL[k]}?` : `${name(to)}, any ${PLURAL[k]}?`);
       ctx.announce(p === 0 ? `You ask ${name(to)} for ${PLURAL[k]}.` : `${name(p)} asks ${to === 0 ? "you" : name(to)} for ${PLURAL[k]}.`);
       ctx.sfx("select");
-      ctx.later(() => resolve(p, to, k), calm() ? 600 : 1000);
+      ctx.later(() => resolve(p, to, k), pace(p, calm() ? 600 : 1000));
     }
     function resolve(p, to, k) {
       const r = ask(s, p, to, k);
@@ -82,7 +85,7 @@ export default {
         ctx.sfx("whoosh");
         ctx.announce(`${to === 0 ? "You don't" : name(to) + " doesn't"} have any. Go fishing!`);
       }
-      ctx.later(() => afterFish(p, k, r), r.got ? 700 : calm() ? 700 : 1100);
+      ctx.later(() => afterFish(p, k, r), pace(p, r.got ? 700 : calm() ? 700 : 1100));
     }
     function afterFish(p, k, r) {
       if (r.drew != null) {
@@ -95,7 +98,7 @@ export default {
       else msg = "";
       reportSets(p, r.sets);
       reportRefills(r.refills);
-      ctx.later(() => { busy = false; continueTurn(); }, r.drew != null ? (calm() ? 600 : 900) : 300);
+      ctx.later(() => { busy = false; continueTurn(); }, pace(p, r.drew != null ? (calm() ? 600 : 900) : 300));
     }
     function reportSets(p, sets) {
       if (!sets || !sets.length) return;
@@ -141,7 +144,7 @@ export default {
         const a = aiAsk(s, p, level, ctx.rng);
         if (!a) { busy = false; return continueTurn(); }
         doAsk(p, a.to, a.k);
-      }, calm() ? 600 : 1000);
+      }, pace(p, calm() ? 600 : 1000));
     }
     function finish() {
       over = true; busy = true; hud();
@@ -193,7 +196,7 @@ export default {
       },
       serialize: () => (over ? null : { s: JSON.parse(JSON.stringify(s)) }),
       destroy() { gone = true; },
-      get debug() { return { s, busy, sel, target }; },
+      get debug() { return { s, busy, sel, target, over, cards: handLayout().cards, opps: opps.map(oppRect), ask: askBtn() }; },
       draw(g) { drawAll(g); },
     };
     function sayKind() { const k = hand()[sel]; if (k != null) ctx.announce(`${cap(PLURAL[k])}, you have ${count(s.hands[0], k)}`); }

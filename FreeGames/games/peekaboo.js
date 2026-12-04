@@ -71,10 +71,12 @@ export default {
           if (!cursorOn) { cursorOn = true; return; }
           const x = Math.max(0, Math.min(2, (cur % 3) + d[0])), y = Math.max(0, Math.min(2, ((cur / 3) | 0) + d[1]));
           cur = y * 3 + x; ctx.sfx("move");
-        } else if ((b === "a" || b === "b" || b === "c") && !repeat) { cursorOn = true; hit(cur); }
+        } else if (b === "c" && !repeat && finishBtn) end(); // gentle mode has no clock: C / Y (or F) finishes, so remotes and keyboards can end it too
+        else if ((b === "a" || b === "b" || b === "c") && !repeat) { cursorOn = true; hit(cur); }
       },
       key(e) {
         if (e.ctrlKey || e.metaKey || e.altKey) return false;
+        if (finishBtn && (e.key === "f" || e.key === "F")) { end(); return true; }
         const m = /^(?:Digit|Numpad)([1-9])$/.exec(e.code || "");
         const k = m ? m[1] : /^[1-9]$/.test(e.key) ? e.key : null;
         if (!k) return false;

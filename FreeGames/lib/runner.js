@@ -156,7 +156,8 @@ export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
     held: (b, p = 0) => input.held(b, p),
     hud: (obj) => renderHud(obj),
     sfx: (n, o) => sfx(n, o),
-    haptic: (k) => haptic(k),
+    // no buzz before the player has touched the page (browsers block it and log a warning)
+    haptic: (k) => { if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return; haptic(k); },
     dirty: () => { dirtyF = true; },
     save: () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); },
     end: (r) => finish(r || {}),

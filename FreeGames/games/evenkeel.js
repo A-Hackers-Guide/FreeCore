@@ -135,7 +135,7 @@ export default {
         if (i >= 0) { cursorOn = false; cx = i % n; cy = (i / n) | 0; cycle(i); }
       },
       serialize: () => ({ n, givens: st.givens, sol: st.sol, grid: st.grid, hints: st.hints, undo: st.undo.slice(-UNDO_CAP) }),
-      get debug() { return { n, grid: st.grid.slice(), sol: st.sol.slice(), givens: st.givens.slice() }; },
+      get debug() { return { n, grid: st.grid.slice(), sol: st.sol.slice(), givens: st.givens.slice(), done, BX, BY, T, btns }; },
       _solve() { st.sol.forEach((v, i) => { if (!isGiven(i)) st.grid[i] = v; }); refresh(); checkWin(); },
       draw(g) { drawAll(g); },
     };

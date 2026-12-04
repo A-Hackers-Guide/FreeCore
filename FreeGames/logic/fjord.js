@@ -4,8 +4,9 @@
 // Move: [from, to]. Pieces slide like rooks. Only the king may stop on the throne (centre) or a
 // corner tower; other pieces may pass over the empty throne. Custodial capture: an enemy piece
 // between the moved piece and a friendly piece / a corner / the empty throne is removed. The king
-// helps defenders capture. The king is taken by four attackers around it (three + the empty throne);
-// on the board edge it can't be taken. King on a corner: defenders win. A side with no legal move
+// helps defenders capture. Away from the throne the king is taken like any piece, between two attackers
+// (attackers only); on the throne or right beside it, it needs four attackers around it (three + the
+// empty throne). King on a corner: defenders win. A side with no legal move
 // loses. DRAW_PLIES plies in a row without a capture is a draw.
 export const ATT = 1, DEF = 2, KING = 3;
 export const DRAW_PLIES = 150;
@@ -74,7 +75,12 @@ export function makeMove(b, n, f, t) {
     if (br < 0 || br >= n || bc < 0 || bc >= n) continue;
     const a = ar * n + ac, bb = br * n + bc;
     const av = b[a];
-    if (!av || av === KING || owner(av) === side) continue;
+    if (!av || owner(av) === side) continue;
+    if (av === KING) {
+      // away from the throne the king is taken like any piece, but only between two attackers
+      if (side === ATT && b[bb] === ATT && !nearThrone(n, a)) { caps.push(a); caps.king = a; }
+      continue;
+    }
     // the far square must be hostile to the trapped piece
     if (hostile(b, n, bb, owner(av))) { caps.push(a); }
   }
@@ -83,7 +89,12 @@ export function makeMove(b, n, f, t) {
 }
 
 export function kingSquare(b) { return b.indexOf(KING); }
-// Four attackers around the king (or three + the empty throne). Edge squares are safe.
+// The throne and the four squares beside it: there the king must be surrounded on every side.
+export function nearThrone(n, i) { const th = throneOf(n); return i === th || i === th - 1 || i === th + 1 || i === th - n || i === th + n; }
+// Undo helper for the search: put captured pieces back (the king too, if it was taken).
+function restore(b, caps, side) { for (const a of caps) b[a] = a === caps.king ? KING : side === ATT ? DEF : ATT; }
+// Four attackers around the king (or three + the empty throne); a king missing from the board was
+// captured between two attackers (makeMove). On the throne or beside it only the four-side rule counts.
 export function kingTaken(b, n) {
   const k = kingSquare(b);
   if (k < 0) return true;
@@ -161,10 +172,56 @@ function kingDistance(b, n) {
   }
   return 9;
 }
-// Score from the attackers' point of view.
-export function evaluate(b, n) {
+// Corners a king on square k could slide into with its very next move (a clear straight line along an
+// edge); a corner right next to it counts twice, since no piece can step in between.
+export function cornerLines(b, n, k = kingSquare(b)) {
+  if (k < 0) return 0;
+  const r0 = (k / n) | 0, c0 = k % n;
+  let hits = 0;
+  for (const [dr, dc] of DIRS) {
+    let r = r0 + dr, c = c0 + dc;
+    while (r >= 0 && r < n && c >= 0 && c < n) {
+      const t = r * n + c;
+      if (b[t] && t !== k) break;
+      if (isCorner(n, t)) { hits += r === r0 + dr && c === c0 + dc ? 2 : 1; break; }
+      r += dr; c += dc;
+    }
+  }
+  return hits;
+}
+// Directions in which the king can slide to a square where its escape can no longer be stopped
+// (a corner itself, or a square with two open lines / a neighbouring corner). Each direction needs
+// its own blocker, so two of them on the attackers' turn is a lost position.
+export function escapeForks(b, n) {
+  const k = kingSquare(b);
+  if (k < 0) return 0;
+  const r0 = (k / n) | 0, c0 = k % n;
+  let dirs = 0;
+  b[k] = 0;
+  for (const [dr, dc] of DIRS) {
+    let r = r0 + dr, c = c0 + dc;
+    while (r >= 0 && r < n && c >= 0 && c < n) {
+      const t = r * n + c;
+      if (b[t]) break;
+      if (isCorner(n, t) || cornerLines(b, n, t) >= 2) { dirs++; break; }
+      r += dr; c += dc;
+    }
+  }
+  b[k] = KING;
+  return dirs;
+}
+const G = { edge: 12, diag: 15, near: 8 }; // tuned by computer-vs-computer games: even on 9×9 at Normal
+// Score from the attackers' point of view. `toMove` (optional) lets it see escapes that can't be
+// stopped: an open line to a corner on the defenders' turn, or two open lines on the attackers' turn
+// (one move only blocks one of them).
+export function evaluate(b, n, toMove = 0) {
   if (kingEscaped(b, n)) return -WIN;
   if (kingTaken(b, n)) return WIN;
+  if (toMove) {
+    // defenders to move with any unstoppable route, or attackers to move facing two of them
+    const forks = escapeForks(b, n);
+    if ((toMove === DEF && forks >= 1) || (toMove === ATT && (cornerLines(b, n) >= 2 || forks >= 2))) return -WIN / 2;
+  }
   let att = 0, def = 0;
   for (let i = 0; i < n * n; i++) { if (b[i] === ATT) att++; else if (b[i] === DEF) def++; }
   let s = att * 10 - def * 17;
@@ -178,8 +235,11 @@ export function evaluate(b, n) {
   // guarding the corner approaches
   for (const cn of cornersOf(n)) {
     const r = (cn / n) | 0, c = cn % n;
-    for (const [dr, dc] of [[r ? -1 : 1, 0], [0, c ? -1 : 1]]) { const i = (r + dr) * n + c + dc; if (b[i] === ATT) s += 6; }
-    const dg = (r + (r ? -1 : 1)) * n + c + (c ? -1 : 1); if (b[dg] === ATT) s += 4;
+    // blockade squares: two along each edge from the corner and the near diagonals (the squares right
+    // beside a corner are weak: a defender can pin an attacker there against the corner)
+    const sr = r ? -1 : 1, sc = c ? -1 : 1, at = (dr, dc) => b[(r + dr * sr) * n + c + dc * sc] === ATT;
+    if (at(0, 2)) s += G.edge; if (at(2, 0)) s += G.edge;
+    if (at(1, 1)) s += G.diag; if (at(1, 2)) s += G.near; if (at(2, 1)) s += G.near;
   }
   return s;
 }
@@ -188,7 +248,7 @@ function search(b, n, side, depth, alpha, beta, quiet, ctl) {
   if (kingEscaped(b, n)) return side === ATT ? -WIN - depth : WIN + depth;
   if (kingTaken(b, n)) return side === ATT ? WIN + depth : -WIN - depth;
   if (quiet >= DRAW_PLIES) return 0;
-  if (depth <= 0) { const e = evaluate(b, n); return side === ATT ? e : -e; }
+  if (depth <= 0) { const e = evaluate(b, n, side); return side === ATT ? e : -e; }
   if ((++ctl.nodes & 1023) === 0 && Date.now() > ctl.end) ctl.stop = true;
   if (ctl.stop) return 0;
   const moves = order(b, n, movesFor(b, n, side));
@@ -200,7 +260,7 @@ function search(b, n, side, depth, alpha, beta, quiet, ctl) {
     const sc = -search(b, n, 3 - side, depth - 1, -beta, -alpha, caps.length ? 0 : quiet + 1, ctl);
     // unmake
     b[f] = v; b[t] = 0;
-    for (const a of caps) b[a] = side === ATT ? DEF : ATT;
+    restore(b, caps, side);
     if (ctl.stop) return best === -Infinity ? 0 : best;
     if (sc > best) best = sc;
     if (sc > alpha) alpha = sc;
@@ -241,9 +301,11 @@ export function bestMove(board, n, side, level = 1, rng = Math.random, { quiet =
     const t = b.slice(); makeMove(t, n, m[0], m[1]);
     if (side === DEF ? kingEscaped(t, n) : kingTaken(t, n)) return m;
   }
-  const ctl = { end: Date.now() + (ms ?? L.ms), stop: false, nodes: 0 };
+  const ctl = { end: Date.now() + (ms ?? L.ms) * (side === ATT && n === 7 ? 1.5 : 1), stop: false, nodes: 0 };
   let best = moves[0], bestScores = null;
-  const maxD = depth ?? L.depth;
+  // the attackers need to plan further ahead to build a blockade; on the small board that is cheap
+  const boost = side === ATT && n === 7 && depth == null ? 1 : 0;
+  const maxD = (depth ?? L.depth) + boost;
   for (let d = 1; d <= maxD; d++) {
     const scores = [];
     let alpha = -Infinity;
@@ -252,7 +314,7 @@ export function bestMove(board, n, side, level = 1, rng = Math.random, { quiet =
       const caps = makeMove(b, n, f, t);
       const sc = -search(b, n, 3 - side, d - 1, -Infinity, -alpha + 1, caps.length ? 0 : quiet + 1, ctl);
       b[f] = v; b[t] = 0;
-      for (const a of caps) b[a] = side === ATT ? DEF : ATT;
+      restore(b, caps, side);
       if (ctl.stop) break;
       scores.push(sc);
       if (sc > alpha) alpha = sc;

@@ -152,7 +152,7 @@ export default {
           const i = cellAt(x, y);
           if (i < 0) return;
           cursorOn = false; cx = i % n; cy = (i / n) | 0;
-          drag = { start: i, last: i, painting: false };
+          drag = { start: i, last: i, painting: false, h0: history.length };
         } else if (type === "move" && drag) {
           const i = cellAt(x, y);
           if (i < 0 || i === drag.last) return;
@@ -162,12 +162,17 @@ export default {
           cx = i % n; cy = (i / n) | 0;
         } else if (type === "up" && drag) {
           if (!drag.painting) cycle(drag.start);
-          else ctx.announce("Grass painted");
+          else {
+            // one stroke = one undo step
+            const parts = history.splice(drag.h0);
+            if (parts.length) history.push(parts.flat());
+            ctx.announce(parts.length ? `Grass painted on ${parts.flat().length} squares` : "Grass painted");
+          }
           drag = null;
         }
       },
       serialize: () => ({ p, cells: cells.slice(), hints, history: history.slice(-100) }),
-      get debug() { return { p, cells, V }; },
+      get debug() { return { p, cells, V, done, history: history.length, GX, GY, T, band, btns }; },
       draw(g) { drawAll(g); },
     };
 

@@ -190,7 +190,7 @@ export default {
       },
       serialize: () => (st ? { pieces: st.pieces, start: st.start, par: st.par, moves: st.moves, hints: st.hints, hist: st.hist.slice(-120) } : null),
       destroy() { gone = true; },
-      get debug() { return { st, building, done }; },
+      get debug() { return { st, building, done, sel, grab: !!grab, BX, BY, T, btns }; },
       draw(g) { drawAll(g); },
     };
 

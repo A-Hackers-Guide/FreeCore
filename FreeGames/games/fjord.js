@@ -46,7 +46,7 @@ export default {
 
     function hud() {
       const count = (v) => s.board.filter((x) => x === v).length;
-      ctx.hud({ Turn: st.over ? "—" : thinking ? "Thinking…" : who(s.turn), Attackers: count(ATT), Defenders: count(DEF) });
+      ctx.hud({ Turn: st.over ? "—" : thinking ? "Thinking…" : who(s.turn), Attackers: count(ATT), Defenders: count(DEF) + count(KING) }); // the king counts, as on the side panel
     }
     function situation() {
       if (st.over) return resultText();
@@ -103,7 +103,8 @@ export default {
       }, 250);
     }
     function undo() {
-      if (thinking || !moves.length || anim) return;
+      if (thinking || !moves.length) return;
+      anim = null;
       if (ai) { do moves.pop(); while (moves.length && replay(n, moves).state.turn !== humanSide); }
       else moves.pop();
       rebuild(); sel = -1; last = moves.length ? moves[moves.length - 1] : null; msg = "";
@@ -112,7 +113,8 @@ export default {
       if (ai && s.turn !== humanSide && !st.over) think();
     }
     function choose(i) {
-      if (!human() || thinking || anim || i < 0) return;
+      if (!human() || thinking || i < 0) return;
+      if (anim) { anim = null; ctx.dirty(); } // a tap during the slide finishes it instead of being dropped
       if (sel >= 0 && targetsOf(sel).includes(i)) { doMove([sel, i]); return; }
       const v = s.board[i];
       if (v && owner(v) === s.turn) {
@@ -134,7 +136,7 @@ export default {
     const btnAt = (x, y) => buttons().find((b) => b.on && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
 
     hud();
-    if (!saved || !moves.length) ctx.later(() => ctx.announce(ai ? `You play the ${ROLE[humanSide].toLowerCase()}. ${humanSide === DEF ? "Get the king to a corner tower." : "Surround the king on four sides."}` : "Attackers move first. Defenders win by getting the king to a corner."), 900);
+    if (!saved || !moves.length) ctx.later(() => ctx.announce(ai ? `You play the ${ROLE[humanSide].toLowerCase()}. ${humanSide === DEF ? "Get the king to a corner tower." : "Capture the king: trap it between two attackers, or box it in on four sides on and beside the throne."}` : "Attackers move first. Defenders win by getting the king to a corner."), 900);
     if (ai && s.turn !== humanSide && !st.over) think();
 
     return {
@@ -164,7 +166,7 @@ export default {
       },
       serialize: () => ({ n, side: humanSide, moves: moves.map((m) => m.slice()) }),
       destroy() { gone = true; },
-      get debug() { return { n, board: s.board.slice(), turn: s.turn, st, thinking, humanSide }; },
+      get debug() { return { n, board: s.board.slice(), turn: s.turn, st, thinking, humanSide, sel, anim: !!anim, quiet: s.quiet }; },
       draw(g) { drawAll(g); },
     };
 

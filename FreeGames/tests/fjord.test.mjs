@@ -59,7 +59,7 @@ test("corners and the empty throne are hostile; the king helps defenders capture
   assert.deepEqual(F.makeMove(d, N, at(2, 7), at(5, 7)), [at(5, 6)], "king as the anvil");
 });
 
-test("king is captured by four attackers, or three plus the empty throne; edge is safe", () => {
+test("king: four attackers (three + the empty throne) on or beside the throne, two attackers anywhere else", () => {
   const b = empty(); b[at(2, 2)] = KING; b[at(1, 2)] = ATT; b[at(3, 2)] = ATT; b[at(2, 1)] = ATT; b[at(2, 3)] = ATT;
   assert.equal(F.kingTaken(b, N), true);
   b[at(2, 3)] = 0; assert.equal(F.kingTaken(b, N), false);
@@ -67,9 +67,25 @@ test("king is captured by four attackers, or three plus the empty throne; edge i
   assert.equal(F.kingTaken(c, N), true);
   const e = empty(); e[at(0, 4)] = KING; e[at(0, 3)] = ATT; e[at(0, 5)] = ATT; e[at(1, 4)] = ATT;
   assert.equal(F.kingTaken(e, N), false);
-  // the king is never removed by a custodial capture
-  const k = empty(); k[at(4, 2)] = KING; k[at(4, 1)] = ATT; k[at(6, 3)] = ATT;
-  assert.deepEqual(F.makeMove(k, N, at(6, 3), at(4, 3)), []);
+  // out in the hall an attacker move traps the king between two attackers, even on the edge
+  const k = empty(); k[at(4, 1)] = KING; k[at(4, 0)] = ATT; k[at(6, 2)] = ATT;
+  const kc = F.makeMove(k, N, at(6, 2), at(4, 2));
+  assert.deepEqual([...kc], [at(4, 1)]); assert.equal(kc.king, at(4, 1)); assert.equal(k[at(4, 1)], 0); assert.equal(F.kingTaken(k, N), true);
+  const ed = empty(); ed[at(0, 4)] = KING; ed[at(0, 3)] = ATT; ed[at(2, 5)] = ATT;
+  assert.deepEqual([...F.makeMove(ed, N, at(2, 5), at(0, 5))], [at(0, 4)], "along the edge");
+  assert.equal(F.status(st(ed, DEF)).winner, ATT);
+  // beside the throne two are not enough, and a corner / the throne never helps take the king
+  const nt = empty(); nt[at(4, 3)] = KING; nt[at(3, 3)] = ATT; nt[at(7, 2)] = ATT;
+  assert.deepEqual(F.makeMove(nt, N, at(7, 2), at(5, 2)), []);
+  const nt2 = empty(); nt2[at(3, 4)] = KING; nt2[at(1, 3)] = ATT; nt2[at(2, 8)] = ATT;
+  assert.deepEqual(F.makeMove(nt2, N, at(2, 8), at(2, 4)), [], "throne + attacker is not a pair");
+  const cr = empty(); cr[at(0, 1)] = KING; cr[at(3, 2)] = ATT;
+  assert.deepEqual(F.makeMove(cr, N, at(3, 2), at(0, 2)), [], "corner + attacker is not a pair");
+  // a defender may step between two attackers safely
+  const sf = empty(); sf[at(2, 2)] = KING; sf[at(1, 1)] = ATT; sf[at(1, 3)] = ATT;
+  F.makeMove(sf, N, at(2, 2), at(1, 2)); assert.equal(F.kingTaken(sf, N), false);
+  // the search undoes a king capture correctly
+  const sb = F.newGame(9); const before = sb.board.join(""); F.bestMove(sb.board, 9, ATT, 1, mulberry32(3), { ms: 300 }); assert.equal(sb.board.join(""), before);
 });
 
 test("status: escape, capture, no-move loss, draw counter", () => {
