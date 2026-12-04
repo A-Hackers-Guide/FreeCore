@@ -1,5 +1,5 @@
-// FreeBooks reading insights (StoryGraph / Kobo Reading Life / Kindle ideas,
-// computed on this device): a year heatmap, goal pace, finish-date forecasts,
+// FreeBooks reading insights
+// (computed on this device): a year heatmap, goal pace, finish-date forecasts,
 // your reading mix by mood, pace, format and language, achievements, and a
 // per-book reading journal on the book page.
 import { h, icon, toast, fmt } from "../core/core.js";

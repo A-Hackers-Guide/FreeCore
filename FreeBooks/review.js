@@ -1,4 +1,4 @@
-// FreeBooks highlights review (Readwise-style, on this device): a short daily
+// FreeBooks highlights review (on this device): a short daily
 // review of your highlights with spaced repetition, a highlight of the day,
 // CSV export, and quotes as shareable image cards (drawn on a canvas here).
 import { h, icon, toast, dialog, fmt, clamp, downloadBlob, sendToMessenger, hashColor } from "../core/core.js";

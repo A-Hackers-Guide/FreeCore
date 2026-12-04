@@ -209,6 +209,8 @@ blockquote.quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--ac
   overflow-wrap: break-word; text-rendering: optimizeLegibility; font-kerning: normal; font-variant-ligatures: common-ligatures;
 }
 .reader[data-mode="paged"] .rd-flow { overflow: hidden; column-fill: auto; touch-action: pan-y pinch-zoom; }
+/* Right-to-left books: columns run right to left, so page 1 of a spread is on the right. */
+.reader[data-rtl][data-mode="paged"] .rd-flow { direction: rtl; }
 .reader[data-mode="scroll"] .rd-flow { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .reader.spread .rd-flow { background: linear-gradient(to right, transparent calc(50% - .5px), var(--rd-line) 50%, transparent calc(50% + .5px)); }
 .reader.boldtext .rd-flow { font-weight: 500; -webkit-text-stroke: .2px currentColor; }
@@ -752,3 +754,35 @@ body > .ab-bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + e
 .start-card h2 { margin: 0 0 8px; }
 .start-steps { margin: 0 0 12px; padding-inline-start: 1.3em; display: grid; gap: 6px; }
 .note.err svg { width: 22px; height: 22px; fill: currentColor; flex: none; }
+
+/* ---------------------------------------------------------------- round 6 */
+/* Chapter ticks on the position slider (under the thumb, inset by its radius). */
+.rd-sl > .rd-slider, .rd-sl > .rd-ticks { grid-row: 1; grid-column: 1; }
+.rd-ticks { position: relative; align-self: center; height: 10px; margin: 0 7px; pointer-events: none; }
+:root[data-input="touch"] .rd-ticks { margin: 0 10px; }
+.rd-ticks i { position: absolute; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, var(--rd-fg) 35%, transparent); }
+.rd-sl > .rd-slider { position: relative; z-index: 1; }
+/* Finish-by-date plan in the status line. */
+.rd-status .rd-plan { flex: none; color: var(--rd-link); font-variant-numeric: tabular-nums; }
+.rd-status .rd-plan.done { color: var(--rd-muted); }
+.plan-out { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft, color-mix(in srgb, var(--accent) 12%, transparent)); }
+/* Reading time per chapter in the contents. */
+.toc-list .item { display: flex; align-items: center; gap: 10px; }
+.toc-list .item .meta { flex: 1; min-width: 0; }
+.toc-time { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.toc-time.cur { color: var(--accent); font-weight: 600; }
+.toc-pace { opacity: .8; }
+/* "Only for this book" switch at the top of Aa. */
+.rd-settings .book-only { padding: 8px 10px; border-radius: 10px; border: 1px dashed var(--rd-line, var(--line)); }
+.rd-settings .book-only.on { border-style: solid; border-color: var(--accent); }
+/* Your own tap zones. */
+.tapgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; aspect-ratio: 3 / 4; max-width: 220px; padding: 4px; border-radius: 12px; border: 1px solid var(--rd-line, var(--line)); }
+.tapgrid .tz { border: 0; border-radius: 8px; font: 600 12px/1.2 system-ui, sans-serif; cursor: pointer; color: var(--rd-fg, var(--fg)); background: color-mix(in srgb, var(--rd-fg, var(--fg)) 8%, transparent); }
+.tapgrid .tz-p { background: color-mix(in srgb, #3b82f6 22%, transparent); }
+.tapgrid .tz-n { background: color-mix(in srgb, #16a34a 22%, transparent); }
+.tapgrid .tz:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Library: a series stacked into one tile. */
+.tile.series-stack .art { box-shadow: 4px 4px 0 -1px var(--panel), 4px 4px 0 0 var(--line), 8px 8px 0 -1px var(--panel), 8px 8px 0 0 var(--line); }
+.tile.series-stack .title { margin-top: 6px; }
+.lib-row.series-stack .thumb { box-shadow: 3px -3px 0 -1px var(--panel), 3px -3px 0 0 var(--line); }
+.lib-tools .stack-btn.on { color: var(--accent); border-color: var(--accent); }

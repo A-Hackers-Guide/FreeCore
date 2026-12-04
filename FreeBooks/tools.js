@@ -1,4 +1,4 @@
-// FreeBooks library tools (Calibre-style): edit a book's details, original
+// FreeBooks library tools: edit a book's details, original
 // generated covers, tags, bulk actions on many books at once, a duplicate
 // finder and library export (CSV / JSON). Everything stays on this device;
 // custom covers are stored next to the book files ("freebooks-files").

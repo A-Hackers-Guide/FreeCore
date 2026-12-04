@@ -1,4 +1,4 @@
-// FreeBooks vocabulary builder (Kindle's Vocabulary Builder, on this device):
+// FreeBooks vocabulary builder (on this device):
 // every word you look up while reading is saved with the sentence it came
 // from, then practised as flashcards until you've mastered it.
 // Storage: localStorage "freebooks.vocab" (included in Backup & move).

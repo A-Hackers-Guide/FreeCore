@@ -16,7 +16,7 @@ export function virtualGrid(container, items, render, { label = "", list = false
   wrap.append(pad, container);
   container.classList.add("vinner");
   const nodes = new Map();
-  let start = 0, end = 0, cols = 1, rowH = 0, scroller = null, raf = 0, attached = false, ro = null;
+  let start = 0, end = 0, cols = 1, rowH = 0, lastRowH = 0, lastCols = 0, scroller = null, raf = 0, attached = false, ro = null;
 
   const nodeFor = (i) => {
     let n = nodes.get(i);
@@ -38,7 +38,7 @@ export function virtualGrid(container, items, render, { label = "", list = false
   const measure = () => {
     if (rowH) return true;
     if (!container.firstElementChild) container.append(nodeFor(0));
-    const first = container.firstElementChild;
+    const first = [...container.children].find((c) => !c.classList.contains("v-away")) || container.firstElementChild;
     const r = first.getBoundingClientRect();
     if (!r.height) return false;
     if (list) cols = 1;
@@ -58,8 +58,11 @@ export function virtualGrid(container, items, render, { label = "", list = false
     const sRect = scroller === document.scrollingElement ? { top: 0, height: innerHeight } : scroller.getBoundingClientRect();
     const top = wrap.getBoundingClientRect().top - sRect.top + scroller.scrollTop;
     const w = gridWindow({ scrollTop: scroller.scrollTop, viewH: sRect.height || innerHeight, top, rowH, cols, count: items.length, overscan });
-    if (w.start === start && w.end === end && container.childElementCount) return;
-    start = w.start; end = w.end;
+    // Nothing to do when the window and the geometry are unchanged. (Comparing the
+    // row height and columns too: after a resize or rotation the same tiles can be
+    // in range while the spacer and total height must still follow the new rows.)
+    if (w.start === start && w.end === end && rowH === lastRowH && cols === lastCols && container.childElementCount) return;
+    start = w.start; end = w.end; lastRowH = rowH; lastCols = cols;
     const keep = document.activeElement && container.contains(document.activeElement) ? document.activeElement.closest("[data-vi]") : null;
     for (const [i, n] of nodes) if (i < start || i >= end) { if (n === keep) continue; n.remove(); nodes.delete(i); }
     const away = keep && (+keep.dataset.vi < start || +keep.dataset.vi >= end) ? keep : null;

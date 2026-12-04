@@ -66,7 +66,7 @@ export async function homePage() {
         return tile(b, { href: readHref(b.id), progress: p ? p.pct : 0, sub: p ? `${Math.floor((p.pct || 0) * 100)}% · ${p.chTitle || ""}` : "Not started" });
       }))));
   }
-  // Highlight of the day + daily review (Readwise-style).
+  // Highlight of the day + daily review.
   const hod = await highlightOfTheDay().catch(() => null);
   if (hod) {
     const due = await dueToday().catch(() => []);

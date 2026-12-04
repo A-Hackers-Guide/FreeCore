@@ -1,4 +1,4 @@
-// FreeBooks: more free sources and "read it later" (Pocket-style) without a server.
+// FreeBooks: more free sources and "read it later" without a server.
 //  - Wikisource: search the free library of source texts in many languages and
 //    turn a whole work (all its chapter subpages) into a book on this device.
 //  - Wikipedia: save any article as a book to read offline.

@@ -1,4 +1,4 @@
-// FreeBooks reading journal (StoryGraph / Goodreads ideas, all on this device):
+// FreeBooks reading journal (all on this device):
 // star ratings with halves, private reviews, mood and pace tags, "did not finish",
 // series tracking, reading challenges, a shareable year-in-books card and a
 // want-to-read shuffle.

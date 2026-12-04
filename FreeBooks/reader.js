@@ -9,7 +9,7 @@ import { h, icon, iconBtn, toast, dialog, menu, confirmDialog, promptDialog, sho
 import { openStored, download, itemFromRecord } from "./books.js";
 import { ID_PREFIX } from "./formats.js";
 import { store, saveProgress, getProgress, patchBook, highlightsFor, saveHighlight, deleteHighlight, bookmarksFor, saveBookmark, deleteBookmark,
-  addStats, flushStats, wpm, learnSpeed, readerPrefs, setReaderPref, on as onStore } from "./store.js";
+  addStats, flushStats, wpm, learnSpeed, readerPrefs, setReaderPref, on as onStore, setBookScope, bookPrefs, setBookPrefsOn } from "./store.js";
 import { define, wikiSummary } from "./sources.js";
 import { go, bookHref, emptyState, btn } from "./ui.js";
 import { customFonts, loadCustomFonts, importFonts, removeFont } from "./fonts.js";
@@ -20,7 +20,8 @@ import { starPicker } from "./journal.js";
 import * as AB from "./audio.js";
 import { openRsvp, closeRsvp, rsvpOpen } from "./rsvp.js";
 import { saveWord, vocabOn, setVocabDef } from "./vocab.js";
-import { tapAction, TAP_LAYOUTS, warmActive, contextSentence, highlightsHtml, scopeCss, reanchor, stripReadQuery, pageAnnouncement, flipForRtl, highlightsMarkdown } from "./logic.js";
+import { tapAction, TAP_LAYOUTS, warmActive, contextSentence, highlightsHtml, scopeCss, reanchor, stripReadQuery, pageAnnouncement, flipForRtl, highlightsMarkdown,
+  chapterMinutes, minutesLabel, chapterPace, daysUntil, finishPlan, ymd, TAP_GRID_DEFAULT, cycleTap, chapterTicks, lruGet, lruPut, jumpPush, jumpBack, jumpForward } from "./logic.js";
 export { highlightsMarkdown };
 
 export const COLORS = [["yellow", "Yellow"], ["green", "Green"], ["blue", "Blue"], ["pink", "Pink"], ["purple", "Purple"]];
@@ -55,11 +56,19 @@ const reducedMotion = () => document.documentElement.hasAttribute("data-reducemo
 
 export const readerOpen = () => !!S;
 export function readerAction(name) { if (S && ACTIONS[name]) ACTIONS[name](); }
+// State for tests and debugging (the headless checks read the position from here).
+export function readerDebug() {
+  const st = S;
+  if (!st || !st.index) return null;
+  const [start, end] = pageRange();
+  return { ch: st.ch, page: st.page, pages: st.pages, cols: st.cols, start, end, rtl: st.rtl, chrome: st.chrome, panel: !st.panel.hidden, mode: st.prefs.mode, rendering: st.rendering, length: st.index.length };
+}
 
 /* =================================================================== view */
 
 export function readerView(id, query = {}) {
   closeReader();
+  setBookScope(id); // this book's own typography, if it has some
   const prefs = readerPrefs();
   const root = h("div.reader", { role: "region", "aria-label": "Book reader", dataset: { nav: "capture" } });
   const flow = h("div.rd-flow", { tabindex: "0", role: "document", "aria-label": "Book text", "aria-roledescription": "book page", "aria-describedby": "rd-keys-hint" });
@@ -67,7 +76,7 @@ export function readerView(id, query = {}) {
   const live = h("div.sr-only.rd-live", { role: "status", "aria-live": "polite", "aria-atomic": "true" });
   const stage = h("div.rd-stage", flow);
   const headTitle = h("div.rd-head.ellipsis", "");
-  const status = h("div.rd-status", h("span.rd-ch.ellipsis", ""), h("span.rd-timer", { hidden: true }), h("span.rd-clock", { hidden: true }), h("span.rd-info", ""));
+  const status = h("div.rd-status", h("span.rd-ch.ellipsis", ""), h("span.rd-timer", { hidden: true }), h("span.rd-clock", { hidden: true }), h("span.rd-plan", { hidden: true }), h("span.rd-info", ""));
   const ribbon = h("div.rd-ribbon", { hidden: true, html: icon("bookmark") });
   const dim = h("div.rd-dim");
   const warm = h("div.rd-warm", { "aria-hidden": "true" });
@@ -102,6 +111,7 @@ export function readerView(id, query = {}) {
     prefs, record: null, book: null, ch: 0, page: 0, pages: 1, W: 0, H: 0, cols: 1, index: null, texts: new Map(), words: new Map(),
     hl: [], bm: [], chrome: false, offs: [], cleanup: [], lastTurn: Date.now(), lastActive: Date.now(), tts: null, auto: null, rendering: false,
     weights: [], total: 1, pendingSearch: null, einkTurns: 0, rulerY: null, par: null, live, rtl: false, announced: "",
+    jumps: { back: [], fwd: [] }, chSec: store.get("chTime:" + id, {}),
   };
   init(S, query).catch((e) => {
     console.error(e);
@@ -125,6 +135,9 @@ async function init(st, query) {
   st.rtl = record.rtl != null ? !!record.rtl : !!book.meta.rtl;
   st.root.toggleAttribute("data-rtl", st.rtl);
   st.slider.dir = st.rtl ? "rtl" : "ltr";
+  // Chapter starts as small ticks along the position slider.
+  const ticks = chapterTicks(st.weights);
+  if (ticks.length) st.slider.parentElement.prepend(h("div.rd-ticks", { "aria-hidden": "true" }, ticks.map((f) => h("i", { style: { [st.rtl ? "right" : "left"]: (f * 100).toFixed(2) + "%" } }))));
   st.root.classList.toggle("fxl", !!book.meta.fixed);
   [st.hl, st.bm] = await Promise.all([highlightsFor(st.id), bookmarksFor(st.id)]);
   const prog = await getProgress(st.id);
@@ -143,7 +156,7 @@ async function init(st, query) {
   await renderChapter(ch, { at });
   if (query.q) ACTIONS.search(query.q);
   setTimeout(AB.rehost, 30);
-  // Whispersync-style: offer to jump to where you stopped listening.
+  // Read and listen in step: offer to jump to where you stopped listening.
   const ap = AB.audioPos(st.id);
   if (query.listen) setTimeout(() => S === st && ACTIONS.audiobook(), 200);
   else if (ap && (!prog || ap.updated > (prog.updated || 0) + 60000) && !AB.current()) {
@@ -180,6 +193,7 @@ export function closeReader() {
   closeRsvp();
   saveNow();
   S = null;
+  setBookScope(null);
   stopTTS(st);
   if (st.readTimer) clearInterval(st.readTimer.iv);
   stopAuto(st);
@@ -224,7 +238,7 @@ function wire(st) {
   // Taps, clicks, swipes.
   let down = null, swiped = false;
   add(flow, "pointerdown", (e) => { down = { x: e.clientX, y: e.clientY, t: Date.now(), type: e.pointerType }; swiped = false; activity(); });
-  // Moon+ Reader-style: slide up/down along the left edge to change brightness
+  // Slide up/down along the left edge to change brightness
   // (a thin strip on touch screens; a tap there still turns the page).
   const edge = h("div.rd-edge", { "aria-hidden": "true" });
   stage.append(edge);
@@ -244,7 +258,7 @@ function wire(st) {
     const was = ed; ed = null;
     if (was.on) { if (was.v != null) setReaderPref("brightness", Math.round(was.v * 100) / 100); return; }
     const r = stage.getBoundingClientRect();
-    const act = st.prefs.tapZones ? flipForRtl(tapAction(0.02, (e.clientY - r.top) / r.height, st.prefs.tapLayout || "sides", !!st.prefs.oneHand), st.rtl && !st.prefs.oneHand) : "menu";
+    const act = st.prefs.tapZones ? flipForRtl(tapAction(0.02, (e.clientY - r.top) / r.height, st.prefs.tapLayout || "sides", !!st.prefs.oneHand, st.prefs.tapGrid), st.rtl && !st.prefs.oneHand && st.prefs.tapLayout !== "custom") : "menu";
     if (act === "prev") prev(); else if (act === "next") next(); else toggleChrome();
   });
   add(edge, "pointercancel", () => { ed = null; });
@@ -273,7 +287,7 @@ function wire(st) {
     if (e.detail === 0 && !e.clientX && !e.clientY) { toggleChrome(); return; } // keyboard / gamepad "click"
     const r = stage.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
-    const act = st.prefs.tapZones ? flipForRtl(tapAction(x, y, st.prefs.tapLayout || "sides", !!st.prefs.oneHand), st.rtl && !st.prefs.oneHand) : "menu";
+    const act = st.prefs.tapZones ? flipForRtl(tapAction(x, y, st.prefs.tapLayout || "sides", !!st.prefs.oneHand, st.prefs.tapGrid), st.rtl && !st.prefs.oneHand && st.prefs.tapLayout !== "custom") : "menu";
     if (act === "prev") prev(); else if (act === "next") next(); else toggleChrome();
   });
   add(flow, "wheel", (e) => {
@@ -364,6 +378,9 @@ function wire(st) {
   sc("shift+t", "Reading timer", () => ACTIONS.timer());
   sc("h", "Highlight the selected text", () => { const info = selectionInfo(); if (info) addHighlight(info, store.get("lastColor", "yellow")); else toast("Select some text first (Shift + arrow keys with caret browsing, F7)."); });
   sc("shift+h", "Reader tour", () => readerTour(st, true));
+  sc("alt+arrowleft", "Back to where you were before a jump", () => ACTIONS.jumpBack());
+  sc("alt+arrowright", "Forward again after going back", () => ACTIONS.jumpForward());
+  sc("shift+p", "Finish-by-date reading plan", () => ACTIONS.plan());
 
   // Palette commands while reading
   const cmd = (id, label, ic, run, keywords = []) => st.offs.push(registerCommand({ id: "reader:" + id, label, icon: ic, run, keywords: ["book", "reader", ...keywords] }));
@@ -375,7 +392,7 @@ function wire(st) {
   cmd("settings", "Text & layout settings", "textsize", () => ACTIONS.settings(), ["font", "size", "theme", "margins"]);
   cmd("mode", "Switch paged / scroll", "sort", () => ACTIONS.mode());
   cmd("auto", "Auto-scroll / auto page turn", "speed", () => ACTIONS.auto());
-  cmd("eink", "E-ink mode on/off", "contrast", () => ACTIONS.eink(), ["kindle", "paper"]);
+  cmd("eink", "E-ink mode on/off", "contrast", () => ACTIONS.eink(), ["paper", "black and white"]);
   cmd("fs", "Full-screen reading", "fullscreen", () => ACTIONS.fullscreen());
   cmd("export", "Export highlights to Markdown", "download", () => exportHighlights("file"));
   cmd("sleep", "Read-aloud sleep timer", "sleep", () => ttsPanel());
@@ -383,28 +400,36 @@ function wire(st) {
   cmd("xray", "X-Ray: people, places & terms", "person", () => ACTIONS.xray(), ["characters", "names", "index"]);
   cmd("sidebar", "Notes sidebar on/off", "note", () => ACTIONS.sidebar(), ["panel", "annotations"]);
   cmd("ruler", "Reading ruler / line focus on/off", "straighten", () => ACTIONS.ruler(), ["focus", "line", "dyslexia"]);
-  cmd("bionic", "Bold word starts (bionic-style) on/off", "textsize", () => setReaderPref("bionic", !S.prefs.bionic), ["bionic", "focus", "adhd"]);
+  cmd("bionic", "Bold word starts on/off", "textsize", () => setReaderPref("bionic", !S.prefs.bionic), ["bold", "focus", "adhd", "word starts"]);
   cmd("parallel", "Side by side with another book (translations)", "book", () => ACTIONS.parallel(), ["dual", "language", "translation", "bilingual"]);
-  cmd("audiobook", "Listen to the free audiobook (LibriVox)", "podcast", () => ACTIONS.audiobook(), ["librivox", "audio", "listen", "whispersync"]);
-  cmd("csv", "Export highlights to CSV", "download", () => exportHighlights("csv"), ["spreadsheet", "excel"]);
+  cmd("audiobook", "Listen to the free audiobook (LibriVox)", "podcast", () => ACTIONS.audiobook(), ["librivox", "audio", "listen"]);
+  cmd("csv", "Export highlights to CSV", "download", () => exportHighlights("csv"), ["spreadsheet"]);
   cmd("pron", "Read-aloud pronunciations", "mic", () => pronDialog(), ["pronunciation", "dictionary", "tts"]);
   cmd("fonts", "Add a font from this device", "textsize", () => importFonts().then((f) => f && setReaderPref("font", "custom:" + f)), ["font", "typeface", "ttf", "otf"]);
   cmd("translate", "Translate a word", "globe", () => { const t = String(getSelection()).trim(); if (t) translateDialog(t, st.flow.lang); else toast("Select a word or sentence first."); }, ["translation", "language"]);
-  cmd("rsvp", "Speed reader (RSVP, one word at a time)", "speed", () => ACTIONS.rsvp(), ["spritz", "speed reading", "rsvp", "fast"]);
-  cmd("warm", "Night shift: warm light on/off", "moon", () => ACTIONS.warm(), ["blue light", "night", "warm", "amber", "f.lux"]);
-  cmd("timer", "Reading timer (read for 10–60 minutes)", "timer", () => ACTIONS.timer(), ["pomodoro", "session", "focus"]);
+  cmd("rsvp", "Speed reader (RSVP, one word at a time)", "speed", () => ACTIONS.rsvp(), ["speed reading", "rsvp", "fast"]);
+  cmd("warm", "Night shift: warm light on/off", "moon", () => ACTIONS.warm(), ["blue light", "night", "warm", "amber"]);
+  cmd("timer", "Reading timer (read for 10–60 minutes)", "timer", () => ACTIONS.timer(), ["session", "focus"]);
   cmd("html", "Export highlights as a printable web page", "file", () => exportHighlights("html"), ["html", "print", "pdf"]);
   cmd("vocab", "Vocabulary: words you looked up", "textsize", () => go("#/vocab"), ["words", "flashcards", "dictionary"]);
   cmd("summary", "Write a summary of this chapter", "edit", () => import("./study.js").then((m) => m.summaryDialog(st.id, st.ch, chapterTitle(st.ch))), ["study", "recap", "notes", "chapter summary"]);
   cmd("cite", "Cite this book (APA, MLA, Chicago, BibTeX)", "note", () => import("./study.js").then((m) => m.studyDialog(st.id, "cite")), ["citation", "bibliography", "reference", "apa", "mla", "chicago"]);
   cmd("guide", "Study guide: summaries, highlights & vocabulary", "download", () => import("./study.js").then((m) => m.studyDialog(st.id, "guide")), ["study", "export", "revision", "notes"]);
   cmd("tour", "Reader tour: how the reader works", "info", () => readerTour(st, true), ["help", "onboarding", "how to", "tips"]);
+  // Round 6
+  cmd("times", "Reading time for each chapter", "timer", () => ACTIONS.toc(), ["chapter length", "minutes", "how long", "speed", "pace"]);
+  cmd("plan", "Finish by a date: daily reading plan", "today", () => ACTIONS.plan(), ["deadline", "planner", "schedule", "goal", "due"]);
+  cmd("bookprefs", "Keep these text settings for this book only", "textsize", () => ACTIONS.bookPrefs(), ["per book", "typography", "font", "preset"]);
+  cmd("tapzones", "Set your own tap zones", "grid", () => ACTIONS.tapZones(), ["tap", "touch", "zones", "page turn"]);
+  cmd("jumpback", "Go back to where I was (before the last jump)", "back", () => ACTIONS.jumpBack(), ["back", "return", "history", "undo jump"]);
+  cmd("jumpfwd", "Go forward again (after going back)", "forward10", () => ACTIONS.jumpForward(), ["forward", "history", "redo jump"]);
+  cmd("define", "Look up a word in the dictionary…", "book", () => ACTIONS.define(), ["dictionary", "define", "meaning", "word"]);
   cmd("dnf", "Mark as did not finish", "close", () => patchBook(st.id, { status: "dnf" }).then(() => { st.record.status = "dnf"; toast("Marked as did not finish."); }), ["abandon", "dnf"]);
 
   st.offs.push(onStore("readerPrefs", (p) => {
     if (S !== st) return;
     const off = st.curRange ? st.curRange[0] : visibleStart();
-    const rerender = p.bionic !== st.prefs.bionic;
+    const rerender = p.bionic !== st.prefs.bionic || p.mode !== st.prefs.mode;
     st.prefs = p; applyPrefs();
     if (rerender) { renderChapter(st.ch, { at: off }); return; }
     layout(); goToOffset(off); placeRuler(); renderSidebar();
@@ -439,7 +464,12 @@ function wire(st) {
   const tick = setInterval(() => {
     if (S !== st || document.hidden) return;
     const listening = st.tts && st.tts.on && !st.tts.paused;
-    if (listening || st.auto || Date.now() - st.lastActive < 120000) addStats({ sec: 5, bookId: st.id });
+    if (listening || st.auto || Date.now() - st.lastActive < 120000) {
+      addStats({ sec: 5, bookId: st.id });
+      // Time spent in each chapter, for your own pace per chapter in the contents.
+      st.chSec[st.ch] = (st.chSec[st.ch] || 0) + 5;
+      store.set("chTime:" + st.id, st.chSec);
+    }
   }, 5000);
   st.cleanup.push(() => clearInterval(tick));
   // Clock & battery in the status line, and the night-shift schedule.
@@ -570,7 +600,15 @@ function measure() {
   if (!end) { st.pages = 1; return; }
   const fr = st.flow.getBoundingClientRect();
   const er = end.getBoundingClientRect();
-  st.pages = Math.max(1, Math.floor((er.left - fr.left + st.flow.scrollLeft - 1) / st.W) + 1);
+  st.pages = Math.max(1, Math.floor((startX(er, fr) - 1) / st.W) + 1);
+}
+// Right-to-left books lay their columns out right to left (the flow gets
+// direction: rtl), so page 1 of a two-page spread is on the right and
+// scrollLeft runs negative. startX() is a box's distance from the start edge
+// of the chapter, in either direction.
+const rtlCols = () => !!S && S.rtl && S.prefs.mode === "paged";
+function startX(rect, fr = S.flow.getBoundingClientRect()) {
+  return rtlCols() ? fr.right - rect.right - S.flow.scrollLeft : rect.left - fr.left + S.flow.scrollLeft;
 }
 
 /* ======================================================= chapters, text */
@@ -691,14 +729,14 @@ function announce(chapterChanged = false) {
 function showPage(p) {
   const st = S;
   st.page = clamp(p, 0, st.pages - 1);
-  if (st.prefs.mode === "paged") st.flow.scrollLeft = st.page * st.W;
+  if (st.prefs.mode === "paged") st.flow.scrollLeft = (rtlCols() ? -1 : 1) * st.page * st.W;
 }
 
 function goToElement(el) {
   const st = S;
   const fr = st.flow.getBoundingClientRect();
   const r = el.getBoundingClientRect();
-  if (st.prefs.mode === "paged") showPage(Math.floor((r.left - fr.left + st.flow.scrollLeft + 2) / st.W));
+  if (st.prefs.mode === "paged") showPage(Math.floor((startX(r, fr) + 2) / st.W));
   else st.flow.scrollTop += r.top - fr.top - 16;
 }
 
@@ -715,7 +753,7 @@ function goToOffset(off) {
   }
   if (!rect) { showPage(0); return; }
   const fr = st.flow.getBoundingClientRect();
-  if (st.prefs.mode === "paged") showPage(Math.floor((rect.left - fr.left + st.flow.scrollLeft + 1) / st.W));
+  if (st.prefs.mode === "paged") showPage(Math.floor((startX(rect, fr) + 1) / st.W));
   else st.flow.scrollTop += rect.top - fr.top - 12;
 }
 
@@ -726,10 +764,11 @@ function visibleStart(pageShift = 0) {
   const { nodes, starts, vis } = st.index;
   const fr = st.flow.getBoundingClientRect();
   const paged = st.prefs.mode === "paged";
-  const edge = paged ? fr.left + pageShift * st.W + 1 : fr.top + 2;
+  const rtl = paged && rtlCols();
+  const edge = !paged ? fr.top + 2 : rtl ? fr.right - pageShift * st.W - 1 : fr.left + pageShift * st.W + 1;
   const rng = document.createRange();
   const lastRect = (node) => { rng.selectNodeContents(node); const rs = rng.getClientRects(); return rs[rs.length - 1]; };
-  const before = (rect) => !rect || (paged ? rect.right <= edge : rect.bottom <= edge);
+  const before = (rect) => !rect || (!paged ? rect.bottom <= edge : rtl ? rect.left >= edge : rect.right <= edge);
   let lo = 0, hi = vis.length - 1, ans = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
@@ -743,7 +782,7 @@ function visibleStart(pageShift = 0) {
     const m = (a + b) >> 1;
     rng.setStart(node, m); rng.setEnd(node, m + 1);
     const rc = rng.getClientRects()[0];
-    if (rc && (paged ? rc.left >= edge - 1 : rc.top >= edge - 1)) { best = m; b = m - 1; } else a = m + 1;
+    if (rc && (!paged ? rc.top >= edge - 1 : rtl ? rc.right <= edge + 1 : rc.left >= edge - 1)) { best = m; b = m - 1; } else a = m + 1;
   }
   if (a > node.data.length - 1 && best === 0) best = node.data.length - 1;
   return starts[vis[ans]] + best;
@@ -824,6 +863,7 @@ function turnFx(dir) {
     return;
   }
   if (st.prefs.mode !== "paged" || st.prefs.anim === "none" || device.lowEnd || reducedMotion()) return;
+  if (rtlCols()) dir = -dir; // right-to-left books turn the other way
   if (st.prefs.anim === "flip") {
     // A page lifting from the spine side.
     st.flow.style.transformOrigin = dir > 0 ? "left center" : "right center";
@@ -836,17 +876,22 @@ function turnFx(dir) {
   try { st.flow.animate(kf, { duration: 170, easing: "cubic-bezier(.2,.7,.3,1)" }); } catch {}
 }
 
+// Where you are now, and a jump from here (links, contents, search, slider,
+// notes): remembered so Alt+Left (or "Go back" in the palette) returns.
+function here() { const st = S; return { ch: st.ch, off: st.curRange ? st.curRange[0] : visibleStart() }; }
+function markJump() { const st = S; if (st && st.index) st.jumps = jumpPush(st.jumps, here()); }
+
 function followLink(href) {
   const st = S;
   const r = st.book.resolve(st.ch, href);
   if (!r) return;
   if (r.external) { window.open(r.external, "_blank", "noopener"); return; }
-  const back = { ch: st.ch, off: visibleStart() };
+  markJump();
   if (r.index === st.ch && r.frag) {
     const el = st.flow.querySelector("#" + CSS.escape(ID_PREFIX + r.frag));
     if (el) { goToElement(el); update(); }
   } else renderChapter(r.index, { frag: r.frag });
-  toast("Jumped to a link.", { action: "Go back", onAction: () => renderChapter(back.ch, { at: back.off }), ms: 6000 });
+  toast("Jumped to a link.", { action: "Go back", onAction: () => S === st && ACTIONS.jumpBack(), ms: 6000 });
 }
 
 function locate(frac) {
@@ -861,6 +906,7 @@ function locate(frac) {
 }
 async function goToFraction(f) {
   const st = S;
+  markJump();
   const { ch, frac } = locate(f);
   if (ch !== st.ch) await renderChapter(ch, { at: 0 });
   if (st.prefs.mode === "paged") showPage(Math.round(frac * (st.pages - 1)));
@@ -906,6 +952,7 @@ function update() {
   const totalWords = estimateBookWords();
   const bookLeft = totalWords ? Math.round((totalWords * (1 - pct)) / wpm()) : 0;
   st.sliderLabel.textContent = `${chapterTitle(st.ch)} · ${Math.floor(pct * 100)}%` + (bookLeft ? ` · ${fmt.duration(bookLeft * 60)} left in book` : "");
+  updatePlan(pct, totalWords);
   // Bookmark ribbon
   const [a, b] = pageRange();
   const here = st.bm.filter((m) => m.ch === st.ch && m.off >= a && (m.off < b || (b === a && m.off === a)));
@@ -922,6 +969,52 @@ function estimateBookWords() {
   let w = 0, sz = 0;
   for (const [i, n] of known) { w += n; sz += st.weights[i]; }
   return sz ? (w / sz) * st.total : 0;
+}
+
+// Finish-by-date plan in the status line: what's left of today's share.
+function updatePlan(pct, totalWords) {
+  const st = S;
+  const el = st.status.querySelector(".rd-plan");
+  const plan = store.get("plan:" + st.id, null);
+  el.hidden = !plan;
+  if (!plan) return;
+  if (plan.day !== ymd()) { plan.day = ymd(); plan.dayPct = pct; store.set("plan:" + st.id, plan); }
+  const r = finishPlan({ pctAtDayStart: plan.dayPct, pct, daysLeft: daysUntil(plan.by), totalWords, wpm: wpm() });
+  el.textContent = r.done ? "Plan: finished!" : r.overdue ? "Plan: date passed" : r.onTrack ? "Plan: today's reading done" : `Plan: ${r.todayLeftMin >= 1 ? minutesLabel(r.todayLeftMin) : Math.max(1, Math.ceil(r.todayLeftPct * 100)) + "%"} to go today`;
+  el.classList.toggle("done", !!(r.onTrack || r.done));
+}
+
+function planDialog() {
+  const st = S;
+  const pct = bookFrac();
+  const totalWords = estimateBookWords();
+  const cur = store.get("plan:" + st.id, null);
+  const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
+  const date = h("input.input", { type: "date", min: ymd(), value: cur ? cur.by : addDays(13), "aria-label": "Finish by" });
+  const out = h("p.plan-out", { role: "status", "aria-live": "polite" });
+  const show = () => {
+    const days = daysUntil(date.value || addDays(13));
+    if (!date.value || days < 1) { out.textContent = "Pick a day from today on."; return; }
+    const r = finishPlan({ pctAtDayStart: pct, pct, daysLeft: days, totalWords, wpm: wpm() });
+    out.textContent = `${days === 1 ? "Today" : days + " days, counting today"}: read about ${r.dailyMin >= 1 ? minutesLabel(r.dailyMin) : "a few minutes"} a day (${Math.max(1, Math.round(r.dailyPct * 100))}% of the book) at your speed of ${wpm()} words a minute.`;
+  };
+  date.addEventListener("input", show);
+  const chip = (label, n) => h("button.chip", { type: "button", onclick: () => { date.value = addDays(n); show(); } }, label);
+  const endOfMonth = (() => { const d = new Date(); return Math.round((new Date(d.getFullYear(), d.getMonth() + 1, 0) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000); })();
+  show();
+  dialog({
+    title: "Finish by a date",
+    body: h("div.stack", h("p.small.muted", `You're ${Math.floor(pct * 100)}% through "${st.record.title}". Pick a day and FreeBooks works out each day's share; the status line shows what's left today. Kept on this device.`),
+      h("label.field", h("span", "Finish by"), date),
+      h("div.chips.wrap", chip("In a week", 6), chip("In two weeks", 13), endOfMonth >= 1 ? chip("End of the month", endOfMonth) : null, chip("In a month", 29)),
+      out),
+    actions: [cur ? { label: "Remove plan", value: "remove", danger: true } : { label: "Cancel" }, { label: cur ? "Update plan" : "Start plan", primary: true, value: "save" }],
+  }).then((v) => {
+    if (S !== st) return;
+    if (v === "remove") { store.remove("plan:" + st.id); toast("Reading plan removed."); }
+    else if (v === "save" && date.value && daysUntil(date.value) >= 1) { store.set("plan:" + st.id, { by: date.value, day: ymd(), dayPct: pct }); toast(`Plan set: finish by ${new Date(date.value + "T12:00:00").toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}.`); }
+    update();
+  });
 }
 
 const saveSoon = debounce(() => saveNow(), 700);
@@ -956,6 +1049,8 @@ function showPanel(node) {
   st.panel.setAttribute("aria-label", heading ? heading.textContent : "Text & layout");
   st.panel.replaceChildren(h("div.rd-panel-head", h("span.grow"), iconBtn("close", "Close", hidePanel)), node);
   st.panel.hidden = false;
+  // While open, remote / D-pad navigation stays inside the panel (Back closes it).
+  st.panel.setAttribute("aria-modal", "true");
   st.root.classList.add("panel-open");
   // Keyboard, screen reader and TV users land in the panel (and stay on the same control when it re-renders).
   delete st.root.dataset.nav;
@@ -967,6 +1062,7 @@ function hidePanel() {
   if (!st || st.panel.hidden) return;
   const hadFocus = st.panel.contains(document.activeElement);
   st.panel.hidden = true;
+  st.panel.removeAttribute("aria-modal");
   st.root.classList.remove("panel-open");
   if (!st.chrome) st.root.dataset.nav = "capture";
   // Focus goes back where it came from (or to the page).
@@ -991,6 +1087,8 @@ function moreMenu(e) {
     { label: "Speed reader (RSVP)", icon: "speed", onclick: ACTIONS.rsvp },
     { label: "Night shift: " + ({ off: "off", on: "on", night: "at night" }[st.prefs.warm || "off"]), icon: "moon", onclick: ACTIONS.warm },
     { label: st.readTimer ? "Reading timer: stop" : "Reading timer…", icon: "timer", onclick: ACTIONS.timer },
+    { label: store.get("plan:" + st.id, null) ? "Reading plan…" : "Finish by a date…", icon: "today", onclick: ACTIONS.plan },
+    st.jumps.back.length ? { label: "Back to where I was", icon: "back", onclick: ACTIONS.jumpBack } : null,
     "-",
     { label: "Summary of this chapter…", icon: "edit", onclick: () => import("./study.js").then((m) => m.summaryDialog(st.id, st.ch, chapterTitle(st.ch))) },
     { label: "Cite & study guide…", icon: "note", onclick: () => import("./study.js").then((m) => m.studyDialog(st.id)) },
@@ -1032,7 +1130,7 @@ const ACTIONS = {
   xray() {
     const st = S;
     xrayDialog({ count: st.book.spine.length, text: (i) => chapterText(i), title: (i) => chapterTitle(i), current: st.ch,
-      goTo: (ch, off, len) => renderChapter(ch, { at: off, flash: [off, off + len] }), lookup: (name) => lookup(name, false) });
+      goTo: (ch, off, len) => { markJump(); renderChapter(ch, { at: off, flash: [off, off + len] }); }, lookup: (name) => lookup(name, false) });
   },
   sidebar() { setReaderPref("sidebar", !S.prefs.sidebar); },
   ruler() { setReaderPref("ruler", !S.prefs.ruler); toast(S.prefs.ruler ? (device.touch ? "Reading ruler on. Drag it to move it." : "Reading ruler on. It follows the mouse; Shift+arrows move it.") : "Reading ruler off."); },
@@ -1089,6 +1187,34 @@ const ACTIONS = {
     dialog({ title: "Reading timer", body: h("div.stack", h("p.small.muted", "Read without watching the clock. A soft chime tells you when the time's up."),
       h("div.chips.wrap.timer-chips", [10, 15, 20, 30, 45, 60].map((m) => h("button.chip", { type: "button", onclick: () => { close(); startReadTimer(m); } }, `${m} min`)))),
     actions: [{ label: "Cancel" }], onOpen: (_b, c) => { close = c; } });
+  },
+  plan: () => planDialog(),
+  bookPrefs() {
+    const st = S;
+    const on = !bookPrefs(st.id);
+    setBookPrefsOn(st.id, on);
+    toast(on ? `"${st.record.title}" now keeps its own font, size, spacing and theme.` : "This book uses your usual text settings again.");
+    if (!st.panel.hidden) settingsPanel();
+  },
+  tapZones() { if (S.prefs.tapLayout !== "custom") setReaderPref("tapLayout", "custom"); if (!S.prefs.tapZones) setReaderPref("tapZones", true); settingsPanel(); setTimeout(() => S && S.panel.querySelector(".tapgrid") && S.panel.querySelector(".tapgrid").scrollIntoView({ block: "center" }), 60); },
+  jumpBack() {
+    const st = S;
+    const { h: nh, to } = jumpBack(st.jumps, here());
+    if (!to) { toast("Nothing to go back to yet. Links, contents, search and the slider remember where you were."); return; }
+    st.jumps = nh;
+    renderChapter(to.ch, { at: to.off });
+  },
+  jumpForward() {
+    const st = S;
+    const { h: nh, to } = jumpForward(st.jumps, here());
+    if (!to) { toast("Nothing to go forward to."); return; }
+    st.jumps = nh;
+    renderChapter(to.ch, { at: to.off });
+  },
+  async define() {
+    const sel = String(getSelection()).trim();
+    const w = sel && sel.split(/\s+/).length === 1 ? sel : await promptDialog("Look up a word", { placeholder: "Word", okLabel: "Look up" });
+    if (w && w.trim()) lookup(w.trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""), true);
   },
   rotate() {
     const order = ["auto", "portrait", "landscape"];
@@ -1171,25 +1297,41 @@ function tocDialog() {
   const st = S;
   const curHref = st.book.spine[st.ch].href;
   let cur = null;
+  // Reading time per chapter at your speed (exact for chapters you've opened,
+  // estimated from their size for the rest), and your own pace where you've read.
+  const speed = wpm();
+  const times = chapterMinutes(st.weights, st.words, speed);
+  const spineOf = new Map(st.book.spine.map((sp, i) => [sp.href, i]));
+  const shown = new Set();
+  const timeFor = (i) => {
+    if (i == null || shown.has(i) || !times[i]) return null;
+    shown.add(i);
+    const t = times[i];
+    if (i === st.ch) { const left = t.min * (1 - chapterFrac()); return h("span.toc-time.cur", left < 1 ? "< 1 min left" : minutesLabel(left) + " left"); }
+    const pace = chapterPace(t.words, st.chSec[i] || 0);
+    const label = (t.exact ? "" : "≈ ") + minutesLabel(t.min);
+    return h("span.toc-time", { title: pace ? `You read this chapter at about ${pace} words a minute` : t.exact ? `${t.words.toLocaleString()} words` : "Estimated from the chapter's length" }, label || "", pace ? h("span.toc-pace", ` · ${pace} wpm`) : null);
+  };
   const list = h("div.list.toc-list", st.book.toc.map((t) => {
     const isCur = t.href.split("#")[0] === curHref && !cur;
     const it = h("button.item" + (isCur ? ".on" : ""), { type: "button", style: { paddingLeft: 14 + t.depth * 18 + "px" }, onclick: () => { close && close(); followToc(t.href); } },
-      h("span.meta", h("span.title", t.label)));
+      h("span.meta", h("span.title", t.label)), timeFor(spineOf.get(t.href.split("#")[0])));
     if (isCur) cur = it;
     return it;
   }));
+  const leftMin = times.reduce((a, t, i) => a + (i > st.ch ? t.min : i === st.ch ? t.min * (1 - chapterFrac()) : 0), 0);
   let close;
   const filter = h("input.input", { type: "search", placeholder: "Find a chapter", "aria-label": "Find a chapter", oninput: () => {
     const q = filter.value.trim().toLowerCase();
     list.querySelectorAll(".item").forEach((it) => { it.hidden = !!q && !it.textContent.toLowerCase().includes(q); });
   } });
-  dialog({ title: st.record.title, body: h("div.stack", h("p.small.muted", `${st.book.spine.length} sections · ${Math.floor(bookFrac() * 100)}% read`), st.book.toc.length > 8 ? h("div.search", h("span", { html: icon("search"), style: "display:contents" }), filter) : null, list), actions: [{ label: "Close" }],
+  dialog({ title: st.record.title, body: h("div.stack", h("p.small.muted", `${st.book.spine.length} sections · ${Math.floor(bookFrac() * 100)}% read` + (leftMin >= 1 ? ` · about ${minutesLabel(leftMin)} to the end at ${speed} words a minute` : "")), st.book.toc.length > 8 ? h("div.search", h("span", { html: icon("search"), style: "display:contents" }), filter) : null, list), actions: [{ label: "Close" }],
     onOpen: (_b, c) => { close = c; if (cur) { cur.scrollIntoView({ block: "center" }); if (!device.touch) cur.focus(); } } });
 }
 function followToc(href) {
   const st = S;
   const r = st.book.resolve(st.ch, href);
-  if (r && !r.external) renderChapter(r.index, { frag: r.frag, dir: 1 });
+  if (r && !r.external) { markJump(); renderChapter(r.index, { frag: r.frag, dir: 1 }); }
 }
 
 /* =============================================================== search */
@@ -1227,7 +1369,7 @@ async function searchDialog(initial = "") {
     const items = [];
     for (const r of hits) {
       if (r.ch !== lastCh) { items.push(h("div.nav-label.search-ch", chapterTitle(r.ch))); lastCh = r.ch; }
-      items.push(h("button.item.search-hit", { type: "button", onclick: () => { close && close(); renderChapter(r.ch, { at: r.off, flash: [r.off, r.off + r.len] }); } },
+      items.push(h("button.item.search-hit", { type: "button", onclick: () => { close && close(); markJump(); renderChapter(r.ch, { at: r.off, flash: [r.off, r.off + r.len] }); } },
         h("span.meta", h("span.sub.snip", "…" + r.snip[0].replace(/\s+/g, " "), h("mark", r.snip[1]), r.snip[2].replace(/\s+/g, " ") + "…"))));
     }
     out.replaceChildren(h("div.list", items));
@@ -1406,7 +1548,7 @@ async function lookup(text, isWord, at = null) {
   let closeLookup = () => {};
   dialog({ title: isWord ? `"${text}"` : "Look up", wide: true, body, actions: [{ label: "Close" }], onOpen: (_b, c) => { closeLookup = c; } });
   const parts = [];
-  // Kindle-style vocabulary builder: remember the word and its sentence.
+  // Vocabulary builder: remember the word and its sentence.
   let saved = null;
   if (isWord && st && vocabOn()) {
     const full = st.index && st.index.root ? st.index.root.textContent : "";
@@ -1414,12 +1556,19 @@ async function lookup(text, isWord, at = null) {
   }
   try {
     if (isWord) {
-      const defs = await define(text);
+      // Definitions you've looked up are kept on this device, so they work offline next time.
+      const key = text.toLowerCase();
+      const kept = lruGet(store.get("dict", {}), key);
+      const defs = kept || (await define(text));
+      if (defs && defs.length && !kept) {
+        const slim = defs.slice(0, 3).map((d) => ({ lang: d.lang, pos: d.pos, defs: d.defs.slice(0, 3).map((x) => ({ text: x.text.slice(0, 400), example: (x.example || "").slice(0, 160) })) }));
+        try { store.set("dict", lruPut(store.get("dict", {}), key, slim, 300)); } catch {}
+      }
       if (defs && defs.length && saved && !saved.def) setVocabDef(saved.id, `${defs[0].pos ? defs[0].pos + ": " : ""}${defs[0].defs[0].text}`);
       if (defs && defs.length) {
         parts.push(h("section.defs", h("h3", "Dictionary"), ...defs.map((d) => h("div.def", h("div.small.muted", `${d.pos}${d.lang !== "English" ? " · " + d.lang : ""}`),
           h("ol", d.defs.map((x) => h("li", x.text, x.example ? h("div.small.muted", h("i", x.example)) : null))))),
-        h("p.small.muted", "From ", h("a", { href: `https://en.wiktionary.org/wiki/${encodeURIComponent(text)}`, target: "_blank", rel: "noopener" }, "Wiktionary"), " (CC BY-SA).")));
+        h("p.small.muted", "From ", h("a", { href: `https://en.wiktionary.org/wiki/${encodeURIComponent(text)}`, target: "_blank", rel: "noopener" }, "Wiktionary"), " (CC BY-SA)." + (kept ? " Saved on this device, works offline." : ""))));
       }
     }
     const q = text.length > 120 ? text.slice(0, 120) : text;
@@ -1465,7 +1614,7 @@ function notesDialog() {
       const items = [...st.hl].sort((a, b) => a.ch - b.ch || a.start - b.start);
       list = items.length ? h("div.list", items.map((x) => h("div.item.note-item",
         h("span.swatch.c-" + x.color),
-        h("button.meta", { type: "button", onclick: () => { close(); if (x.ch < 0) ACTIONS.search(x.text.replace(/\s+/g, " ").slice(0, 40)); else renderChapter(x.ch, { at: x.start, flash: [x.start, x.end] }); } },
+        h("button.meta", { type: "button", onclick: () => { close(); if (x.ch < 0) ACTIONS.search(x.text.replace(/\s+/g, " ").slice(0, 40)); else { markJump(); renderChapter(x.ch, { at: x.start, flash: [x.start, x.end] }); } } },
           h("span.small.muted", x.chTitle || chapterTitle(x.ch)), h("span.qt", x.text.length > 240 ? x.text.slice(0, 240) + "…" : x.text), x.note ? h("span.nt", x.note) : null),
         iconBtn("more", "Options", (e) => menu(e, [
           { label: x.note ? "Edit note" : "Add note", icon: "note", onclick: async () => { const v = await noteDialog(x.note, x.text); if (v == null) return; x.note = v; await saveHighlight(x); if (x.ch === st.ch) repaint(); render(); } },
@@ -1476,7 +1625,7 @@ function notesDialog() {
       const items = [...st.bm].sort((a, b) => a.ch - b.ch || a.off - b.off);
       list = items.length ? h("div.list", items.map((x) => h("div.item",
         h("span.thumb", { html: icon("bookmark") }),
-        h("button.meta", { type: "button", onclick: () => { close(); renderChapter(x.ch, { at: x.off }); } },
+        h("button.meta", { type: "button", onclick: () => { close(); markJump(); renderChapter(x.ch, { at: x.off }); } },
           h("span.title", `${x.chTitle || chapterTitle(x.ch)} · ${Math.floor((x.pct || 0) * 100)}%`), x.note ? h("span.nt", x.note) : null, h("span.sub", x.text || "")),
         iconBtn("delete", "Delete bookmark", async () => { await deleteBookmark(x.id); st.bm = st.bm.filter((y) => y.id !== x.id); update(); render(); })))) : emptyState("bookmark", "No bookmarks", "Press B or tap the bookmark button to mark a page.");
     }
@@ -1540,7 +1689,25 @@ function settingsPanel() {
     customFonts().map((f) => h("option", { value: "custom:" + f.family, selected: p.font === "custom:" + f.family }, f.name + " (yours)")),
     h("option", { value: "+add" }, "Add a font from this device…"));
   const presets = h("div.chips.wrap.presets", PRESETS.map(([l, v]) => h("button.chip", { type: "button", onclick: () => { for (const [k, x] of Object.entries(v)) setReaderPref(k, x); if (v.mode) setTimeout(() => S && renderChapter(S.ch, { at: S.curRange ? S.curRange[0] : 0 }), 30); settingsPanel(); toast("Layout: " + l); } }, l)));
+  const own = !!bookPrefs(st.id);
+  const ownToggle = h("label.row.tg.book-only" + (own ? ".on" : ""), h("span.grow", "Only for this book",
+    h("span.small.muted.block", own ? "Font, size, spacing, theme and layout changes here apply to this book only." : "Keep this book's font, size, spacing and theme separate from your other books.")),
+  h("span.switch", h("input", { type: "checkbox", checked: own, onchange: () => ACTIONS.bookPrefs() }), h("i")));
+  // Your own tap zones: a 3x3 grid, each cell cycles Back -> Menu -> Forward.
+  const TZ = { p: "Back", n: "Forward", m: "Menu" };
+  const grid = /^[pnm]{9}$/.test(p.tapGrid || "") ? p.tapGrid : TAP_GRID_DEFAULT;
+  const tapGrid = p.tapZones && p.tapLayout === "custom" ? h("div.field", h("span", "Tap a zone to change it"),
+    h("div.tapgrid", { role: "group", "aria-label": "Your tap zones" }, [...grid].map((c, i) => h("button.tz.tz-" + c, { type: "button",
+      "aria-label": `${["Top", "Middle", "Bottom"][Math.floor(i / 3)]} ${["left", "centre", "right"][i % 3]}: ${TZ[c]}. Change`,
+      onclick: () => {
+        const g = [...grid];
+        g[i] = cycleTap(c);
+        if (!g.includes("m")) { toast("Keep at least one zone for the menu."); g[i] = cycleTap(g[i]); }
+        setReaderPref("tapGrid", g.join("")); settingsPanel();
+      } }, TZ[c]))),
+    h("p.small.muted", st.rtl ? "Your zones are used as set, also in right-to-left books." : "Swipes still turn pages both ways.")) : null;
   showPanel(h("div.stack.rd-settings",
+    ownToggle,
     themeBtns,
     sizeRow,
     h("div.field", h("span", "Quick layouts"), presets),
@@ -1567,13 +1734,14 @@ function settingsPanel() {
     toggle("hyphens", "Hyphenation"),
     toggle("paraSpace", "Space between paragraphs", "Instead of indented first lines"),
     toggle("bold", "Bolder text"),
-    toggle("bionic", "Bold word starts", "Bionic-style: the first letters of each word in bold, to guide the eye"),
+    toggle("bionic", "Bold word starts", "The first letters of each word in bold, to guide the eye"),
     toggle("ruler", "Reading ruler", "Dims everything except a few lines; follows the mouse or drag it"),
     p.ruler ? range("rulerLines", 1, 8, 1, "Ruler height", (v) => plural2(v, "line")) : null,
     toggle("footPop", "Footnotes in a pop-up", "Instead of jumping to the end of the chapter"),
     toggle("sidebar", "Notes sidebar", "Your highlights and notes for this chapter beside the text (wide screens)"),
     toggle("tapZones", "Tap to turn pages"),
-    p.tapZones ? h("label.field", h("span", "Tap zones"), h("select.input", { "aria-label": "Tap zones", onchange: (e) => setReaderPref("tapLayout", e.target.value) }, TAP_LAYOUTS.map(([v, l]) => h("option", { value: v, selected: (p.tapLayout || "sides") === v }, l)))) : null,
+    p.tapZones ? h("label.field", h("span", "Tap zones"), h("select.input", { "aria-label": "Tap zones", onchange: (e) => { setReaderPref("tapLayout", e.target.value); settingsPanel(); } }, TAP_LAYOUTS.map(([v, l]) => h("option", { value: v, selected: (p.tapLayout || "sides") === v }, l)))) : null,
+    tapGrid,
     toggle("oneHand", "One-handed: both sides go forward", "Swipe right to go back"),
     device.touch ? toggle("edgeBright", "Slide on the left edge for brightness", "Swipe up or down along the left edge of the page") : null,
     toggle("clock", "Clock & battery while reading", "In the status line at the bottom"),
@@ -1586,7 +1754,7 @@ function settingsPanel() {
     h("details.css-box", h("summary.small", "Custom CSS (advanced)"),
       h("p.small.muted", "Applied to the book's text, e.g. ", h("code", "p { text-indent: 2em }"), ". Kept on this device."),
       h("textarea.input.css-ta", { rows: 4, spellcheck: "false", "aria-label": "Custom CSS", placeholder: "p { … }", onchange: (e) => setReaderPref("css", e.target.value.slice(0, 4000)) }, p.css || "")),
-    h("button.btn.ghost.sm", { type: "button", onclick: () => { store.set("reader", {}); setReaderPref("theme", "auto"); settingsPanel(); } }, "Reset to defaults")));
+    h("button.btn.ghost.sm", { type: "button", onclick: () => { if (bookPrefs(st.id)) setBookPrefsOn(st.id, false); store.set("reader", {}); setReaderPref("theme", "auto"); settingsPanel(); } }, "Reset to defaults")));
 }
 const hourLabel = (i) => new Date(2000, 0, 1, i).toLocaleTimeString([], { hour: "numeric" });
 
@@ -1894,7 +2062,7 @@ async function footnotePopup(a) {
   if (v === "go") followLink(a.dataset.href);
 }
 
-/* ============================================================ bionic */
+/* ============================================================ bold word starts */
 // Bold the first part of each word (about 40%) to guide the eye. Text content
 // is unchanged, so positions, highlights and search still line up.
 function bionic(root) {

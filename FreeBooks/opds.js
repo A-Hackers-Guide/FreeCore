@@ -1,5 +1,5 @@
 // FreeBooks OPDS catalogs: browse and download from any OPDS feed (OPDS 1.x
-// Atom/XML and OPDS 2 JSON), e.g. your own Calibre or Kavita server, as long as
+// Atom/XML and OPDS 2 JSON), e.g. a library server you run yourself, as long as
 // the server allows web apps to read it (CORS). Downloads are imported like your
 // own files and stay on this device. Feed list: localStorage "freebooks.opds".
 import { h, icon, toast, dialog, promptDialog, confirmDialog, uid, fmt } from "../core/core.js";
@@ -118,7 +118,7 @@ export function opdsPage() {
     } }))));
   render();
   page.append(h("div.page-head", h("h1", "Catalogs (OPDS)"), btn("primary", "add", "Add catalog", () => addCatalog().then(render))),
-    h("p.muted", "Browse online libraries that publish an OPDS feed, including your own Calibre, Kavita or Komga server. Downloads are added to your library on this device."),
+    h("p.muted", "Browse online libraries that publish an OPDS feed, including a library server you run yourself. Downloads are added to your library on this device."),
     list,
     h("details.card.small.opds-help", h("summary", "Your own server doesn't load?"),
       h("p", "Web apps can only read servers that allow it with a CORS header (Access-Control-Allow-Origin). Many home servers don't send it by default: put the server behind a reverse proxy (Caddy, nginx) that adds the header, or enable CORS in the server's settings if it has the option. Catalogs that need a login aren't supported.")));

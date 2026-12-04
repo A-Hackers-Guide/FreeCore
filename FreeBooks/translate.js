@@ -106,10 +106,8 @@ function sentenceBlock(text, words, lang, target) {
     chips,
     h("blockquote.quote", text.length > 500 ? text.slice(0, 500) + "…" : text),
     h("div.row.wrap",
-      h("a.btn.ghost.sm", { href: `https://translate.google.com/?sl=${lang}&tl=${target}&text=${q}&op=translate`, target: "_blank", rel: "noopener noreferrer" }, "Google Translate ↗"),
-      h("a.btn.ghost.sm", { href: `https://www.deepl.com/translator#${lang}/${target}/${q}`, target: "_blank", rel: "noopener noreferrer" }, "DeepL ↗"),
-      h("a.btn.ghost.sm", { href: `https://www.bing.com/translator?from=${lang}&to=${target}&text=${q}`, target: "_blank", rel: "noopener noreferrer" }, "Bing ↗")),
-    h("p.small.muted", "These sites open in a new tab and receive the selected text. FreeBooks itself sends nothing."),
+      h("a.btn.ghost.sm", { href: `https://translate.google.com/?sl=${lang}&tl=${target}&text=${q}&op=translate`, target: "_blank", rel: "noopener noreferrer" }, "Translate on the web ↗")),
+    h("p.small.muted", "The website opens in a new tab and receives the selected text. FreeBooks itself sends nothing."),
   ];
 }
 

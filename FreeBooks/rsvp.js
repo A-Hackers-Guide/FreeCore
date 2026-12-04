@@ -1,4 +1,4 @@
-// FreeBooks speed reader (RSVP, Spritz-style): one word at a time at a fixed
+// FreeBooks speed reader (RSVP): one word at a time at a fixed
 // point, with the optimal recognition letter in colour and natural pauses at
 // punctuation. Starts where you are, continues across chapters, and puts the
 // reader back at the last word shown when you close it.

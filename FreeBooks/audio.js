@@ -3,7 +3,7 @@
 // collection (CORS-enabled; the LibriVox API itself isn't readable by web apps).
 // One player for the whole app (it keeps playing while you browse), with
 // "read along": track <-> chapter matching so you can switch between reading
-// and listening at the same place (Whispersync-style). Positions are kept on
+// and listening at the same place. Positions are kept on
 // this device (localStorage "freebooks.audiopos").
 // Player extras: speed 0.5-3x, sleep timer that fades out, bookmarks with notes
 // ("freebooks.abmarks"), car mode (huge buttons) and skip silence (Web Audio

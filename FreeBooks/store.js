@@ -3,7 +3,7 @@
 //   IndexedDB     "freebooks"        books (metadata), progress, highlights, bookmarks, shelves, stats
 //   IndexedDB     "freebooks-files"  downloaded books, imported files + extracted covers (big; on this device only; not in suite backup)
 import { makeStore, openDB, uid, toast } from "../core/core.js";
-import { isQuotaError } from "./logic.js";
+import { isQuotaError, mergeBookPrefs, pickBookPrefs, BOOK_PREF_KEYS } from "./logic.js";
 
 export const store = makeStore("freebooks");
 export const db = openDB("freebooks", ["books", "progress", "highlights", "bookmarks", "shelves", "stats"]);
@@ -163,7 +163,7 @@ export const READER_DEFAULTS = {
   theme: "auto", font: "serif", size: 100, line: 1.6, margin: 2, justify: true, hyphens: true,
   mode: "paged", spread: "auto", anim: "slide", eink: false, brightness: 1, tapZones: true, awake: true,
   align: "auto", publisherFonts: false, rotation: "auto", paraSpace: false, bold: false,
-  // Added later: reading ruler, bionic-style word starts, e-ink full refresh every N pages,
+  // Added later: reading ruler, bold word starts, e-ink full refresh every N pages,
   // notes sidebar, footnote pop-ups, read-aloud word highlighting and footnote skipping.
   ruler: false, rulerLines: 3, bionic: false, einkRefresh: 6, sidebar: false, footPop: true, ttsWords: true, ttsSkipNotes: true,
   // Round 3: night shift, letter/word spacing, line length, your own colours,
@@ -171,7 +171,25 @@ export const READER_DEFAULTS = {
   warm: "off", warmLevel: 0.35, warmFrom: 21, warmTo: 7, ls: 0, ws: 0, width: 0, customBg: "#f6f1e7", customFg: "#2b2b2b",
   clock: false, tapLayout: "sides", edgeBright: true, css: "",
 };
-export function readerPrefs() { return { ...READER_DEFAULTS, ...store.get("reader", {}) }; }
-export function setReaderPref(k, v) { store.update("reader", {}, (o) => ({ ...o, [k]: v })); emit("readerPrefs", readerPrefs()); }
+// Round 6: a book can keep its own typography ("bookPrefs:<id>", on this device).
+// While that book is open (setBookScope), those keys read from and write to the
+// book's own settings; everything else stays shared by all books.
+let bookScope = null;
+export const bookPrefs = (id) => (id ? store.get("bookPrefs:" + id, null) : null);
+export function setBookScope(id) { bookScope = id || null; }
+export function readerPrefs() { return mergeBookPrefs({ ...READER_DEFAULTS, ...store.get("reader", {}) }, bookPrefs(bookScope)); }
+export function setReaderPref(k, v) {
+  const own = bookPrefs(bookScope);
+  if (own && BOOK_PREF_KEYS.includes(k)) store.set("bookPrefs:" + bookScope, { ...own, [k]: v });
+  else store.update("reader", {}, (o) => ({ ...o, [k]: v }));
+  emit("readerPrefs", readerPrefs());
+}
+// Turn "these settings for this book only" on (starting from what's on screen now) or off.
+export function setBookPrefsOn(id, on) {
+  if (!id) return;
+  if (on) store.set("bookPrefs:" + id, pickBookPrefs(readerPrefs()));
+  else store.remove("bookPrefs:" + id);
+  emit("readerPrefs", readerPrefs());
+}
 
 export const goal = () => ({ books: 12, minutes: 20, ...store.get("goal", {}) });

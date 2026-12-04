@@ -113,6 +113,9 @@ router.onChange((path) => {
   const r = path.split("/")[1] || "home";
   document.documentElement.dataset.route = r;
   if (r !== "read") { closeReader(); closePages(); document.title = "FreeBooks"; setTimeout(rehost, 60); }
+  // The first-run tour points at the home screen: leaving it ends the tour, so
+  // its keyboard handler (arrows, Escape) can't keep eating the reader's keys.
+  if (document.querySelector(".fc-tour-layer")) document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
 });
 router.render();
 setTimeout(() => { try { clubReminder(); } catch (e) { console.warn(e); } }, 2500);
@@ -151,15 +154,15 @@ cmd("notes", "Highlights & notes", "note", () => go("#/notes"), ["annotations", 
 cmd("stats", "Reading stats, goals & streak", "equalizer", () => go("#/stats"), ["time", "statistics"]);
 cmd("browse", "Browse by language or subject", "globe", () => go("#/browse"), ["french", "german", "spanish", "topic"]);
 cmd("import", "Import books: EPUB, PDF, comics (CBZ), FB2, TXT, HTML, Markdown, Word (DOCX)", "upload", () => importDialog(), ["open", "file", "add", "pdf", "cbz", "docx", "word", "comic", "fb2"]);
-cmd("review", "Daily highlights review", "history", () => go("#/review"), ["readwise", "spaced repetition", "flashcards", "remember"]);
+cmd("review", "Daily highlights review", "history", () => go("#/review"), ["spaced repetition", "flashcards", "remember"]);
 cmd("lists", "Reading lists", "star", () => go("#/lists"), ["curated", "school", "grade", "short"]);
 for (const l of LISTS) cmd("list:" + l.id, "Reading list: " + l.title, l.icon, () => go("#/lists?id=" + l.id), ["list"]);
 cmd("kids", "Kids' corner: picture books & children's classics", "heart", () => go("#/kids"), ["children", "picture books", "fairy tales"]);
 cmd("series", "Your series", "library", () => go("#/series"), ["sequel", "order"]);
 cmd("tbr", "Shuffle your want-to-read list", "shuffle", () => tbrShuffle(), ["tbr", "random", "what next", "pick"]);
 cmd("wrap", "Your year in books (shareable image)", "photo", () => wrapDialog(), ["wrapped", "wrap-up", "year", "summary"]);
-cmd("csv", "Export all highlights to CSV", "download", () => exportCsv(), ["spreadsheet", "excel", "export"]);
-cmd("opds", "Catalogs (OPDS, Calibre)", "cloud", () => go("#/opds"), ["calibre", "kavita", "komga", "feed", "server"]);
+cmd("csv", "Export all highlights to CSV", "download", () => exportCsv(), ["spreadsheet", "export"]);
+cmd("opds", "Catalogs (OPDS)", "cloud", () => go("#/opds"), ["feed", "server", "library server"]);
 cmd("randombook", "Surprise me: a random free book", "shuffle", () => randomBook(), ["random", "lucky"]);
 cmd("randompage", "Open one of my books at a random page", "book", () => randomPage(), ["random", "serendipity"]);
 cmd("profiles", "Profiles (family & kids)", "person", () => profilesDialog(), ["family", "child", "user", "account"]);
@@ -168,22 +171,22 @@ cmd("audio", "Audiobook: play / pause", "podcast", () => audioToggle(), ["libriv
 registerCommand({ id: "books:audiostop", label: "Stop the audiobook", icon: "stop", run: () => stopAudio(), when: () => !!audioCurrent(), keywords: ["books", "librivox"] });
 registerCommand({ id: "books:profile-switch", input: true, label: (q) => `Switch to profile "${q}"`, run: (q) => { const p = profiles().find((x) => x.name.toLowerCase().startsWith(q.trim().toLowerCase())); if (p) switchProfile(p.id); else toast("No profile called " + q); }, when: () => profiles().length > 1, keywords: ["books"] });
 registerCommand({ id: "books:search-input", input: true, label: (q) => `Search free books for "${q}"`, run: (q) => go("#/search?q=" + encodeURIComponent(q.trim())), keywords: ["books"] });
-cmd("vocab", "Vocabulary: words you looked up", "textsize", () => go("#/vocab"), ["words", "dictionary", "vocabulary builder", "kindle"]);
-cmd("flashcards", "Practise vocabulary flashcards", "history", () => flashcards(), ["words", "learn", "anki", "quiz"]);
+cmd("vocab", "Vocabulary: words you looked up", "textsize", () => go("#/vocab"), ["words", "dictionary", "vocabulary builder"]);
+cmd("flashcards", "Practise vocabulary flashcards", "history", () => flashcards(), ["words", "learn", "quiz"]);
 cmd("wikisource", "Wikisource: free source texts in many languages", "globe", () => go("#/wikisource"), ["poems", "speeches", "documents", "library"]);
 registerCommand({ id: "books:wikisource-input", input: true, label: (q) => `Search Wikisource for "${q}"`, run: (q) => go("#/wikisource?q=" + encodeURIComponent(q.trim())), keywords: ["books", "wikisource"] });
 cmd("wikipedia", "Save a Wikipedia article as a book", "globe", () => go("#/wikisource"), ["article", "offline", "encyclopedia"]);
-cmd("paste", "Read it later: paste text, Markdown or a link", "file", () => pasteDialog(), ["pocket", "instapaper", "clipboard", "article"]);
-cmd("clippings", "Import Kindle highlights (My Clippings.txt)", "upload", () => importClippingsDialog(), ["kindle", "readwise", "clippings", "import"]);
+cmd("paste", "Read it later: paste text, Markdown or a link", "file", () => pasteDialog(), ["read later", "clipboard", "article"]);
+cmd("clippings", "Import Kindle highlights (My Clippings.txt)", "upload", () => importClippingsDialog(), ["kindle", "clippings", "import"]);
 cmd("heatmap", "Reading heatmap, forecasts & achievements", "equalizer", () => go("#/stats"), ["calendar", "badges", "awards", "finish date", "mix"]);
 cmd("continue", "Continue reading", "book", continueReading, ["resume", "last book"]);
 cmd("tour", "FreeBooks tour: what's where", "info", () => { go("#/"); setTimeout(() => appTour(true), 300); }, ["help", "onboarding", "welcome", "how to", "tips"]);
 cmd("reader-tour", "Reader tour (shown next time you open a book)", "info", () => { resetOnboarding("books-reader"); store.set("seenReaderHelp", false); toast("The reader tour will show the next time you open a book."); }, ["help", "reader", "tips"]);
-cmd("eink", "E-ink mode on/off", "contrast", () => { setReaderPref("eink", !readerPrefs().eink); toast(readerPrefs().eink ? "E-ink mode on." : "E-ink mode off."); }, ["kindle", "paper", "black and white"]);
+cmd("eink", "E-ink mode on/off", "contrast", () => { setReaderPref("eink", !readerPrefs().eink); toast(readerPrefs().eink ? "E-ink mode on." : "E-ink mode off."); }, ["paper", "black and white"]);
 // Round 4: library tools, study, book clubs, audiobook player extras.
-cmd("libtools-select", "Select books in your library (bulk tag, shelve, remove)", "check", () => { go("#/library"); setTimeout(startSelect, 150); }, ["bulk", "multi", "batch", "tag", "calibre"]);
-cmd("duplicates", "Find duplicate books", "search", () => duplicatesDialog(), ["duplicate", "double", "clean up", "calibre"]);
-cmd("export-csv", "Export your library as a CSV spreadsheet", "download", () => exportLibrary("csv"), ["csv", "spreadsheet", "goodreads", "backup", "list"]);
+cmd("libtools-select", "Select books in your library (bulk tag, shelve, remove)", "check", () => { go("#/library"); setTimeout(startSelect, 150); }, ["bulk", "multi", "batch", "tag"]);
+cmd("duplicates", "Find duplicate books", "search", () => duplicatesDialog(), ["duplicate", "double", "clean up"]);
+cmd("export-csv", "Export your library as a CSV spreadsheet", "download", () => exportLibrary("csv"), ["csv", "spreadsheet", "backup", "list"]);
 cmd("export-json", "Export your library as JSON", "download", () => exportLibrary("json"), ["json", "data", "backup"]);
 cmd("covers", "Make covers for books without one", "photo", () => makeMissingCovers(), ["cover", "generator", "artwork"]);
 cmd("clubs", "Book clubs: shared reading schedules", "chat", () => go("#/club"), ["club", "group", "schedule", "discussion", "class", "read together"]);
@@ -198,6 +201,12 @@ ab("ab-mark", "Bookmark this moment in the audiobook", "bookmark", () => addAbMa
 ab("ab-marks", "Audiobook bookmarks", "bookmark", () => abMarksDialog(), ["bookmarks", "notes"]);
 ab("ab-skip", "Skip silence on/off", "forward10", () => setSkip(!store.get("abSkip", false)), ["silence", "trim", "pauses", "smart speed"]);
 ab("ab-car", "Car mode: big audiobook buttons", "car", () => openCar(), ["car", "driving", "big buttons", "drive"]);
+// Round 6
+cmd("stack-series", "Library: stack each series into one tile (on/off)", "library", () => {
+  store.set("libStack", !store.get("libStack", false));
+  toast(store.get("libStack", false) ? "Series are stacked in your library." : "Every book is shown on its own.");
+  if (location.hash.startsWith("#/library")) dispatchEvent(new HashChangeEvent("hashchange")); else go("#/library");
+}, ["series", "group", "stack", "collapse"]);
 for (const c of CURATED) cmd("shelf:" + c.id, "Genre: " + c.label, c.icon, () => go("#/shelf/" + c.id), ["genre", "shelf"]);
 
 async function continueReading() {

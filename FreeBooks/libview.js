@@ -9,7 +9,7 @@ import { myBooks, multiProfile, currentProfile, profilesDialog } from "./profile
 import { challengesSection, wrapDialog, starsText } from "./journal.js";
 import { exportCsv, quoteCardDialog } from "./review.js";
 import { heatmapCard, paceLine, forecastCard, forecastFor, mixCard, achievementsCard } from "./insights.js";
-import { extractTags, highlightsHtml, bookHaystack, filterBooks, libraryCounts } from "./logic.js";
+import { extractTags, highlightsHtml, bookHaystack, filterBooks, libraryCounts, stackSeries } from "./logic.js";
 import { virtualGrid, VIRTUAL_MIN } from "./virtual.js";
 import { debounce } from "../core/core.js";
 import { editBookDialog, bulkMenu, libraryToolsMenu, coverDialog } from "./tools.js";
@@ -77,6 +77,7 @@ export async function libraryPage(q = {}) {
   const filter = q.f || store.get("libFilter", "all");
   const sort = store.get("libSort", "recent");
   const view = store.get("libView", "grid");
+  const stack = !!store.get("libStack", false); // round 6: one tile per series
   const [books, prog, shelves, stats] = await Promise.all([myBooks(), allProgress(), allShelves(), allStats()]);
   const refresh = () => dispatchEvent(new HashChangeEvent("hashchange"));
   const g = goal();
@@ -129,7 +130,8 @@ export async function libraryPage(q = {}) {
       ...[...counts.tags.keys()].sort().map((t) => chip("tag:" + t, `#${t} ${counts.tags.get(t)}`)),
       ...shelves.map((s) => chip("shelf:" + s.id, `${s.name} ${counts.shelves.get(s.id) || 0}`)),
       h("button.chip.add-chip", { type: "button", onclick: async () => { const n = await promptDialog("New shelf", { placeholder: "e.g. Summer reading", okLabel: "Create" }); if (n && n.trim()) { const s = await saveShelf({ name: n.trim() }); store.set("libFilter", "shelf:" + s.id); go("#/library?f=shelf:" + s.id); } } }, "+ Shelf")),
-    h("div.row.lib-tools", h("div.search.grow", h("span", { html: icon("search"), style: "display:contents" }), search), sortSel));
+    h("div.row.lib-tools", h("div.search.grow", h("span", { html: icon("search"), style: "display:contents" }), search), sortSel,
+      books.some((b) => b.series && b.series.name) ? h("button.btn.ghost.sm.stack-btn" + (stack ? ".on" : ""), { type: "button", "aria-pressed": String(stack), title: "Show each series as one stack", onclick: toggleStack }, "Stack series") : null));
 
   let list = books.filter((b) => {
     if (filter === "all") return true;
@@ -160,13 +162,31 @@ export async function libraryPage(q = {}) {
     btn("ghost.sm", "edit", "Rename", async () => { const n = await promptDialog("Rename shelf", { value: shelfHead.name }); if (n && n.trim()) { shelfHead.name = n.trim(); await saveShelf(shelfHead); refresh(); } }),
     btn("ghost.sm", "delete", "Delete shelf", async () => { if (await confirmDialog("Delete shelf?", `The books stay in your library.`, "Delete", true)) { await deleteShelf(shelfHead.id); store.set("libFilter", "all"); go("#/library"); } })));
   const listRow = (b) => {
+    if (b._stack) return stackRow(b);
     const p = prog[b.id];
     return h("div.item.lib-row" + (selected.has(b.id) ? ".sel" : ""), { dataset: { bid: b.id } },
       h("a.thumb.cv", { href: b.downloaded ? readHref(b.id) : bookHref(b.id), "aria-label": b.title }, cover(b, { size: "mini" })),
       h("a.meta", { href: b.downloaded ? readHref(b.id) : bookHref(b.id) }, h("span.title", b.title), h("span.sub", [b.author, b.status ? STATUS[b.status] : null, b.rating ? starsText(b.rating) : null, b.series ? `${b.series.name}${b.series.n ? " #" + b.series.n : ""}` : null, p ? Math.floor(p.pct * 100) + "%" : null, !b.downloaded ? "Not downloaded" : null].filter(Boolean).join(" · "))),
       iconBtn("more", "Options", (e) => bookMenu(e, b, refresh)));
   };
+  // A whole series as one tile: the next book to read, linking to the series page.
+  const stackTile = (b) => {
+    const s = b._stack;
+    const t = tile(b, { href: "#/series?name=" + encodeURIComponent(s.name), badge: `${s.count} books`, sub: `${s.name} · ${s.done} of ${s.count} read` });
+    t.classList.add("series-stack");
+    t.dataset.bid = b.id;
+    t.setAttribute("aria-label", `${s.name}: series of ${s.count} books, ${s.done} read. Next: ${b.title}`);
+    return t;
+  };
+  const stackRow = (b) => {
+    const s = b._stack;
+    const r = h("div.item.lib-row.series-stack", { dataset: { bid: b.id } },
+      h("a.thumb.cv", { href: "#/series?name=" + encodeURIComponent(s.name), "aria-label": s.name }, cover(b, { size: "mini" })),
+      h("a.meta", { href: "#/series?name=" + encodeURIComponent(s.name) }, h("span.title", s.name), h("span.sub", `Series · ${s.count} books · ${s.done} read · next: ${b.title}`)));
+    return r;
+  };
   const gridTile = (b) => {
+    if (b._stack) return stackTile(b);
     const p = prog[b.id];
     const t = tile(b, { href: b.downloaded ? readHref(b.id) : bookHref(b.id), progress: p ? p.pct : null,
       badge: b.status === "finished" ? (b.rating ? starsText(b.rating) : "Finished") : b.status === "dnf" ? "DNF" : b.format === "pdf" ? "PDF" : b.format === "cbz" ? "Comic" : !b.downloaded ? "Cloud" : b.source && b.source.kind === "local" ? "Mine" : null,
@@ -186,7 +206,8 @@ export async function libraryPage(q = {}) {
   };
   const render = () => {
     const needle = search.value.trim();
-    const shown = needle ? filterBooks(list, needle, hayOf) : list;
+    // Stacked series only while browsing: a search or select mode lists every book.
+    const shown = needle ? filterBooks(list, needle, hayOf) : stack && !selecting ? stackSeries(list) : list;
     renderBulk(shown);
     if (vg) { vg.destroy(); vg = null; }
     status.textContent = needle ? (shown.length ? plural(shown.length, "book") + " found" : "No matches") : "";
@@ -224,6 +245,7 @@ export async function libraryPage(q = {}) {
     el.setAttribute("aria-pressed", selected.has(id));
     renderBulk(search.value.trim() ? filterBooks(list, search.value, hayOf) : list);
   }, true);
+  function toggleStack() { store.set("libStack", !stack); refresh(); }
   search.addEventListener("input", list.length > 300 ? debounce(render, 120) : render);
   render();
   page.append(status, box);

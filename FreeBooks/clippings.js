@@ -1,4 +1,4 @@
-// FreeBooks: import highlights from a Kindle ("My Clippings.txt", Readwise-style).
+// FreeBooks: import highlights from a Kindle ("My Clippings.txt").
 // Highlights are matched to books already in your library (and placed at the
 // exact spot when the book is downloaded); other books get a "highlights
 // only" library entry. Everything stays on this device.

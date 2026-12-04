@@ -1,6 +1,6 @@
 // FreeBooks pure logic: no DOM, no storage, no network, so it can be unit
 // tested in Node (tests/logic.test.mjs) and shared by the UI modules.
-//   RSVP speed reading, Kindle "My Clippings.txt" parsing, finish-date
+//   RSVP speed reading, "My Clippings.txt" parsing, finish-date
 //   forecasts, goal pace, reading heatmap, achievements, reading mix,
 //   configurable tap zones, note #tags, vocabulary context, Wikisource
 //   chapter discovery, night-shift schedule and HTML highlight export.
@@ -45,7 +45,7 @@ export function rsvpDelay(tok, wpm = 300) {
   return Math.round(base * f);
 }
 
-/* ============================================== Kindle "My Clippings.txt" */
+/* ====================================== "My Clippings.txt" (e-reader export) */
 const KIND = [
   ["note", /\b(note|notiz|nota|remarque)\b/i],
   ["bookmark", /\b(bookmark|signet|lesezeichen|marcador|segnalibro|marque-page)\b/i],
@@ -91,7 +91,7 @@ export function parseClippings(text = "") {
       if (target) target.note = e.text; else b.notes.push(e);
       continue;
     }
-    // Kindle keeps both versions when you extend a highlight: keep the longer one.
+    // The e-reader keeps both versions when you extend a highlight: keep the longer one.
     const dup = b.highlights.find((x) => x.text.includes(e.text) || e.text.includes(x.text));
     if (dup) { if (e.text.length > dup.text.length) Object.assign(dup, e, { note: dup.note }); continue; }
     b.highlights.push({ ...e, note: "" });
@@ -234,11 +234,13 @@ export function readingMix(books = []) {
 }
 
 /* ============================================================ tap zones */
-export const TAP_LAYOUTS = [["sides", "Left back, right forward"], ["kindle", "Kindle: left edge back, menu at the top"], ["topbottom", "Top back, bottom forward"], ["reverse", "Left forward, right back"]];
+// ("kindle" is the stored id of the edge layout, kept so saved settings still work.)
+export const TAP_LAYOUTS = [["sides", "Left back, right forward"], ["kindle", "Left edge back, menu at the top"], ["topbottom", "Top back, bottom forward"], ["reverse", "Left forward, right back"], ["custom", "Your own zones (set each one)"]];
 // x, y as fractions of the page. Returns "prev" | "next" | "menu".
-export function tapAction(x, y, layout = "sides", oneHand = false) {
+export function tapAction(x, y, layout = "sides", oneHand = false, grid = "") {
   let a;
-  if (layout === "kindle") a = y < 0.12 ? "menu" : x < 0.22 ? "prev" : "next";
+  if (layout === "custom") a = tapGridAction(x, y, grid);
+  else if (layout === "kindle") a = y < 0.12 ? "menu" : x < 0.22 ? "prev" : "next";
   else if (layout === "topbottom") a = y < 0.33 ? "prev" : y > 0.67 ? "next" : x < 0.2 ? "prev" : x > 0.8 ? "next" : "menu";
   else if (layout === "reverse") a = x < 0.28 ? "next" : x > 0.72 ? "prev" : "menu";
   else a = x < 0.28 ? "prev" : x > 0.72 ? "next" : "menu";
@@ -697,4 +699,137 @@ export function highlightsMarkdown(record = {}, hls = []) {
     if (x.note) lines.push(x.note, "");
   }
   return lines.join("\n");
+}
+
+/* ============================================================ round 6 */
+// Per-chapter reading time: chapters we've laid out have exact word counts; the
+// rest are estimated from their size with the book's own words-per-byte ratio.
+// sizes: [bytes per chapter], known: Map|object chapter -> words. Returns
+// [{ words, min, exact }] with minutes at `wpm` words a minute.
+export function chapterMinutes(sizes = [], known = new Map(), wpm = 230) {
+  const get = (i) => (known instanceof Map ? known.get(i) : known[i]);
+  let w = 0, sz = 0;
+  sizes.forEach((s, i) => { const n = get(i); if (n != null && s > 0) { w += n; sz += s; } });
+  const ratio = sz ? w / sz : 0.16; // ~6 bytes of XHTML per word when nothing is known yet
+  const rate = Math.max(30, wpm || 230);
+  return sizes.map((s, i) => {
+    const n = get(i);
+    const words = n != null ? n : Math.round((s || 0) * ratio);
+    return { words, min: words / rate, exact: n != null };
+  });
+}
+// "≈ 12 min", "< 1 min", "1 h 05 min".
+export function minutesLabel(min = 0) {
+  if (!(min > 0)) return "";
+  if (min < 1) return "< 1 min";
+  const m = Math.round(min);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+}
+// Your own pace in one chapter, from the time spent in it: words a minute, or null if too little to tell.
+export function chapterPace(words = 0, sec = 0) {
+  if (!(sec >= 60) || !(words > 0)) return null;
+  const wpm = Math.round(words / (sec / 60));
+  return wpm >= 30 && wpm <= 2000 ? wpm : null;
+}
+
+// "Finish by" reading planner. Everything is fractions of the book (0..1).
+// pctAtDayStart: where you were when today began; pct: where you are now;
+// daysLeft: days until the target date, counting today (>= 1).
+export function daysUntil(target, today = new Date()) {
+  const t = typeof target === "string" ? new Date(target + "T00:00:00") : new Date(target);
+  const a = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const b = new Date(t.getFullYear(), t.getMonth(), t.getDate());
+  return Math.round((b - a) / 86400000) + 1;
+}
+export function finishPlan({ pctAtDayStart = 0, pct = 0, daysLeft = 1, totalWords = 0, wpm = 230 } = {}) {
+  const left = Math.max(0, 1 - pctAtDayStart);
+  if (daysLeft < 1) return { overdue: true, done: pct >= 0.999, dailyPct: left, todayLeftPct: Math.max(0, 1 - pct), dailyMin: 0, todayLeftMin: 0 };
+  const dailyPct = left / daysLeft;
+  const todayLeftPct = Math.max(0, pctAtDayStart + dailyPct - pct);
+  const toMin = (f) => (totalWords > 0 ? (f * totalWords) / Math.max(30, wpm) : 0);
+  return { overdue: false, done: pct >= 0.999, dailyPct, todayLeftPct, dailyMin: toMin(dailyPct), todayLeftMin: toMin(todayLeftPct), onTrack: todayLeftPct <= 0.0005 };
+}
+
+// Per-book typography: only these settings can be kept for one book; the rest
+// (night shift, tap zones, e-ink...) stay the same for every book.
+export const BOOK_PREF_KEYS = ["font", "size", "line", "margin", "justify", "hyphens", "paraSpace", "bold", "ls", "ws", "width", "theme", "customBg", "customFg", "spread", "mode"];
+export function mergeBookPrefs(global = {}, override = null) {
+  if (!override) return { ...global };
+  const out = { ...global };
+  for (const k of BOOK_PREF_KEYS) if (override[k] !== undefined) out[k] = override[k];
+  return out;
+}
+export function pickBookPrefs(prefs = {}) {
+  const o = {};
+  for (const k of BOOK_PREF_KEYS) if (prefs[k] !== undefined) o[k] = prefs[k];
+  return o;
+}
+
+// Your own tap zones: a 3x3 grid read left-to-right, top-to-bottom, each cell
+// "p" (back), "n" (forward) or "m" (menu).
+export const TAP_GRID_DEFAULT = "pmnpmnpmn";
+export function tapGridAction(x, y, grid = TAP_GRID_DEFAULT) {
+  const g = /^[pnm]{9}$/.test(grid || "") ? grid : TAP_GRID_DEFAULT;
+  const col = Math.min(2, Math.max(0, Math.floor(x * 3))), row = Math.min(2, Math.max(0, Math.floor(y * 3)));
+  return { p: "prev", n: "next", m: "menu" }[g[row * 3 + col]];
+}
+export const cycleTap = (c) => ({ p: "m", m: "n", n: "p" })[c] || "m";
+
+// Library "stack series": every series becomes one tile (the next book to read,
+// or the first), keeping the position of its earliest member in the list.
+export function stackSeries(list = []) {
+  const groups = new Map();
+  for (const b of list) if (b.series && b.series.name) { const k = b.series.name.toLowerCase(); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(b); }
+  const out = [], seen = new Set();
+  for (const b of list) {
+    const k = b.series && b.series.name ? b.series.name.toLowerCase() : null;
+    const g = k ? groups.get(k) : null;
+    if (!g || g.length < 2) { out.push(b); continue; }
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const ordered = [...g].sort((a, c) => (a.series.n ?? 999) - (c.series.n ?? 999));
+    const lead = ordered.find((x) => x.status !== "finished") || ordered[0];
+    out.push({ ...lead, _stack: { name: lead.series.name, count: g.length, done: g.filter((x) => x.status === "finished").length } });
+  }
+  return out;
+}
+
+// Chapter boundaries for the position slider, as fractions (0..1, the start of
+// each chapter after the first). Too many to see apart: none.
+export function chapterTicks(weights = [], max = 150) {
+  const total = weights.reduce((a, b) => a + (b || 0), 0);
+  if (!total || weights.length < 2 || weights.length > max) return [];
+  const out = [];
+  let acc = 0;
+  for (let i = 0; i < weights.length - 1; i++) { acc += weights[i] || 0; out.push(acc / total); }
+  return out;
+}
+
+// Small least-recently-used cache in a plain object (definitions kept for offline look-ups).
+export function lruPut(cache = {}, key, value, max = 400) {
+  const out = { ...cache };
+  delete out[key];
+  const t = Math.max(Date.now(), ...Object.values(out).map((x) => (x && x.t ? x.t + 1 : 0)));
+  out[key] = { v: value, t };
+  const keys = Object.keys(out);
+  if (keys.length > max) keys.sort((a, b) => out[a].t - out[b].t).slice(0, keys.length - max).forEach((k) => delete out[k]);
+  return out;
+}
+export const lruGet = (cache = {}, key) => (cache[key] ? cache[key].v : undefined);
+
+// Jump history inside a book (links, contents, search, the slider): back and forward.
+export function jumpPush(h = { back: [], fwd: [] }, pos, max = 50) {
+  const last = h.back[h.back.length - 1];
+  if (last && last.ch === pos.ch && Math.abs(last.off - pos.off) < 3) return h;
+  return { back: [...h.back, pos].slice(-max), fwd: [] };
+}
+export function jumpBack(h = { back: [], fwd: [] }, here) {
+  if (!h.back.length) return { h, to: null };
+  const to = h.back[h.back.length - 1];
+  return { h: { back: h.back.slice(0, -1), fwd: [...h.fwd, here] }, to };
+}
+export function jumpForward(h = { back: [], fwd: [] }, here) {
+  if (!h.fwd.length) return { h, to: null };
+  const to = h.fwd[h.fwd.length - 1];
+  return { h: { back: [...h.back, here], fwd: h.fwd.slice(0, -1) }, to };
 }
