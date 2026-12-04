@@ -3,7 +3,8 @@
 // slideshow (transitions, Ken Burns, optional music from a local file).
 import { h, icon, iconBtn, clear, toast, fmt, menu, confirmDialog, promptDialog, keepAwake, device, pickFiles, haptic, clamp } from "../core/core.js";
 import { files, store, prefs, emit, on } from "./store.js";
-import { lib, thumbURL, fullURL, getEdit, setFav, trash, restore, setTags, setTaken, rename, albumsOf, addToAlbum, removeFromAlbum, updateAlbum, saveEdit, clearEdit, placeKey } from "./library.js";
+import { lib, thumbURL, fullURL, getEdit, setFav, trash, restore, setTags, setTaken, rename, albumsOf, addToAlbum, removeFromAlbum, updateAlbum, saveEdit, clearEdit, placeKey, setRating, setFlag, setHidden } from "./library.js";
+import { nextRating } from "./organize.js";
 import { cameraName, exposureLine, shutterText } from "./exif.js";
 import { loadBitmap, render } from "./render.js";
 import { recipeSummary, normalizeRecipe, pickCopyable } from "./recipe.js";
@@ -229,7 +230,20 @@ export function openViewer(list, index = 0, opts = {}) {
     await trash([it.id]);
     toast(`Moved to trash`, { action: "Undo", onAction: () => restore([it.id]), ms: 6000 });
   }
-  function edit() { const it = cur(); if (it.kind !== "image") { toast("Videos can't be edited here yet. Trim and filters are photo-only."); return; } if (editorOpener) editorOpener(it, { from: "viewer" }); }
+  function edit() {
+    const it = cur();
+    if (it.kind === "video") { if (media && media.tagName === "VIDEO") media.pause(); import("./video.js").then((m) => m.openVideoEditor(it)).catch((e) => toast(e.message)); return; }
+    if (editorOpener) editorOpener(it, { from: "viewer" });
+  }
+  async function rate(n) { const it = cur(); const v = nextRating(it.rating, n); await setRating([it.id], v); toast(v ? "★".repeat(v) : "Rating cleared", { ms: 900 }); haptic("tap"); if (infoOpen) renderInfo(); }
+  async function flag(f) { const it = cur(); const v = f && it.flag === f ? null : f; await setFlag([it.id], v); toast(v === "pick" ? "Flagged as a pick" : v === "reject" ? "Rejected" : "Flag cleared", { ms: 900 }); if (infoOpen) renderInfo(); }
+  async function hide() {
+    const it = cur();
+    await setHidden([it.id], true);
+    toast("Moved to Hidden. Open it from Albums → Hidden.", { action: "Undo", onAction: () => setHidden([it.id], false), ms: 6000 });
+    list.splice(idx, 1);
+    if (!list.length) close(); else show(Math.min(idx, list.length - 1), 0);
+  }
   function moreMenu(e) {
     const it = cur();
     menu(e, [
@@ -247,6 +261,7 @@ export function openViewer(list, index = 0, opts = {}) {
       it.kind === "image" && getEdit(it.id) ? { label: "Revert to original", icon: "history", onclick: async () => { if (await confirmDialog("Revert to original?", "Removes every edit on this photo. The original was never changed.", "Revert")) clearEdit(it.id); } } : null,
       "-",
       { label: "Rename", icon: "edit", onclick: async () => { const n = await promptDialog("Rename", { value: it.name }); if (n) rename(it.id, n); } },
+      it.hidden ? { label: "Unhide", icon: "eye", onclick: async () => { await setHidden([it.id], false); toast("Back in your library."); } } : { label: "Hide (locked album)", icon: "visibilityOff", onclick: () => hide() },
       { label: showOriginal ? "Show edited" : "Show original", icon: "compare", onclick: () => { showOriginal = !showOriginal; const keep = showOriginal; show(idx, 0).then(() => { showOriginal = keep; }); } },
       { label: "Full screen", icon: "fullscreen", onclick: () => (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen().catch(() => {})) },
     ]);
@@ -267,6 +282,10 @@ export function openViewer(list, index = 0, opts = {}) {
     rows.push(h("div.v-info-head", h("h3", "Info"), iconBtn("close", "Close info", () => toggleInfo(false))));
     const desc = h("textarea.input.v-desc", { rows: 2, placeholder: "Add a description", "aria-label": "Description", value: it.note || "", onchange: async () => { it.note = desc.value.trim(); const { db } = await import("./store.js"); await db.put("items", it.id, it); } });
     rows.push(desc);
+    const stars = h("div.v-stars", { role: "group", "aria-label": "Rating" }, [1, 2, 3, 4, 5].map((n) => h("button.v-star" + ((it.rating || 0) >= n ? ".on" : ""), { type: "button", title: `${n} star${n > 1 ? "s" : ""} (${n})`, "aria-label": `${n} star${n > 1 ? "s" : ""}`, "aria-pressed": String((it.rating || 0) >= n), onclick: () => rate(n), html: icon((it.rating || 0) >= n ? "star" : "starOutline") })));
+    rows.push(h("div.v-rate", stars, h("div.grow"),
+      h("button.chip" + (it.flag === "pick" ? ".on" : ""), { type: "button", title: "Pick (P)", onclick: () => flag("pick") }, h("span", { html: icon("flag"), style: "display:contents" }), "Pick"),
+      h("button.chip" + (it.flag === "reject" ? ".on" : ""), { type: "button", title: "Reject (X)", onclick: () => flag("reject") }, h("span", { html: icon("reject"), style: "display:contents" }), "Reject")));
     rows.push(row("history", fmtDateTime(it.taken), it.takenSrc === "exif" ? "From the camera" : it.takenSrc === "name" ? "From the file name" : it.takenSrc === "file" ? "File date (no camera date)" : it.takenSrc === "manual" ? "Set by you" : it.takenSrc === "video" ? "From the video" : "",
       iconBtn("edit", "Change date", async () => {
         const d = new Date(it.taken); const pad = (n) => String(n).padStart(2, "0");
@@ -315,7 +334,7 @@ export function openViewer(list, index = 0, opts = {}) {
   }
 
   const api = {
-    close, back, step, toggleFav, toggleInfo, edit, del, zoomBy, resetZoom,
+    close, back, step, toggleFav, toggleInfo, edit, del, zoomBy, resetZoom, rate, flag, hide,
     current: cur, list: () => list,
     playPause: () => { if (media && media.tagName === "VIDEO") media.paused ? media.play() : media.pause(); else { const l = list, i = idx; close(true); startSlideshow(l, i); } },
     first: () => show(0, -1), last: () => show(list.length - 1, 1),
@@ -384,8 +403,21 @@ export async function startSlideshow(list, index = 0, opts = {}) {
   root.focus();
   keepAwake(true, "slideshow");
   if (!opts.screensaver && !device.mobile) root.requestFullscreen && root.requestFullscreen().catch(() => {});
-  // saved music
-  files.get("blobs", "music:slideshow").then((b) => { if (b && store.get("slideMusic", true) && !opts.screensaver) { audio.src = URL.createObjectURL(b); audio.volume = 0.7; audio.play().catch(() => {}); musicBtn.classList.add("on"); } }).catch(() => {});
+  // music: a local file, or a soundtrack generated on this device (no files, no network)
+  let synth = null;
+  const startSynth = async (mood) => {
+    stopSynth();
+    try {
+      const { createSoundtrack } = await import("./soundtrack.js");
+      if (modes.slideshow !== api) return;
+      synth = createSoundtrack({ mood: mood || store.get("slideMood", "calm"), seed: (items[0] && items[0].taken) || Date.now(), volume: 0.55 });
+      synth.start(); musicBtn.classList.add("on");
+    } catch (e) { toast(e.message); }
+  };
+  const stopSynth = () => { if (synth) { const s = synth; synth = null; s.stop({ fade: 0.6 }).then(() => s.close && s.close()).catch(() => {}); } };
+  const musicMode = opts.music || store.get("slideMusicMode", null) || (store.get("slideMusic", true) ? "file" : "off");
+  if (!opts.screensaver && musicMode === "generated") startSynth(opts.mood);
+  else if (!opts.screensaver && musicMode === "file") files.get("blobs", "music:slideshow").then((b) => { if (b) { audio.src = URL.createObjectURL(b); audio.volume = 0.7; audio.play().catch(() => {}); musicBtn.classList.add("on"); } }).catch(() => {});
 
   async function content(it) {
     if (it.kind === "video") {
@@ -439,9 +471,12 @@ export async function startSlideshow(list, index = 0, opts = {}) {
     playBtn.title = playing ? "Pause (Space)" : "Play (Space)";
     if (playing) go2(i + 1); else clearTimeout(timer);
     if (audio.src) playing ? audio.play().catch(() => {}) : audio.pause();
+    if (synth) playing ? synth.resume() : synth.pause();
   }
   async function pickMusic() {
-    if (audio.src && !audio.paused) { audio.pause(); musicBtn.classList.remove("on"); store.set("slideMusic", false); return; }
+    if (synth) { stopSynth(); musicBtn.classList.remove("on"); store.set("slideMusicMode", "off"); return; }
+    if (audio.src && !audio.paused) { audio.pause(); musicBtn.classList.remove("on"); store.set("slideMusic", false); store.set("slideMusicMode", "off"); return; }
+    if (store.get("slideMusicMode", null) === "generated") { startSynth(); return; }
     let b = await files.get("blobs", "music:slideshow").catch(() => null);
     if (!b || store.get("slideMusic", true) === true) {
       const [f] = await pickFiles({ accept: "audio/*", multiple: false });
@@ -449,7 +484,7 @@ export async function startSlideshow(list, index = 0, opts = {}) {
       b = f;
       await files.put("blobs", "music:slideshow", f).catch(() => {});
     }
-    store.set("slideMusic", true);
+    store.set("slideMusic", true); store.set("slideMusicMode", "file");
     audio.src = URL.createObjectURL(b); audio.play().catch(() => {}); musicBtn.classList.add("on");
   }
   function settingsMenu() {
@@ -460,7 +495,9 @@ export async function startSlideshow(list, index = 0, opts = {}) {
       "-",
       { label: (store.get("slideShuffle", false) ? "✓ " : "") + "Shuffle", icon: "shuffle", onclick: () => store.set("slideShuffle", !store.get("slideShuffle", false)) },
       { label: (store.get("slideCaptions", true) ? "✓ " : "") + "Show dates", icon: "history", onclick: () => store.set("slideCaptions", !store.get("slideCaptions", true)) },
-      { label: "Choose different music…", icon: "music", onclick: async () => { const [f] = await pickFiles({ accept: "audio/*", multiple: false }); if (f) { await files.put("blobs", "music:slideshow", f).catch(() => {}); store.set("slideMusic", true); audio.src = URL.createObjectURL(f); audio.play().catch(() => {}); musicBtn.classList.add("on"); } } },
+      "-",
+      ...[["calm", "Calm"], ["happy", "Happy"], ["dreamy", "Dreamy"], ["upbeat", "Upbeat"], ["cinematic", "Cinematic"]].map(([m, l]) => ({ label: `Generated music: ${l}${synth && store.get("slideMood", "calm") === m ? " ✓" : ""}`, icon: "music", onclick: () => { audio.pause(); store.set("slideMood", m); store.set("slideMusicMode", "generated"); startSynth(m); } })),
+      { label: "Choose different music…", icon: "music", onclick: async () => { stopSynth(); store.set("slideMusicMode", "file"); const [f] = await pickFiles({ accept: "audio/*", multiple: false }); if (f) { await files.put("blobs", "music:slideshow", f).catch(() => {}); store.set("slideMusic", true); audio.src = URL.createObjectURL(f); audio.play().catch(() => {}); musicBtn.classList.add("on"); } } },
     ]);
   }
   let hideT = 0;
@@ -492,6 +529,7 @@ export async function startSlideshow(list, index = 0, opts = {}) {
     removeEventListener("fc:back", onBack);
     keepAwake(false, "slideshow");
     audio.pause();
+    stopSynth();
     if (audio.src) URL.revokeObjectURL(audio.src);
     if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {});
     root.remove();

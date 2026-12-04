@@ -19,6 +19,7 @@ export const ADJUST = [
   { key: "tint", label: "Tint", min: -100, max: 100, group: "color" },
   { key: "sharpen", label: "Sharpen", min: 0, max: 100, group: "detail" },
   { key: "clarity", label: "Clarity", min: -100, max: 100, group: "detail" },
+  { key: "dehaze", label: "Dehaze", min: -100, max: 100, group: "detail" },
   { key: "blur", label: "Soften", min: 0, max: 100, group: "detail" },
   { key: "vignette", label: "Vignette", min: -100, max: 100, group: "effects" },
   { key: "grain", label: "Grain", min: 0, max: 100, group: "effects" },
@@ -64,9 +65,15 @@ export function defaultRecipe() {
     filter: null,            // { id, amount: 0..100 }
     curves: null,            // { rgb, r, g, b } each [[x,y], ...] in 0..1
     hsl: null,               // { red: { h, s, l }, ... } -100..100
-    overlays: [],            // text, stickers, drawings, privacy masks, red-eye fixes
+    overlays: [],            // text, stickers, drawings, privacy masks, red-eye fixes, heal / clone spots
+    split: null,             // split toning { sh: hue, ss: 0..100, hi: hue, hs: 0..100, bal: -100..100 }
+    local: [],               // selective adjustments [{ kind: radial|linear|brush, ..., adj }] in frame coords
+    warp: null,              // 4-point perspective: quad TL,TR,BR,BL normalized to the rotated frame
+    lens: 0,                 // radial distortion correction -100..100
   };
 }
+// Adjustments a selective mask can carry (all per-pixel tone/colour).
+export const LOCAL_ADJ = ["exposure", "contrast", "highlights", "shadows", "saturation", "temperature", "tint", "dehaze"];
 
 export function normalizeRecipe(r) {
   const d = defaultRecipe();
@@ -84,7 +91,33 @@ export function normalizeRecipe(r) {
   out.curves = normalizeCurves(r.curves);
   out.hsl = normalizeHsl(r.hsl);
   out.overlays = Array.isArray(r.overlays) ? r.overlays.filter((o) => o && o.type) : [];
+  out.split = normalizeSplit(r.split);
+  out.local = Array.isArray(r.local) ? r.local.map(normalizeLocal).filter(Boolean) : [];
+  out.warp = normalizeQuad(r.warp);
+  out.lens = clampN(Math.round(+r.lens || 0), -100, 100);
   return out;
+}
+function normalizeSplit(sp) {
+  if (!sp) return null;
+  const o = { sh: ((Math.round(+sp.sh || 0) % 360) + 360) % 360, ss: clampN(Math.round(+sp.ss || 0), 0, 100), hi: ((Math.round(+sp.hi || 0) % 360) + 360) % 360, hs: clampN(Math.round(+sp.hs || 0), 0, 100), bal: clampN(Math.round(+sp.bal || 0), -100, 100) };
+  return o.ss || o.hs ? o : null;
+}
+const num = (v, d) => (v == null || v === "" || isNaN(+v) ? d : +v);
+function normalizeLocal(L) {
+  if (!L || !["radial", "linear", "brush"].includes(L.kind)) return null;
+  const adj = {};
+  for (const k of LOCAL_ADJ) { const v = Math.round(+((L.adj || {})[k]) || 0); if (v) adj[k] = clampN(v, -100, 100); }
+  const out = { id: String(L.id || Math.random().toString(36).slice(2, 8)), kind: L.kind, adj, invert: !!L.invert, feather: clampN(num(L.feather, 50), 0, 100), name: L.name ? String(L.name).slice(0, 40) : "" };
+  if (L.kind === "radial") Object.assign(out, { cx: num(L.cx, 0.5), cy: num(L.cy, 0.5), rx: clampN(num(L.rx, 0.25), 0.005, 2), ry: clampN(num(L.ry, 0.25), 0.005, 2), rot: num(L.rot, 0) });
+  else if (L.kind === "linear") Object.assign(out, { x1: num(L.x1, 0.5), y1: num(L.y1, 0.2), x2: num(L.x2, 0.5), y2: num(L.y2, 0.6) });
+  else out.strokes = (Array.isArray(L.strokes) ? L.strokes : []).filter((s) => s && Array.isArray(s.points) && s.points.length).map((s) => ({ size: clampN(+s.size || 0.05, 0.002, 1), erase: !!s.erase, flow: clampN(s.flow == null ? 1 : +s.flow, 0.05, 1), points: s.points.map((p) => [+p[0], +p[1], p[2] == null ? 1 : clampN(+p[2], 0.05, 1)]) }));
+  return out;
+}
+function normalizeQuad(q) {
+  if (!Array.isArray(q) || q.length !== 4) return null;
+  const pts = q.map((p) => [clampN(+p[0] || 0, -0.5, 1.5), clampN(+p[1] || 0, -0.5, 1.5)]);
+  const id = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  return pts.every(([x, y], i) => Math.abs(x - id[i][0]) < 1e-4 && Math.abs(y - id[i][1]) < 1e-4) ? null : pts;
 }
 function normalizeCurves(c) {
   if (!c) return null;
@@ -114,20 +147,39 @@ function normalizeHsl(hsl) {
 export function isIdentity(r) {
   const n = normalizeRecipe(r);
   return !n.rotate && !n.flipH && !n.flipV && !n.straighten && !n.perspective.h && !n.perspective.v && !n.crop &&
-    !Object.keys(n.adj).length && !n.filter && !n.curves && !n.hsl && !n.overlays.length;
+    !Object.keys(n.adj).length && !n.filter && !n.curves && !n.hsl && !n.overlays.length && !n.split && !n.local.length && !n.warp && !n.lens;
 }
-export const hasGeometry = (r) => !!(r && (r.rotate || r.flipH || r.flipV || r.straighten || r.crop || (r.perspective && (r.perspective.h || r.perspective.v))));
-export const hasPixelOps = (r) => !!(r && (Object.keys(r.adj || {}).length || r.filter || r.curves || r.hsl));
+export const hasGeometry = (r) => !!(r && (r.rotate || r.flipH || r.flipV || r.straighten || r.crop || r.warp || r.lens || (r.perspective && (r.perspective.h || r.perspective.v))));
+export const hasPixelOps = (r) => !!(r && (Object.keys(r.adj || {}).length || r.filter || r.curves || r.hsl || r.split || (r.local && r.local.some((L) => Object.keys(L.adj || {}).length))));
 
 // What "Copy edits" carries to other photos: the look, not the framing or the markup.
 export function pickCopyable(r) {
   const n = normalizeRecipe(r);
-  return { adj: { ...n.adj }, filter: n.filter ? { ...n.filter } : null, curves: n.curves ? JSON.parse(JSON.stringify(n.curves)) : null, hsl: n.hsl ? JSON.parse(JSON.stringify(n.hsl)) : null };
+  return { adj: { ...n.adj }, filter: n.filter ? { ...n.filter } : null, curves: n.curves ? JSON.parse(JSON.stringify(n.curves)) : null, hsl: n.hsl ? JSON.parse(JSON.stringify(n.hsl)) : null, split: n.split ? { ...n.split } : null, lens: n.lens || 0 };
 }
 export function pasteInto(target, copied) {
   const n = normalizeRecipe(target);
   const c = copied || {};
-  return normalizeRecipe({ ...n, adj: { ...(c.adj || {}) }, filter: c.filter || null, curves: c.curves || null, hsl: c.hsl || null });
+  return normalizeRecipe({ ...n, adj: { ...(c.adj || {}) }, filter: c.filter || null, curves: c.curves || null, hsl: c.hsl || null, split: c.split || null, lens: c.lens != null ? c.lens : n.lens });
+}
+
+/* --------------------------------------------------------------- presets */
+
+// A preset is a named look (what Copy edits carries). Shared as small .fpreset.json files.
+export function makePreset(name, recipe) {
+  return { type: "freephotos-preset", v: 1, id: "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: String(name || "My preset").slice(0, 60), look: pickCopyable(recipe) };
+}
+export function parsePreset(text) {
+  let o;
+  try { o = typeof text === "string" ? JSON.parse(text) : text; } catch { return null; }
+  const list = Array.isArray(o) ? o : o && Array.isArray(o.presets) ? o.presets : [o];
+  const out = [];
+  for (const p of list) {
+    if (!p || p.type !== "freephotos-preset" || !p.look || typeof p.look !== "object") continue;
+    const look = pickCopyable(p.look);
+    out.push({ type: "freephotos-preset", v: 1, id: String(p.id || "u" + Math.random().toString(36).slice(2, 9)).slice(0, 40), name: String(p.name || "Preset").slice(0, 60), look });
+  }
+  return out.length ? out : null;
 }
 
 export function recipeSummary(r) {
@@ -141,8 +193,14 @@ export function recipeSummary(r) {
   if (k) out.push(k === 1 ? ADJUST.find((a) => a.key === Object.keys(n.adj)[0]).label : k + " adjustments");
   if (n.curves) out.push("Curves");
   if (n.hsl) out.push("Colour mix");
+  if (n.split) out.push("Split toning");
+  if (n.local.length) out.push(n.local.length === 1 ? "1 mask" : n.local.length + " masks");
+  if (n.warp) out.push("Perspective");
+  if (n.lens) out.push("Lens correction");
   const ov = n.overlays.length;
-  if (ov) out.push(ov === 1 ? "1 markup" : ov + " markups");
+  const heals = n.overlays.filter((o) => o.type === "heal" || o.type === "clone").length;
+  if (heals) out.push(heals === 1 ? "1 retouch" : heals + " retouches");
+  if (ov - heals) out.push(ov - heals === 1 ? "1 markup" : ov - heals + " markups");
   return out;
 }
 
@@ -178,6 +236,16 @@ export const FILTERS = [
   { id: "silver", name: "Silver", adj: { contrast: 20, highlights: -20, shadows: 15, clarity: 10 }, mono: true, split: { sh: [-0.01, 0.0, 0.03], hi: [0.0, 0.0, 0.0] } },
   { id: "sepia", name: "Sepia", adj: { contrast: 8, fade: 10 }, sepia: 1 },
   { id: "infrared", name: "Dreamy", adj: { exposure: 10, blur: 12, highlights: 15, contrast: -10, fade: 10, vibrance: 15 } },
+  { id: "harbor", name: "Harbour", adj: { contrast: 12, saturation: -12, temperature: -12, clarity: 8 }, split: { sh: [-0.05, 0.02, 0.06], hi: [0.02, 0.02, 0.0] } },
+  { id: "ember", name: "Ember", adj: { contrast: 18, temperature: 30, tint: 6, blacks: -8, vignette: 20 }, split: { sh: [0.06, 0.0, -0.03], hi: [0.06, 0.03, -0.03] } },
+  { id: "meadow", name: "Meadow", adj: { exposure: 6, vibrance: 25, shadows: 18, contrast: 6 }, hsl: { green: { h: -8, s: 18 }, yellow: { h: -6, s: 10 } } },
+  { id: "dusk", name: "Dusk", adj: { exposure: -6, contrast: 10, temperature: 15, tint: 14, fade: 8 }, split: { sh: [0.02, -0.02, 0.07], hi: [0.07, 0.02, 0.02] } },
+  { id: "slide", name: "Slide film", adj: { contrast: 28, saturation: 20, blacks: -12, highlights: -12 }, hsl: { blue: { s: 15, l: -8 }, red: { s: 10 } } },
+  { id: "linen", name: "Linen", adj: { exposure: 8, contrast: -18, saturation: -25, fade: 22, temperature: 10 } },
+  { id: "neon", name: "Neon nights", adj: { contrast: 25, saturation: 30, clarity: 15, blacks: -15 }, split: { sh: [0.02, -0.03, 0.08], hi: [0.06, -0.02, 0.06] } },
+  { id: "honey", name: "Honey", adj: { temperature: 28, exposure: 6, shadows: 12, saturation: 6 }, split: { sh: [0.03, 0.02, -0.02], hi: [0.07, 0.05, -0.04] } },
+  { id: "fjord", name: "Fjord", adj: { temperature: -25, contrast: 15, saturation: -18, clarity: 12, dehaze: 15 } },
+  { id: "ink", name: "Ink", adj: { contrast: 55, blacks: -30, whites: 20, clarity: 30, grain: 18 }, mono: true },
 ];
 export const FILTER_MAP = Object.fromEntries(FILTERS.map((f) => [f.id, f]));
 

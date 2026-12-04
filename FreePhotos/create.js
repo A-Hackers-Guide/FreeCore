@@ -3,7 +3,7 @@
 // this device; results can be downloaded, shared or saved to the library.
 import { h, icon, clear, toast, device, clamp } from "../core/core.js";
 import { store } from "./store.js";
-import { lib, getEdit, fullURL } from "./library.js";
+import { lib, getEdit, fullURL, allItems } from "./library.js";
 import { loadBitmap, render, makeCanvas, roundRect, encodeCanvas, fontCss, FONTS } from "./render.js";
 import { encodeGIF } from "./gif.js";
 import { chipRow, slider, swatches, pickPhotos, thumbImg, emptyState, btn } from "./ui.js";
@@ -16,7 +16,28 @@ export const CREATE_TOOLS = [
   { id: "pdf", name: "Photos to PDF", icon: "pdf", desc: "Print photos or save them as a PDF, 1 to 9 per page.", min: 1, max: 200 },
   { id: "meme", name: "Meme", icon: "meme", desc: "Top and bottom text or a caption bar, in classic meme style.", min: 1, max: 1 },
   { id: "mockup", name: "Frame & mockup", icon: "phone", desc: "Put a screenshot in a phone, laptop or browser frame, or a polaroid.", min: 1, max: 1 },
+  { id: "design", name: "Design", icon: "layers", desc: "Posters, cards and social posts: templates at standard sizes, text, stickers, shapes and layers.", min: 0, max: 20 },
+  { id: "movie", name: "Movie", icon: "movie", desc: "Photos to a video with pan & zoom, fades and music.", min: 1, max: 100 },
+  { id: "year", name: "Year in review", icon: "star", desc: "A collage of a year's best photos (favourites, picks and top rated first).", min: 1, max: 16 },
+  { id: "scan", name: "Document scanner", icon: "docScan", desc: "Scan paper with the camera or a photo: finds the edges, flattens and cleans it up, saves an image or PDF.", min: 0, max: 0 },
 ];
+
+// A year's best photos: favourites, picks and high ratings first, spread over the months.
+export function yearPicks(year, n = 16) {
+  const list = allItems().filter((i) => i.kind === "image" && !i.missing && i.flag !== "reject" && new Date(i.taken).getFullYear() === year);
+  const score = (i) => (i.fav ? 4 : 0) + (i.flag === "pick" ? 3 : 0) + (i.rating || 0) + (i.edited ? 0.5 : 0) - (i.an && i.an.s != null && i.an.s < 14 ? 2 : 0) - (i.screenshot ? 3 : 0);
+  const byMonth = Array.from({ length: 12 }, () => []);
+  for (const i of list) byMonth[new Date(i.taken).getMonth()].push(i);
+  for (const m of byMonth) m.sort((a, b) => score(b) - score(a) || a.taken - b.taken);
+  const out = [];
+  for (let round = 0; out.length < n && round < 40; round++) {
+    let added = false;
+    for (const m of byMonth) if (m[round] && out.length < n) { out.push(m[round]); added = true; }
+    if (!added) break;
+  }
+  return out.sort((a, b) => a.taken - b.taken);
+}
+export function libraryYears() { return [...new Set(allItems().filter((i) => i.kind === "image").map((i) => new Date(i.taken).getFullYear()))].sort((a, b) => b - a); }
 
 let pending = [];
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -109,10 +130,22 @@ export function createPage(id) {
   const items = pending.map((x) => lib.items.get(x)).filter((i) => i && i.kind === "image");
   pending = [];
   if (id === "pdf") return pdfPage(items);
+  if (id === "movie") return lazyPage(() => import("./movie.js").then((m) => m.moviePage(items)));
+  if (id === "design") return lazyPage(() => import("./design.js").then((m) => m.designPage(items)));
+  if (id === "scan") return lazyPage(() => import("./scan.js").then((m) => m.scanPage()));
+  if (id === "year" && !items.length) { const y = libraryYears(); items.push(...(y.length ? yearPicks(new Date().getMonth() < 2 && y.length > 1 && y[0] === new Date().getFullYear() ? y[1] : y[0]) : [])); }
   const def = DEFS[id];
   if (!def) return null;
   const tool = CREATE_TOOLS.find((t) => t.id === id);
   return toolPage(def, items.slice(0, tool.max));
+}
+
+// Tool pages that live in their own module load on first use.
+function lazyPage(load) {
+  const page = h("div.page.lazy-page", h("div.loading", h("div.spinner")));
+  load().then((p) => { if (p && page.isConnected) page.replaceWith(p); else if (p) page.replaceChildren(...p.childNodes); })
+    .catch((e) => page.replaceChildren(emptyState("warning", "Couldn't open this tool", e.message)));
+  return page;
 }
 
 /* ---------------------------------------------------------------- collage */
@@ -542,3 +575,53 @@ function pdfPage(initial) {
         h("p.small.muted", "Your browser's print window opens: choose \"Save as PDF\" as the printer to get a PDF file. Nothing is uploaded."))));
 }
 void store; void device;
+
+/* ---------------------------------------------------------- year in review */
+
+DEFS.year = {
+  id: "year",
+  state: (items) => ({ year: items[0] ? new Date(items[0].taken).getFullYear() : new Date().getFullYear(), title: "", bg: "#111111", fg: "#ffffff", gap: 8, outSize: 2400, months: true }),
+  onItems: (st) => { if (st.items[0]) st.year = new Date(st.items[0].taken).getFullYear(); },
+  size: (st, srcs, long) => ({ W: Math.round(long), H: Math.round(long * 1.25) }),
+  draw(ctx, W, H, srcs, st) {
+    ctx.fillStyle = st.bg; ctx.fillRect(0, 0, W, H);
+    const n = srcs.length, M = W;
+    const head = H * 0.16, pad = M * 0.04, g = (st.gap / 1000) * M;
+    ctx.fillStyle = st.fg; ctx.textBaseline = "alphabetic";
+    ctx.font = `800 ${Math.round(head * 0.5)}px ${fontCss("sans")}`;
+    ctx.fillText(st.title || String(st.year), pad, head * 0.62);
+    ctx.globalAlpha = 0.7; ctx.font = `500 ${Math.round(head * 0.16)}px ${fontCss("sans")}`;
+    ctx.fillText(st.title ? String(st.year) + " · " + n + " moments" : n + " moments", pad, head * 0.86);
+    ctx.globalAlpha = 1;
+    const cols = n <= 4 ? 2 : n <= 9 ? 3 : 4, rows = Math.ceil(n / cols);
+    const gw = W - 2 * pad, gh = H - head - pad;
+    const cw = (gw - g * (cols - 1)) / cols, ch = (gh - g * (rows - 1)) / rows;
+    srcs.forEach((src, i) => {
+      const x = pad + (i % cols) * (cw + g), y = head + Math.floor(i / cols) * (ch + g);
+      ctx.save(); roundRect(ctx, x, y, cw, ch, Math.min(cw, ch) * 0.04); ctx.clip();
+      coverDraw(ctx, src, x, y, cw, ch);
+      if (st.months && st.items[i]) {
+        const label = new Date(st.items[i].taken).toLocaleDateString(undefined, { month: "short" });
+        const fs = Math.round(Math.min(cw, ch) * 0.09);
+        ctx.font = `700 ${fs}px ${fontCss("sans")}`;
+        ctx.fillStyle = "rgba(0,0,0,.45)"; const tw = ctx.measureText(label).width;
+        ctx.fillRect(x + fs * 0.4, y + ch - fs * 1.9, tw + fs * 0.8, fs * 1.4);
+        ctx.fillStyle = "#fff"; ctx.fillText(label, x + fs * 0.8, y + ch - fs * 0.85);
+      }
+      ctx.restore();
+    });
+  },
+  controls(st, draw) {
+    const years = libraryYears();
+    const title = h("input.input", { type: "text", placeholder: "Title (default: the year)", value: st.title, "aria-label": "Title", oninput: () => { st.title = title.value; draw(); } });
+    const monthsT = h("input", { type: "checkbox", checked: st.months, onchange: () => { st.months = monthsT.checked; draw(); } });
+    return h("div.stack",
+      years.length > 1 ? h("div.field", h("span.small.muted", "Year"), chipRow(years.slice(0, 12).map((y) => [String(y), String(y)]), String(st.year), (v) => { st.year = +v; const picks = yearPicks(+v); if (picks.length) { st.items = picks; st.reload(); } }, "wrap")) : null,
+      h("label.field", h("span", "Title"), title),
+      h("label.row", monthsT, h("span", "Month labels")),
+      slider({ label: "Spacing", min: 0, max: 40, value: st.gap, format: String, reset: 8, onInput: (v) => { st.gap = v; draw(); } }),
+      h("div.field", h("span.small.muted", "Background"), swatches(st.bg, (c) => { st.bg = c; st.fg = /^#(f|e|d)/i.test(c) ? "#111111" : "#ffffff"; draw(); })),
+      h("p.small.muted", "Picks favourites, flagged picks and top-rated photos first, one or more from each month. Change photos to choose your own."));
+  },
+  fileName: (st) => "year-in-review-" + st.year,
+};

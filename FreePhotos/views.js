@@ -5,14 +5,15 @@ import { store, onWhile, emit } from "./store.js";
 import {
   lib, allItems, trashedItems, byTaken, importFiles, importFolderFiles, linkFolder, canLinkFolder, rescanFolder, unlinkFolder, reconnectFolders,
   setFav, trash, restore, deleteForever, emptyTrash, createAlbum, addToAlbum, removeFromAlbum, updateAlbum, deleteAlbum, smartAlbums, cameraAlbums, placeAlbums,
-  albumById, search, allTags, libraryStats, markMissing, thumbURL,
+  albumById, search, allTags, libraryStats, markMissing, thumbURL, setRating, setFlag, setHidden, renameMany, hiddenItems,
 } from "./library.js";
+import { SORTS, sortItems, isDateSort, renderName } from "./organize.js";
 import { onThisDay } from "./dates.js";
 import { photoGrid, densityControls, emptyState, btn, sel, selecting, clearSelection, setSelection, selectedItems, pickAlbum, pickPhotos, thumbImg, chipRow, go } from "./ui.js";
 import { openViewer, startSlideshow } from "./viewer.js";
-import { shareItems, downloadItems } from "./share.js";
+import { shareItems, downloadItems, shareAlbumHtml, messengerItems } from "./share.js";
 import { createWith } from "./create.js";
-import { pasteEditsTo, applyFilterTo } from "./batch.js";
+import { pasteEditsTo, applyFilterTo, applyPresetTo } from "./batch.js";
 
 export const ctx = { albumId: null, trash: false };
 const open = (albumId) => (it, list) => openViewer(list, list.indexOf(it), { albumId });
@@ -31,11 +32,19 @@ export async function addFolder() {
 export function addMenu(e) {
   menu(e, [
     { label: "Photos and videos…", icon: "upload", onclick: addPhotos },
+    { label: "Take a photo or video", icon: "camera", onclick: () => openCameraImport() },
+    { label: "Scan a document", icon: "docScan", onclick: () => go("#/create/scan") },
     canLinkFolder() ? { label: "Link a folder (stays in place)…", icon: "folder", onclick: () => linkFolder() } : null,
     { label: canLinkFolder() ? "Copy a folder into FreePhotos…" : "Add a folder…", icon: "folder", onclick: async () => { const f = await pickFiles({ directory: true }); if (f.length) importFolderFiles(f); } },
     "-",
     { label: "Tip: drag & drop or paste (Ctrl+V) photos anywhere", icon: "info", onclick: () => {} },
   ]);
+}
+
+// Camera: captures are saved straight into the library (on this device).
+export async function openCameraImport(mode = "photo") {
+  const { openCamera } = await import("./camera.js");
+  return openCamera({ mode });
 }
 
 /* ---------------------------------------------------------------- photos */
@@ -49,15 +58,17 @@ export function photosPage() {
   const body = h("div");
   let grid = null;
   const groupChips = chipRow([["day", "Days"], ["month", "Months"], ["year", "Years"], ["all", "All"]], level(), (v) => { store.set("group", v); render(); });
+  const sortBtn = iconBtn("sort", "Sort", (e) => menu(e, SORTS.map(([k, l]) => ({ label: l + (store.get("sort", "taken-desc") === k ? " ✓" : ""), icon: "sort", onclick: () => { store.set("sort", k); render(); } }))));
   const fitBtn = iconBtn("aspect", "Show whole photos / square tiles", () => { store.set("fit", !store.get("fit", false)); fitBtn.classList.toggle("on", store.get("fit", false)); render(); });
   fitBtn.classList.toggle("on", store.get("fit", false));
   const head = h("div.page-head",
     h("h1", "Photos"), count,
-    h("div.row.wrap.head-tools", groupChips, densityControls(), fitBtn,
+    h("div.row.wrap.head-tools", groupChips, densityControls(), sortBtn, fitBtn,
       iconBtn("slideshow", "Slideshow", () => { const l = grid ? grid.items() : []; if (l.length) startSlideshow(l, 0); }),
       iconBtn("select", "Select", () => { const l = grid ? grid.items() : []; if (l.length) setSelection([l[0].id], l[0].id); toast("Tap photos to select them. Shift-click selects a range.", { ms: 2500 }); }),
       h("button.btn.primary.sm", { type: "button", onclick: addMenu }, h("span", { html: icon("add"), style: "display:contents" }), "Add")));
-  const page = h("div.page.photos-page", head, banners, memBox, body);
+  const scrub = h("div.scrubber", { "aria-hidden": "true" });
+  const page = h("div.page.photos-page", head, banners, memBox, body, scrub);
 
   const render = () => {
     const items = allItems();
@@ -72,13 +83,43 @@ export function photosPage() {
     const mem = onThisDay(items, { spread: 1 });
     if (mem.length) {
       memBox.append(h("div.section", h("h2", "Memories"), h("a.small", { href: "#/memories" }, "See all")),
-        h("div.mem-shelf", mem.map((m) => h("button.mem-card", { type: "button", onclick: () => startSlideshow(m.items, 0) }, thumbImg(m.items[0]), h("span.mem-label", m.label), h("span.mem-sub", m.items.length + " items")))));
+        h("div.mem-shelf", mem.map((m) => h("button.mem-card", { type: "button", onclick: () => startSlideshow(m.items, 0, { transition: "kenburns", music: store.get("memMusic", true) ? "generated" : undefined }) }, thumbImg(m.items[0]), h("span.mem-label", m.label), h("span.mem-sub", m.items.length + " items")))));
     }
     clear(body);
     if (!items.length) { body.append(firstRun()); grid = null; return; }
-    grid = photoGrid({ items, group: level(), onOpen: open(null) });
+    const sort = store.get("sort", "taken-desc");
+    const dated = isDateSort(sort);
+    groupChips.hidden = !dated;
+    grid = dated ? photoGrid({ items: sortItems(items, sort), group: level(), keepOrder: true, ascending: sort === "taken-asc", onOpen: open(null) })
+      : photoGrid({ items: sortItems(items, sort), group: "none", keepOrder: true, onOpen: open(null) });
     body.append(grid);
+    buildScrubber(dated && level() !== "all");
   };
+  // Timeline scrubber: drag down the right edge to jump through the years.
+  function buildScrubber(on) {
+    clear(scrub);
+    scrub.hidden = !on || device.form === "tv";
+    if (scrub.hidden) return;
+    const secs = [...body.querySelectorAll("section.ph-group")];
+    if (secs.length < 6) { scrub.hidden = true; return; }
+    const years = [];
+    secs.forEach((s, i) => { const y = new Date(+s.dataset.t).getFullYear(); if (!years.length || years[years.length - 1].y !== y) years.push({ y, i }); });
+    for (const { y, i } of years) scrub.append(h("span.scrub-y", { style: { top: (i / secs.length) * 100 + "%" } }, String(y)));
+    const bubble = h("span.scrub-bubble");
+    scrub.append(bubble);
+    const jump = (e) => {
+      const r = scrub.getBoundingClientRect();
+      const f = Math.max(0, Math.min(0.999, (e.clientY - r.top) / r.height));
+      const s = secs[Math.floor(f * secs.length)];
+      if (!s) return;
+      s.scrollIntoView({ block: "start" });
+      bubble.textContent = s.querySelector("h3") ? s.querySelector("h3").textContent : "";
+      bubble.style.top = f * 100 + "%";
+      scrub.classList.add("active");
+    };
+    scrub.onpointerdown = (e) => { scrub.setPointerCapture(e.pointerId); jump(e); scrub.onpointermove = jump; };
+    scrub.onpointerup = scrub.onpointercancel = () => { scrub.onpointermove = null; setTimeout(() => scrub.classList.remove("active"), 700); };
+  }
   render();
   const again = debounce(() => { const y = page.parentElement ? page.parentElement.scrollTop : 0; render(); if (page.parentElement) page.parentElement.scrollTop = y; }, 250);
   onWhile(page, "library", again);
@@ -148,10 +189,14 @@ export function albumsPage() {
       mine.length ? h("div.grid.albums", mine.map(albumCard)) : h("p.muted", "No albums yet. Make one, or select photos and choose Add to album."),
       h("div.section", h("h2", "Smart albums")),
       h("div.grid.albums", smart.map(albumCard), albumCard({ id: "memories", name: "Memories", icon: "sparkle", items: onThisDay(allItems(), { spread: 1 }).flatMap((m) => m.items) })),
-      places.length ? [h("div.section", h("h2", "Places")), h("div.shelf", places.slice(0, 40).map(albumCard))] : null,
-      cams.length ? [h("div.section", h("h2", "Cameras")), h("div.shelf", cams.slice(0, 40).map(albumCard))] : null,
+      ...(places.length ? [h("div.section", h("h2", "Places"), h("a.small", { href: "#/map" }, "Map")), h("div.shelf", places.slice(0, 40).map(albumCard))] : []),
+      ...(cams.length ? [h("div.section", h("h2", "Cameras")), h("div.shelf", cams.slice(0, 40).map(albumCard))] : []),
       h("div.section", h("h2", "More")),
-      h("div.list", h("a.item", { href: "#/trash" }, h("span.thumb", { html: icon("delete") }), h("span.meta", h("span.title", "Trash"), h("span.sub", `${trashedItems().length} items · emptied after ${store.get("trashDays", 30)} days`))),
+      h("div.list",
+        h("a.item", { href: "#/smart" }, h("span.thumb", { html: icon("sparkle") }), h("span.meta", h("span.title", "Smart tools"), h("span.sub", "Duplicates, blurry photos, documents, colours"))),
+        h("a.item", { href: "#/map" }, h("span.thumb", { html: icon("map") }), h("span.meta", h("span.title", "Places map"), h("span.sub", `${allItems().filter((i) => i.gps).length} photos with a location`))),
+        h("a.item", { href: "#/hidden" }, h("span.thumb", { html: icon("lock") }), h("span.meta", h("span.title", "Hidden"), h("span.sub", "Locked with a PIN"))),
+        h("a.item", { href: "#/trash" }, h("span.thumb", { html: icon("delete") }), h("span.meta", h("span.title", "Trash"), h("span.sub", `${trashedItems().length} items · emptied after ${store.get("trashDays", 30)} days`))),
         h("a.item", { href: "#/library" }, h("span.thumb", { html: icon("folder") }), h("span.meta", h("span.title", "Folders & storage"), h("span.sub", "Linked folders, space used, missing files")))));
   };
   render();
@@ -203,9 +248,12 @@ export function memoriesPage() {
   const spread = store.get("memSpread", 1);
   const mem = onThisDay(allItems(), { spread });
   page.append(
-    h("div.page-head", h("h1", "Memories"), h("div.row.head-tools", chipRow([[0, "This day"], [1, "± 1 day"], [3, "± 3 days"], [7, "This week"]], spread, (v) => { store.set("memSpread", +v); go("#/memories?s=" + v); }), h("span.muted.small", new Date().toLocaleDateString(undefined, { day: "numeric", month: "long" })))),
+    h("div.page-head", h("h1", "Memories"), h("div.row.head-tools",
+      mem.length ? h("button.btn.primary.sm", { type: "button", onclick: () => startSlideshow(mem.flatMap((m) => m.items), 0, { transition: "kenburns", music: store.get("memMusic", true) ? "generated" : undefined }) }, h("span", { html: icon("play"), style: "display:contents" }), "Play all") : null,
+      iconBtn("music", "Music for memories: " + (store.get("memMusic", true) ? "on" : "off"), (e) => { store.set("memMusic", !store.get("memMusic", true)); e.currentTarget.classList.toggle("on", store.get("memMusic", true)); toast(store.get("memMusic", true) ? "Memories play with music made on this device." : "Memories play without music."); }, store.get("memMusic", true) ? "on" : ""),
+      h("a.btn.ghost.sm", { href: "#/create/year" }, "Year in review"),chipRow([[0, "This day"], [1, "± 1 day"], [3, "± 3 days"], [7, "This week"]], spread, (v) => { store.set("memSpread", +v); go("#/memories?s=" + v); }), h("span.muted.small", new Date().toLocaleDateString(undefined, { day: "numeric", month: "long" })))),
     ...(mem.length ? mem.map((m) => h("section.mem-year",
-      h("div.section", h("h2", m.label), h("span.muted.small", String(m.year)), h("button.btn.ghost.sm", { type: "button", onclick: () => startSlideshow(m.items, 0, { transition: "kenburns" }) }, h("span", { html: icon("slideshow"), style: "display:contents" }), "Play")),
+      h("div.section", h("h2", m.label), h("span.muted.small", String(m.year)), h("button.btn.ghost.sm", { type: "button", onclick: () => startSlideshow(m.items, 0, { transition: "kenburns", music: store.get("memMusic", true) ? "generated" : undefined }) }, h("span", { html: icon("slideshow"), style: "display:contents" }), "Play")),
       photoGrid({ items: m.items, group: "none", onOpen: open(null) }))) : [emptyState("sparkle", "No memories today", "Photos taken on this day in earlier years show up here. The more years in your library, the more memories.")]));
   return page;
 }
@@ -278,6 +326,7 @@ export function libraryPage() {
           info.persisted ? h("span.badge", "Protected from clean-up") : h("button.btn.sm.primary", { type: "button", onclick: async () => { const ok = await persistStorage(); toast(ok ? "Your photos are now protected from automatic clean-up." : "The browser didn't allow it. Installing FreePhotos as an app usually helps."); render(); } }, "Keep my photos safe"),
           h("button.btn.sm.ghost", { type: "button", onclick: async () => { const n = await markMissing(); toast(n ? `Updated ${n} items.` : "Every item has its file."); } }, "Check for missing files")),
         h("p.small.muted", "Your photos never leave this device unless you share or download them. Backups (Settings → Backup & move) include albums, favourites, tags and edits, but not the photo files themselves.")),
+      storageManager(),
       h("div.section", h("h2", "Linked folders")),
       canLinkFolder() ? null : h("p.muted.small", "This browser can't link folders. Use Add → Add a folder to copy photos in instead."),
       lib.dirs.length ? h("div.list", lib.dirs.map((d) => {
@@ -293,6 +342,26 @@ export function libraryPage() {
   render();
   onWhile(page, "library", debounce(render, 500));
   return page;
+}
+
+// Biggest items and clean-up suggestions (nothing is deleted without asking; trash is undoable).
+function storageManager() {
+  const all = allItems();
+  const copied = all.filter((i) => i.src !== "fs");
+  const big = copied.slice().sort((a, b) => (b.size || 0) - (a.size || 0)).slice(0, 24);
+  const vids = copied.filter((i) => i.kind === "video"), shots = copied.filter((i) => i.screenshot);
+  const sum = (l) => l.reduce((s, i) => s + (i.size || 0), 0);
+  const tip = (ic, label, list, href) => list.length ? h("a.item", { href }, h("span.thumb", { html: icon(ic) }), h("span.meta", h("span.title", label), h("span.sub", `${list.length} · ${fmt.bytes(sum(list))}`))) : null;
+  const dupesHint = h("a.item", { href: "#/smart?t=dupes" }, h("span.thumb", { html: icon("dupe") }), h("span.meta", h("span.title", "Duplicates & similar shots"), h("span.sub", "Review and keep the best one")));
+  return h("div.stack",
+    h("div.section", h("h2", "Free up space")),
+    h("div.list", dupesHint,
+      tip("blurOn", "Blurry photos", all.filter((i) => i.kind === "image" && i.an && i.an.d > 0.004 && i.an.s < 14), "#/smart?t=blurry"),
+      tip("phone", "Screenshots", shots, "#/smart?t=shots"),
+      tip("movie", "Videos (largest files)", vids, "#/album/smart%3Avideos"),
+      tip("reject", "Rejected photos", all.filter((i) => i.flag === "reject"), "#/album/smart%3Arejected")),
+    big.length ? h("div.section", h("h2", "Biggest items"), h("span.muted.small", fmt.bytes(sum(big)))) : null,
+    big.length ? photoGrid({ items: big, group: "none", keepOrder: true, onOpen: open(null) }) : null);
 }
 
 /* ------------------------------------------------------- selection bar */
@@ -337,6 +406,10 @@ export function buildActionBar() {
       imgs.length ? { label: "Photos to PDF / print", icon: "pdf", onclick: () => { createWith("pdf", imgs); clearSelection(); } } : null,
       imgs.length === 1 ? { label: "Meme", icon: "meme", onclick: () => { createWith("meme", imgs); clearSelection(); } } : null,
       imgs.length === 1 ? { label: "Frame & mockup", icon: "phone", onclick: () => { createWith("mockup", imgs); clearSelection(); } } : null,
+      imgs.length ? { label: "Movie (pan & zoom, music)", icon: "movie", onclick: () => { createWith("movie", imgs.sort((a, b) => a.taken - b.taken).slice(0, 100)); clearSelection(); } } : null,
+      imgs.length ? { label: "Design (poster, card, post)", icon: "layers", onclick: () => { createWith("design", imgs.slice(0, 20)); clearSelection(); } } : null,
+      imgs.length ? { label: "Year-in-review collage", icon: "star", onclick: () => { createWith("year", imgs.sort((a, b) => a.taken - b.taken).slice(0, 16)); clearSelection(); } } : null,
+      imgs.length ? { label: "Album as one HTML file", icon: "code", onclick: async () => { const t = await promptDialog("Album title", { value: "Photos", okLabel: "Make file" }); if (t) shareAlbumHtml(imgs, t); } } : null,
       { label: "New album with these", icon: "album", onclick: async () => { const a = await newAlbum(items.map((i) => i.id)); if (a) clearSelection(); } },
     ]);
   }
@@ -345,10 +418,23 @@ export function buildActionBar() {
     menu(e, [
       store.get("clipboard", null) ? { label: "Paste edits", icon: "paste", onclick: () => pasteEditsTo(items) } : { label: "Paste edits (copy edits in the editor first)", icon: "paste", onclick: () => toast("Open a photo in the editor and choose More → Copy edits first.") },
       { label: "Apply a filter…", icon: "filter", onclick: () => applyFilterTo(items) },
+      { label: "Apply a preset…", icon: "tune", onclick: () => applyPresetTo(items) },
+      "-",
+      { label: "Rate…", icon: "star", onclick: (ev) => rateMenu(ev, items) },
+      { label: "Flag as pick", icon: "flag", onclick: async () => { await setFlag(items.map((i) => i.id), "pick"); toast("Flagged as picks."); } },
+      { label: "Reject", icon: "reject", onclick: async () => { await setFlag(items.map((i) => i.id), "reject"); toast("Rejected. Find them in Albums → Rejected."); } },
+      { label: "Clear flag", icon: "close", onclick: () => setFlag(items.map((i) => i.id), null) },
+      { label: "Rename…", icon: "rename", onclick: () => bulkRename(items) },
+      { label: "Hide (locked album)", icon: "visibilityOff", onclick: async () => { const ids = items.map((i) => i.id); await setHidden(ids, true); clearSelection(); toast(`Hid ${ids.length}.`, { action: "Undo", onAction: () => setHidden(ids, false), ms: 6000 }); } },
+      { label: "Send in FreeMessenger", icon: "chat", onclick: () => messengerItems(items) },
+      "-",
       { label: "Remove favourite", icon: "heartOutline", onclick: () => setFav(items.map((i) => i.id), false) },
       ctx.albumId ? { label: "Remove from this album", icon: "remove", onclick: async () => { await removeFromAlbum(ctx.albumId, items.map((i) => i.id)); clearSelection(); } } : null,
       { label: "Download originals", icon: "file", onclick: () => downloadItems(items, { original: true }) },
     ]);
+  }
+  function rateMenu(e, items) {
+    menu(e, [0, 1, 2, 3, 4, 5].map((n) => ({ label: n ? "★".repeat(n) + "☆".repeat(5 - n) : "No rating", icon: n ? "star" : "starOutline", onclick: async () => { await setRating(items.map((i) => i.id), n); toast(n ? `Rated ${n} star${n > 1 ? "s" : ""}.` : "Ratings cleared."); } })));
   }
   bar.addEventListener("click", (e) => e.stopPropagation());
   window.addEventListener("fp:selection", upd);
@@ -356,6 +442,20 @@ export function buildActionBar() {
   addEventListener("hashchange", () => { clearSelection(); mode = ""; upd(); });
   upd();
   return bar;
+}
+// Bulk rename with tokens; shows a live preview of the first names.
+export async function bulkRename(items) {
+  const list = items.slice().sort((a, b) => a.taken - b.taken);
+  const pat = h("input.input", { type: "text", value: store.get("renamePattern", "{date} {n:3}"), "aria-label": "Name pattern" });
+  const prev = h("div.small.rename-prev");
+  const upd = () => { clear(prev).append(...list.slice(0, 4).map((it, i) => h("div", h("span.muted", it.name), " → ", h("strong", renderName(pat.value, it, i)))), list.length > 4 ? h("div.muted", `…and ${list.length - 4} more`) : ""); };
+  pat.addEventListener("input", upd); upd();
+  const tokens = h("div.chips.wrap", ["{name}", "{n:3}", "{date}", "{time}", "{year}", "{month}", "{camera}"].map((t) => h("button.chip", { type: "button", onclick: () => { pat.value += (pat.value && !pat.value.endsWith(" ") ? " " : "") + t; upd(); } }, t)));
+  const ok = await (await import("../core/core.js")).dialog({ title: `Rename ${list.length} item${list.length === 1 ? "" : "s"}`, body: h("div.stack", pat, tokens, prev, h("p.small.muted", "Names change inside FreePhotos (and on downloads). Files in linked folders keep their names on disk. Numbers follow the date taken.")), actions: [{ label: "Cancel", value: false }, { label: "Rename", primary: true, value: true }] });
+  if (!ok || !pat.value.trim()) return;
+  store.set("renamePattern", pat.value);
+  const n = await renameMany(list, pat.value);
+  toast(`Renamed ${n}.`);
 }
 export async function trashSelected() {
   const ids = [...sel.ids];
@@ -365,4 +465,4 @@ export async function trashSelected() {
   clearSelection();
   toast(`Moved ${ids.length} to trash`, { action: "Undo", onAction: () => restore(ids), ms: 6000 });
 }
-void selecting; void thumbURL;
+void selecting; void thumbURL; void hiddenItems;

@@ -2,9 +2,12 @@
 // perspective, crop), the pixel pipeline (pixels.js), privacy masks, red-eye
 // and overlays (drawings, shapes, text, stickers). Also exports files.
 import { normalizeRecipe, rotatedSize, coverScale, resizeTo, hasPixelOps, effectiveAdjust } from "./recipe.js";
-import { processPixels, fixRedEye, pixelate, boxBlur } from "./pixels.js";
+import { processPixels, fixRedEye, pixelate, boxBlur, healPass, airlight } from "./pixels.js";
+import { warpMap, perspectiveFn, lensFn } from "./geometry.js";
+import { glColorPass } from "./glpipe.js";
 import { exifSegment, insertExifSegment, setOrientation, stripGps, stripJpegMetadata, stripPngMetadata, sniff, parseMeta, orientationSegment } from "./exif.js";
 import { decodeBitmap, getFile, canvasToBlob } from "./library.js";
+import { stickerPaths } from "./stickers.js";
 
 export const FONTS = [
   { id: "sans", label: "Sans", css: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" },
@@ -41,11 +44,12 @@ export async function loadBitmap(item, { maxSide = 0 } = {}) {
     bmp = c;
   }
   bitmapCache.set(key, bmp);
-  while (bitmapCache.size > 4) { const [k, v] = bitmapCache.entries().next().value; v.close && v.close(); bitmapCache.delete(k); }
+  // evicted bitmaps are not closed: a Create tool or the editor may still be drawing them (GC frees them)
+  while (bitmapCache.size > 4) bitmapCache.delete(bitmapCache.keys().next().value);
   return bmp;
 }
 export function dropBitmaps(id) {
-  for (const [k, v] of bitmapCache) if (k.startsWith(id + "|")) { v.close && v.close(); bitmapCache.delete(k); }
+  for (const k of [...bitmapCache.keys()]) if (k.startsWith(id + "|")) bitmapCache.delete(k);
 }
 
 /* -------------------------------------------------------------- geometry */
@@ -65,8 +69,32 @@ export function geometryCanvas(src, r, scale = 1) {
   if (r.rotate) ctx.rotate((r.rotate * Math.PI) / 180);
   ctx.drawImage(src, -W / 2, -H / 2, W, H);
   const p = r.perspective || {};
-  return p.v || p.h ? keystone(c, p.h || 0, p.v || 0) : c;
+  const k2 = p.v || p.h ? keystone(c, p.h || 0, p.v || 0) : c;
+  return r.warp || r.lens ? warpCanvas(k2, r) : k2;
 }
+
+// True perspective (4-point homography) and lens distortion, one resampling pass.
+function warpCanvas(src, r) {
+  const W = src.width, H = src.height;
+  const persp = r.warp ? perspectiveFn(r.warp, W, H) : null;
+  const lens = r.lens ? lensFn(r.lens / 100, W, H) : null;
+  if (!persp && !lens) return src;
+  const sctx = src.getContext("2d", { willReadFrequently: true });
+  const img = sctx.getImageData(0, 0, W, H);
+  const out = warpMap(img, W, H, (x, y) => { let q = persp ? persp(x, y) : [x, y]; if (lens) q = lens(q[0], q[1]); return q; });
+  const c = makeCanvas(W, H);
+  c.getContext("2d").putImageData(new ImageData(out.data, W, H), 0, 0);
+  return c;
+}
+// Haze brightness from a small copy (same for preview and export).
+function hazeOf(canvas) {
+  const s = makeCanvas(48, Math.max(1, Math.round(48 * canvas.height / canvas.width)));
+  const x = s.getContext("2d", { willReadFrequently: true });
+  x.drawImage(canvas, 0, 0, s.width, s.height);
+  return airlight(x.getImageData(0, 0, s.width, s.height));
+}
+const needsHaze = (r) => !!(effectiveAdjust(r).dehaze || (r.local || []).some((L) => L.adj && L.adj.dehaze));
+const needsCpuAfterColor = (r) => { const a = effectiveAdjust(r); return !!(a.clarity || a.sharpen || a.blur || a.vignette || a.grain || (r.local || []).some((L) => L.adj && Object.keys(L.adj).length)); };
 
 // Perspective-lite: rows (vertical) or columns (horizontal) are scaled
 // progressively, then the result is zoomed just enough to hide the edges.
@@ -106,7 +134,7 @@ function keystone(src, ph, pv) {
 
 /* ---------------------------------------------------------------- render */
 
-// opts: { maxSide, outW, outH, uncropped, noPixels, noOverlays, seed }
+// opts: { maxSide, outW, outH, uncropped, noPixels, noOverlays, seed, gl (preview on the GPU when possible) }
 export function render(src, recipe, opts = {}) {
   const r = normalizeRecipe(recipe);
   const { w: fw, h: fh } = rotatedSize(src.width, src.height, r.rotate);
@@ -127,11 +155,26 @@ export function render(src, recipe, opts = {}) {
   ctx.drawImage(g, crop.x * g.width, crop.y * g.height, crop.w * g.width, crop.h * g.height, 0, 0, outW, outH);
   const scale = outW / cw; // preview-to-full ratio, keeps detail effects consistent
   const redeyes = r.overlays.filter((o) => o.type === "redeye");
-  if (!opts.noPixels && (hasPixelOps(r) || redeyes.length)) {
-    const img = ctx.getImageData(0, 0, outW, outH);
+  const heals = r.overlays.some((o) => o.type === "heal" || o.type === "clone");
+  if (!opts.noPixels && (hasPixelOps(r) || redeyes.length || heals)) {
+    let img = ctx.getImageData(0, 0, outW, outH);
+    if (heals) healPass(img, r.overlays, crop);
     for (const o of redeyes) fixRedEye(img, o.x * outW, o.y * outH, o.r * Math.min(outW, outH));
-    if (hasPixelOps(r)) processPixels(img, r, { scale, seed: opts.seed || 7 });
-    ctx.putImageData(img, 0, 0);
+    if (hasPixelOps(r)) {
+      const A = needsHaze(r) ? hazeOf(out) : 0.9;
+      let gpu = null;
+      if (opts.gl) {
+        if (heals || redeyes.length) ctx.putImageData(img, 0, 0);
+        gpu = glColorPass(out, r, A);
+      }
+      if (gpu) {
+        ctx.clearRect(0, 0, outW, outH);
+        ctx.drawImage(gpu, 0, 0);
+        if (needsCpuAfterColor(r)) { img = ctx.getImageData(0, 0, outW, outH); processPixels(img, r, { scale, seed: opts.seed || 7, crop, A, skipColor: true }); ctx.putImageData(img, 0, 0); }
+        img = null;
+      } else processPixels(img, r, { scale, seed: opts.seed || 7, crop, A });
+    }
+    if (img) ctx.putImageData(img, 0, 0);
   }
   if (!opts.noOverlays) drawOverlays(out, r.overlays, { skipMasks: false });
   return out;
@@ -148,7 +191,11 @@ export function drawOverlays(canvas, overlays, { only = null, selected = null } 
   }
   for (const o of overlays) {
     if (only && !only.includes(o.type)) continue;
+    if (o.hidden) continue;
     ctx.save();
+    // layer opacity (0..1) and blend mode (canvas composite operation)
+    if (o.opacity != null && o.opacity < 1) ctx.globalAlpha = Math.max(0, +o.opacity);
+    if (o.blend && o.blend !== "normal") ctx.globalCompositeOperation = o.blend;
     if (o.type === "draw") drawStroke(ctx, o, W, H, M);
     else if (o.type === "shape") drawShape(ctx, o, W, H, M);
     else if (o.type === "text") drawText(ctx, o, W, H, M);
@@ -203,7 +250,8 @@ function drawShape(ctx, o, W, H, M) {
 function textLines(o) { return String(o.text || "").split("\n"); }
 function textMetrics(ctx, o, M) {
   const size = Math.max(4, (o.size || 0.08) * M);
-  ctx.font = `${o.bold === false ? 400 : 700} ${size}px ${fontCss(o.font)}`;
+  ctx.font = `${o.italic ? "italic " : ""}${o.bold === false ? 400 : 700} ${size}px ${fontCss(o.font)}`;
+  if ("letterSpacing" in ctx) ctx.letterSpacing = o.spacing ? (o.spacing / 100) * size + "px" : "0px";
   const lines = textLines(o);
   const widths = lines.map((l) => ctx.measureText(l || " ").width);
   const lh = size * 1.18;
@@ -214,6 +262,7 @@ function drawText(ctx, o, W, H, M) {
   const x = o.x * W, y = o.y * H;
   ctx.translate(x, y);
   if (o.rot) ctx.rotate((o.rot * Math.PI) / 180);
+  if (o.curve && m.lines.length === 1 && m.lines[0]) return drawCurvedText(ctx, o, m);
   ctx.textBaseline = "middle";
   ctx.textAlign = o.align || "center";
   const ax = ctx.textAlign === "left" ? -m.w / 2 : ctx.textAlign === "right" ? m.w / 2 : 0;
@@ -223,7 +272,7 @@ function drawText(ctx, o, W, H, M) {
     roundRect(ctx, -m.w / 2 - pad, -m.h / 2 - pad * 0.6, m.w + pad * 2, m.h + pad * 1.2, pad * 0.9);
     ctx.fill();
   }
-  if (o.shadow) { ctx.shadowColor = "rgba(0,0,0,.55)"; ctx.shadowBlur = m.size * 0.18; ctx.shadowOffsetY = m.size * 0.05; }
+  if (o.shadow) { ctx.shadowColor = o.shadowColor || "rgba(0,0,0,.55)"; ctx.shadowBlur = m.size * 0.18; ctx.shadowOffsetY = m.size * 0.05; }
   m.lines.forEach((line, i) => {
     const ly = -m.h / 2 + m.lh * (i + 0.5);
     if (o.outline) { ctx.lineWidth = Math.max(2, m.size * 0.12); ctx.strokeStyle = o.outlineColor || "#000"; ctx.lineJoin = "round"; ctx.strokeText(line, ax, ly); }
@@ -231,10 +280,50 @@ function drawText(ctx, o, W, H, M) {
     ctx.fillText(line, ax, ly);
   });
 }
+// Text along an arc: curve -100..100 (negative bends downwards). Single line only.
+function drawCurvedText(ctx, o, m) {
+  const text = m.lines[0];
+  const chars = [...text];
+  const widths = chars.map((c) => ctx.measureText(c).width);
+  const total = widths.reduce((a, b) => a + b, 0);
+  const bend = (o.curve / 100) * Math.PI * 1.6;          // total angle the text spans
+  const R = total / Math.abs(bend);
+  const dir = o.curve > 0 ? 1 : -1;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  if (o.shadow) { ctx.shadowColor = o.shadowColor || "rgba(0,0,0,.55)"; ctx.shadowBlur = m.size * 0.18; ctx.shadowOffsetY = m.size * 0.05; }
+  let a = -bend / 2 * dir;
+  ctx.translate(0, R * dir);
+  for (let i = 0; i < chars.length; i++) {
+    const step = (widths[i] / total) * bend * dir;
+    a += step / 2;
+    ctx.save();
+    ctx.rotate(a);
+    ctx.translate(0, -R * dir);
+    if (o.outline) { ctx.lineWidth = Math.max(2, m.size * 0.12); ctx.strokeStyle = o.outlineColor || "#000"; ctx.lineJoin = "round"; ctx.strokeText(chars[i], 0, 0); }
+    ctx.fillStyle = o.color || "#fff";
+    ctx.fillText(chars[i], 0, 0);
+    ctx.restore();
+    a += step / 2;
+  }
+}
 function drawSticker(ctx, o, W, H, M) {
   const size = Math.max(6, (o.size || 0.15) * M);
   ctx.translate(o.x * W, o.y * H);
   if (o.rot) ctx.rotate((o.rot * Math.PI) / 180);
+  if (o.flip) ctx.scale(-1, 1);
+  if (o.svg) {
+    const paths = stickerPaths(o.svg);
+    if (!paths) return;
+    const k = size / 100;
+    ctx.scale(k, k); ctx.translate(-50, -50);
+    if (o.shadow) { ctx.shadowColor = "rgba(0,0,0,.4)"; ctx.shadowBlur = 6 / k * 0.5; ctx.shadowOffsetY = 2; }
+    for (const p of paths) {
+      if (o.outline !== false) { ctx.lineWidth = 6; ctx.lineJoin = "round"; ctx.strokeStyle = o.outlineColor || "#fff"; ctx.stroke(p.path); }
+      ctx.fillStyle = p.fill || o.color || "#ff2d55";
+      ctx.fill(p.path, p.rule);
+    }
+    return;
+  }
   ctx.font = `${size}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
   ctx.fillText(o.emoji || "⭐", 0, size * 0.05);

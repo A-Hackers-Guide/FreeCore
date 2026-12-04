@@ -25,7 +25,7 @@ test("normalizes recipes and detects untouched ones", () => {
 test("copy / paste edits carries the look, not the crop or markup", () => {
   const src = normalizeRecipe({ crop: { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, adj: { exposure: 30 }, filter: { id: "warm", amount: 50 }, hsl: { blue: { s: -40 } }, overlays: [{ type: "text", text: "x" }] });
   const c = pickCopyable(src);
-  assert.deepEqual(Object.keys(c).sort(), ["adj", "curves", "filter", "hsl"]);
+  assert.deepEqual(Object.keys(c).sort(), ["adj", "curves", "filter", "hsl", "lens", "split"]);
   const target = normalizeRecipe({ rotate: 90, crop: { x: 0.2, y: 0.2, w: 0.3, h: 0.3 }, adj: { contrast: 50 } });
   const out = pasteInto(target, c);
   assert.equal(out.rotate, 90);

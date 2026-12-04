@@ -91,6 +91,8 @@ export function tile(it, { onOpen, list }) {
     it.kind === "video" ? h("span.ph-badge.dur", h("span", { html: icon("play"), style: "display:contents" }), it.duration ? fmt.time(it.duration) : "") : null,
     it.fav ? h("span.ph-badge.fav", { html: icon("heart") }) : null,
     it.edited || it.copyOf ? h("span.ph-badge.ed", { html: icon("tune"), title: "Edited" }) : null,
+    it.rating ? h("span.ph-badge.stars", { title: it.rating + " star" + (it.rating === 1 ? "" : "s") }, "★" + it.rating) : null,
+    it.flag === "pick" ? h("span.ph-badge.pick", { html: icon("flag"), title: "Pick" }) : it.flag === "reject" ? h("span.ph-badge.rej", { html: icon("reject"), title: "Rejected" }) : null,
     it.missing ? h("span.ph-badge.miss", { html: icon("warning"), title: "File not on this device" }) : null,
     h("span.ph-check", { html: icon("check") }));
   if (sel.ids.has(it.id)) t.classList.add("sel");
@@ -127,7 +129,7 @@ export function photoGrid(opts) {
   const list = () => flat;
   const render = () => {
     const items = opts.keepOrder ? opts.items.slice() : byTaken(opts.items.slice());
-    const groups = groupLevel === "none" ? [{ key: "x", label: "", items }] : groupItems(items, groupLevel);
+    const groups = groupLevel === "none" ? [{ key: "x", label: "", items }] : groupItems(items, groupLevel, { ascending: !!opts.ascending });
     flat = groups.flatMap((g) => g.items);
     sel.order = flat.map((i) => i.id);
     clear(root);
@@ -150,7 +152,7 @@ export function photoGrid(opts) {
         const more = () => { const to = Math.min(g.items.length, at + 400); make(at, to); at = to; if (at < g.items.length) requestIdleCallbackish(more); };
         requestIdleCallbackish(more);
       }
-      root.append(h("section.ph-group", head, grid));
+      root.append(h("section.ph-group", { dataset: { key: g.key, t: String(g.items[0] ? g.items[0].taken : 0) } }, head, grid));
     }
     markSel();
   };

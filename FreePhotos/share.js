@@ -8,6 +8,7 @@ import { getEdit, getFile, addGenerated } from "./library.js";
 import { exportItem, originalForSharing, FORMATS, canEncode, extFor, baseName, loadBitmap } from "./render.js";
 import { normalizeRecipe, rotatedSize, resizeTo, croppedSize } from "./recipe.js";
 import { chipRow, slider } from "./ui.js";
+import { albumHtml } from "./organize.js";
 
 const META_OPTS = [["strip", "Remove all (safest)"], ["nogps", "Keep camera info, remove location"], ["keep", "Keep everything"]];
 
@@ -154,3 +155,51 @@ export async function exportDialog(item, recipe, { action = "download" } = {}) {
   finally { t.remove(); }
 }
 void rotatedSize;
+
+/* ------------------------------------------------------- album as a file */
+
+// One self-contained .html file with the photos inside (re-encoded JPEGs, so
+// no location or camera data), a grid and a lightbox. Works offline; nothing
+// is uploaded - the file is saved here or handed to the share sheet.
+export async function shareAlbumHtml(items, title = "Photos", { maxSide = 1600, quality = 0.85 } = {}) {
+  const imgs = items.filter((i) => i.kind === "image" && !i.missing).slice(0, 300);
+  if (!imgs.length) { toast("Choose some photos first."); return; }
+  const t = toast(`Packing 0 of ${imgs.length}…`, { ms: 600000 });
+  const span = t.querySelector("span");
+  const photos = [];
+  try {
+    for (const it of imgs) {
+      try {
+        const bmp = await loadBitmap(it, { maxSide: Math.max(maxSide, 1600) });
+        const { render } = await import("./render.js");
+        const r = getEdit(it.id);
+        const src = r ? render(bmp, r, { maxSide }) : bmp;
+        const k = Math.min(1, maxSide / Math.max(src.width, src.height));
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(src.width * k)); c.height = Math.max(1, Math.round(src.height * k));
+        const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(src, 0, 0, c.width, c.height);
+        photos.push({ src: c.toDataURL("image/jpeg", quality), w: c.width, h: c.height, caption: it.caption || "" });
+      } catch {}
+      if (span) span.textContent = `Packing ${photos.length} of ${imgs.length}…`;
+    }
+  } finally { t.remove(); }
+  if (!photos.length) { toast("Couldn't read those photos."); return; }
+  const html = albumHtml(title, photos, { note: new Date().toLocaleDateString() });
+  const blob = new Blob([html], { type: "text/html" });
+  const name = (title.replace(/[\/:*?"<>|]+/g, "_").trim() || "album") + ".html";
+  const choice = await dialog({ title: "Album file ready", body: h("p", `${photos.length} photos in one ${fmt.bytes(blob.size)} file. Anyone can open it in a browser, even offline. Location and camera details are not included.`), actions: [{ label: "Cancel", value: null }, { label: "Share", value: "share" }, { label: "Download", primary: true, value: "download" }] });
+  if (choice === "share") return shareBlob(blob, name, title);
+  if (choice === "download") { downloadBlob(blob, name); toast(`Saved ${name}.`); }
+  return blob;
+}
+
+// Several photos to FreeMessenger: save them here, then open a chat ready to attach them.
+export async function messengerItems(items) {
+  if (items.length === 1) return messengerItem(items[0]);
+  const list = [];
+  for (const it of items.slice(0, 30)) { try { const f = await fileFor(it, { metadata: prefs.shareMetadata }); if (f) list.push(f); } catch {} }
+  if (!list.length) { toast("The files aren't available on this device."); return; }
+  for (const f of list) downloadBlob(f, f.name);
+  sendToMessenger({ text: `${list.length} photos (saved on my device, attaching them here)` });
+  toast(`${list.length} photos saved. Attach them in FreeMessenger.`, { ms: 6000 });
+}

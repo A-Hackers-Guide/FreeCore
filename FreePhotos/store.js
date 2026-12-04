@@ -43,6 +43,8 @@ export const prefs = {
   get screensaver() { return store.get("screensaver", null); },     // null = auto (on for TVs)
   get trashDays() { return store.get("trashDays", 30); },
   get copyOnFolder() { return store.get("copyOnFolder", false); },
+  get autoAnalyze() { return store.get("autoAnalyze", true); },
+  get sort() { return store.get("sort", "taken-desc"); },
 };
 
 // 32-bit FNV-1a → base36. Ids for files are stable across imports.

@@ -4,8 +4,10 @@
 import "./icons.js";
 import { h, shell, makeRouter, boot, shortcut, extraSettings, toast, iconBtn, menu, device, gamepadMap, registerCommand, storageInfo, fmt, confirmDialog } from "../core/core.js";
 import { store, prefs, on } from "./store.js";
-import { lib, loadLibrary, importFiles, filesFromDrop, linkDroppedFolder, allItems, setFav, byTaken } from "./library.js";
-import { photosPage, albumsPage, albumPage, memoriesPage, searchPage, trashPage, libraryPage, buildActionBar, addPhotos, addFolder, addMenu, trashSelected, ctx, makeSamples } from "./views.js";
+import { lib, loadLibrary, importFiles, filesFromDrop, linkDroppedFolder, allItems, setFav, byTaken, setRating, setFlag, analyzeLibrary } from "./library.js";
+import { yearPicks } from "./create.js";
+import { photosPage, albumsPage, albumPage, memoriesPage, searchPage, trashPage, libraryPage, buildActionBar, addPhotos, addFolder, addMenu, trashSelected, ctx, makeSamples, openCameraImport, bulkRename } from "./views.js";
+import { smartPage, hiddenPage, mapPage, lockNow } from "./smart.js";
 import { createHub, createPage, CREATE_TOOLS } from "./create.js";
 import { openViewer, startSlideshow, modes, setEditorOpener, TRANSITIONS } from "./viewer.js";
 import { openEditor } from "./editor.js";
@@ -24,8 +26,11 @@ const { main } = shell({
     { label: "Your library" },
     { href: "#/album/smart%3Afavourites", label: "Favourites", icon: "heart" },
     { href: "#/memories", label: "Memories", icon: "sparkle" },
+    { href: "#/map", label: "Places map", icon: "map" },
+    { href: "#/smart", label: "Smart tools", icon: "dupe" },
     { href: "#/album/smart%3Avideos", label: "Videos", icon: "movie" },
     { href: "#/album/smart%3Arecent", label: "Recently added", icon: "history" },
+    { href: "#/hidden", label: "Hidden", icon: "lock" },
     { href: "#/trash", label: "Trash", icon: "delete" },
     { href: "#/library", label: "Folders & storage", icon: "folder" },
   ],
@@ -34,6 +39,10 @@ const { main } = shell({
     iconBtn("menu", "More", (e) => menu(e, [
       { label: "Favourites", icon: "heart", onclick: () => go("#/album/smart%3Afavourites") },
       { label: "Memories", icon: "sparkle", onclick: () => go("#/memories") },
+      { label: "Camera", icon: "camera", onclick: () => openCameraImport() },
+      { label: "Places map", icon: "map", onclick: () => go("#/map") },
+      { label: "Smart tools", icon: "dupe", onclick: () => go("#/smart") },
+      { label: "Hidden", icon: "lock", onclick: () => go("#/hidden") },
       { label: "Videos", icon: "movie", onclick: () => go("#/album/smart%3Avideos") },
       { label: "Trash", icon: "delete", onclick: () => go("#/trash") },
       { label: "Folders & storage", icon: "folder", onclick: () => go("#/library") },
@@ -57,6 +66,9 @@ router
   .add("/search", whenLoaded((p, q) => searchPage(q)))
   .add("/trash", whenLoaded(() => trashPage()))
   .add("/library", whenLoaded(() => libraryPage()))
+  .add("/smart", whenLoaded((p, q) => smartPage(q)))
+  .add("/hidden", whenLoaded(() => hiddenPage()))
+  .add("/map", whenLoaded(() => mapPage()))
   .add("/create", () => createHub())
   .add("/create/:id", whenLoaded((p) => createPage(p.id) || notFound()));
 router.onChange((path) => { document.documentElement.dataset.route = path.split("/")[1] || "home"; });
@@ -80,12 +92,37 @@ cmd("samples", "Add sample images", "photo", () => makeSamples(), { keywords: ["
 cmd("newalbum", "New album", "add", async () => { const { promptDialog } = await import("../core/core.js"); const { createAlbum } = await import("./library.js"); const n = await promptDialog("New album", { okLabel: "Create" }); if (n) go("#/album/" + (await createAlbum(n)).id); });
 cmd("create", "Create: collage, GIF, PDF, meme, mockup", "collage", () => go("#/create"));
 for (const t of CREATE_TOOLS) cmd("create-" + t.id, "Create " + t.name.toLowerCase(), t.icon, () => go("#/create/" + t.id), { hint: t.desc });
+cmd("camera", "Open camera", "camera", () => openCameraImport(), { keywords: ["take photo", "capture", "selfie", "video", "burst", "qr", "barcode"] });
+cmd("camera-video", "Record a video", "record", () => openCameraImport("video"), { keywords: ["camera", "film"] });
+cmd("camera-qr", "Scan a QR code", "qr", () => openCameraImport("photo"), { keywords: ["barcode", "camera"] });
+cmd("scan", "Scan a document", "docScan", () => go("#/create/scan"), { keywords: ["scanner", "receipt", "paper", "pdf"] });
+cmd("map", "Places map", "map", () => go("#/map"), { keywords: ["location", "gps", "where", "world"] });
+cmd("smart", "Smart tools", "dupe", () => go("#/smart"), { keywords: ["clean up", "organise", "organize"] });
+cmd("duplicates", "Find duplicate photos", "dupe", () => go("#/smart?t=dupes"), { keywords: ["similar", "same", "copies", "clean up"] });
+cmd("blurry", "Find blurry photos", "blurOn", () => go("#/smart?t=blurry"), { keywords: ["out of focus", "shaky", "clean up"] });
+cmd("documents", "Documents and receipts", "docScan", () => go("#/smart?t=docs"), { keywords: ["receipt", "paper", "notes"] });
+cmd("colour", "Search by colour", "palette", () => go("#/smart?t=colour"), { keywords: ["color", "colour", "red", "blue", "green", "yellow"] });
+cmd("searchfor", (q) => `Search photos for "${q}"`, "search", (v) => go("#/search?q=" + encodeURIComponent(String(v || "").trim())), { input: true, hint: "Dates, places, cameras, colours, ratings, tags" });
+cmd("analyse", "Check photos now (duplicates, blur, colours)", "sparkle", () => analyzeLibrary().then((n) => toast(n ? `Checked ${n} photos.` : "Every photo is already checked.")), { keywords: ["analyze", "scan library"] });
+cmd("hidden", "Hidden photos", "lock", () => go("#/hidden"), { keywords: ["private", "locked", "secret"] });
+cmd("lock", "Lock hidden photos", "lock", () => { lockNow(); if (location.hash.startsWith("#/hidden")) router.render(); toast("Hidden is locked."); });
+cmd("picks", "Picks", "flag", () => go("#/album/smart%3Apicks"), { keywords: ["flagged"] });
+cmd("toprated", "Top rated", "star", () => go("#/album/smart%3Atoprated"), { keywords: ["stars", "rating", "best"] });
+cmd("rejected", "Rejected", "reject", () => go("#/album/smart%3Arejected"));
+cmd("design", "Design: poster, card or post", "layers", () => go("#/create/design"), { keywords: ["canva", "template", "text", "stickers", "layers"] });
+cmd("movie", "Make a movie from photos", "movie", () => go("#/create/movie"), { keywords: ["video", "ken burns", "music"] });
+cmd("year", "Year in review", "star", () => go("#/create/year"), { keywords: ["recap", "best of", "collage"] });
+cmd("memories-play", "Play today's memories", "play", () => { const m = onThisDay(allItems(), { spread: 1 }).flatMap((x) => x.items); m.length ? startSlideshow(m, 0, { transition: "kenburns", music: store.get("memMusic", true) ? "generated" : undefined }) : toast("No memories today."); });
+cmd("rename", "Rename selected", "rename", () => { const l = selectedItems(); l.length ? bulkRename(l) : toast("Select photos first."); }, { keywords: ["bulk rename"] });
+cmd("sort", "Sort photos…", "sort", async () => { const { SORTS } = await import("./organize.js"); menu({ currentTarget: document.querySelector(".top-more") || document.body }, SORTS.map(([k, l]) => ({ label: l, icon: "sort", onclick: () => { store.set("sort", k); go("#/"); router.render(); } }))); });
+cmd("gpu", "Toggle GPU editor preview", "speed", () => { const v = !store.get("gpu", true); store.set("gpu", v); toast(v ? "GPU preview on." : "GPU preview off (CPU only)."); }, { keywords: ["webgl", "performance"] });
 cmd("slideshow", "Slideshow of all photos", "slideshow", () => { const l = byTaken(allItems()); if (l.length) startSlideshow(l, 0); });
 cmd("slideshow-fav", "Slideshow of favourites", "slideshow", () => { const l = byTaken(allItems().filter((i) => i.fav)); l.length ? startSlideshow(l, 0) : toast("No favourites yet."); });
 cmd("bigger", "Bigger thumbnails", "zoomIn", () => setDensity(densityIndex() + 1), { key: "+" });
 cmd("smaller", "Smaller thumbnails", "zoomOut", () => setDensity(densityIndex() - 1), { key: "-" });
 cmd("selectall", "Select all", "select", () => setSelection(sel.order, null), { key: "Ctrl+A" });
-cmd("edit", "Edit this photo", "edit", () => { const v = modes.viewer; const it = v ? v.current() : selectedItems()[0]; if (it) openEditor(it); else toast("Open or select a photo first."); }, { key: "E" });
+const editAny = (it) => { if (it.kind === "video") import("./video.js").then((m) => m.openVideoEditor(it)); else openEditor(it); };
+cmd("edit", "Edit this photo or video", "edit", () => { const v = modes.viewer; const it = v ? v.current() : selectedItems()[0]; if (it) (v ? v.edit() : editAny(it)); else toast("Open or select a photo first."); }, { key: "E" });
 for (const [v, l] of [["day", "days"], ["month", "months"], ["year", "years"], ["all", "one grid"]]) cmd("group-" + v, "Group photos by " + l, "grid", () => { store.set("group", v); go("#/"); router.render(); });
 
 /* -------------------------------------------------------------- shortcuts */
@@ -96,14 +133,22 @@ shortcut("arrowleft", "Previous photo", () => V().step(-1), { when: V });
 shortcut("home", "First photo", () => V().first(), { when: V });
 shortcut("end", "Last photo", () => V().last(), { when: V });
 shortcut("f", "Favourite / unfavourite", () => { if (V()) V().toggleFav(); else if (selecting()) { const items = selectedItems(); setFav(items.map((i) => i.id), !items.every((i) => i.fav)); } }, { when: () => V() || (free() && selecting()) });
-shortcut("e", "Edit photo", () => { const it = V() ? V().current() : selectedItems()[0]; if (it) openEditor(it); }, { when: () => V() || (free() && sel.ids.size === 1) });
+shortcut("e", "Edit photo or video", () => { if (V()) return V().edit(); const it = selectedItems()[0]; if (it) editAny(it); }, { when: () => V() || (free() && sel.ids.size === 1) });
+for (const n of [0, 1, 2, 3, 4, 5]) shortcut(String(n), n ? `Rate ${n} star${n > 1 ? "s" : ""}` : "Clear rating / fit to screen", () => {
+  if (V()) { if (n === 0) V().resetZoom(); else V().rate(n); return; }
+  const ids = [...sel.ids]; setRating(ids, n); toast(n ? `Rated ${n} star${n > 1 ? "s" : ""}.` : "Ratings cleared.", { ms: 1000 });
+}, { when: () => V() || (free() && selecting()) });
+shortcut("p", "Flag as pick", () => (V() ? V().flag("pick") : setFlag([...sel.ids], "pick")), { when: () => V() || (free() && selecting()) });
+shortcut("x", "Reject", () => (V() ? V().flag("reject") : setFlag([...sel.ids], "reject")), { when: () => V() || (free() && selecting()) });
+shortcut("u", "Clear flag", () => (V() ? V().flag(null) : setFlag([...sel.ids], null)), { when: () => V() || (free() && selecting()) });
+shortcut("c", "Camera", () => openCameraImport(), { when: free });
+shortcut("m", "Places map", () => go("#/map"), { when: () => free() && !selecting() });
 shortcut("i", "Photo info", () => V().toggleInfo(), { when: V });
 shortcut("delete", "Move to trash", () => (V() ? V().del() : trashSelected()), { when: () => V() || (free() && selecting()) });
 shortcut("backspace", "", () => (V() ? V().del() : trashSelected()), { when: () => (V() || (free() && selecting())) && device.platform === "mac" });
 shortcut("+", "Zoom in", () => (V() ? V().zoomBy(1.4) : setDensity(densityIndex() + 1)), { when: () => V() || free() });
 shortcut("=", "", () => (V() ? V().zoomBy(1.4) : setDensity(densityIndex() + 1)), { when: () => V() || free() });
 shortcut("-", "Zoom out", () => (V() ? V().zoomBy(1 / 1.4) : setDensity(densityIndex() - 1)), { when: () => V() || free() });
-shortcut("0", "Fit to screen", () => V().resetZoom(), { when: V });
 shortcut(" ", "Play video / start slideshow", () => V().playPause(), { when: () => V() && !(document.activeElement && document.activeElement.tagName === "VIDEO") });
 shortcut("s", "Slideshow", () => { if (V()) { V().playPause(); return; } const p = main.querySelector(".photos-page"); const l = p && p.items ? p.items() : byTaken(allItems()); if (l.length) startSlideshow(l, 0); }, { when: () => V() || free() });
 shortcut("r", "Rotate photo", () => V().rotate(), { when: V });
@@ -122,6 +167,7 @@ gamepadMap[5] = () => { if (V()) V().step(1); else if (modes.slideshow) modes.sl
 gamepadMap[6] = () => { if (V()) V().zoomBy(1 / 1.5); };                     // LT: zoom out
 gamepadMap[7] = () => { if (V()) V().zoomBy(1.5); };                         // RT: zoom in
 gamepadMap[9] = () => { if (V()) V().toggleInfo(); };                        // Menu: info
+gamepadMap[8] = () => { if (V()) V().flag("pick"); };                         // View/Select: pick
 // D-pad / remote arrows inside the viewer (spatial nav steps aside because the viewer captures arrows)
 addEventListener("keydown", (e) => {
   if (e.key === "MediaPlayPause" && V()) { e.preventDefault(); V().playPause(); }
@@ -253,10 +299,13 @@ extraSettings.photos = () => {
     select("screensaver", device.form === "tv" ? "true" : "false", "Photo screensaver when idle", [["true", "On"], ["false", "Off"]], (v) => v === "true"),
     select("trashDays", 30, "Empty trash after", [[7, "7 days"], [30, "30 days"], [60, "60 days"], [365, "1 year"]], Number),
     toggle("copyOnFolder", false, "Copy linked-folder photos into FreePhotos", "Off: photos are read from the folder (saves space). On: they're copied in and work even if the folder moves."),
+    toggle("autoAnalyze", true, "Smart sorting", "Finds duplicates, blurry photos, documents and colours by looking at thumbnails on this device. No face recognition."),
+    toggle("gpu", true, "GPU editor preview", "Uses WebGL for faster previews while editing. Exports are always rendered the same way."),
+    toggle("memMusic", true, "Music for memories", "Memories slideshows play a soundtrack made on this device."),
     usage,
     h("div.row.wrap",
       h("button.btn.ghost.sm", { type: "button", onclick: () => go("#/library") }, "Folders & storage"),
       h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear copied edits?", "Forgets the edits you copied for pasting.", "Clear")) store.remove("clipboard"); } }, "Clear copied edits")),
     h("p.small.muted", "Photos are processed only on this device. FreePhotos never uploads them."));
 };
-void ctx; void lib;
+void ctx; void lib; void yearPicks;

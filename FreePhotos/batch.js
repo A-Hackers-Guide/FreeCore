@@ -46,3 +46,14 @@ export async function applyFilterTo(items) {
   if (!ok || !pick) return;
   return applyEach(items, (r) => ({ ...r, filter: { id: pick, amount } }), "Applying filter");
 }
+
+// Apply a saved look preset (Editor → Filters → Presets) to many photos.
+export async function applyPresetTo(items) {
+  const presets = store.get("presets", []);
+  if (!presets.length) { toast("Save a preset first: Editor → Filters → Save as preset."); return; }
+  let pick = null;
+  const grid = h("div.filter-pick", presets.map((p) => h("button.chip", { type: "button", onclick: (e) => { pick = p; for (const b of grid.children) b.classList.toggle("on", b === e.currentTarget); } }, p.name)));
+  const ok = await dialog({ title: `Apply a preset to ${items.length} photo${items.length === 1 ? "" : "s"}`, body: h("div.stack", grid, h("p.small.muted", "The preset's look replaces each photo's colour settings. Crops and retouching stay.")), actions: [{ label: "Cancel", value: false }, { label: "Apply", primary: true, value: true }] });
+  if (!ok || !pick) return;
+  return applyEach(items, (r) => pasteInto(r, pick.look), "Applying preset");
+}

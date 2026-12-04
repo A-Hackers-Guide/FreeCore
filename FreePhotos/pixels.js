@@ -90,11 +90,32 @@ function bandWeights(h, out) {
   return out;
 }
 
-// The per-pixel colour pass. Mutates img.data.
-export function colorPass(img, recipe) {
+// Split toning from the user's hue / saturation sliders → RGB offsets (0..1 units).
+export function userSplit(sp) {
+  if (!sp || (!sp.ss && !sp.hs)) return null;
+  const vec = (hue, sat) => { const [r, g, b] = hslToRgb(hue, 1, 0.5); const k = (sat / 100) * 0.22; return [(r - 0.5) * k, (g - 0.5) * k, (b - 0.5) * k]; };
+  return { sh: vec(sp.sh, sp.ss), hi: vec(sp.hi, sp.hs), bal: (sp.bal || 0) / 100 };
+}
+// Brightness of the haze ("airlight", 0..1) for dehaze: the 99th percentile of the dark channel.
+export function airlight(img) {
+  const d = img.data, hist = new Uint32Array(256);
+  let n = 0;
+  const step = Math.max(1, Math.floor(d.length / 4 / 20000)) * 4;
+  for (let i = 0; i < d.length; i += step) { hist[Math.max(d[i], d[i + 1], d[i + 2]) > 0 ? Math.min(d[i], d[i + 1], d[i + 2]) : 0]++; n++; }
+  let acc = 0;
+  for (let k = 255; k >= 0; k--) { acc += hist[k]; if (acc >= n * 0.01) return clampN(Math.max(k / 255, 0.55) * 1.02, 0.55, 1); }
+  return 0.9;
+}
+
+// The per-pixel colour pass. Mutates img.data. opts.A: haze brightness for dehaze.
+export function colorPass(img, recipe, opts = {}) {
   const adj = effectiveAdjust(recipe);
   const hsl = effectiveHsl(recipe);
-  const extras = filterExtras(recipe);
+  const extras0 = filterExtras(recipe);
+  const us = userSplit(recipe.split);
+  const extras = us ? { mono: extras0 ? extras0.mono : 0, sepia: extras0 ? extras0.sepia : 0, split: { sh: us.sh.map((v, i) => v + (extras0 && extras0.split ? extras0.split.sh[i] : 0)), hi: us.hi.map((v, i) => v + (extras0 && extras0.split ? extras0.split.hi[i] : 0)) } } : extras0;
+  const bal = us ? us.bal : 0;
+  const dh = (adj.dehaze || 0) / 100, A = opts.A || 0.9, A255 = A * 255;
   const d = img.data;
   const tone = toneLUT(adj);
   const lum = lumaLUT(adj);
@@ -117,6 +138,12 @@ export function colorPass(img, recipe) {
   const mono = extras ? extras.mono : 0, sepia = extras ? extras.sepia : 0, split = extras && extras.split;
   for (let i = 0; i < d.length; i += 4) {
     let r = d[i], g = d[i + 1], b = d[i + 2];
+    if (dh > 0) {
+      const dark = (r < g ? (r < b ? r : b) : g < b ? g : b) / 255;
+      const t = Math.max(0.3, 1 - dh * 0.85 * (dark / A));
+      r = (r - A255) / t + A255; g = (g - A255) / t + A255; b = (b - A255) / t + A255;
+      r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b;
+    } else if (dh < 0) { const k = -dh * 0.5; r += (A255 - r) * k; g += (A255 - g) * k; b += (A255 - b) * k; }
     if (wb) { r = r * gr; g = g * gg; b = b * gb; r = r > 255 ? 255 : r; g = g > 255 ? 255 : g; b = b > 255 ? 255 : b; }
     r = tone[r | 0]; g = tone[g | 0]; b = tone[b | 0];
     let R = r / 255, G = g / 255, B = b / 255;
@@ -160,7 +187,7 @@ export function colorPass(img, recipe) {
     }
     if (split) {
       const L = clampN(0.2126 * R + 0.7152 * G + 0.0722 * B, 0, 1);
-      const shw = 1 - smooth(0, 0.55, L), hiw = smooth(0.45, 1, L);
+      const shw = 1 - smooth(0, 0.55 - bal * 0.25, L), hiw = smooth(0.45 - bal * 0.25, 1, L);
       R += split.sh[0] * shw + split.hi[0] * hiw; G += split.sh[1] * shw + split.hi[1] * hiw; B += split.sh[2] * shw + split.hi[2] * hiw;
     }
     r = R * 255; g = G * 255; b = B * 255;
@@ -270,10 +297,158 @@ export function finishPass(img, recipe, scale = 1, seed = 7) {
   return img;
 }
 
-export function processPixels(img, recipe, { scale = 1, seed = 7 } = {}) {
-  colorPass(img, recipe);
+// opts: { scale, seed, A (haze), crop (output → frame, for masks), skipColor (colour pass already done on the GPU) }
+export function processPixels(img, recipe, { scale = 1, seed = 7, A, crop, skipColor = false } = {}) {
+  const a = A || (effectiveAdjust(recipe).dehaze || (recipe.local || []).some((L) => L.adj && L.adj.dehaze) ? airlight(img) : 0.9);
+  if (!skipColor) colorPass(img, recipe, { A: a });
   detailPass(img, recipe, scale);
+  localPass(img, recipe, { crop, A: a });
   finishPass(img, recipe, scale, seed);
+  return img;
+}
+
+/* ------------------------------------------------- selective adjustments */
+
+// Weight 0..1 of a selective mask for each output pixel. Mask geometry is in
+// "frame" coordinates (the rotated / straightened frame before cropping, 0..1),
+// `crop` maps the output onto that frame.
+export function localMask(L, w, h, crop = { x: 0, y: 0, w: 1, h: 1 }) {
+  const m = new Float32Array(w * h);
+  const FW = w / crop.w, FH = h / crop.h, ox = crop.x * FW, oy = crop.y * FH;
+  const fe = clampN((L.feather == null ? 50 : L.feather) / 100, 0, 1);
+  if (L.kind === "radial") {
+    const cx = L.cx * FW - ox, cy = L.cy * FH - oy, rx = Math.max(1, L.rx * FW), ry = Math.max(1, L.ry * FH);
+    const a = ((L.rot || 0) * Math.PI) / 180, ca = Math.cos(a), sa = Math.sin(a);
+    const inner = 1 - fe;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+      const u = (dx * ca + dy * sa) / rx, v = (-dx * sa + dy * ca) / ry;
+      const dd = Math.sqrt(u * u + v * v);
+      m[y * w + x] = fe < 0.01 ? (dd <= 1 ? 1 : 0) : 1 - smooth(inner, 1, dd);
+    }
+  } else if (L.kind === "linear") {
+    const x1 = L.x1 * FW - ox, y1 = L.y1 * FH - oy, x2 = L.x2 * FW - ox, y2 = L.y2 * FH - oy;
+    const vx = x2 - x1, vy = y2 - y1, len2 = vx * vx + vy * vy || 1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const t = ((x + 0.5 - x1) * vx + (y + 0.5 - y1) * vy) / len2;
+      m[y * w + x] = 1 - smooth(0, 1, t);
+    }
+  } else if (L.kind === "brush") {
+    const M = Math.min(FW, FH);
+    for (const s of L.strokes || []) {
+      const pts = s.points;
+      const stamp = (px, py, pr) => {
+        const R = Math.max(0.75, (s.size * M * pr) / 2), inner = R * (1 - fe);
+        const cx = px * FW - ox, cy = py * FH - oy;
+        const x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(w - 1, Math.ceil(cx + R)), y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(h - 1, Math.ceil(cy + R));
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+          const dd = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+          if (dd > R) continue;
+          const v = (fe < 0.01 ? 1 : 1 - smooth(inner, R, dd)) * s.flow;
+          const i = y * w + x;
+          if (s.erase) m[i] *= 1 - v; else if (v > m[i]) m[i] = v;
+        }
+      };
+      for (let i = 0; i < pts.length; i++) {
+        const [px, py, pr] = pts[i];
+        if (i) {
+          const [qx, qy, qr] = pts[i - 1];
+          const dist = Math.hypot((px - qx) * FW, (py - qy) * FH), R = Math.max(1, (s.size * M * Math.min(pr, qr)) / 2);
+          const n = Math.floor(dist / Math.max(1, R * 0.35));
+          for (let k = 1; k < n; k++) { const t = k / n; stamp(qx + (px - qx) * t, qy + (py - qy) * t, qr + (pr - qr) * t); }
+        }
+        stamp(px, py, pr);
+      }
+    }
+  }
+  if (L.invert) for (let i = 0; i < m.length; i++) m[i] = 1 - m[i];
+  return m;
+}
+export function localPass(img, recipe, { crop, A = 0.9 } = {}) {
+  const list = (recipe.local || []).filter((L) => L.adj && Object.keys(L.adj).length);
+  if (!list.length) return img;
+  const { width: w, height: h, data: d } = img;
+  for (const L of list) {
+    const m = localMask(L, w, h, crop);
+    const copy = { data: new Uint8ClampedArray(d), width: w, height: h };
+    colorPass(copy, { adj: L.adj }, { A });
+    const c = copy.data;
+    for (let i = 0, j = 0; j < m.length; i += 4, j++) {
+      const k = m[j];
+      if (k <= 0.002) continue;
+      d[i] += (c[i] - d[i]) * k; d[i + 1] += (c[i + 1] - d[i + 1]) * k; d[i + 2] += (c[i + 2] - d[i + 2]) * k;
+    }
+  }
+  return img;
+}
+
+/* ------------------------------------------------- healing and cloning */
+
+// Copies a soft-edged disc from (sx, sy) onto (cx, cy) (pixels). "heal" also
+// matches the colour of the surroundings (mean of a ring around each disc).
+export function healSpot(img, snap, cx, cy, R, sx, sy, mode = "heal") {
+  const { width: w, height: h, data: d } = img;
+  let off = [0, 0, 0];
+  if (mode === "heal") {
+    const ring = (x0, y0) => { let r = 0, g = 0, b = 0, n = 0; for (let k = 0; k < 48; k++) { const a = (k / 48) * Math.PI * 2; const x = Math.round(x0 + Math.cos(a) * R * 1.15), y = Math.round(y0 + Math.sin(a) * R * 1.15); if (x < 0 || y < 0 || x >= w || y >= h) continue; const i = (y * w + x) * 4; r += snap[i]; g += snap[i + 1]; b += snap[i + 2]; n++; } return n ? [r / n, g / n, b / n] : null; };
+    const t = ring(cx, cy), s0 = ring(sx, sy);
+    if (t && s0) off = [t[0] - s0[0], t[1] - s0[1], t[2] - s0[2]];
+  }
+  const x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(w - 1, Math.ceil(cx + R)), y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(h - 1, Math.ceil(cy + R));
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const dd = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+    if (dd > R) continue;
+    const a = 1 - smooth(R * 0.55, R, dd);
+    const qx = clampN(Math.round(x - cx + sx), 0, w - 1), qy = clampN(Math.round(y - cy + sy), 0, h - 1);
+    const i = (y * w + x) * 4, j = (qy * w + qx) * 4;
+    d[i] += (snap[j] + off[0] - d[i]) * a; d[i + 1] += (snap[j + 1] + off[1] - d[i + 1]) * a; d[i + 2] += (snap[j + 2] + off[2] - d[i + 2]) * a;
+  }
+}
+// Picks a source for a spot: the nearby disc whose surrounding ring looks most like the spot's ring.
+export function autoHealSource(img, cx, cy, R) {
+  const { width: w, height: h, data: d } = img;
+  const ringAt = (x0, y0) => { const out = []; for (let k = 0; k < 32; k++) { const a = (k / 32) * Math.PI * 2; const x = Math.round(x0 + Math.cos(a) * R * 1.2), y = Math.round(y0 + Math.sin(a) * R * 1.2); if (x < 0 || y < 0 || x >= w || y >= h) return null; const i = (y * w + x) * 4; out.push(d[i], d[i + 1], d[i + 2]); } return out; };
+  const inside = (x, y) => x - R >= 0 && y - R >= 0 && x + R < w && y + R < h;
+  const target = ringAt(cx, cy);
+  let best = null, bestS = Infinity;
+  for (const dist of [2.4, 3.2, 4.2]) for (let k = 0; k < 16; k++) {
+    const a = (k / 16) * Math.PI * 2;
+    const x = cx + Math.cos(a) * R * dist, y = cy + Math.sin(a) * R * dist;
+    if (!inside(x, y)) continue;
+    const ring = ringAt(x, y);
+    if (!ring) continue;
+    let sc = dist * 40;
+    if (target) for (let i = 0; i < ring.length; i++) { const e = ring[i] - target[i]; sc += e * e; }
+    if (sc < bestS) { bestS = sc; best = [x, y]; }
+  }
+  return best || [clampN(cx + R * 2.5, R, w - R), cy];
+}
+// Heal / clone overlays (frame coords) onto the output image.
+export function healPass(img, overlays, crop = { x: 0, y: 0, w: 1, h: 1 }) {
+  const list = overlays.filter((o) => o.type === "heal" || o.type === "clone");
+  if (!list.length) return img;
+  const { width: w, height: h } = img;
+  const FW = w / crop.w, FH = h / crop.h, M = Math.min(FW, FH);
+  const px = (fx, fy) => [(fx - crop.x) * FW, (fy - crop.y) * FH];
+  for (const o of list) {
+    const snap = new Uint8ClampedArray(img.data);
+    if (o.type === "heal") {
+      const [cx, cy] = px(o.x, o.y), [sx, sy] = px(o.sx, o.sy);
+      healSpot(img, snap, cx, cy, Math.max(1, o.r * M), sx, sy, o.mode || "heal");
+    } else {
+      const R = Math.max(1, (o.width * M) / 2), dx = o.dx * FW, dy = o.dy * FH;
+      const pts = o.points || [];
+      for (let i = 0; i < pts.length; i++) {
+        const [x, y] = px(pts[i][0], pts[i][1]);
+        if (i) {
+          const [qx, qy] = px(pts[i - 1][0], pts[i - 1][1]);
+          const n = Math.floor(Math.hypot(x - qx, y - qy) / Math.max(1, R * 0.4));
+          for (let k = 1; k < n; k++) { const t = k / n; const ix = qx + (x - qx) * t, iy = qy + (y - qy) * t; healSpot(img, snap, ix, iy, R, ix + dx, iy + dy, "clone"); }
+        }
+        healSpot(img, snap, x, y, R, x + dx, y + dy, "clone");
+      }
+    }
+  }
   return img;
 }
 

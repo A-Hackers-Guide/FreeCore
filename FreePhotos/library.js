@@ -6,6 +6,8 @@ import { db, files, emit, prefs, hashStr } from "./store.js";
 import { parseMeta, parseMoov, cameraName } from "./exif.js";
 import { exifDateToMs, dateFromFilename, isScreenshotName, parseDateQuery, matchesDateQuery } from "./dates.js";
 import { normalizeRecipe, isIdentity } from "./recipe.js";
+import { analyzeImage, ANALYSIS_VERSION, isBlurry, colourScore, COLOURS } from "./analyze.js";
+import { renderName, clampRating } from "./organize.js";
 
 export const lib = { items: new Map(), albums: new Map(), edits: new Map(), dirs: [], loaded: false, needsPermission: [] };
 
@@ -28,9 +30,12 @@ export async function loadLibrary() {
   purgeOldTrash();
   checkFolderPermissions();
   emit("library");
+  scheduleAnalysis(4000);
 }
 
-export const allItems = () => [...lib.items.values()].filter((i) => !i.trashed);
+// Hidden items (the locked "Hidden" album) stay out of the timeline, albums, search, memories and slideshows.
+export const allItems = () => [...lib.items.values()].filter((i) => !i.trashed && !i.hidden);
+export const hiddenItems = () => [...lib.items.values()].filter((i) => !i.trashed && i.hidden);
 export const trashedItems = () => [...lib.items.values()].filter((i) => i.trashed).sort((a, b) => b.trashed - a.trashed);
 export const byTaken = (list) => list.sort((a, b) => b.taken - a.taken);
 export const getItem = (id) => lib.items.get(id);
@@ -210,6 +215,7 @@ export async function importFiles(list, opts = {}) {
     if (parts.length) toast(parts.join(" · ") + ".");
   }
   emit("library");
+  if (added.length) scheduleAnalysis();
   return added;
 }
 const isScreenSize = (w, h) => {
@@ -288,6 +294,32 @@ export async function setFav(ids, on) {
   await saveItems(list);
   emit("library");
   return list.length === 1 ? list[0].fav : on;
+}
+export async function setRating(ids, n) {
+  const list = ids.map((id) => lib.items.get(id)).filter(Boolean);
+  for (const it of list) it.rating = clampRating(n);
+  await saveItems(list);
+  emit("library");
+}
+export async function setFlag(ids, flag) {
+  const list = ids.map((id) => lib.items.get(id)).filter(Boolean);
+  for (const it of list) it.flag = flag === "pick" || flag === "reject" ? flag : null;
+  await saveItems(list);
+  emit("library");
+}
+export async function setHidden(ids, on) {
+  const list = ids.map((id) => lib.items.get(id)).filter(Boolean);
+  for (const it of list) it.hidden = !!on;
+  await saveItems(list);
+  emit("library");
+  return list.length;
+}
+// Bulk rename with a pattern ({name}, {n:3}, {date}...). Names only change inside FreePhotos.
+export async function renameMany(items, pattern) {
+  const list = items.map((it, i) => { it.name = renderName(pattern, it, i); return it; });
+  await saveItems(list);
+  emit("library");
+  return list.length;
 }
 export async function setTags(id, tags) {
   const it = lib.items.get(id);
@@ -403,6 +435,11 @@ export function smartAlbums() {
     { id: "smart:edited", name: "Edited", icon: "tune", items: all.filter((i) => i.edited || i.copyOf) },
     { id: "smart:recent", name: "Recently added", icon: "history", items: all.filter((i) => i.added > recentCut).sort((a, b) => b.added - a.added), keepOrder: true },
     { id: "smart:located", name: "With location", icon: "place", items: all.filter((i) => i.gps) },
+    { id: "smart:picks", name: "Picks", icon: "flag", items: all.filter((i) => i.flag === "pick") },
+    { id: "smart:toprated", name: "Top rated", icon: "star", items: all.filter((i) => (i.rating || 0) >= 4).sort((a, b) => (b.rating || 0) - (a.rating || 0) || b.taken - a.taken), keepOrder: true },
+    { id: "smart:documents", name: "Documents & receipts", icon: "docScan", items: all.filter((i) => i.an && i.an.k) },
+    { id: "smart:blurry", name: "Blurry", icon: "blurOn", items: all.filter((i) => i.kind === "image" && isBlurry(i.an)) },
+    { id: "smart:rejected", name: "Rejected", icon: "reject", items: all.filter((i) => i.flag === "reject") },
   ];
   return out;
 }
@@ -418,6 +455,7 @@ export function placeAlbums() {
 }
 export function albumById(id) {
   if (id.startsWith("smart:camera:")) { const name = id.slice(13); return { id, name, icon: "camera", smart: true, items: allItems().filter((i) => i.camera === name) }; }
+  if (id.startsWith("smart:colour:")) { const c = id.slice(13); const col = COLOURS.find((x) => x.id === c); return { id, name: "Mostly " + (col ? col.label.toLowerCase() : c), icon: "palette", smart: true, keepOrder: true, items: byColour(c) }; }
   if (id.startsWith("smart:place:")) { const k = id.slice(12); return { id, name: placeLabel(k), icon: "place", smart: true, items: allItems().filter((i) => placeKey(i.gps) === k) }; }
   if (id.startsWith("smart:")) { const s = smartAlbums().find((a) => a.id === id); return s ? { ...s, smart: true } : null; }
   const a = lib.albums.get(id);
@@ -428,10 +466,18 @@ export function albumById(id) {
 /* --------------------------------------------------------------- search */
 
 const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+// Photos where colour `c` covers a good part of the picture, strongest first.
+export function byColour(c, min = 0.25) {
+  return allItems().map((i) => [i, colourScore(i.an, c)]).filter(([, s]) => s >= min).sort((a, b) => b[1] - a[1]).map(([i]) => i);
+}
 export function search(q) {
-  const query = norm(q).trim();
+  let query = norm(q).trim();
   if (!query) return [];
-  const all = allItems();
+  let minStars = 0;
+  query = query.replace(/(\d)\s*(?:stars?|★)|★{1,5}/g, (m, d) => { minStars = d ? +d : m.length; return " "; }).replace(/\bmostly\b|\bcolou?r\b/g, " ").trim();
+  const starsOK = (i) => !minStars || (i.rating || 0) >= minStars;
+  const all = allItems().filter(starsOK);
+  if (!query) return byTaken(all.filter((i) => minStars ? (i.rating || 0) >= minStars : true));
   const whole = parseDateQuery(query);
   if (whole) return byTaken(all.filter((i) => matchesDateQuery(i.taken, whole)));
   const albumsBy = new Map();
@@ -442,7 +488,11 @@ export function search(q) {
     favourite: (i) => i.fav, favorite: (i) => i.fav, favourites: (i) => i.fav, favorites: (i) => i.fav, fav: (i) => i.fav,
     screenshot: (i) => i.screenshot, screenshots: (i) => i.screenshot, edited: (i) => i.edited || !!i.copyOf,
     gps: (i) => !!i.gps, location: (i) => !!i.gps, place: (i) => !!i.gps,
+    pick: (i) => i.flag === "pick", picks: (i) => i.flag === "pick", picked: (i) => i.flag === "pick", rejected: (i) => i.flag === "reject", reject: (i) => i.flag === "reject",
+    rated: (i) => (i.rating || 0) > 0, document: (i) => !!(i.an && i.an.k), documents: (i) => !!(i.an && i.an.k), receipt: (i) => !!(i.an && i.an.k === "receipt"), receipts: (i) => !!(i.an && i.an.k === "receipt"),
+    blurry: (i) => isBlurry(i.an), blurred: (i) => isBlurry(i.an), dark: (i) => !!(i.an && i.an.l < 0.25), bright: (i) => !!(i.an && i.an.l > 0.7),
   };
+  for (const c of COLOURS) { const f = (i) => colourScore(i.an, c.id) >= 0.25; KEY[c.id] = f; if (c.id === "grey") KEY.gray = f; }
   return byTaken(all.filter((it) => {
     const hay = norm([it.name, it.camera, it.exif && it.exif.lens, it.exif && it.exif.make, (it.tags || []).join(" "), (albumsBy.get(it.id) || []).join(" "), it.path, it.exif && it.exif.description].join(" "));
     return words.every((w) => {
@@ -636,4 +686,50 @@ export async function markMissing() {
   }
   if (changed.length) { await saveItems(changed); emit("library"); }
   return changed.length;
+}
+
+/* ------------------------------------------------------------- analysis */
+
+// Perceptual hash, blur, colours and document heuristics from each photo's
+// thumbnail (fast, on this device). Stored on the item as `an`.
+let analysing = null;
+export const analysisState = { running: false, done: 0, total: 0 };
+export function needsAnalysis() { return [...lib.items.values()].filter((i) => !i.trashed && i.thumb && (!i.an || i.an.v !== ANALYSIS_VERSION)); }
+export function analyzeLibrary({ onProgress } = {}) {
+  if (analysing) return analysing;
+  analysing = (async () => {
+    const todo = needsAnalysis();
+    analysisState.running = true; analysisState.done = 0; analysisState.total = todo.length;
+    const batch = [];
+    const c = document.createElement("canvas");
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    for (const it of todo) {
+      try {
+        const blob = await files.get("thumbs", it.id).catch(() => null);
+        if (!blob) continue;
+        const bmp = await createImageBitmap(blob);
+        const k = Math.min(1, 256 / Math.max(bmp.width, bmp.height));
+        c.width = Math.max(8, Math.round(bmp.width * k)); c.height = Math.max(8, Math.round(bmp.height * k));
+        ctx.drawImage(bmp, 0, 0, c.width, c.height);
+        bmp.close && bmp.close();
+        it.an = analyzeImage(ctx.getImageData(0, 0, c.width, c.height), { w: it.w, h: it.h });
+        batch.push(it);
+      } catch {}
+      analysisState.done++;
+      onProgress && onProgress(analysisState.done, analysisState.total);
+      if (batch.length >= 40) { await saveItems(batch.splice(0)); emit("analysis", analysisState); await new Promise((r) => setTimeout(r, 0)); }
+    }
+    if (batch.length) await saveItems(batch);
+    analysisState.running = false;
+    emit("analysis", analysisState);
+    if (todo.length) emit("library");
+    return todo.length;
+  })().finally(() => { analysing = null; });
+  return analysing;
+}
+let analysisTimer = 0;
+export function scheduleAnalysis(ms = 2500) {
+  clearTimeout(analysisTimer);
+  if (prefs.autoAnalyze === false) return;
+  analysisTimer = setTimeout(() => { if (needsAnalysis().length) (window.requestIdleCallback || setTimeout)(() => analyzeLibrary(), { timeout: 4000 }); }, ms);
 }

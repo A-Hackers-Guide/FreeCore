@@ -3,12 +3,15 @@
 // Tools: auto-enhance, crop / straighten / rotate / flip / perspective,
 // adjustments, filters, curves, colour mixer (HSL), markup, text, stickers,
 // privacy blur / pixelate, red-eye. Undo / redo, before / after, copy / paste edits.
-import { h, icon, iconBtn, clear, toast, menu, confirmDialog, device, clamp, haptic } from "../core/core.js";
-import { store } from "./store.js";
+import { h, icon, iconBtn, clear, toast, menu, confirmDialog, promptDialog, device, clamp, haptic, pickFiles, downloadBlob, fmt } from "../core/core.js";
+import { store, db } from "./store.js";
 import { getEdit, saveEdit, clearEdit, thumbFrom, lib } from "./library.js";
 import { loadBitmap, render, drawOverlays, hitOverlay, makeCanvas, FONTS, dropBitmaps } from "./render.js";
-import { defaultRecipe, normalizeRecipe, ADJUST, FILTERS, HSL_BANDS, ASPECTS, fitAspect, clampCrop, rotatedSize, pickCopyable, pasteInto, autoEnhance, monotoneCurve, isIdentity, recipeSummary } from "./recipe.js";
-import { histogram } from "./pixels.js";
+import { defaultRecipe, normalizeRecipe, ADJUST, FILTERS, HSL_BANDS, ASPECTS, fitAspect, clampCrop, rotatedSize, pickCopyable, pasteInto, autoEnhance, monotoneCurve, isIdentity, recipeSummary, LOCAL_ADJ, makePreset, parsePreset } from "./recipe.js";
+import { histogram, localMask, autoHealSource } from "./pixels.js";
+import { estimateHorizon } from "./analyze.js";
+import { STICKERS, stickerSVG } from "./stickers.js";
+import { glAvailable } from "./glpipe.js";
 import { slider, chipRow, swatches } from "./ui.js";
 import { modes } from "./viewer.js";
 import { exportDialog } from "./share.js";
@@ -21,12 +24,18 @@ const TOOLS = [
   { id: "filters", label: "Filters", icon: "filter" },
   { id: "curves", label: "Curves", icon: "curves" },
   { id: "color", label: "Colour", icon: "palette" },
+  { id: "masks", label: "Masks", icon: "blurOn" },
+  { id: "heal", label: "Heal", icon: "healing" },
   { id: "markup", label: "Markup", icon: "brush" },
   { id: "text", label: "Text", icon: "text" },
   { id: "stickers", label: "Stickers", icon: "emoji" },
   { id: "privacy", label: "Blur", icon: "blurOn" },
   { id: "redeye", label: "Red-eye", icon: "eye" },
+  { id: "layers", label: "Layers", icon: "layers" },
+  { id: "history", label: "History", icon: "history" },
 ];
+const BLENDS = [["normal", "Normal"], ["multiply", "Multiply"], ["screen", "Screen"], ["overlay", "Overlay"], ["soft-light", "Soft light"], ["hard-light", "Hard light"], ["darken", "Darken"], ["lighten", "Lighten"], ["color-dodge", "Colour dodge"], ["difference", "Difference"], ["luminosity", "Luminosity"]];
+const LOCAL_LABEL = { exposure: "Exposure", contrast: "Contrast", highlights: "Highlights", shadows: "Shadows", saturation: "Saturation", temperature: "Warmth", tint: "Tint", dehaze: "Dehaze" };
 export const editorOpen = () => !!modes.editor;
 
 export async function openEditor(item, opts = {}) {
@@ -51,18 +60,26 @@ export async function openEditor(item, opts = {}) {
   let selected = null;
   let base = null, baseKey = "";
   const live = !device.lowEnd; // low-end: render when a slider is released
+  let useGL = store.get("gpu", true) && glAvailable();
+  let splitView = false, splitX = 0.5, orig = null, origKey = "";
+  let quadMode = false;
+  let maskSel = null, maskShow = store.get("maskShow", true);
+  const brush = { size: store.get("maskBrush", 8), flow: 1, erase: false, feather: 60 };
+  const heal = { mode: "spot", size: store.get("healSize", 3) };
+  let cloneSrc = null, settingSrc = false;
 
   /* ---------- DOM ---------- */
   const undoB = iconBtn("undo", "Undo (Ctrl+Z)", () => undo());
   const redoB = iconBtn("redo", "Redo (Ctrl+Shift+Z)", () => redo());
   const cmpB = iconBtn("compare", "Hold to see the original (\\)", null);
+  const splitB = iconBtn("aspect", "Before / after split (Y)", () => toggleSplit());
   const saveB = h("button.btn.primary.sm", { type: "button", onclick: () => save() }, "Save");
   const top = h("div.ed-top",
     iconBtn("close", "Close (Esc)", () => close()),
     h("div.ed-title.ellipsis", item.name),
     h("div.grow"),
     iconBtn("wand", "Auto-enhance", () => autoFix(), "accent"),
-    undoB, redoB, cmpB,
+    undoB, redoB, cmpB, splitB,
     iconBtn("more", "More", (e) => more(e)),
     saveB);
   const view = h("canvas.ed-canvas");
@@ -84,20 +101,27 @@ export async function openEditor(item, opts = {}) {
     const src = draft ? draftSrc : proxy;
     const rr = comparing ? defaultRecipe() : r;
     const cropMode = tool === "crop" && !comparing;
+    const quadView = cropMode && quadMode;
     const redeyes = rr.overlays.filter((o) => o.type === "redeye");
-    const key = JSON.stringify([{ ...rr, overlays: redeyes, crop: cropMode ? null : rr.crop }, cropMode, draft, comparing, stageMax()]);
+    const pixOv = rr.overlays.filter((o) => o.type === "redeye" || o.type === "heal" || o.type === "clone");
+    const geo = quadView ? { ...rr, warp: null } : rr;
+    const key = JSON.stringify([{ ...geo, overlays: pixOv, crop: cropMode ? null : rr.crop }, cropMode, quadView, draft, comparing, stageMax(), useGL]);
     if (key !== baseKey || !base) {
-      base = render(src, { ...rr, overlays: redeyes }, { maxSide: stageMax(), uncropped: cropMode, noOverlays: true });
+      try { base = render(src, { ...geo, overlays: pixOv }, { maxSide: stageMax(), uncropped: cropMode, noOverlays: true, gl: useGL }); }
+      catch (e) { if (!useGL) throw e; useGL = false; base = render(src, { ...geo, overlays: pixOv }, { maxSide: stageMax(), uncropped: cropMode, noOverlays: true }); }
       baseKey = key;
     }
     if (view.width !== base.width || view.height !== base.height) { view.width = base.width; view.height = base.height; }
     const ctx = view.getContext("2d");
     ctx.clearRect(0, 0, view.width, view.height);
     ctx.drawImage(base, 0, 0);
-    if (!cropMode && !comparing) drawOverlays(view, rr.overlays.filter((o) => o.type !== "redeye"), { selected });
+    if (splitView && !cropMode && !comparing) paintSplit(ctx, src, rr);
+    if (!cropMode && !comparing) drawOverlays(view, rr.overlays.filter((o) => o.type !== "redeye" && o.type !== "heal" && o.type !== "clone"), { selected });
+    if (!cropMode && !comparing && tool === "masks") paintMasks(ctx);
+    if (!cropMode && !comparing && tool === "heal") paintHeals(ctx);
     if (!comparing && tool === "redeye") for (const o of redeyes) { ctx.save(); ctx.strokeStyle = "rgba(255,255,255,.8)"; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.arc(o.x * view.width, o.y * view.height, o.r * Math.min(view.width, view.height), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
     root.classList.toggle("comparing", comparing);
-    if (cropMode) placeCrop(); else ol.replaceChildren();
+    if (cropMode) (quadMode ? placeQuad() : placeCrop()); else ol.replaceChildren();
     if (!draft && tool === "curves" && curvePaint) curvePaint();
   }
   addEventListener("resize", onResize);
@@ -136,7 +160,7 @@ export async function openEditor(item, opts = {}) {
   let curvePaint = null;
   function buildPanel() {
     curvePaint = null;
-    clear(panel).append(({ crop: cropPanel, adjust: adjustPanel, filters: filtersPanel, curves: curvesPanel, color: colorPanel, markup: markupPanel, text: textPanel, stickers: stickerPanel, privacy: privacyPanel, redeye: redeyePanel })[tool]());
+    clear(panel).append(({ crop: cropPanel, adjust: adjustPanel, filters: filtersPanel, curves: curvesPanel, color: colorPanel, masks: masksPanel, heal: healPanel, markup: markupPanel, text: textPanel, stickers: stickerPanel, privacy: privacyPanel, redeye: redeyePanel, layers: layersPanel, history: historyPanel })[tool]());
   }
 
   /* crop */
@@ -154,10 +178,15 @@ export async function openEditor(item, opts = {}) {
         btnI("rotateRight", "Rotate right", () => rot(90)),
         btnI("flip", "Flip", () => set(() => { r.flipH = !r.flipH; })),
         btnI("flip", "Flip vertical", () => set(() => { r.flipV = !r.flipV; }), "vflip"),
-        btnI("history", "Reset", () => set(() => { r.crop = null; r.straighten = 0; r.rotate = 0; r.flipH = r.flipV = false; r.perspective = { h: 0, v: 0 }; r.aspect = "free"; buildPanel(); }))),
+        btnI("history", "Reset", () => set(() => { r.crop = null; r.straighten = 0; r.rotate = 0; r.flipH = r.flipV = false; r.perspective = { h: 0, v: 0 }; r.aspect = "free"; r.warp = null; r.lens = 0; quadMode = false; buildPanel(); })),
+        btnI("straighten", "Auto straighten", () => autoStraighten())),
       h("div.field", h("span.small.muted", "Aspect ratio"), aspects),
       st, pv, ph,
-      h("p.small.muted", "Drag the corners or edges; drag inside to move. Arrow keys nudge."));
+      slider({ label: "Lens distortion", value: r.lens || 0, onInput: (v) => { r.lens = v; schedule(true); }, onChange: () => { commit(); schedule(); } }),
+      h("div.row.wrap",
+        h("button.btn.sm" + (quadMode ? ".primary" : ".ghost"), { type: "button", "aria-pressed": String(quadMode), onclick: () => { quadMode = !quadMode; if (quadMode && !r.warp) r.warp = [[0, 0], [1, 0], [1, 1], [0, 1]]; if (!quadMode) { r = normalizeRecipe(r); commit(); } buildPanel(); schedule(); } }, h("span", { html: icon("perspective"), style: "display:contents" }), quadMode ? "Done with 4 corners" : "4-corner perspective"),
+        r.warp ? h("button.btn.ghost.sm", { type: "button", onclick: () => set(() => { r.warp = null; quadMode = false; buildPanel(); }) }, "Reset perspective") : null),
+      h("p.small.muted", quadMode ? "Drag the 4 corners onto something that should be rectangular (a building, a sign, a document). It will be squared up." : "Drag the corners or edges; drag inside to move. Arrow keys nudge."));
   }
   function placeCrop() {
     const vr = view.getBoundingClientRect(), sr = stage.getBoundingClientRect();
@@ -234,7 +263,7 @@ export async function openEditor(item, opts = {}) {
     const a = autoEnhance(histogram(d, 2));
     set(() => {
       const keep = {};
-      for (const k of ["sharpen", "clarity", "blur", "vignette", "grain", "fade"]) if (r.adj[k]) keep[k] = r.adj[k];
+      for (const k of ["sharpen", "clarity", "blur", "vignette", "grain", "fade", "dehaze"]) if (r.adj[k]) keep[k] = r.adj[k];
       r.adj = { ...keep, ...a };
       if (tool === "adjust") buildPanel();
     });
@@ -266,7 +295,7 @@ export async function openEditor(item, opts = {}) {
     strip.append(mk("none", "Original"), ...FILTERS.map((f) => mk(f.id, f.name)));
     const mark = () => { for (const b of strip.children) b.classList.toggle("on", (r.filter ? r.filter.id : "none") === b.dataset.id); };
     mark();
-    return h("div.stack", strip, amount, h("p.small.muted", "Filters stack on your adjustments. Batch-apply one from the Photos grid: select photos → Apply filter."));
+    return h("div.stack", strip, amount, presetsBox(), h("p.small.muted", "Filters stack on your adjustments. Batch-apply one from the Photos grid: select photos → Apply filter or preset."));
   }
 
   /* curves */
@@ -344,7 +373,16 @@ export async function openEditor(item, opts = {}) {
     const chips = h("div.hsl-chips", HSL_BANDS.map((b) => h("button.hsl-chip", { type: "button", title: b.label, "aria-label": b.label, dataset: { b: b.key }, style: { background: b.color }, onclick: () => { band = b.key; store.set("hslBand", band); mark(); const g = get(); sl[0].set(g.h); sl[1].set(g.s); sl[2].set(g.l); } })));
     const mark = () => { for (const c of chips.children) c.classList.toggle("on", c.dataset.b === band); };
     mark();
-    return h("div.stack", chips, ...sl, h("button.btn.ghost.sm", { type: "button", onclick: () => set(() => { r.hsl = null; buildPanel(); }) }, "Reset all colours"), h("p.small.muted", "Shift one colour without touching the others: bluer skies, greener leaves, softer skin."));
+    const sp = () => r.split || { sh: 220, ss: 0, hi: 40, hs: 0, bal: 0 };
+    const putS = (k, v) => { r.split = { ...sp(), [k]: v }; };
+    const hueBg = "linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)";
+    const hs = (k, label) => { const x = slider({ label, min: 0, max: 360, value: sp()[k], format: (v) => v + "°", reset: k === "sh" ? 220 : 40, onInput: (v) => { putS(k, v); schedule(true); }, onChange: () => { r = normalizeRecipe(r); commit(); schedule(); } }); x.input.style.background = hueBg; x.classList.add("hue-sl"); return x; };
+    const ss = (k, label) => slider({ label, min: 0, max: 100, value: sp()[k], format: String, onInput: (v) => { putS(k, v); schedule(true); }, onChange: () => { r = normalizeRecipe(r); commit(); schedule(); } });
+    return h("div.stack", chips, ...sl, h("button.btn.ghost.sm", { type: "button", onclick: () => set(() => { r.hsl = null; buildPanel(); }) }, "Reset all colours"), h("p.small.muted", "Shift one colour without touching the others: bluer skies, greener leaves, softer skin."),
+      h("div.ed-group", h("h4", "Split toning"),
+        hs("hi", "Highlights hue"), ss("hs", "Highlights amount"), hs("sh", "Shadows hue"), ss("ss", "Shadows amount"),
+        slider({ label: "Balance", value: sp().bal, onInput: (v) => { putS("bal", v); schedule(true); }, onChange: () => { r = normalizeRecipe(r); commit(); schedule(); } }),
+        h("button.btn.ghost.sm", { type: "button", onclick: () => set(() => { r.split = null; buildPanel(); }) }, "Reset split toning")));
   }
 
   /* markup */
@@ -375,7 +413,12 @@ export async function openEditor(item, opts = {}) {
         toggleChip("Outline", t.outline, (v) => upd((o) => { o.outline = v; })),
         toggleChip("Background", !!t.bg, (v) => upd((o) => { o.bg = v ? (o.color === "#000000" ? "rgba(255,255,255,.85)" : "rgba(0,0,0,.55)") : null; })),
         toggleChip("Shadow", !!t.shadow, (v) => upd((o) => { o.shadow = v; })),
-        toggleChip("Bold", t.bold !== false, (v) => upd((o) => { o.bold = v; }))),
+        toggleChip("Bold", t.bold !== false, (v) => upd((o) => { o.bold = v; })),
+        toggleChip("Italic", !!t.italic, (v) => upd((o) => { o.italic = v; }))),
+      t.outline ? h("div.field", h("span.small.muted", "Outline colour"), swatches(t.outlineColor || "#000000", (c) => upd((o) => { o.outlineColor = c; }))) : null,
+      slider({ label: "Curve", value: t.curve || 0, format: (v) => (v > 0 ? "+" : "") + v, onInput: (v) => upd((o) => { o.curve = v; }, true), onChange: () => commit() }),
+      slider({ label: "Letter spacing", min: -10, max: 60, value: t.spacing || 0, format: String, onInput: (v) => upd((o) => { o.spacing = v; }, true), onChange: () => commit() }),
+      slider({ label: "Opacity", min: 5, max: 100, value: Math.round((t.opacity == null ? 1 : t.opacity) * 100), format: (v) => v + "%", reset: 100, onInput: (v) => upd((o) => { o.opacity = v / 100; }, true), onChange: () => commit() }),
       chipRow([["left", "Left"], ["center", "Centre"], ["right", "Right"]], t.align || "center", (v) => upd((o) => { o.align = v; })));
   }
   function toggleChip(label, on, fn) {
@@ -386,13 +429,16 @@ export async function openEditor(item, opts = {}) {
   /* stickers */
   function stickerPanel() {
     const s = selected && selected.type === "sticker" ? selected : null;
+    const vec = h("div.vec-grid", STICKERS.map((st) => h("button.vec", { type: "button", title: st.name, "aria-label": "Sticker " + st.name, html: stickerSVG(st.id, store.get("stickerColor", "#ff2d55")), onclick: () => { const o = { type: "sticker", svg: st.id, color: store.get("stickerColor", "#ff2d55"), x: 0.5, y: 0.5, size: 0.22, rot: 0 }; set(() => { r.overlays.push(o); selected = o; }); buildPanel(); } })));
     const grid = h("div.emoji-grid", EMOJI.map((em) => h("button.emoji", { type: "button", "aria-label": "Sticker " + em, onclick: () => { const o = { type: "sticker", emoji: em, x: 0.5, y: 0.5, size: 0.18, rot: 0 }; set(() => { r.overlays.push(o); selected = o; }); buildPanel(); } }, em)));
     return h("div.stack",
       s ? h("div.stack",
         slider({ label: "Size", min: 3, max: 80, value: Math.round(s.size * 100), format: (v) => String(v), reset: 18, onInput: (v) => { s.size = v / 100; schedule(true); }, onChange: () => { commit(); schedule(); } }),
         slider({ label: "Rotate", min: -180, max: 180, value: s.rot || 0, format: (v) => v + "°", onInput: (v) => { s.rot = v; schedule(true); }, onChange: () => { commit(); schedule(); } }),
+        s.svg ? swatches(s.color || "#ff2d55", (c) => { store.set("stickerColor", c); set(() => { s.color = c; }); }) : null,
+        s.svg ? h("div.row.wrap", toggleChip("White outline", s.outline !== false, (v) => set(() => { s.outline = v; })), toggleChip("Shadow", !!s.shadow, (v) => set(() => { s.shadow = v; })), toggleChip("Mirror", !!s.flip, (v) => set(() => { s.flip = v; }))) : null,
         h("button.btn.ghost.sm", { type: "button", onclick: () => delSelected() }, "Delete sticker")) : h("p.small.muted", "Tap a sticker to add it, then drag it into place."),
-      grid);
+      h("h4.ed-sub", "Shapes & badges"), vec, h("h4.ed-sub", "Emoji"), grid);
   }
 
   /* privacy */
@@ -417,6 +463,297 @@ export async function openEditor(item, opts = {}) {
       n ? h("button.btn.ghost.sm", { type: "button", onclick: () => set(() => { r.overlays = r.overlays.filter((o) => o.type !== "redeye"); buildPanel(); }) }, `Undo all (${n})`) : null);
   }
 
+  /* ---------- frame coordinates (masks and retouching survive later crops) ---------- */
+  const cropOf = () => (tool === "crop" ? { x: 0, y: 0, w: 1, h: 1 } : r.crop || { x: 0, y: 0, w: 1, h: 1 });
+  const toFrame = (x, y) => { const c = cropOf(); return [c.x + x * c.w, c.y + y * c.h]; };
+  const fromFrame = (fx, fy) => { const c = cropOf(); return [(fx - c.x) / c.w, (fy - c.y) / c.h]; };
+  const frameScale = () => { const c = cropOf(); return { FW: view.width / c.w, FH: view.height / c.h }; };
+
+  /* ---------- before / after split ---------- */
+  function toggleSplit(v) { splitView = v == null ? !splitView : v; splitB.classList.toggle("on", splitView); root.classList.toggle("splitting", splitView); schedule(); }
+  function paintSplit(ctx, src, rr) {
+    const g = { rotate: rr.rotate, flipH: rr.flipH, flipV: rr.flipV, straighten: rr.straighten, perspective: rr.perspective, warp: rr.warp, lens: rr.lens, crop: rr.crop };
+    const k = JSON.stringify([g, src === draftSrc, stageMax()]);
+    if (k !== origKey || !orig) { orig = render(src, g, { maxSide: stageMax(), noPixels: true, noOverlays: true }); origKey = k; }
+    const X = Math.round(view.width * splitX);
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, X, view.height); ctx.clip(); ctx.drawImage(orig, 0, 0, view.width, view.height); ctx.restore();
+    ctx.fillStyle = "#fff"; ctx.fillRect(X - 1, 0, 2, view.height);
+    ctx.beginPath(); ctx.arc(X, view.height / 2, 14, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#c026d3"; ctx.font = "700 14px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("⇆", X, view.height / 2 + 1);
+    const lab = (t, x, al) => { ctx.font = "600 13px system-ui"; ctx.textAlign = al; ctx.fillStyle = "rgba(0,0,0,.55)"; const w = ctx.measureText(t).width + 14; ctx.fillRect(al === "left" ? x : x - w, 10, w, 22); ctx.fillStyle = "#fff"; ctx.fillText(t, al === "left" ? x + 7 : x - 7, 21); };
+    lab("Before", 10, "left"); lab("After", view.width - 10, "right");
+  }
+
+  /* ---------- auto straighten ---------- */
+  function autoStraighten() {
+    const g = render(draftSrc, { rotate: r.rotate, flipH: r.flipH, flipV: r.flipV }, { maxSide: 420, noPixels: true, noOverlays: true });
+    const est = estimateHorizon(g.getContext("2d").getImageData(0, 0, g.width, g.height));
+    if (est.confidence < 0.12 || !est.angle) { toast(est.angle ? "No clear horizon or straight lines found." : "Already straight."); return; }
+    set(() => { r.straighten = clamp(est.angle, -45, 45); buildPanel(); });
+    toast(`Straightened by ${est.angle > 0 ? "+" : ""}${est.angle}°. Undo if it's not right.`, { ms: 2200 });
+  }
+
+  /* ---------- 4-corner perspective ---------- */
+  function placeQuad() {
+    const vr = view.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+    const q = r.warp || [[0, 0], [1, 0], [1, 1], [0, 1]];
+    const L = vr.left - sr.left, T = vr.top - sr.top;
+    const svg = `<svg class="quad-svg" width="${sr.width}" height="${sr.height}"><polygon points="${q.map(([x, y]) => `${L + x * vr.width},${T + y * vr.height}`).join(" ")}"/></svg>`;
+    const wrap = h("div.quad-wrap", { html: svg });
+    q.forEach(([x, y], i) => {
+      const hd = h("span.qh", { tabindex: "0", "aria-label": ["Top left", "Top right", "Bottom right", "Bottom left"][i] + " corner", dataset: { q: String(i) }, style: { left: L + x * vr.width + "px", top: T + y * vr.height + "px" } });
+      hd.addEventListener("keydown", (e) => {
+        const d = e.shiftKey ? 0.02 : 0.004;
+        const k = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[e.key];
+        if (!k) return;
+        e.preventDefault(); e.stopPropagation();
+        r.warp[i] = [clamp(r.warp[i][0] + k[0], -0.5, 1.5), clamp(r.warp[i][1] + k[1], -0.5, 1.5)];
+        commit(); schedule();
+        requestAnimationFrame(() => { const b = ol.querySelector(`[data-q="${i}"]`); b && b.focus(); });
+      });
+      wrap.append(hd);
+    });
+    ol.replaceChildren(wrap);
+  }
+  function quadDrag(e) {
+    const i = e.target.dataset && e.target.dataset.q;
+    if (i == null) return false;
+    const vr = view.getBoundingClientRect();
+    const mv = (ev) => { r.warp[+i] = [clamp((ev.clientX - vr.left) / vr.width, -0.5, 1.5), clamp((ev.clientY - vr.top) / vr.height, -0.5, 1.5)]; placeQuad(); };
+    const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); commit(); schedule(); };
+    addEventListener("pointermove", mv); addEventListener("pointerup", up);
+    return true;
+  }
+
+  /* ---------- presets ---------- */
+  const presets = () => store.get("presets", []);
+  function presetsBox() {
+    const box = h("div.ed-group.presets");
+    const draw = () => {
+      const list = presets();
+      clear(box).append(h("h4", "My presets"),
+        list.length ? h("div.chips.wrap", list.map((p) => h("span.preset-chip", h("button.chip", { type: "button", title: "Apply " + p.name, onclick: () => { set(() => { r = pasteInto(r, p.look); }); buildPanel(); toast(`Applied "${p.name}".`, { ms: 1400 }); } }, p.name),
+          h("button.preset-x", { type: "button", "aria-label": "Delete preset " + p.name, onclick: async () => { if (await confirmDialog(`Delete "${p.name}"?`, "Photos that used it keep their edits.", "Delete")) { store.set("presets", presets().filter((x) => x.id !== p.id)); draw(); } } }, "×")))) : h("p.small.muted", "Save the current look (adjustments, filter, curves, colour, split toning) to reuse it on other photos."),
+        h("div.row.wrap",
+          h("button.btn.ghost.sm", { type: "button", onclick: async () => { const n = await promptDialog("Name this preset", { value: "My look", okLabel: "Save" }); if (n) { store.set("presets", [...presets(), makePreset(n, r)]); draw(); toast("Preset saved."); } } }, "Save current look"),
+          h("button.btn.ghost.sm", { type: "button", onclick: async () => { const [f] = await pickFiles({ accept: ".json,.fpreset,application/json", multiple: false }); if (!f) return; const got = parsePreset(await f.text()); if (!got) { toast("That isn't a FreePhotos preset file."); return; } const have = new Set(presets().map((p) => p.id)); store.set("presets", [...presets(), ...got.filter((p) => !have.has(p.id))]); draw(); toast(`Added ${got.length} preset${got.length === 1 ? "" : "s"}.`); } }, "Import…"),
+          list.length ? h("button.btn.ghost.sm", { type: "button", onclick: () => { downloadBlob(new Blob([JSON.stringify({ type: "freephotos-presets", presets: list }, null, 1)], { type: "application/json" }), "freephotos-presets.fpreset.json"); } }, "Share / export") : null));
+    };
+    draw();
+    return box;
+  }
+
+  /* ---------- masks (selective adjustments) ---------- */
+  const curMask = () => r.local.find((L) => L.id === maskSel) || null;
+  const newId = () => Math.random().toString(36).slice(2, 8);
+  function addMask(kind) {
+    const { FW, FH } = frameScale();
+    const c = cropOf();
+    const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
+    const L = kind === "radial" ? { id: newId(), kind, cx, cy, rx: c.w * 0.25, ry: (c.w * 0.25 * FW) / FH, feather: 60, adj: { exposure: 25 }, invert: false }
+      : kind === "linear" ? { id: newId(), kind, x1: cx, y1: c.y + c.h * 0.05, x2: cx, y2: c.y + c.h * 0.5, feather: 50, adj: { exposure: -30, dehaze: 15 }, invert: false }
+      : { id: newId(), kind: "brush", strokes: [], feather: brush.feather, adj: { exposure: 30 }, invert: false };
+    L.name = { radial: "Radial", linear: "Gradient", brush: "Brush" }[kind] + " " + (r.local.length + 1);
+    set(() => { r.local.push(L); maskSel = L.id; });
+    buildPanel();
+    if (kind === "brush") toast("Paint over the area to adjust. A stylus paints lighter with less pressure.", { ms: 2600 });
+  }
+  function masksPanel() {
+    const L = curMask();
+    const list = h("div.mask-list", r.local.map((m) => h("button.chip" + (m.id === maskSel ? ".on" : ""), { type: "button", onclick: () => { maskSel = m.id; buildPanel(); schedule(); } }, m.name || m.kind)));
+    const add = h("div.row.wrap",
+      h("button.btn.ghost.sm", { type: "button", onclick: () => addMask("radial") }, h("span", { html: icon("circle"), style: "display:contents" }), "Radial"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => addMask("linear") }, h("span", { html: icon("line"), style: "display:contents" }), "Gradient"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => addMask("brush") }, h("span", { html: icon("brush"), style: "display:contents" }), "Brush"));
+    if (!L) return h("div.stack", add, r.local.length ? list : null, h("p.small.muted", "Masks change only part of the photo: brighten a face with a radial, darken a sky with a gradient, or paint exactly where you want it."));
+    const upd = (fn, d = false) => { fn(); if (!d) { r = normalizeRecipe(r); commit(); } schedule(d); };
+    return h("div.stack", add, list,
+      h("div.row.wrap",
+        toggleChip("Invert", L.invert, (v) => upd(() => { curMask().invert = v; })),
+        toggleChip("Show mask", maskShow, (v) => { maskShow = v; store.set("maskShow", v); schedule(); }),
+        h("button.btn.ghost.sm", { type: "button", onclick: () => { const id = maskSel; set(() => { r.local = r.local.filter((m) => m.id !== id); maskSel = r.local.length ? r.local[r.local.length - 1].id : null; }); buildPanel(); } }, "Delete mask"),
+        h("button.btn.ghost.sm", { type: "button", onclick: () => { const c = JSON.parse(JSON.stringify(L)); c.id = newId(); c.name = (L.name || "Mask") + " copy"; set(() => { r.local.push(c); maskSel = c.id; }); buildPanel(); } }, "Duplicate")),
+      L.kind === "brush" ? h("div.ed-group", h("h4", "Brush"),
+        chipRow([["paint", "Paint"], ["erase", "Erase"]], brush.erase ? "erase" : "paint", (v) => { brush.erase = v === "erase"; }),
+        slider({ label: "Size", min: 1, max: 40, step: 0.5, value: brush.size, format: String, reset: 8, onInput: (v) => { brush.size = v; store.set("maskBrush", v); } }),
+        slider({ label: "Flow", min: 5, max: 100, value: Math.round(brush.flow * 100), format: (v) => v + "%", reset: 100, onInput: (v) => { brush.flow = v / 100; } })) : null,
+      slider({ label: "Feather", min: 0, max: 100, value: L.feather, format: String, reset: 50, onInput: (v) => upd(() => { curMask().feather = v; }, true), onChange: () => upd(() => {}) }),
+      L.kind === "radial" ? slider({ label: "Angle", min: -90, max: 90, value: Math.round(L.rot || 0), format: (v) => v + "°", onInput: (v) => upd(() => { curMask().rot = v; }, true), onChange: () => upd(() => {}) }) : null,
+      h("div.ed-group", h("h4", "Adjust inside the mask"), LOCAL_ADJ.map((k) => slider({ label: LOCAL_LABEL[k], value: L.adj[k] || 0,
+        onInput: (v) => { const m = curMask(); if (v) m.adj[k] = v; else delete m.adj[k]; schedule(true); }, onChange: () => upd(() => {}) }))),
+      h("p.small.muted", L.kind === "radial" ? "Drag inside to move, drag the edge to resize." : L.kind === "linear" ? "Drag the ends: full effect at the first line, none past the second." : "Paint on the photo. [ and ] change the brush size."));
+  }
+  function paintMasks(ctx) {
+    const L = curMask();
+    if (!L) return;
+    const W = view.width, H = view.height;
+    if (maskShow || L.kind === "brush") {
+      const m = localMask({ ...L, invert: L.invert }, W, H, cropOf());
+      const t = makeCanvas(W, H), tx = t.getContext("2d");
+      const id = tx.createImageData(W, H);
+      for (let i = 0, j = 0; j < m.length; i += 4, j++) { id.data[i] = 255; id.data[i + 1] = 40; id.data[i + 2] = 80; id.data[i + 3] = m[j] * 110; }
+      tx.putImageData(id, 0, 0);
+      ctx.drawImage(t, 0, 0);
+    }
+    const { FW, FH } = frameScale(), c = cropOf();
+    const P = (fx, fy) => [(fx - c.x) * FW, (fy - c.y) * FH];
+    ctx.save(); ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.shadowColor = "rgba(0,0,0,.6)"; ctx.shadowBlur = 3;
+    if (L.kind === "radial") {
+      const [x, y] = P(L.cx, L.cy);
+      ctx.beginPath(); ctx.ellipse(x, y, L.rx * FW, L.ry * FH, ((L.rot || 0) * Math.PI) / 180, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([5, 5]); ctx.beginPath(); ctx.ellipse(x, y, L.rx * FW * (1 - L.feather / 100), L.ry * FH * (1 - L.feather / 100), ((L.rot || 0) * Math.PI) / 180, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill();
+    } else if (L.kind === "linear") {
+      const [x1, y1] = P(L.x1, L.y1), [x2, y2] = P(L.x2, L.y2);
+      const a = Math.atan2(y2 - y1, x2 - x1) + Math.PI / 2, len = Math.hypot(W, H);
+      for (const [x, y, dash] of [[x1, y1, false], [x2, y2, true]]) { ctx.setLineDash(dash ? [6, 6] : []); ctx.beginPath(); ctx.moveTo(x - Math.cos(a) * len, y - Math.sin(a) * len); ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); ctx.stroke(); }
+      ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.fillStyle = "#fff"; for (const [x, y] of [[x1, y1], [x2, y2]]) { ctx.beginPath(); ctx.arc(x, y, 7, 0, 7); ctx.fill(); }
+    }
+    ctx.restore();
+  }
+  function maskPointer(e, x, y) {
+    const L = curMask();
+    if (!L) { toast("Add a radial, gradient or brush mask first."); return; }
+    const { FW, FH } = frameScale();
+    const [fx, fy] = toFrame(x, y);
+    const pressure = (ev) => (ev.pointerType === "pen" && ev.pressure > 0 ? ev.pressure : 1);
+    if (L.kind === "brush") {
+      const s = { size: brush.size / 100, flow: brush.flow, erase: brush.erase, points: [[+fx.toFixed(4), +fy.toFixed(4), +pressure(e).toFixed(2)]] };
+      L.strokes.push(s);
+      let last = [x, y];
+      trackPointer(e, (nx, ny, ev) => { if (Math.hypot((nx - last[0]) * view.width, (ny - last[1]) * view.height) < 3) return; last = [nx, ny]; const [a, b] = toFrame(nx, ny); s.points.push([+a.toFixed(4), +b.toFixed(4), +pressure(ev).toFixed(2)]); schedule(true); }, () => { r = normalizeRecipe(r); commit(); schedule(); });
+      return;
+    }
+    if (L.kind === "radial") {
+      const dx = (fx - L.cx) * FW, dy = (fy - L.cy) * FH, a = (-(L.rot || 0) * Math.PI) / 180;
+      const u = (dx * Math.cos(a) - dy * Math.sin(a)) / (L.rx * FW), v = (dx * Math.sin(a) + dy * Math.cos(a)) / (L.ry * FH);
+      const dd = Math.hypot(u, v);
+      const s0 = { ...L };
+      if (Math.abs(dd - 1) < 0.18 && dd > 0.3) trackPointer(e, (nx, ny) => { const [a2, b2] = toFrame(nx, ny); const d2 = Math.hypot((a2 - s0.cx) * FW, (b2 - s0.cy) * FH) / Math.max(1, Math.hypot(dx, dy)); L.rx = clamp(s0.rx * d2, 0.01, 2); L.ry = clamp(s0.ry * d2, 0.01, 2); schedule(true); }, () => { commit(); schedule(); });
+      else trackPointer(e, (nx, ny) => { const [a2, b2] = toFrame(nx, ny); L.cx = s0.cx + (a2 - fx); L.cy = s0.cy + (b2 - fy); schedule(true); }, () => { commit(); schedule(); });
+      return;
+    }
+    const d1 = Math.hypot((fx - L.x1) * FW, (fy - L.y1) * FH), d2 = Math.hypot((fx - L.x2) * FW, (fy - L.y2) * FH);
+    const s0 = { ...L }, near = 26 * (view.width / view.getBoundingClientRect().width);
+    trackPointer(e, (nx, ny) => {
+      const [a2, b2] = toFrame(nx, ny);
+      if (d1 < near && d1 <= d2) { L.x1 = a2; L.y1 = b2; }
+      else if (d2 < near) { L.x2 = a2; L.y2 = b2; }
+      else { const ddx = a2 - fx, ddy = b2 - fy; L.x1 = s0.x1 + ddx; L.y1 = s0.y1 + ddy; L.x2 = s0.x2 + ddx; L.y2 = s0.y2 + ddy; }
+      schedule(true);
+    }, () => { commit(); schedule(); });
+  }
+
+  /* ---------- heal / clone ---------- */
+  function healPanel() {
+    const n = r.overlays.filter((o) => o.type === "heal" || o.type === "clone").length;
+    return h("div.stack",
+      chipRow([["spot", "Spot heal"], ["clone", "Clone stamp"]], heal.mode, (v) => { heal.mode = v; buildPanel(); schedule(); }),
+      slider({ label: "Brush size", min: 0.5, max: 15, step: 0.25, value: heal.size, format: String, reset: 3, onInput: (v) => { heal.size = v; store.set("healSize", v); schedule(); } }),
+      heal.mode === "clone" ? h("div.row.wrap", h("button.btn.sm" + (settingSrc ? ".primary" : ".ghost"), { type: "button", onclick: () => { settingSrc = !settingSrc; buildPanel(); } }, settingSrc ? "Tap the source…" : "Set source"), cloneSrc ? h("span.small.muted", "Source set") : null) : null,
+      n ? h("div.row.wrap",
+        h("button.btn.ghost.sm", { type: "button", onclick: () => set(() => { const i = r.overlays.map((o) => o.type).lastIndexOf(r.overlays.filter((o) => o.type === "heal" || o.type === "clone").pop().type); r.overlays.splice(i, 1); buildPanel(); }) }, "Undo last"),
+        h("button.btn.ghost.sm", { type: "button", onclick: () => set(() => { r.overlays = r.overlays.filter((o) => o.type !== "heal" && o.type !== "clone"); buildPanel(); }) }, `Remove all (${n})`)) : null,
+      h("p.small.muted", heal.mode === "spot" ? "Tap a spot, blemish or speck of dust: it's replaced with a matching patch nearby. Drag the solid circle to pick a different source." : "Set the source (or Alt+click), then paint to copy it. [ and ] change the size."));
+  }
+  function paintHeals(ctx) {
+    const { FW, FH } = frameScale(), c = cropOf(), M = Math.min(FW, FH);
+    const P = (fx, fy) => [(fx - c.x) * FW, (fy - c.y) * FH];
+    ctx.save(); ctx.lineWidth = 1.5; ctx.strokeStyle = "#fff"; ctx.shadowColor = "rgba(0,0,0,.7)"; ctx.shadowBlur = 3;
+    for (const o of r.overlays) {
+      if (o.type !== "heal") continue;
+      const [x, y] = P(o.x, o.y), [sx, sy] = P(o.sx, o.sy), R = o.r * M;
+      ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.stroke();
+      ctx.setLineDash([]); ctx.beginPath(); ctx.arc(sx, sy, R, 0, 7); ctx.stroke();
+      ctx.globalAlpha = 0.6; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(sx, sy); ctx.stroke(); ctx.globalAlpha = 1;
+    }
+    if (heal.mode === "clone" && cloneSrc) { const [x, y] = P(cloneSrc[0], cloneSrc[1]); ctx.beginPath(); ctx.moveTo(x - 9, y); ctx.lineTo(x + 9, y); ctx.moveTo(x, y - 9); ctx.lineTo(x, y + 9); ctx.stroke(); }
+    ctx.restore();
+  }
+  function healPointer(e, x, y) {
+    const { FW, FH } = frameScale(), M = Math.min(FW, FH);
+    const [fx, fy] = toFrame(x, y);
+    const Rv = (heal.size / 100) * Math.min(view.width, view.height);
+    if (heal.mode === "spot") {
+      // drag an existing source circle?
+      for (const o of r.overlays) {
+        if (o.type !== "heal") continue;
+        if (Math.hypot((fx - o.sx) * FW, (fy - o.sy) * FH) < o.r * M) {
+          const s0 = { sx: o.sx, sy: o.sy };
+          trackPointer(e, (nx, ny) => { const [a, b] = toFrame(nx, ny); o.sx = s0.sx + (a - fx); o.sy = s0.sy + (b - fy); schedule(true); }, () => { commit(); schedule(); });
+          return;
+        }
+      }
+      let src;
+      try { const img = base.getContext("2d").getImageData(0, 0, base.width, base.height); src = autoHealSource(img, x * base.width, y * base.height, Rv * (base.width / view.width)); }
+      catch { src = [x * base.width + Rv * 2.5, y * base.height]; }
+      const [sfx, sfy] = toFrame(src[0] / base.width, src[1] / base.height);
+      set(() => { r.overlays.push({ type: "heal", mode: "heal", x: +fx.toFixed(5), y: +fy.toFixed(5), r: +(Rv / M).toFixed(5), sx: +sfx.toFixed(5), sy: +sfy.toFixed(5) }); });
+      buildPanel();
+      haptic("tap");
+      return;
+    }
+    if (settingSrc || e.altKey || !cloneSrc) { cloneSrc = [fx, fy]; settingSrc = false; buildPanel(); schedule(); if (!e.altKey) toast("Source set. Now paint where it should be copied.", { ms: 1800 }); return; }
+    const o = { type: "clone", width: +((Rv * 2) / M).toFixed(5), dx: cloneSrc[0] - fx, dy: cloneSrc[1] - fy, points: [[+fx.toFixed(5), +fy.toFixed(5)]] };
+    r.overlays.push(o);
+    trackPointer(e, (nx, ny) => { const [a, b] = toFrame(nx, ny); const l = o.points[o.points.length - 1]; if (Math.hypot((a - l[0]) * FW, (b - l[1]) * FH) > Rv * 0.25) { o.points.push([+a.toFixed(5), +b.toFixed(5)]); schedule(true); } }, () => { cloneSrc = [o.points[o.points.length - 1][0] + o.dx, o.points[o.points.length - 1][1] + o.dy]; commit(); schedule(); });
+  }
+
+  /* ---------- layers ---------- */
+  const LAYER_TYPES = new Set(["text", "sticker", "shape", "draw", "mask"]);
+  const layerName = (o) => o.type === "text" ? "Text: " + String(o.text || "").slice(0, 18) : o.type === "sticker" ? (o.svg ? "Sticker: " + o.svg : "Emoji " + (o.emoji || "")) : o.type === "shape" ? "Shape: " + o.shape : o.type === "draw" ? "Drawing (" + (o.tool || "pen") + ")" : "Blur / pixelate";
+  function layersPanel() {
+    const list = r.overlays.map((o, i) => [o, i]).filter(([o]) => LAYER_TYPES.has(o.type)).reverse();
+    if (!list.length) return h("div.stack", h("p.small.muted", "Text, stickers, shapes, drawings and blurs you add show up here as layers: reorder them, change opacity and blend modes, or hide them."));
+    const move = (o, d) => set(() => { const i = r.overlays.indexOf(o); const j = clamp(i + d, 0, r.overlays.length - 1); r.overlays.splice(i, 1); r.overlays.splice(j, 0, o); buildPanel(); });
+    const rows = h("div.layer-list", list.map(([o]) => h("div.layer-row" + (o === selected ? ".on" : ""),
+      h("button.layer-name", { type: "button", onclick: () => { selected = o; buildPanel(); schedule(); } }, layerName(o)),
+      iconBtn(o.hidden ? "visibilityOff" : "eye", o.hidden ? "Show" : "Hide", () => set(() => { o.hidden = !o.hidden; buildPanel(); }), "sm"),
+      iconBtn("up", "Move up", () => move(o, 1), "sm"),
+      iconBtn("down", "Move down", () => move(o, -1), "sm"),
+      iconBtn("delete", "Delete layer", () => set(() => { r.overlays = r.overlays.filter((x) => x !== o); if (selected === o) selected = null; buildPanel(); }), "sm"))));
+    const s = selected && LAYER_TYPES.has(selected.type) ? selected : null;
+    return h("div.stack", rows,
+      s ? h("div.ed-group", h("h4", layerName(s)),
+        slider({ label: "Opacity", min: 0, max: 100, value: Math.round((s.opacity == null ? 1 : s.opacity) * 100), format: (v) => v + "%", reset: 100, onInput: (v) => { s.opacity = v / 100; schedule(true); }, onChange: () => { commit(); schedule(); } }),
+        h("label.field", h("span.small.muted", "Blend mode"), (() => { const sel = h("select.input", { onchange: () => set(() => { s.blend = sel.value; }) }, BLENDS.map(([v, l]) => h("option", { value: v, selected: (s.blend || "normal") === v }, l))); return sel; })()),
+        h("div.row.wrap", h("button.btn.ghost.sm", { type: "button", onclick: () => { const c = JSON.parse(JSON.stringify(s)); if ("x" in c) { c.x = clamp(c.x + 0.03, 0, 1); c.y = clamp(c.y + 0.03, 0, 1); } set(() => { r.overlays.push(c); selected = c; buildPanel(); }); } }, "Duplicate"),
+          h("button.btn.ghost.sm", { type: "button", onclick: () => setTool(s.type === "text" ? "text" : s.type === "sticker" ? "stickers" : s.type === "mask" ? "privacy" : "markup") }, "Edit"))) : h("p.small.muted", "Select a layer to change its opacity or blend mode."));
+  }
+
+  /* ---------- history & snapshots ---------- */
+  const KEY_LABEL = { crop: "Crop", rotate: "Rotate", flipH: "Flip", flipV: "Flip", straighten: "Straighten", perspective: "Perspective", warp: "4-corner perspective", lens: "Lens correction", aspect: "Aspect ratio", filter: "Filter", curves: "Curves", hsl: "Colour mix", split: "Split toning", local: "Mask", overlays: "Markup / retouch" };
+  function describe(a, b) {
+    try {
+      const A = JSON.parse(a), B = JSON.parse(b), out = [];
+      for (const k of Object.keys(KEY_LABEL)) if (JSON.stringify(A[k]) !== JSON.stringify(B[k]) && !out.includes(KEY_LABEL[k])) out.push(KEY_LABEL[k]);
+      const ak = new Set([...Object.keys(A.adj || {}), ...Object.keys(B.adj || {})]);
+      for (const k of ak) if ((A.adj || {})[k] !== (B.adj || {})[k]) { const d = ADJUST.find((x) => x.key === k); out.push(d ? d.label : k); }
+      return out.slice(0, 3).join(", ") || "Change";
+    } catch { return "Change"; }
+  }
+  function historyPanel() {
+    const steps = h("div.hist-list");
+    for (let i = hist.length - 1; i >= 0; i--) {
+      steps.append(h("button.hist-row" + (i === hpos ? ".on" : "") + (i > hpos ? ".future" : ""), { type: "button", onclick: () => { hpos = i; r = normalizeRecipe(JSON.parse(hist[i])); selected = null; buildPanel(); schedule(); updButtons(); } },
+        h("span.hist-n", String(i)), h("span", i === 0 ? "Opened" : describe(hist[i - 1], hist[i]))));
+    }
+    const snapBox = h("div.stack");
+    const key = "snaps:" + item.id;
+    const drawSnaps = async () => {
+      const list = (await db.get("meta", key).catch(() => null)) || [];
+      clear(snapBox).append(h("h4.ed-sub", "Snapshots"),
+        list.length ? h("div.list", list.map((sn, i) => h("div.item",
+          h("span.meta", h("span.title", sn.name), h("span.sub", fmt.ago(sn.at))),
+          h("button.btn.ghost.sm", { type: "button", onclick: () => { set(() => { r = normalizeRecipe(sn.recipe); selected = null; }); buildPanel(); toast(`Restored "${sn.name}".`, { ms: 1400 }); } }, "Restore"),
+          iconBtn("delete", "Delete snapshot", async () => { list.splice(i, 1); await db.put("meta", key, list); drawSnaps(); }, "sm")))) : h("p.small.muted", "A snapshot saves this version of your edit so you can come back to it, even after closing the editor."),
+        h("button.btn.ghost.sm", { type: "button", onclick: async () => { const n = await promptDialog("Snapshot name", { value: "Version " + (list.length + 1), okLabel: "Save" }); if (!n) return; list.unshift({ name: n.slice(0, 60), at: Date.now(), recipe: normalizeRecipe(r) }); await db.put("meta", key, list.slice(0, 30)); drawSnaps(); } }, "Save snapshot"));
+    };
+    drawSnaps();
+    return h("div.stack", h("h4.ed-sub", "Steps (tap to go back)"), steps, snapBox);
+  }
+
   function delSelected() {
     if (!selected) { toast("Select something first (Move tool or tap it)."); return; }
     const o = selected;
@@ -428,10 +765,18 @@ export async function openEditor(item, opts = {}) {
   const norm = (e) => { const b = view.getBoundingClientRect(); return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height]; };
   stage.addEventListener("pointerdown", (e) => {
     if (comparing) return;
-    if (tool === "crop") { if (cropDrag(e)) e.preventDefault(); return; }
+    if (tool === "crop") { if (quadMode ? quadDrag(e) : cropDrag(e)) e.preventDefault(); return; }
     const [x, y] = norm(e);
+    if (splitView) {
+      stage.setPointerCapture(e.pointerId);
+      trackPointer(e, (nx) => { splitX = nx; schedule(); }, () => {});
+      splitX = clamp(x, 0, 1); schedule();
+      return;
+    }
     if (x < -0.05 || y < -0.05 || x > 1.05 || y > 1.05) return;
     stage.setPointerCapture(e.pointerId);
+    if (tool === "masks") { maskPointer(e, clamp(x, 0, 1), clamp(y, 0, 1)); return; }
+    if (tool === "heal") { if (x >= 0 && y >= 0 && x <= 1 && y <= 1) healPointer(e, x, y); return; }
     const W = view.width, H = view.height, M = Math.min(W, H);
     const movable = tool === "text" || tool === "stickers" || (tool === "markup" && pen.tool === "move");
     if (movable || tool === "markup") {
@@ -473,7 +818,7 @@ export async function openEditor(item, opts = {}) {
     }
   });
   function trackPointer(e, move, done) {
-    const mv = (ev) => { const [x, y] = norm(ev); move(clamp(x, 0, 1), clamp(y, 0, 1)); };
+    const mv = (ev) => { const [x, y] = norm(ev); move(clamp(x, 0, 1), clamp(y, 0, 1), ev); };
     const up = () => { stage.removeEventListener("pointermove", mv); stage.removeEventListener("pointerup", up); stage.removeEventListener("pointercancel", up); done(); };
     stage.addEventListener("pointermove", mv); stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
   }
@@ -563,6 +908,12 @@ export async function openEditor(item, opts = {}) {
     else if (mod && k === "c") { e.preventDefault(); store.set("clipboard", pickCopyable(r)); toast("Edits copied."); }
     else if (mod && k === "v") { e.preventDefault(); const c = store.get("clipboard", null); if (c) { set(() => { r = pasteInto(r, c); }); buildPanel(); } }
     else if (k === "\\") { e.preventDefault(); if (!comparing) cmpOn(); }
+    else if (k === "y" && !mod) { e.preventDefault(); toggleSplit(); }
+    else if (k === "r" && !mod) { e.preventDefault(); setTool("crop"); }
+    else if (k === "q" && !mod) { e.preventDefault(); setTool("heal"); }
+    else if (k === "m" && !mod) { e.preventDefault(); setTool("masks"); }
+    else if (k === "h" && !mod) { e.preventDefault(); setTool("history"); }
+    else if ((k === "[" || k === "]") && (tool === "heal" || tool === "masks")) { e.preventDefault(); const d = k === "]" ? 1.15 : 1 / 1.15; if (tool === "heal") { heal.size = clamp(heal.size * d, 0.5, 15); store.set("healSize", heal.size); } else { brush.size = clamp(brush.size * d, 1, 40); store.set("maskBrush", brush.size); } buildPanel(); schedule(); }
     else if ((k === "delete" || k === "backspace") && selected) { e.preventDefault(); delSelected(); }
     else if (selected && k.startsWith("arrow") && "x" in selected) {
       e.preventDefault();
@@ -581,7 +932,7 @@ export async function openEditor(item, opts = {}) {
 
   function btnI(ic, label, fn, cls = "") { return h("button.btn.ghost.sm" + (cls ? "." + cls : ""), { type: "button", onclick: fn }, h("span", { html: icon(ic), style: "display:contents" }), label); }
 
-  const api = { close, save, undo, redo, setTool, recipe: () => r, item, render: () => paint() };
+  const api = { close, save, undo, redo, setTool, toggleSplit, recipe: () => r, item, render: () => paint(), gpu: () => useGL };
   modes.editor = api;
   setTool(TOOLS.some((t) => t.id === tool) ? tool : "adjust");
   updButtons();
