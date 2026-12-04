@@ -1,6 +1,6 @@
 // Four Up — connect-four-style game vs the computer or hot-seat.
 import { COLS, ROWS, newBoard, canDrop, drop, undrop, winner, bestMove } from "../logic/connect4.js";
-import { text, circle, rr, TAU } from "../lib/draw.js";
+import { text, circle, rr, TAU, shade } from "../lib/draw.js";
 
 const S = 72, TOP = 84, LEFT = 28;
 const COLORS = { 1: ["#9b5cf0", "#6a2fc4"], 2: ["#2fd3c4", "#14968a"] };
@@ -11,6 +11,9 @@ export default {
   touch: "lr+a",
   labels: { a: "Drop" },
   create(ctx, saved) {
+    // Colour-blind / high-contrast palettes swap the token colours and add a shape to each side.
+    const pal = ctx.pal || { id: "standard" };
+    const COL = pal.id === "standard" ? COLORS : { 1: [pal.players[1], shade(pal.players[1], -0.3)], 2: [pal.players[2], shade(pal.players[2], -0.3)] } // players[0] is orange in the safe set, too close to the frame;
     const ai = ctx.mode === "ai";
     const depth = [2, 5, 7][ctx.diff];
     let board = newBoard(), moves = [], turn = 1, cursor = 3, hover = -1, result = null, thinking = false, anim = null;
@@ -131,11 +134,17 @@ export default {
     };
     function token(g, x, y, p, a = 1) {
       g.globalAlpha = a;
-      const [c1, c2] = COLORS[p];
+      const [c1, c2] = COL[p];
       circle(g, x, y, S * 0.4, c2);
       circle(g, x, y - 2, S * 0.36, c1);
       g.strokeStyle = "rgba(0,0,0,.18)"; g.lineWidth = 3; g.beginPath(); g.arc(x, y - 2, S * 0.24, 0, TAU); g.stroke();
       g.fillStyle = "rgba(255,255,255,.35)"; g.beginPath(); g.ellipse(x - S * 0.12, y - S * 0.17, S * 0.12, S * 0.07, -0.5, 0, TAU); g.fill();
+      if (pal.shapes) { // circle for side 1, cross for side 2
+        g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = 4; g.beginPath();
+        if (p === 1) g.arc(x, y - 2, S * 0.12, 0, TAU);
+        else { const k = S * 0.12; g.moveTo(x - k, y - 2 - k); g.lineTo(x + k, y - 2 + k); g.moveTo(x + k, y - 2 - k); g.lineTo(x - k, y - 2 + k); }
+        g.stroke();
+      }
       g.globalAlpha = 1;
     }
   },

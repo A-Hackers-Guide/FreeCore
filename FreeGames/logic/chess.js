@@ -373,3 +373,120 @@ export function mulberryLite(seed) {
   let a = seed >>> 0;
   return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
+
+/* ---------------------------------------------------------------- analysis */
+// Mate scores: MATE - plies. mateIn(score) → +n (side to move mates in n), -n (gets mated in n), 0 otherwise.
+export { MATE };
+export const mateIn = (score) => (Math.abs(score) > MATE - 1000 ? Math.sign(score) * Math.ceil((MATE - Math.abs(score)) / 2) : 0);
+export const uci = (m) => (m ? sqName(m.from) + sqName(m.to) + (m.promo ? m.promo.toLowerCase() : "") : "");
+export function fromUci(s, str, legal = legalMoves(s)) {
+  if (!str || str.length < 4) return null;
+  const from = sqIndex(str.slice(0, 2)), to = sqIndex(str.slice(2, 4)), pr = str[4] ? str[4].toUpperCase() : "";
+  return legal.find((m) => m.from === from && m.to === to && (m.promo || "").toUpperCase() === pr) || null;
+}
+
+// Multi-line analysis with principal variations (used by the analysis board, hints and the puzzle builder).
+// opts: { depth, time (ms), multi (number of best lines kept exact), onDepth(result) }
+// → { lines: [{ move, score, pv: [moves] }] best first, depth, nodes }. Scores are from the side to move.
+export function analyse(state, { depth = 4, time = 1000, multi = 1, onDepth } = {}) {
+  const s = cloneState(state);
+  const start = Date.now();
+  let nodes = 0;
+  const killers = [];
+  const check = () => { if ((++nodes & 1023) === 0 && Date.now() - start > time) throw new Timeout(); };
+  function quiesce(alpha, beta, qd) {
+    check();
+    const stand = evaluate(s);
+    if (stand >= beta) return stand;
+    if (alpha < stand) alpha = stand;
+    if (qd > 6) return alpha;
+    const side = s.turn, opp = side === "w" ? "b" : "w";
+    for (const m of order(pseudoMoves(s, true))) {
+      const u = make(s, m);
+      if (attacked(s.board, kingSquare(s.board, side), opp)) { unmake(s, m, u); continue; }
+      const v = -quiesce(-beta, -alpha, qd + 1);
+      unmake(s, m, u);
+      if (v >= beta) return v;
+      if (v > alpha) alpha = v;
+    }
+    return alpha;
+  }
+  function negamax(d, alpha, beta, ply, pvOut) {
+    check();
+    if (s.half >= 100) return 0;
+    const side = s.turn, opp = side === "w" ? "b" : "w";
+    const inChk = attacked(s.board, kingSquare(s.board, side), opp);
+    if (inChk && ply < 24) d++; // check extension: finds mates and escapes more reliably
+    if (d <= 0) { pvOut.length = 0; return quiesce(alpha, beta, 0); }
+    let legal = 0, best = -Infinity;
+    const childPv = [];
+    for (const m of order(pseudoMoves(s), null, killers[ply])) {
+      const u = make(s, m);
+      if (attacked(s.board, kingSquare(s.board, side), opp)) { unmake(s, m, u); continue; }
+      legal++;
+      const v = -negamax(d - 1, -beta, -alpha, ply + 1, childPv);
+      unmake(s, m, u);
+      if (v > best) { best = v; pvOut.length = 0; pvOut.push(m, ...childPv); }
+      if (v > alpha) alpha = v;
+      if (alpha >= beta) {
+        if (!m.captured) { const k = killers[ply] || (killers[ply] = []); k.unshift(m); k.length = Math.min(k.length, 2); }
+        break;
+      }
+    }
+    if (!legal) { pvOut.length = 0; return inChk ? -MATE + ply : 0; }
+    return best;
+  }
+  const rootMoves = legalMoves(s);
+  if (!rootMoves.length) return { lines: [], depth: 0, nodes: 0 };
+  let lines = rootMoves.map((m) => ({ move: m, score: 0, pv: [m] })), reached = 0;
+  try {
+    for (let d = 1; d <= depth; d++) {
+      const list = [];
+      const prevOrder = reached ? lines.map((l) => l.move) : order(rootMoves.slice());
+      for (const m of prevOrder) {
+        const sorted = list.map((l) => l.score).sort((a, b) => b - a);
+        const alpha = sorted.length >= multi ? sorted[multi - 1] : -Infinity;
+        const u = make(s, m);
+        const pv = [];
+        const v = -negamax(d - 1, -Infinity, alpha === -Infinity ? Infinity : -alpha, 1, pv);
+        unmake(s, m, u);
+        list.push({ move: m, score: v, pv: [m, ...pv] });
+      }
+      list.sort((a, b) => b.score - a.score);
+      lines = list; reached = d;
+      if (onDepth) onDepth({ lines: lines.slice(0, multi), depth: d, nodes });
+      if (multi === 1 && Math.abs(lines[0].score) > MATE - 1000 && lines[0].score > 0) break;
+      if (Date.now() - start > time * 0.5) break;
+    }
+  } catch (e) { if (!(e instanceof Timeout)) throw e; }
+  return { lines: lines.slice(0, Math.max(1, multi)), depth: reached, nodes };
+}
+
+/* ------------------------------------------------------------------ clocks */
+// Time controls: id → [base seconds, increment seconds].
+export const TIME_CONTROLS = { none: null, "1+0": [60, 0], "3+2": [180, 2], "5+0": [300, 0], "10+5": [600, 5], "15+10": [900, 10] };
+export function newClock(tc) { const t = TIME_CONTROLS[tc]; return t ? { w: t[0] * 1000, b: t[0] * 1000, inc: t[1] * 1000 } : null; }
+// Can `color` still deliver mate with its material? (lone king or king + one minor piece cannot)
+export function canMate(board, color) {
+  let minors = 0;
+  for (const p of board) {
+    if (!p || colorOf(p) !== color) continue;
+    const t = p.toUpperCase();
+    if (t === "P" || t === "R" || t === "Q") return true;
+    if (t === "N" || t === "B") minors++;
+  }
+  return minors >= 2;
+}
+// Spend `ms` from `color`'s clock. Returns { clock, flagged: bool } (pure; the input is not changed).
+export function tickClock(clock, color, ms) {
+  const left = Math.max(0, clock[color] - ms);
+  return { clock: { ...clock, [color]: left }, flagged: left <= 0 };
+}
+// After `color` completes a move: add the increment.
+export const pressClock = (clock, color) => ({ ...clock, [color]: clock[color] + clock.inc });
+// Result when `color` runs out of time: the opponent wins unless they cannot possibly mate.
+export function flagResult(board, color) {
+  const opp = color === "w" ? "b" : "w";
+  if (!canMate(board, opp)) return { result: "1/2-1/2", reason: "timeout vs insufficient material" };
+  return { result: color === "w" ? "0-1" : "1-0", reason: "time forfeit" };
+}

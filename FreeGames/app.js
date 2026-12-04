@@ -7,6 +7,8 @@ import * as data from "./lib/data.js";
 import { gameScreen, stopGame, currentGame, helpBody, fmtTime, challengeLink } from "./lib/runner.js";
 import { todayKey, hashStr, addDays, dailySeed } from "./lib/rng.js";
 import { setVolume, sfx, music } from "./lib/audio.js";
+import { PALETTES } from "./lib/palette.js";
+import { levelCard, weeklyCard, achievementsPage, historyChart, leaderboard, gameSettingsCard, profilesDialog, partyPage, partyPlay } from "./pages.js";
 
 const { main } = shell({
   app: "games",
@@ -15,14 +17,25 @@ const { main } = shell({
     { href: "#/daily", label: "Daily challenge", short: "Daily", icon: "timer", tab: true },
     { href: "#/favourites", label: "Favourites", icon: "heart", tab: true },
     { href: "#/stats", label: "Stats & badges", short: "Stats", icon: "star", tab: true },
+    { href: "#/achievements", label: "Achievements", icon: "flag" },
+    { href: "#/party", label: "Party mode", icon: "person" },
     "-",
     { label: "Categories" },
     ...CATS.map((c) => ({ href: "#/cat/" + c.id, label: c.label, icon: { arcade: "rocket", puzzle: "grid", board: "apps", cards: "layers" }[c.id] })),
+    { href: "#/cat/words", label: "Word games", icon: "book" },
+    { href: "#/cat/new", label: "New games", icon: "star" },
     { href: "#/cat/versus", label: "2 players", icon: "person" },
   ],
 });
 boot("games");
 await data.load();
+const applyPrefs = () => {
+  const r = document.documentElement;
+  r.dataset.palette = data.mem.settings.palette || "standard";
+  r.toggleAttribute("data-lefty", !!data.mem.settings.lefty);
+  r.toggleAttribute("data-bigui", !!data.mem.settings.bigUI);
+};
+applyPrefs();
 
 /* ------------------------------------------------------------ helpers */
 const art = (g, cls = "") => h("span.g-art" + cls, { html: g.art, style: { "--c": g.color } });
@@ -34,7 +47,7 @@ function tile(g) {
   const save = data.getSave(g.id);
   const st = data.getStats(g.id);
   return h("a.tile.g-tile", { href: "#/game/" + g.id, dataset: { id: g.id }, title: g.desc },
-    h("div.art", art(g), save ? h("span.g-flag", "Continue") : null, data.isFav(g.id) ? h("span.g-fav", { html: icon("heart") }) : null,
+    h("div.art", art(g), save ? h("span.g-flag", "Continue") : g.isNew && !st.plays ? h("span.g-flag.new", "New") : null, data.isFav(g.id) ? h("span.g-fav", { html: icon("heart") }) : null,
       g.versus || g.modes?.some((m) => m.players > 1) ? h("span.g-2p", "2P") : null),
     h("div.title", g.name),
     h("div.sub", st.best != null && g.score !== "none" ? `${g.genre} · best ${fmtBest(g, st.best)}` : g.genre));
@@ -51,10 +64,10 @@ function hubPage(filter = "all", query = {}) {
   const page = h("div.page.g-hub");
   const search = h("input.input.search", { type: "search", placeholder: "Search games", value: q, "aria-label": "Search games", id: "game-search",
     oninput: () => renderGrid() });
-  const chips = h("div.chips", [["all", "All"], ...CATS.map((c) => [c.id, c.label]), ["versus", "2 players"], ["favourites", "Favourites"], tv() ? ["tv", "Remote friendly"] : null].filter(Boolean).map(([id, label]) =>
+  const chips = h("div.chips", [["all", "All"], ["new", "New"], ...CATS.map((c) => [c.id, c.label]), ["words", "Words"], ["versus", "2 players"], ["favourites", "Favourites"], tv() ? ["tv", "Remote friendly"] : null].filter(Boolean).map(([id, label]) =>
     h("a.chip" + (filter === id ? ".on" : ""), { href: id === "all" ? "#/" : id === "favourites" ? "#/favourites" : "#/cat/" + id }, label)));
   const grid = h("div.grid.g-grid");
-  const pick = (g) => filter === "all" ? true : filter === "versus" ? g.versus || g.modes?.some((m) => m.players > 1) : filter === "favourites" ? data.isFav(g.id) : filter === "tv" ? g.tv : g.cat === filter;
+  const pick = (g) => filter === "all" ? true : filter === "versus" ? g.versus || g.modes?.some((m) => m.players > 1) : filter === "favourites" ? data.isFav(g.id) : filter === "tv" ? g.tv : filter === "words" ? g.words : filter === "new" ? g.isNew : g.cat === filter;
   function renderGrid() {
     const list = GAMES.filter((g) => pick(g) && matches(g, search.value));
     grid.replaceChildren(...list.map(tile));
@@ -74,15 +87,18 @@ function hubPage(filter = "all", query = {}) {
         h("h2", fg.name),
         h("p.muted.small", doneToday ? "Done for today. Come back tomorrow for a new one!" : "Same puzzle for everyone today. Keep your streak going."),
         h("div.row", h("span.g-streak", { html: icon("timer") + `<b>${data.dailyStreak()}</b> day streak` })))));
+    top.push(h("div.g-hubcards", levelCard({ compact: true }), weeklyCard()));
     const saves = GAMES.filter((g) => data.getSave(g.id));
     if (saves.length) top.push(h("div.section", h("h2", "Continue")), h("div.shelf", saves.map(tile)));
+    const fresh = GAMES.filter((g) => g.isNew);
+    if (fresh.length) top.push(h("div.section", h("h2", "New games"), h("a.small", { href: "#/cat/new" }, "See all")), h("div.shelf", fresh.map(tile)));
     const recent = data.mem.recent.map((id) => byId[id]).filter(Boolean).slice(0, 8);
     if (recent.length) top.push(h("div.section", h("h2", "Recently played")), h("div.shelf", recent.map(tile)));
     const favs = data.mem.favs.map((id) => byId[id]).filter(Boolean);
     if (favs.length) top.push(h("div.section", h("h2", "Favourites"), h("a.small", { href: "#/favourites" }, "See all")), h("div.shelf", favs.map(tile)));
     top.push(h("div.section", h("h2", "All games"), h("span.muted.small", GAMES.length + " games")));
   } else {
-    top.push(h("div.section", h("h2", filter === "all" ? "Search" : filter === "versus" ? "2-player games" : filter === "favourites" ? "Favourites" : filter === "tv" ? "Remote-friendly games" : catLabel(filter) + " games")));
+    top.push(h("div.section", h("h2", filter === "all" ? "Search" : filter === "versus" ? "2-player games" : filter === "favourites" ? "Favourites" : filter === "tv" ? "Remote-friendly games" : filter === "words" ? "Word games" : filter === "new" ? "New games" : catLabel(filter) + " games")));
   }
   page.append(h("div.page-head", h("h1", "FreeGames"), search), chips, ...top, grid,
     h("p.muted.small.g-foot", "Every game here is original, free and works offline. No ads, no accounts, no tracking. Scores stay on this device."));
@@ -107,10 +123,7 @@ function gamePage(id) {
     h("span", { html: icon(m.players > 1 ? "person" : m.id === "daily" ? "timer" : "play"), style: "display:contents" }), g.modes ? m.label : "New game"));
   const scoresBox = h("div");
   function renderScores() {
-    const list = (data.mem.scores[id] || []).filter((s) => !g.diffs || s.d == null || s.d === diff);
-    scoresBox.replaceChildren(g.score === "none" ? h("p.muted.small", "This game records wins and losses (below).") :
-      list.length ? h("ol.list.g-scores", list.map((s, i) => h("li.item", h("b.g-rank", String(i + 1)), h("span.meta", h("span.title", fmtBest(g, s.v)), h("span.sub", new Date(s.t).toLocaleDateString() + (s.daily ? " · daily" : "") + (s.m && g.modes?.length > 1 ? " · " + (g.modes.find((m) => m.id === s.m)?.label || "") : "")))))) :
-        h("p.muted.small", "No scores yet" + (g.diffs ? " on " + g.diffs[diff] : "") + ". Play a game to set one!"));
+    scoresBox.replaceChildren(g.score === "none" ? h("p.muted.small", "This game records wins and losses (below).") : leaderboard(g, diff));
   }
   renderScores();
   const badges = data.gameBadges(g);
@@ -135,7 +148,9 @@ function gamePage(id) {
           stat("Played", st.plays), g.score === "none" || g.winnable || g.modes ? stat("Won", st.wins) : null,
           g.score !== "none" ? stat("Best", st.best != null ? fmtBest(g, st.best) : "—") : stat("Win streak", st.bestStreak || 0),
           stat("Time played", fmtTime(st.time)), g.daily ? stat("Dailies", st.dailies || 0) : null)),
-        h("section.card", h("h2", "Badges"), h("div.g-badgelist", badges.map((b) => badgeEl(b)))))));
+        h("section.card", h("h2", "Your progress"), historyChart(g)),
+        gameSettingsCard(g),
+        h("section.card", h("div.row", h("h2", "Badges"), h("a.small", { href: "#/achievements/" + id }, "Achievements")), h("div.g-badgelist", badges.map((b) => badgeEl(b)))))));
   return page;
 }
 const stat = (k, v) => h("div.g-stat", h("b", String(v)), h("span", k));
@@ -146,7 +161,7 @@ async function playPage(id, q) {
   const g = byId[id];
   if (!g) return notFound();
   document.documentElement.dataset.route = "play";
-  const opts = { mode: q.mode, diff: q.diff != null ? Number(q.diff) : undefined, daily: q.daily === "1" || q.mode === "daily", seed: q.seed, resume: q.resume === "1" };
+  const opts = { mode: q.mode, diff: q.diff != null ? Number(q.diff) : undefined, daily: q.daily === "1" || q.mode === "daily", seed: q.seed, resume: q.resume === "1", beat: q.beat, from: q.from };
   if (opts.resume && !data.getSave(id)) opts.resume = false;
   // A saved daily from an earlier day can't continue as today's daily.
   const s = data.getSave(id);
@@ -191,9 +206,10 @@ function statsPage() {
   const allBadges = [...data.SUITE_BADGES, ...GAMES.flatMap((g) => data.gameBadges(g))];
   const got = allBadges.filter((b) => data.hasBadge(b.id)).length;
   return h("div.page.g-statspage",
-    h("div.page-head", h("h1", "Stats & badges")),
+    h("div.page-head", h("h1", "Stats & badges"), h("button.btn", { type: "button", onclick: () => profilesDialog() }, h("span", { html: icon("person"), style: "display:contents" }), "Players")),
+    levelCard(), weeklyCard(),
     h("div.card.g-statgrid.wide", stat("Games played", plays), stat("Wins", wins), stat("Time played", fmtTime(time)), stat("Daily streak", data.dailyStreak()), stat("Badges", `${got} / ${allBadges.length}`), stat("Games tried", all.filter((s) => s.plays).length + " / " + GAMES.length)),
-    h("div.section", h("h2", "Suite badges")),
+    h("div.section", h("h2", "Suite badges"), h("a.small", { href: "#/achievements" }, "All achievements")),
     h("div.g-badgelist.wide", data.SUITE_BADGES.map(badgeEl)),
     h("div.section", h("h2", "By game")),
     h("div.list.g-bygame", GAMES.map((g) => {
@@ -218,12 +234,17 @@ router
   .add("/game/:id", (p) => gamePage(p.id))
   .add("/play/:id", (p, q) => playPage(p.id, q))
   .add("/daily", () => dailyPage())
+  .add("/achievements", () => achievementsPage())
+  .add("/achievements/:id", (p) => achievementsPage(p.id))
+  .add("/party", () => partyPage())
+  .add("/party/play/:round/:turn", (p) => partyPlay(Number(p.round), Number(p.turn)))
   .add("/stats", () => statsPage());
 router.onChange((path) => {
-  const r = path.split("/")[1] || "home";
+  const parts = path.split("/");
+  const r = parts[1] === "party" && parts[2] === "play" ? "play" : parts[1] || "home";
   if (r !== "play") stopGame();
   document.documentElement.dataset.route = r;
-  const g = byId[path.split("/")[2]];
+  const g = byId[parts[1] === "party" ? "" : parts[2]];
   document.title = g ? `${g.name} - FreeGames` : "FreeGames";
 });
 router.render();
@@ -235,7 +256,7 @@ extraSettings.games = () => {
     return h("label.row", h("span.grow", label), h("span.switch", i, h("i")));
   };
   const sel = (key, label, opts) => {
-    const s = h("select.input", { onchange: () => data.setSetting(key, s.value) }, opts.map(([v, l]) => h("option", { value: v, selected: data.mem.settings[key] === v }, l)));
+    const s = h("select.input", { onchange: () => { data.setSetting(key, s.value); applyPrefs(); } }, opts.map(([v, l]) => h("option", { value: v, selected: data.mem.settings[key] === v }, l)));
     return h("label.field", h("span", label), s);
   };
   const vol = h("input.range", { type: "range", min: "0", max: "1", step: "0.05", value: String(data.mem.settings.volume ?? 0.7), "aria-label": "Game volume", oninput: () => { data.setSetting("volume", Number(vol.value)); setVolume(Number(vol.value)); }, onchange: () => sfx("coin") });
@@ -246,7 +267,11 @@ extraSettings.games = () => {
       sw("music", "Music (synthesised)", (on) => { if (!on) music.stop(); }),
       h("label.field", h("span", "Volume"), vol),
       sel("effects", "Visual effects", [["auto", "Automatic"], ["full", "Full"], ["low", "Low (older devices)"]]),
-      sel("touch", "On-screen controls", [["auto", "On touch screens"], ["always", "Always"], ["never", "Never"]])));
+      sel("touch", "On-screen controls", [["auto", "On touch screens"], ["always", "Always"], ["never", "Never"]]),
+      sel("palette", "Colours in games", Object.entries(PALETTES).map(([k, p]) => [k, p.label])),
+      sw("lefty", "Left-handed controls", applyPrefs),
+      sw("bigUI", "Large game controls (couch, VR)", applyPrefs),
+      h("button.btn", { type: "button", onclick: () => profilesDialog() }, h("span", { html: icon("person"), style: "display:contents" }), "Players on this device: " + data.profileName())));
 };
 
 /* ------------------------------------------------------ palette & keys */
@@ -258,6 +283,14 @@ registerCommand({ id: "games:daily", label: "Today's daily challenge", icon: "ti
 registerCommand({ id: "games:hub", label: "All games", icon: "gamepad", run: () => { location.hash = "#/"; } });
 registerCommand({ id: "games:stats", label: "Stats & badges", icon: "star", keywords: ["achievements", "scores"], run: () => { location.hash = "#/stats"; } });
 registerCommand({ id: "games:favs", label: "Favourite games", icon: "heart", run: () => { location.hash = "#/favourites"; } });
+registerCommand({ id: "games:achievements", label: "Achievements", icon: "flag", keywords: ["badges", "trophies"], run: () => { location.hash = "#/achievements"; } });
+registerCommand({ id: "games:party", label: "Party mode (2–4 players)", icon: "person", keywords: ["friends", "family", "hot seat", "pass and play", "multiplayer"], run: () => { location.hash = "#/party"; } });
+registerCommand({ id: "games:players", label: "Switch player / add a player", icon: "person", keywords: ["profile", "who is playing", "account"], run: () => profilesDialog() });
+registerCommand({ id: "games:weekly", label: "Weekly goals & level", icon: "star", keywords: ["xp", "level", "challenges", "week"], run: () => { location.hash = "#/stats"; } });
+registerCommand({ id: "games:new", label: "New games", icon: "star", keywords: ["latest"], run: () => { location.hash = "#/cat/new"; } });
+registerCommand({ id: "games:words", label: "Word games", icon: "book", keywords: ["letters", "vocabulary"], run: () => { location.hash = "#/cat/words"; } });
+registerCommand({ id: "games:palette", label: "Colour-blind friendly game colours on / off", icon: "contrast", keywords: ["colorblind", "colour blind", "accessibility", "palette"], run: () => { data.setSetting("palette", data.mem.settings.palette === "safe" ? "standard" : "safe"); applyPrefs(); toast(data.mem.settings.palette === "safe" ? "Colour-blind safe colours on" : "Standard colours"); } });
+registerCommand({ id: "games:lefty", label: "Left-handed controls on / off", icon: "gamepad", keywords: ["left hand", "mirror"], run: () => { data.setSetting("lefty", !data.mem.settings.lefty); applyPrefs(); toast(data.mem.settings.lefty ? "Left-handed controls on" : "Left-handed controls off"); } });
 registerCommand({ id: "games:random", label: "Play a random game", icon: "shuffle", keywords: ["surprise", "lucky"], run: () => { location.hash = "#/play/" + GAMES[Math.floor(Math.random() * GAMES.length)].id; } });
 registerCommand({ id: "games:sound", label: "Sound effects on / off", icon: "volume", keywords: ["mute"], run: () => { data.setSetting("sound", !data.mem.settings.sound); toast(data.mem.settings.sound ? "Sound on" : "Sound off"); } });
 registerCommand({ id: "games:music", label: "Music on / off", icon: "music", run: () => { data.setSetting("music", !data.mem.settings.music); if (!data.mem.settings.music) music.stop(); toast(data.mem.settings.music ? "Music on (starts with the next game)" : "Music off"); } });
@@ -271,6 +304,7 @@ const notPlaying = () => (document.documentElement.dataset.route || "") !== "pla
 shortcut("/", "Search games", () => { if (location.hash.startsWith("#/game") || location.hash.startsWith("#/stats") || location.hash.startsWith("#/daily")) location.hash = "#/"; setTimeout(() => $("#game-search")?.focus(), 60); }, { when: notPlaying });
 shortcut("g", "All games", () => { location.hash = "#/"; }, { when: notPlaying });
 shortcut("t", "Today's daily challenge", () => { location.hash = "#/daily"; }, { when: notPlaying });
+shortcut("a", "Achievements", () => { location.hash = "#/achievements"; }, { when: notPlaying });
 shortcut("r", "Random game", () => { location.hash = "#/play/" + GAMES[Math.floor(Math.random() * GAMES.length)].id; }, { when: notPlaying });
 shortcut("m", "Sound on / off", () => { data.setSetting("sound", !data.mem.settings.sound); toast(data.mem.settings.sound ? "Sound on" : "Sound off"); });
 shortcut("f", "Full screen", () => { document.fullscreenElement ? document.exitFullscreen() : (document.querySelector(".gs") || document.documentElement).requestFullscreen().catch(() => {}); }, { when: () => notPlaying() });
@@ -280,9 +314,10 @@ shortcut("enter", "Play (on a game page)", () => $(".g-play .btn")?.click(), { w
 // Back from the game screen on TV remotes: first Back pauses (Escape), second leaves via the pause menu.
 addEventListener("fc:back", (e) => {
   const c = currentGame();
-  if (c && c.paused && !document.querySelector(".backdrop")) { e.preventDefault(); location.hash = "#/game/" + c.meta.id; }
+  if (c && c.paused && !document.querySelector(".backdrop")) { e.preventDefault(); c.exit(); }
 });
 // Hub on TVs: focus the first tile so the remote has somewhere to start.
-function focusFirst() { if (tv() && notPlaying()) requestAnimationFrame(() => { const t = $(".g-daily, .g-play .btn, .g-tile"); if (t && (!document.activeElement || document.activeElement === document.body)) t.focus({ preventScroll: true }); }); }
+addEventListener("fg:profile", () => { if (notPlaying()) router.render(); });
+function focusFirst() { if (tv() && notPlaying()) requestAnimationFrame(() => { const t = $(".g-daily, .g-play .btn, .g-party .btn.primary, .g-tile"); if (t && (!document.activeElement || document.activeElement === document.body)) t.focus({ preventScroll: true }); }); }
 addEventListener("hashchange", () => setTimeout(focusFirst, 80));
 focusFirst();

@@ -1,4 +1,4 @@
-// Open Cell (FreeCell rules) — pure logic. No DOM.
+// Open Cell (open-cell solitaire rules) — pure logic. No DOM.
 // state: { cells:[card|null ×4], found:[[]×4], tab:[[]×8], moves }
 // Pile refs: { t: "cell" | "found" | "tab", i }
 import { shuffled, stacks, toFoundation, isRed, cloneState } from "./cards.js";

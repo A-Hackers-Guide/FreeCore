@@ -1,4 +1,4 @@
-// Open Cell — FreeCell rules: 4 open cells, 4 foundations, 8 columns, supermoves,
+// Open Cell — open-cell solitaire rules: 4 open cells, 4 foundations, 8 columns, supermoves,
 // safe auto-moves, undo, hints, seeded deals (daily).
 import { drawCard, drawSlot, drawFelt, makeFlyer, makeCelebration, cardName } from "../logic/cards.js";
 import * as F from "../logic/freecell.js";

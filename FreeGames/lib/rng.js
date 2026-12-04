@@ -52,3 +52,13 @@ export function streakOf(doneDays, today = todayKey()) {
   while (set.has(day)) { n++; day = addDays(day, -1); }
   return n;
 }
+
+// ISO-8601 week of a local date as "YYYY-Www" (weeks start on Monday).
+export function weekKey(d = new Date()) {
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const day = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - day);
+  const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  const wk = Math.ceil(((t - y0) / 86400000 + 1) / 7);
+  return `${t.getUTCFullYear()}-W${String(wk).padStart(2, "0")}`;
+}

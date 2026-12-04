@@ -26,7 +26,11 @@
 //   ctx: { W, H, g, canvas, mode, modeDef, players, diff (index), diffName, daily, seed, rng,
 //          lowFx, colors, time (s, excl. pauses), held(b, p), hud({Score: 10}), sfx(name, opts),
 //          haptic(kind), dirty(), save(), end(result), badge(id), toast(msg), later(fn, ms),
-//          paused(), over(), restart(), music }
+//          paused(), over(), restart(), music,
+//          pal (colour-blind aware palette, lib/palette.js), opt(id) (game setting from meta.settings),
+//          lefty (left-handed layout wanted), bigUI (VR / couch: larger targets), profile (player name),
+//          ghost.load(key) → Promise<data|null> / ghost.save(key, data) (best-run replays),
+//          beat (score from a "beat my score" link, or null), tv (couch / remote mode) }
 //   ctx.end({ won: true|false|undefined, score, title, detail }) finishes the game: records
 //   stats/scores/daily, shows the game-over overlay (play again, share, send to FreeMessenger).
 import { h, icon, iconBtn, keepAwake, device, haptic, toast, shareOrCopy, sendToMessenger, dialog, clear } from "../../core/core.js";
@@ -34,6 +38,7 @@ import { mulberry32, randomSeed, dailySeed, todayKey } from "./rng.js";
 import * as data from "./data.js";
 import { sfx, music } from "./audio.js";
 import { createInput, touchControls } from "./input.js";
+import { palette } from "./palette.js";
 
 let current = null;
 export const currentGame = () => current;
@@ -48,7 +53,7 @@ export const lowFx = () => data.mem.settings.effects === "low" || (data.mem.sett
 const showTouch = () => { const t = data.mem.settings.touch; return t === "always" || (t !== "never" && (device.touch || device.input === "touch")); };
 
 // Builds and runs a game screen. opts: { mode, diff, daily, seed, resume }
-export async function gameScreen(meta, opts = {}, { onExit } = {}) {
+export async function gameScreen(meta, opts = {}, { onExit, party } = {}) {
   stopGame();
   const mod = await meta.load();
   const def = mod.default;
@@ -59,6 +64,8 @@ export async function gameScreen(meta, opts = {}, { onExit } = {}) {
   const daily = saved ? !!saved.daily : !!opts.daily;
   const seed = saved?.seed ?? (daily ? dailySeed(meta.id) : opts.seed != null ? Number(opts.seed) >>> 0 : randomSeed());
   const challenge = opts.seed != null && !daily;
+  const beat = !daily && opts.beat != null && isFinite(Number(opts.beat)) ? Number(opts.beat) : null;
+  const beatFrom = opts.from ? String(opts.from).slice(0, 24) : "";
   data.touchRecent(meta.id);
   data.rememberChoice(meta.id, modeId, meta.diffs ? diff : null);
 
@@ -70,7 +77,7 @@ export async function gameScreen(meta, opts = {}, { onExit } = {}) {
   const canvas = h("canvas.gs-canvas", { "aria-label": meta.name + " game area" });
   const overlay = h("div.gs-overlay", { hidden: true });
   const stage = h("div.gs-stage", { tabindex: "0" }, canvas, overlay);
-  const titleEl = h("div.gs-title", h("b", meta.name), h("span.small.muted", [daily ? "Daily " + todayKey() : challenge ? "Challenge" : null, modeDef.label && meta.modes?.length > 1 ? modeDef.label : null, meta.diffs ? meta.diffs[diff] : null].filter(Boolean).join(" · ")));
+  const titleEl = h("div.gs-title", h("b", meta.name), h("span.small.muted", [party ? party.label : null, daily ? "Daily " + todayKey() : beat != null ? "Beat " + fmtValue(meta, beat) + (beatFrom ? " (" + beatFrom + ")" : "") : challenge ? "Challenge" : null, modeDef.label && meta.modes?.length > 1 ? modeDef.label : null, meta.diffs ? meta.diffs[diff] : null].filter(Boolean).join(" · ")));
   const bar = h("header.gs-bar",
     iconBtn("back", "Back to " + meta.name, () => exit()),
     titleEl, hud,
@@ -78,7 +85,7 @@ export async function gameScreen(meta, opts = {}, { onExit } = {}) {
       iconBtn("info", "How to play", () => { if (!paused && def.realtime) togglePause(true); helpDialog(meta); }),
       soundBtn, pauseBtn,
       iconBtn("fullscreen", "Full screen", () => toggleFullscreen())));
-  const root = h("div.gs", { dataset: { nav: "capture", game: meta.id } }, bar, stage);
+  const root = h("div.gs" + (data.mem.settings.lefty ? ".lefty" : ""), { dataset: { nav: "capture", game: meta.id } }, bar, stage);
   syncSound();
 
   /* ------------------------------------------------------------- state */
@@ -86,6 +93,7 @@ export async function gameScreen(meta, opts = {}, { onExit } = {}) {
   const seedRef = { v: seed };
   const curSeed = () => seedRef.v;
   const timers = new Set();
+  const lastToast = { m: "", t: 0 };
   const g = canvas.getContext("2d");
 
   const input = createInput({
@@ -106,13 +114,17 @@ export async function gameScreen(meta, opts = {}, { onExit } = {}) {
       return r;
     },
   });
-  const controls = showTouch() ? touchControls(def.touch, input, { players: modeDef.split ? 2 : 1, labels: def.labels }) : null;
+  const controls = showTouch() ? touchControls(typeof def.touch === "function" ? def.touch(modeId) : def.touch, input, { players: modeDef.split ? 2 : 1, labels: typeof def.labels === "function" ? def.labels(modeId) : def.labels }) : null;
   if (controls) { root.append(controls); root.classList.add("has-touch"); }
 
   const ctx = {
     meta, mode: modeId, modeDef, players: modeDef.players || 1, diff, diffName: meta.diffs ? meta.diffs[diff] : "", daily,
     get seed() { return seedRef.v; },
     rng: mulberry32(seed), lowFx: lowFx(), colors: themeColors(), time: 0, g, canvas, music,
+    pal: palette(data.mem.settings.palette), opt: (k) => data.gameOpt(meta, k), lefty: !!data.mem.settings.lefty,
+    bigUI: !!data.mem.settings.bigUI || device.form === "vr" || device.form === "tv", tv: device.form === "tv" || !!device.tenFoot,
+    profile: party ? party.player : data.profileName(), beat,
+    ghost: { load: (k) => data.loadGhost(meta.id, k), save: (k, v) => data.saveGhost(meta.id, k, v) },
     get W() { return W; }, get H() { return H; },
     held: (b, p = 0) => input.held(b, p),
     hud: (obj) => renderHud(obj),
@@ -122,11 +134,12 @@ export async function gameScreen(meta, opts = {}, { onExit } = {}) {
     save: () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); },
     end: (r) => finish(r || {}),
     badge: (id) => { const b = data.unlockBadge(meta, id); if (b) { toast("Badge unlocked: " + b.label); sfx("power"); } return b; },
-    toast: (m, o) => toast(m, o),
+    toast: (m, o) => { const now = performance.now(); if (m === lastToast.m && now - lastToast.t < 2500) return; lastToast.m = m; lastToast.t = now; toast(m, o); }, // same message twice in a row is dropped
     later: (fn, ms) => { const t = setTimeout(() => { timers.delete(t); if (alive) fn(); }, ms); timers.add(t); return t; },
     paused: () => paused,
     over: () => over,
     restart: () => restart(),
+    resetClock: (t = 0) => { ctx.time = t; },
   };
 
   function renderHud(obj) {
@@ -254,13 +267,19 @@ export async function gameScreen(meta, opts = {}, { onExit } = {}) {
     music.stop();
     keepAwake(false, "game");
     const kind = meta.score || "none";
-    const res = data.recordResult(meta, { ...r, time: ctx.time, diff: meta.diffs ? diff : null, mode: modeId, daily, players: ctx.players });
+    const res = data.recordResult(meta, { ...r, time: ctx.time, diff: meta.diffs ? diff : null, mode: modeId, daily, players: ctx.players, party: party ? party.player : null });
+    const scoreVal = kind === "time" ? Math.round(ctx.time) : r.score;
+    const beaten = beat != null && scoreVal != null && (kind === "high" ? scoreVal > beat : scoreVal < beat) && r.won !== false;
     if (r.won === false) { sfx("lose"); haptic("error"); } else { sfx("win"); haptic("success"); }
+    if (res.levelUp) setTimeout(() => { toast("Level up! You're level " + res.level.level); sfx("power"); }, 700);
     const title = r.title || (r.won === true ? "You win!" : r.won === false || kind === "high" ? "Game over" : "Finished!");
     const valueText = kind === "time" ? fmtTime(ctx.time) : r.score != null ? Number(r.score).toLocaleString() : null;
     const showScore = kind !== "none" && valueText && (kind === "high" || r.won !== false);
     const shareText = daily ? `${meta.name} daily ${todayKey()}: ${valueText || (r.won ? "solved" : "played")} on FreeGames` : showScore ? `I got ${valueText} in ${meta.name} on FreeGames. Can you beat it?` : `Play ${meta.name} with me on FreeGames`;
-    const link = challengeLink(meta, curSeed(), diff, daily);
+    const linkMode = meta.modes?.length > 1 ? modeId : undefined;
+    const link = challengeLink(meta, curSeed(), diff, daily, { mode: linkMode });
+    const beatLink = showScore && !daily && scoreVal != null && ctx.players === 1 ? challengeLink(meta, curSeed(), diff, false, { beat: scoreVal, from: data.profileName(), mode: linkMode }) : null;
+    const partyNext = party ? party.result(scoreVal ?? null, r) : null;
     showOverlay(h("div.gs-card",
       h("h2", title),
       r.detail ? h("p.muted", r.detail) : null,
@@ -268,8 +287,13 @@ export async function gameScreen(meta, opts = {}, { onExit } = {}) {
       showScore ? h("p.small", res.newBest ? h("b.gs-best", "New best!") : res.best != null && kind !== "none" ? "Best: " + (kind === "time" ? fmtTime(res.best) : Number(res.best).toLocaleString()) : null) : null,
       res.badges.length ? h("div.gs-badges", res.badges.map((b) => h("span.badge", { title: b.desc }, "★ " + b.label))) : null,
       daily ? h("p.small.muted", `Daily streak: ${data.dailyStreak()} day${data.dailyStreak() === 1 ? "" : "s"}`) : null,
+      beat != null ? h("p.gs-beat" + (beaten ? ".won" : ""), beaten ? `You beat ${beatFrom || "the challenge"}'s ${fmtValue(meta, beat)}!` : `${beatFrom || "The challenge"}'s ${fmtValue(meta, beat)} still stands.`) : null,
+      res.weekly?.length ? h("p.small.gs-weekly", res.weekly.map((w) => "Weekly goal done: " + w.label).join(" · ")) : null,
+      h("div.gs-xp", h("span", `+${res.xp} XP`), h("span.gs-xpbar", h("i", { style: { width: Math.round(res.level.pct * 100) + "%" } })), h("b", res.levelUp ? `Level ${res.level.level}!` : `Lv ${res.level.level}`)),
       h("div.gs-menu",
-        daily ? null : h("button.btn.primary.block", { type: "button", onclick: () => restart(true) }, "Play again"),
+        partyNext ? h("button.btn.primary.block", { type: "button", onclick: () => partyNext.go() }, partyNext.label) : null,
+        daily || party ? null : h("button.btn.primary.block", { type: "button", onclick: () => restart(true) }, "Play again"),
+        beatLink && !party ? h("button.btn.block", { type: "button", onclick: () => shareOrCopy({ title: meta.name, text: `I got ${valueText} in ${meta.name}. Beat my score!`, url: beatLink }) }, h("span", { html: icon("star"), style: "display:contents" }), " Beat my score link") : null,
         h("button.btn.block" + (daily ? ".primary" : ""), { type: "button", onclick: () => shareOrCopy({ title: meta.name, text: shareText, url: link }) }, h("span", { html: icon("share"), style: "display:contents" }), " Share"),
         h("button.btn.block", { type: "button", onclick: () => sendToMessenger({ text: shareText, url: link }) }, h("span", { html: icon("chat"), style: "display:contents" }), " Send in FreeMessenger"),
         h("button.btn.ghost.block", { type: "button", onclick: () => exit() }, "Back to menu"))));
@@ -340,7 +364,7 @@ export async function gameScreen(meta, opts = {}, { onExit } = {}) {
   addEventListener("blur", onBlur);
   document.addEventListener("fullscreenchange", onFs);
 
-  current = { quit, root, meta, togglePause, ctx, get inst() { return inst; }, get paused() { return paused; }, get over() { return over; } };
+  current = { quit, root, meta, togglePause, ctx, exit: () => exit(), party: !!party, get inst() { return inst; }, get paused() { return paused; }, get over() { return over; } };
   // Start once the screen is in the document so sizes are real.
   requestAnimationFrame(() => {
     if (!alive) return;
@@ -350,18 +374,21 @@ export async function gameScreen(meta, opts = {}, { onExit } = {}) {
     raf = requestAnimationFrame(frame);
   });
   // links built after restarts use the live seed
-  function challengeLinkLive() { return challengeLink(meta, curSeed(), diff, daily); }
+  function challengeLinkLive() { return challengeLink(meta, curSeed(), diff, daily, { mode: meta.modes?.length > 1 ? modeId : undefined }); }
   current.link = challengeLinkLive;
   return root;
 }
 
-export function challengeLink(meta, seed, diff, daily) {
+export function challengeLink(meta, seed, diff, daily, { beat, from, mode } = {}) {
   const base = location.origin + location.pathname;
   if (daily) return `${base}#/game/${meta.id}`;
   const q = new URLSearchParams({ seed: String(seed) });
   if (meta.diffs) q.set("diff", String(diff));
+  if (mode) q.set("mode", mode);
+  if (beat != null) { q.set("beat", String(beat)); if (from) q.set("from", from); }
   return `${base}#/play/${meta.id}?${q}`;
 }
+export const fmtValue = (meta, v) => (meta.score === "time" ? fmtTime(v) : meta.score === "low" ? v + (meta.unit ? " " + meta.unit : " moves") : Number(v).toLocaleString());
 
 export function fmtTime(s) {
   s = Math.max(0, Math.round(s));

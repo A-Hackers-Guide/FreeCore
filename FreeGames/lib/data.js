@@ -1,13 +1,16 @@
 // FreeGames storage: IndexedDB "freegames" (included in the suite backup).
 // Everything is loaded into `mem` at start so the UI reads synchronously;
 // writes go straight back to IndexedDB.
-//   stores: meta (settings, recent, favs, daily, badges), stats/scores/saves (key = game id)
+//   stores: meta (settings, recent, favs, daily, badges, profiles, xp, weekly), stats/scores/saves/hist (key = game id),
+//           ghosts (key = "<game>:<track>", best-run replays; loaded on demand)
 import { openDB } from "../../core/core.js";
-import { todayKey, streakOf } from "./rng.js";
+import { todayKey, streakOf, weekKey, mulberry32, hashStr } from "./rng.js";
 
-const db = openDB("freegames", ["meta", "stats", "scores", "saves"]);
-const DEFAULT_SETTINGS = { sound: true, music: false, volume: 0.7, effects: "auto", touch: "auto", lastDiff: {}, lastMode: {} };
-export const mem = { settings: { ...DEFAULT_SETTINGS }, recent: [], favs: [], daily: {}, badges: {}, stats: {}, scores: {}, saves: {} };
+const STORES = ["meta", "stats", "scores", "saves", "hist", "ghosts"];
+const db = openDB("freegames", STORES, 2);
+const DEFAULT_SETTINGS = { sound: true, music: false, volume: 0.7, effects: "auto", touch: "auto", palette: "standard", lefty: false, bigUI: false, lastDiff: {}, lastMode: {}, opts: {} };
+const FRESH = () => ({ settings: { ...DEFAULT_SETTINGS }, recent: [], favs: [], daily: {}, badges: {}, stats: {}, scores: {}, saves: {}, hist: {}, profiles: [{ id: "p1", name: "Player 1", color: 0 }], profile: "p1", xp: 0, weekly: null });
+export const mem = FRESH();
 const subs = new Set();
 export const onChange = (f) => { subs.add(f); return () => subs.delete(f); };
 const changed = (what) => subs.forEach((f) => { try { f(what); } catch {} });
@@ -15,11 +18,14 @@ const put = (store, key, val) => db.put(store, key, val).catch(() => {});
 
 export async function load() {
   try {
-    const [meta, stats, scores, saves] = await Promise.all(["meta", "stats", "scores", "saves"].map((s) => db.entries(s)));
+    const [meta, stats, scores, saves, hist] = await Promise.all(["meta", "stats", "scores", "saves", "hist"].map((s) => db.entries(s)));
     for (const [k, v] of meta) if (k in mem) mem[k] = k === "settings" ? { ...DEFAULT_SETTINGS, ...v } : v;
     for (const [k, v] of stats) mem.stats[k] = v;
     for (const [k, v] of scores) mem.scores[k] = v;
     for (const [k, v] of saves) mem.saves[k] = v;
+    for (const [k, v] of hist) mem.hist[k] = v;
+    if (!Array.isArray(mem.profiles) || !mem.profiles.length) mem.profiles = FRESH().profiles;
+    if (!mem.profiles.some((p) => p.id === mem.profile)) mem.profile = mem.profiles[0].id;
   } catch { /* private mode etc.: run from memory */ }
 }
 
@@ -31,6 +37,106 @@ export function rememberChoice(id, mode, diff) {
   if (diff != null) mem.settings.lastDiff = { ...mem.settings.lastDiff, [id]: diff };
   put("meta", "settings", mem.settings);
 }
+
+// Game-specific options (meta.settings: [{ id, label, options: [[value, label]], def }]).
+export function gameOpt(meta, k) {
+  const v = mem.settings.opts?.[meta.id]?.[k];
+  if (v !== undefined) return v;
+  const d = (meta.settings || []).find((s) => s.id === k);
+  return d ? (d.def !== undefined ? d.def : d.options?.[0]?.[0]) : undefined;
+}
+export function setGameOpt(id, k, v) {
+  mem.settings.opts = { ...mem.settings.opts, [id]: { ...(mem.settings.opts?.[id] || {}), [k]: v } };
+  put("meta", "settings", mem.settings); changed("settings");
+}
+
+/* --------------------------------------------------------------- profiles */
+// Several people can share one device: each has a name and colour; scores remember who set them.
+export const currentProfile = () => mem.profiles.find((p) => p.id === mem.profile) || mem.profiles[0];
+export const profileName = () => currentProfile().name;
+export function setProfile(id) { if (mem.profiles.some((p) => p.id === id)) { mem.profile = id; put("meta", "profile", id); changed("profile"); } }
+export function addProfile(name) {
+  const id = "p" + Date.now().toString(36);
+  mem.profiles = [...mem.profiles, { id, name: String(name).trim().slice(0, 24) || "Player " + (mem.profiles.length + 1), color: mem.profiles.length % 8 }];
+  put("meta", "profiles", mem.profiles); changed("profile");
+  return id;
+}
+export function renameProfile(id, name) { mem.profiles = mem.profiles.map((p) => (p.id === id ? { ...p, name: String(name).trim().slice(0, 24) || p.name } : p)); put("meta", "profiles", mem.profiles); changed("profile"); }
+export function removeProfile(id) {
+  if (mem.profiles.length < 2) return false;
+  mem.profiles = mem.profiles.filter((p) => p.id !== id);
+  if (mem.profile === id) mem.profile = mem.profiles[0].id;
+  put("meta", "profiles", mem.profiles); put("meta", "profile", mem.profile); changed("profile");
+  return true;
+}
+
+/* ------------------------------------------------------------------ ghosts */
+// Best-run replays for time-based games (racing, mazes, platformer levels). Loaded on demand.
+export const loadGhost = (id, key) => db.get("ghosts", id + ":" + key).catch(() => null);
+export const saveGhost = (id, key, v) => db.put("ghosts", id + ":" + key, v).catch(() => {});
+
+/* -------------------------------------------------------------- XP & level */
+// XP for every finished game; level n needs 60·n·(n+1)/2 XP in total.
+export const xpForLevel = (n) => 30 * n * (n + 1);
+export function levelInfo(xp = mem.xp) {
+  let lv = 0;
+  while (xp >= xpForLevel(lv + 1)) lv++;
+  const from = xpForLevel(lv), to = xpForLevel(lv + 1);
+  return { level: lv + 1, xp, into: xp - from, need: to - from, pct: (xp - from) / (to - from) };
+}
+export function xpFor(r, res) {
+  let x = 10 + Math.min(10, Math.floor((r.time || 0) / 60));
+  if (r.won === true) x += 15;
+  if (r.daily) x += 20;
+  if (res.newBest) x += 10;
+  x += 25 * (res.badges?.length || 0);
+  return x;
+}
+function addXp(n) { const before = levelInfo().level; mem.xp = (mem.xp || 0) + n; put("meta", "xp", mem.xp); return levelInfo().level > before; }
+
+/* ------------------------------------------------------- weekly challenges */
+// Three goals per week, the same for everyone that week (seeded by the ISO week).
+const WEEKLY_POOL = [
+  { id: "plays", n: [8, 12, 15], label: (n) => `Finish ${n} games`, test: () => true },
+  { id: "wins", n: [3, 5, 8], label: (n) => `Win ${n} games`, test: (m, r) => r.won === true },
+  { id: "puzzle", n: [3, 5], label: (n) => `Finish ${n} puzzle games`, test: (m) => m.cat === "puzzle" },
+  { id: "arcade", n: [3, 5], label: (n) => `Finish ${n} arcade games`, test: (m) => m.cat === "arcade" },
+  { id: "board", n: [2, 4], label: (n) => `Finish ${n} board games`, test: (m) => m.cat === "board" },
+  { id: "cards", n: [2, 3], label: (n) => `Finish ${n} card games`, test: (m) => m.cat === "cards" },
+  { id: "words", n: [2, 4], label: (n) => `Finish ${n} word games`, test: (m) => m.words },
+  { id: "daily", n: [2, 4], label: (n) => `Play ${n} daily puzzles`, test: (m, r) => !!r.daily },
+  { id: "variety", n: [4, 6], label: (n) => `Play ${n} different games`, test: () => true, distinct: true },
+  { id: "best", n: [1, 2], label: (n) => `Set ${n} new personal best${n > 1 ? "s" : ""}`, test: (m, r, res) => res.newBest },
+  { id: "versus", n: [1, 2], label: (n) => `Play ${n} two-player game${n > 1 ? "s" : ""}`, test: (m, r) => r.players >= 2 },
+  { id: "minutes", n: [30, 60], label: (n) => `Play for ${n} minutes`, test: () => true, minutes: true },
+];
+export function weeklyGoals(week = weekKey()) {
+  const rng = mulberry32(hashStr("weekly:" + week));
+  const pool = rng.shuffle(WEEKLY_POOL.slice()).slice(0, 3);
+  return pool.map((g) => ({ id: g.id, n: rng.pick(g.n), def: g })).map((g) => ({ id: g.id, n: g.n, label: g.def.label(g.n), def: g.def }));
+}
+export function weeklyState() {
+  const week = weekKey();
+  if (!mem.weekly || mem.weekly.week !== week) mem.weekly = { week, progress: {}, seen: {}, done: {} };
+  return mem.weekly;
+}
+function trackWeekly(meta, r, res) {
+  const w = weeklyState(), out = [];
+  for (const g of weeklyGoals(w.week)) {
+    if (w.done[g.id] || !g.def.test(meta, r, res)) continue;
+    if (g.def.distinct) { const seen = new Set(w.seen[g.id] || []); seen.add(meta.id); w.seen[g.id] = [...seen]; w.progress[g.id] = seen.size; }
+    else if (g.def.minutes) w.progress[g.id] = (w.progress[g.id] || 0) + (r.time || 0) / 60;
+    else w.progress[g.id] = (w.progress[g.id] || 0) + 1;
+    if (w.progress[g.id] >= g.n) { w.done[g.id] = Date.now(); out.push(g); }
+  }
+  put("meta", "weekly", w);
+  return out;
+}
+
+/* ---------------------------------------------------------------- history */
+// Every scored result (last 200 per game) for the personal-record graphs.
+export const getHist = (id) => mem.hist[id] || [];
+function pushHist(id, entry) { const list = [...getHist(id), entry].slice(-200); mem.hist[id] = list; put("hist", id, list); }
 
 /* ---------------------------------------------------- recent / favourites */
 export function touchRecent(id) { mem.recent = [id, ...mem.recent.filter((x) => x !== id)].slice(0, 12); put("meta", "recent", mem.recent); }
@@ -65,10 +171,10 @@ export function recordResult(meta, r) {
   if (counts) {
     if (better(kind, value, s.best)) { newBest = s.best != null; s.best = value; }
     const list = (mem.scores[meta.id] || []).slice();
-    const entry = { v: value, d: r.diff ?? null, m: r.mode || null, t: Date.now(), daily: !!r.daily };
+    const entry = { v: value, d: r.diff ?? null, m: r.mode || null, t: Date.now(), daily: !!r.daily, p: r.party || profileName() };
     list.push(entry);
     list.sort((a, b) => (kind === "high" ? b.v - a.v : a.v - b.v));
-    mem.scores[meta.id] = list.slice(0, 10);
+    mem.scores[meta.id] = list.slice(0, 30);
     rank = mem.scores[meta.id].indexOf(entry) + 1;
     put("scores", meta.id, mem.scores[meta.id]);
   }
@@ -80,9 +186,16 @@ export function recordResult(meta, r) {
   }
   mem.stats[meta.id] = s;
   put("stats", meta.id, s);
+  if (value != null && kind !== "none") pushHist(meta.id, { v: value, t: Date.now(), d: r.diff ?? null, w: r.won ?? null, p: r.party || profileName() });
+  else pushHist(meta.id, { v: null, t: Date.now(), d: r.diff ?? null, w: r.won ?? null, p: r.party || profileName() });
   const badges = checkAutoBadges(meta, s, r);
+  const res = { newBest, rank, badges, value, best: s.best };
+  res.weekly = trackWeekly(meta, r, res);
+  res.xp = xpFor(r, res) + 40 * res.weekly.length;
+  res.levelUp = addXp(res.xp);
+  res.level = levelInfo();
   changed("stats");
-  return { newBest, rank, badges, value, best: s.best };
+  return res;
 }
 
 /* ---------------------------------------------------------------- badges */
@@ -144,7 +257,7 @@ function checkAutoBadges(meta, s, r) {
 }
 
 export async function resetAll() {
-  for (const s of ["meta", "stats", "scores", "saves"]) await db.clear(s).catch(() => {});
-  Object.assign(mem, { settings: { ...DEFAULT_SETTINGS }, recent: [], favs: [], daily: {}, badges: {}, stats: {}, scores: {}, saves: {} });
+  for (const s of STORES) await db.clear(s).catch(() => {});
+  Object.assign(mem, FRESH());
   changed("all");
 }
