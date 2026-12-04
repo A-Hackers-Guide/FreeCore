@@ -4,6 +4,13 @@
 import { h, clear, dialog, shareOrCopy, sendToMessenger, downloadBlob, toast } from "../core/core.js";
 import { app, ico, copyText } from "./ui.js";
 import { qrSVG, qrPNG } from "./qr.js";
+import { olcEncode } from "./geo.js";
+
+// Plain-text location that reads well in a text message (works with no app at all).
+export function plainText({ name, text, lat, lon, url }) {
+  const ll = `${(+lat).toFixed(6)}, ${(+lon).toFixed(6)}`;
+  return [text && text !== name ? text : name, `Coordinates: ${ll}`, `Plus Code: ${olcEncode(+lat, +lon)}`, url ? url : null].filter(Boolean).join(String.fromCharCode(10));
+}
 
 const geoLink = (lat, lon, name) => `geo:${(+lat).toFixed(6)},${(+lon).toFixed(6)}?q=${(+lat).toFixed(6)},${(+lon).toFixed(6)}(${encodeURIComponent(name || "Place")})`;
 
@@ -23,6 +30,7 @@ export function shareSheet(opts) {
       navigator.share ? opt("share", "Share…", "Other apps on this device", done(() => navigator.share({ title, text, url }).catch(() => {}))) : null,
       opt("link", "Copy link", "Opens this in FreeMaps", done(() => copyText(url, "Link copied"))),
       hasPt ? opt("openInNew", "Open in another map app", "geo: link", done(() => { location.href = geoLink(lat, lon, name || title); })) : null,
+      hasPt ? opt("text", "Copy as plain text", "Name, coordinates and Plus Code, for SMS or email", done(() => copyText(plainText({ name: name || title, text, lat, lon, url }), "Text copied"))) : null,
       hasPt ? opt("copy", "Copy geo: link", geoLink(lat, lon, name || title).slice(0, 48) + "…", done(() => copyText(geoLink(lat, lon, name || title), "geo: link copied"))) : null),
     qrOk ? h("div.fm-qrwrap", qrBox, h("div.grow", h("b", "Scan to open"), h("p.muted.small", "Point another phone's camera at the code to open this in FreeMaps."),
       h("button.btn.sm", { type: "button", onclick: async () => { const b = await qrPNG(url); if (b) downloadBlob(b, (name || title || "FreeMaps").replace(/[^\w\- ]+/g, "").trim().slice(0, 40) + " QR.png"); } }, ico("download"), "Save QR image"))) : null);

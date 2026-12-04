@@ -918,3 +918,50 @@ span.fm-star svg { width: 15px; height: 15px; }
 .fm-placefilters .fm-labelchips { padding: 0; }
 .fm-placefilters select { width: auto; max-width: 48%; }
 .fm-steps-plain { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+
+/* ---------------- Round 7: route tools, clustering, free drive, views */
+.fm-wptools { gap: 6px; margin-top: 4px; }
+.fm-wptools .btn.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.fm-exrow { flex-wrap: wrap; gap: 6px; color: #c62828; }
+:root[data-theme="dark"] .fm-exrow, :root[data-theme="black"] .fm-exrow { color: #ff8a80; }
+.fm-costline { display: flex; align-items: center; gap: 8px; padding: 6px 2px; color: var(--muted); }
+.fm-costline .ico { width: 18px; height: 18px; flex: none; }
+.fm-stoplist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.fm-stoplist li { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.fm-stoplist .fm-wpdot[data-role="dest"] { background: #e0405e; }
+.fm-elev { position: relative; }
+.fm-elevsvg { position: relative; touch-action: pan-y; cursor: crosshair; border-radius: 6px; }
+.fm-elevsvg:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.fm-elevcur { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text, currentColor); opacity: .55; pointer-events: none; }
+.fm-elevtip { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; padding-top: 2px; }
+.fm-dot.scrub { left: -8px; top: -8px; width: 16px; height: 16px; background: var(--accent); border: 3px solid #fff; pointer-events: none; }
+.fm-cluster { position: absolute; left: calc(var(--size, 34px) / -2); top: calc(var(--size, 34px) / -2); width: var(--size, 34px); height: var(--size, 34px);
+  border-radius: 50%; border: 3px solid #fff; background: #e8a317; color: #111; font: 800 12px/1 system-ui, sans-serif; display: grid; place-items: center;
+  box-shadow: 0 1px 5px rgba(0,0,0,.4); cursor: pointer; padding: 0; }
+.fm-cluster:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.fm-paged .fm-showmore { margin-top: 8px; }
+.fm-paged .item.clickable:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.fm-areabtn { margin: 0 12px 6px; }
+.fm-savedhits { margin-bottom: 6px; }
+.fm-linelist .fm-line { min-width: 52px; justify-content: center; }
+.fm-viewbtn { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; background: none; border: 0; color: inherit; text-align: left; padding: 0; font: inherit; cursor: pointer; }
+.fm-views .item, .fm-reminders .item { gap: 4px; }
+.fm-freedrive { padding-bottom: 12px; }
+.fm-fdmain { display: flex; align-items: center; justify-content: center; gap: 28px; padding: 12px 0 4px; }
+.fm-fdgauge { width: 168px; height: 168px; border-radius: 50%; border: 8px solid var(--accent); display: grid; place-content: center; text-align: center; background: var(--panel); }
+.fm-fdgauge.over { border-color: #d7263d; background: #d7263d; color: #fff; }
+.fm-fdspeed { font-size: 64px; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; }
+.fm-fdunit { font-size: 14px; font-weight: 700; opacity: .75; }
+.fm-fdlimit { width: 84px; height: 84px; border-width: 9px; }
+.fm-fdlimit b { font-size: 32px; }
+.fm-fdlimit.us { width: 74px; height: 92px; }
+.fm-fdroad { text-align: center; font-size: 20px; font-weight: 700; min-height: 1.4em; padding: 4px 12px; }
+.fm-fdhead { text-align: center; min-height: 1.2em; }
+.fm-fdstats { margin: 10px 12px; }
+:root[data-form="tv"] .fm-fdgauge { width: 220px; height: 220px; }
+:root[data-form="tv"] .fm-fdspeed { font-size: 84px; }
+:root[data-form="tv"] .fm-cluster { font-size: 15px; }
+:root[data-form="tv"] .fm-wptools .btn, :root[data-input="gamepad"] .fm-wptools .btn { min-height: 44px; }
+@media (max-width: 380px) { .fm-fdgauge { width: 140px; height: 140px; } .fm-fdspeed { font-size: 52px; } .fm-fdmain { gap: 16px; } }
+@media (prefers-reduced-motion: reduce) { .fm-cluster { transition: none; } }
+@media print { .fm-cluster, .fm-elevcur { display: none; } }

@@ -96,7 +96,7 @@ function buildDom(simulate) {
   const speed = h("div.fm-speed", { "aria-label": "Current speed" }, h("b", "–"), h("span", settings.get("units") === "imperial" ? "mph" : "km/h"));
   const limit = h("div.fm-limit", { hidden: true, role: "img" });
   const recenter = h("button.btn.fm-recenter", { type: "button", hidden: true, onclick: () => { app.follow = "nav"; app.updateLocateBtn(); recenter.hidden = true; app.map.redraw(); } }, ico("navigation"), "Re-centre");
-  const status = h("div.fm-navstatus", { hidden: true });
+  const status = h("div.fm-navstatus", { hidden: true, role: "alert" });
   let simbar = null;
   if (simulate) {
     simbar = h("div.fm-simbar", ico("play"), h("span", "Simulated drive"),
@@ -111,11 +111,11 @@ function buildDom(simulate) {
   return { root, banner, man, dist, instr, thenEl, time, sub, speed, limit, lanes: lanesSlot, arriveAt, recenter, status, arrive, voiceBtn, driveBtn };
 }
 
-export async function startNavigation({ route, waypoints, mode, destName, simulate = false, avoid = [] }) {
+export async function startNavigation({ route, waypoints, mode, destName, simulate = false, avoid = [], exclude = [] }) {
   if (S) stopNavigation({ quiet: true });
   if (!simulate && !Loc.supported) { dialog({ title: "No GPS", body: "This browser can't share your location, so live navigation isn't possible. Try Simulate to preview the drive." }); return; }
   const dom = buildDom(simulate);
-  S = { route, waypoints: waypoints.slice(), mode, destName, simulate, dom, off: [], sim: null, state: null, avoid, limit: null, night: false };
+  S = { route, waypoints: waypoints.slice(), mode, destName, simulate, dom, off: [], sim: null, state: null, avoid, exclude, limit: null, night: false };
   app.root.dataset.nav = simulate ? "sim" : "live";
   applyDriveMode();
   app.navLayer.append(dom.root);
@@ -134,8 +134,11 @@ export async function startNavigation({ route, waypoints, mode, destName, simula
     // Turn alerts also buzz on phones: a short tap ahead of time, a stronger one at the turn.
     speak: (t, p) => { Voice.speak(t, p); extra.turnHaptic(S && S.state && S.state.next, p); },
     reroute: (pos, eng) => reroute(pos, eng),
+    verbosity: () => app.store.get("voiceVerbosity", "full"),
+    online: () => S && S.simulate ? true : navigator.onLine !== false,
     destName,
   });
+  autoRecordStart(simulate);
   S.off.push(Loc.on("position", onPos));
   extra.navStart(S);
   app.map.easeTo({ zoom: 17, duration: 600 });
@@ -178,7 +181,7 @@ function onPos(p) {
   if (heading != null && (moving || app.navHeading == null)) app.navHeading = heading;
   app.navCamera = { bearing: moving || !Loc.compass ? app.navHeading : Loc.compass, zoom: zoomFor(st, S.mode) };
   dom.status.hidden = !(st.rerouting || !st.onRoute) || st.arrived;
-  if (!dom.status.hidden) dom.status.textContent = st.rerouting ? "Rerouting…" : "You're off the route";
+  if (!dom.status.hidden) dom.status.textContent = st.rerouting ? "Rerouting…" : st.wrongWay ? "Wrong direction: turn around when it's safe" : st.offline ? "Off the route · no connection to re-route" : "You're off the route";
   dom.banner.classList.toggle("off", !st.onRoute && !st.arrived);
 
   // Banner
@@ -225,8 +228,10 @@ async function reroute(pos, eng) {
   const rest = remainingWaypoints(S.waypoints, eng.waypointsPassed).filter(Boolean);
   if (!rest.length) return null;
   try {
-    const routes = await api.route(S.mode, [[pos.lon, pos.lat], ...rest], { alternatives: false, bearing: pos.speed > 2 ? pos.heading : null, avoid: S.avoid || [] });
+    const routes = await api.route(S.mode, [[pos.lon, pos.lat], ...rest], { alternatives: false, bearing: pos.speed > 2 ? pos.heading : null, avoid: S.avoid || [], exclude: S.exclude || [] });
     if (!S) return null;
+    // Found the way back while we were asking: keep the original route.
+    if (!eng.stillOff()) return null;
     const nr = routes[0];
     S.waypoints = [null, ...rest];
     eng.waypointsPassed = 0;
@@ -276,6 +281,17 @@ function moreMenu(anchor) {
 }
 export const navState = () => S;
 
+// "Record trips while navigating" (Settings): starts the trip recorder with
+// live navigation and offers to save it at the end. Simulated drives aren't recorded.
+function autoRecordStart(simulate) {
+  if (simulate || !app.store.get("autoRecord", false) || !app.recorder || app.recorder.on()) return;
+  S.autoRec = true;
+  app.recorder.start().catch(() => {});
+}
+function autoRecordStop(s) {
+  if (s.autoRec && app.recorder && app.recorder.on()) app.recorder.stop();
+}
+
 function showArrival() {
   const a = S.dom.arrive;
   clear(a).append(h("div.fm-arrivecard", ico("flag"),
@@ -292,6 +308,7 @@ export function stopNavigation({ quiet = false } = {}) {
   extra.navStop(s);
   s.off.forEach((f) => f());
   if (s.sim) { s.sim.stop(); Loc.stopSimulation(); }
+  autoRecordStop(s);
   Voice.stop();
   keepAwake(false, "nav");
   s.dom.root.remove();

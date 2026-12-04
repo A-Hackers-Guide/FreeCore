@@ -181,6 +181,8 @@ function buzz(pattern) {
 }
 // Distinct patterns so you can feel which way to turn (wrist / pocket).
 export function turnHaptic(step, prio) {
+  // Browsers refuse (and log) vibration before the first tap on the page.
+  if (typeof navigator !== "undefined" && navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
   const mod = (step && step.modifier) || "";
   if (/left/.test(mod)) buzz(prio >= 2 ? [140, 90, 140, 90, 140] : [140, 90, 140]);
   else if (/right/.test(mod)) buzz(prio >= 2 ? [60, 50, 60, 50, 60, 50, 60] : [60, 50, 60, 50, 60]);

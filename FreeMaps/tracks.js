@@ -152,6 +152,8 @@ function renderPill() {
   clear(R.pill).append(h("i.fm-recdot"), h("span", R.paused ? "Paused" : "REC"), h("b", distText(st.distance)), h("span", fmt.time(elapsed())));
 }
 
+// Used by navigation's "record trips while navigating".
+app.recorder = { on: () => R.on, start: () => startRecording(), stop: () => stopRecording() };
 export function recorderMenuItem() {
   return R.on ? { label: "Stop recording…", icon: "stop", onclick: stopRecording } : { label: "Record a trip", icon: "record", onclick: startRecording };
 }

@@ -1,7 +1,8 @@
 // Position + heading sources. Real GPS (watchPosition) and the drive
 // simulator both come out of the same "position" event, so navigation and
 // the trip recorder can't tell them apart.
-import { haversine, bearing, normDeg, angleDiff } from "./geo.js";
+import { normDeg, angleDiff } from "./geo.js";
+import { filterFix } from "./gpsfilter.js";
 
 const listeners = {};
 const emit = (t, e) => (listeners[t] || []).slice().forEach((f) => f(e));
@@ -40,6 +41,7 @@ export const Loc = {
     });
   },
   stop() {
+    this._filter = {};
     if (this._id != null) navigator.geolocation.clearWatch(this._id);
     this._id = null; this.watching = false;
     emit("state", { watching: false });
@@ -50,16 +52,18 @@ export const Loc = {
     const p = { lon: c.longitude, lat: c.latitude, accuracy: c.accuracy, altitude: c.altitude, speed: c.speed, heading: c.heading, timestamp: pos.timestamp || Date.now(), simulated: false };
     this._accept(p);
   },
-  _accept(p) {
+  _accept(raw) {
     const prev = this.last;
-    // Derive speed/heading when the device doesn't report them.
-    if (prev && p.timestamp > prev.timestamp) {
-      const d = haversine([prev.lon, prev.lat], [p.lon, p.lat]), dt = (p.timestamp - prev.timestamp) / 1000;
-      if ((p.speed == null || isNaN(p.speed)) && dt > 0 && dt < 30) p.speed = d / dt;
-      if ((p.heading == null || isNaN(p.heading)) && d > Math.max(3, (p.accuracy || 10) * 0.3)) p.heading = bearing([prev.lon, prev.lat], [p.lon, p.lat]);
-      if ((p.heading == null || isNaN(p.heading)) && prev.heading != null) p.heading = prev.heading;
+    // Jitter filter: drops duplicates, out-of-order and impossible fixes, and a
+    // poor fix right after a good one; derives speed / heading the device didn't send.
+    const r = filterFix(prev, raw, (this._filter ||= {}));
+    this.rejected = r.ok ? 0 : (this.rejected || 0) + 1;
+    if (!r.ok) {
+      // Never leave a waiting caller hanging: after a few rejects, take the fix anyway.
+      if (r.reason === "invalid" || this.rejected < 4 || !prev) return;
+      r.fix = { ...raw }; this._filter = {};
     }
-    if (p.heading != null && isNaN(p.heading)) p.heading = null;
+    const p = r.fix;
     this.error = null;
     this.last = p;
     emit("position", p);

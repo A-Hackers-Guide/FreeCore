@@ -2,7 +2,7 @@
 // markers on the map, the "All saved places" screen with search and label
 // filters, import (GeoJSON, GPX/KML waypoints, Google Takeout JSON/CSV) and
 // export (GeoJSON, CSV, GPX, KML with a folder per list).
-import { h, clear, dialog, confirmDialog, promptDialog, menu, toast, downloadBlob, pickFiles, debounce, persistStorage } from "../core/core.js";
+import { h, clear, dialog, confirmDialog, promptDialog, menu, toast, downloadBlob, pickFiles, debounce, persistStorage, throttle } from "../core/core.js";
 import * as data from "./data.js";
 import * as api from "./api.js";
 import { Loc } from "./location.js";
@@ -11,6 +11,8 @@ import { app, ico, ibtn, header, errorBox, loadingBox, poiMarker, distText } fro
 import { setDirections } from "./directions.js";
 import { shareSheet } from "./share.js";
 import { encodeList, decodeList, LINK_MAX } from "./listshare.js";
+import { clusterPoints, clusterBounds, pageSlice } from "./cluster.js";
+import { addReminder } from "./reminders.js";
 import { normLabels, labelCounts, filterSaved, isTakeoutJSON, parseTakeoutJSON, parsePlacesCSV, parseWaypointsXML, placesToCSV, placesToKML } from "./placesio.js";
 
 const placeId = (p) => p.osm ? "osm:" + p.osm : "saved:" + p.id;
@@ -22,24 +24,79 @@ function openSaved(p) {
 
 /* ------------------------------------------------ markers */
 let savedMarkers = [];
+// Up to CLUSTER_AT places every marker is on the map; above that (big
+// imports) only places in view get markers, grouped into numbered clusters.
+export const CLUSTER_AT = 150;
 export function initSavedMarkers() {
-  const render = async () => {
-    savedMarkers.forEach((m) => m.remove()); savedMarkers = [];
-    if (!app.store.get("showSaved", true)) return;
-    const [places, lists] = await Promise.all([data.getPlaces(), data.getLists()]);
-    const L = Object.fromEntries(lists.map((l) => [l.id, l]));
-    for (const p of places) {
-      const l = L[p.list];
-      const icon = p.kind === "home" ? "home" : p.kind === "work" ? "work" : l ? l.icon : "star";
-      const color = p.kind ? "#2f6fed" : l ? l.color : "#e8a317";
-      const el = poiMarker(icon, { title: p.kind ? (p.kind === "home" ? "Home" : "Work") + ": " + p.name : p.name, color, small: true, onclick: () => openSaved(p) });
-      el.classList.add("fm-saved");
-      savedMarkers.push(app.map.addMarker({ lon: p.lon, lat: p.lat, el, z: 1 }));
-    }
+  let places = [], L = {}, single = [];
+  const clearAll = () => { savedMarkers.forEach((m) => m.remove()); savedMarkers = []; };
+  const placeMark = (p) => {
+    const l = L[p.list];
+    const icon = p.kind === "home" ? "home" : p.kind === "work" ? "work" : l ? l.icon : "star";
+    const color = p.kind ? "#2f6fed" : l ? l.color : "#e8a317";
+    const el = poiMarker(icon, { title: p.kind ? (p.kind === "home" ? "Home" : "Work") + ": " + p.name : p.name, color, small: true, onclick: () => openSaved(p) });
+    el.classList.add("fm-saved");
+    return app.map.addMarker({ lon: p.lon, lat: p.lat, el, z: 1 });
   };
+  const clusterMark = (c) => {
+    const el = h("button.fm-cluster", { type: "button", dataset: { interactive: "1" }, title: `${c.count} saved places`, "aria-label": `${c.count} saved places here. Zoom in`,
+      style: { "--size": Math.round(30 + Math.min(18, Math.log2(c.count) * 3)) + "px" },
+      onclick: () => {
+        const b = clusterBounds(c.items);
+        if (b[2] - b[0] < 1e-5 && b[3] - b[1] < 1e-5) menu(el, c.items.slice(0, 20).map((p) => ({ label: p.name, icon: "place", onclick: () => openSaved(p) })));
+        else app.fitBounds(b, Math.min(19, app.map.zoom + 3));
+      } }, h("b", c.count > 999 ? Math.round(c.count / 100) / 10 + "k" : String(c.count)));
+    return app.map.addMarker({ lon: c.lon, lat: c.lat, el, z: 1 });
+  };
+  const draw = () => {
+    clearAll();
+    if (!app.store.get("showSaved", true)) return;
+    if (single.length <= CLUSTER_AT) { for (const p of places) savedMarkers.push(placeMark(p)); return; }
+    for (const p of places) if (p.kind) savedMarkers.push(placeMark(p));
+    for (const c of clusterPoints(single, { zoom: app.map.zoom, bounds: app.map.getBounds() })) savedMarkers.push(c.count === 1 ? placeMark(c.items[0]) : clusterMark(c));
+  };
+  const render = async () => {
+    const [ps, lists] = await Promise.all([data.getPlaces(), data.getLists()]);
+    places = ps; L = Object.fromEntries(lists.map((l) => [l.id, l])); single = ps.filter((p) => !p.kind);
+    draw();
+  };
+  const onMove = throttle(() => { if (single.length > CLUSTER_AT) draw(); }, 250);
+  app.map.on("moveend", onMove);
   data.onData((w) => { if (w === "places" || w === "lists") render(); });
   app.store.on("showSaved", render);
   render();
+}
+
+// A long list rendered a page at a time (200 rows, then "Show more"), so
+// thousands of imported places don't freeze the phone.
+function pagedList(items, row, { shown = 0, onMore, page = 200 } = {}) {
+  const list = h("div.list");
+  const more = h("button.btn.ghost.block.fm-showmore", { type: "button" });
+  let n = 0;
+  const add = (upto) => {
+    const { items: part, more: left } = pageSlice(items, upto, page);
+    for (let i = n; i < part.length; i++) {
+      const el = row(part[i]);
+      // Clickable rows open with Enter / Space too (keyboard, remote, gamepad A).
+      if (el.classList.contains("clickable") && !el.hasAttribute("tabindex")) {
+        el.tabIndex = 0;
+        el.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); el.click(); } });
+      }
+      list.append(el);
+    }
+    n = part.length;
+    more.hidden = left <= 0;
+    more.textContent = `Show ${Math.min(page, left)} more (${left} left)`;
+  };
+  more.onclick = () => {
+    const first = n;
+    add(n + page);
+    onMore && onMore(n);
+    const f = list.children[first];
+    if (f) f.focus();
+  };
+  add(shown);
+  return h("div.fm-paged", list, more);
 }
 
 /* ------------------------------------------------ pick a place (for Home / Work) */
@@ -231,7 +288,7 @@ async function takeoutHelp() {
 export function savedListView(params, query, isCurrent) {
   app.view("saved", "half");
   const node = h("div", loadingBox());
-  let fitted = false;
+  let fitted = false, shownN = 0;
   const render = async () => {
     const [places, lists] = await Promise.all([data.getPlaces(), data.getLists()]);
     if (!isCurrent()) return;
@@ -251,16 +308,15 @@ export function savedListView(params, query, isCurrent) {
     ]);
     clear(node).append(
       header(l.name, { back: () => app.go("/saved"), sub: `${items.length} place${items.length === 1 ? "" : "s"}`, actions: [ibtn("more", "List options", listMenu)] }),
-      items.length ? h("div.list", items.map((p) => h("div.item.clickable", { onclick: (e) => { if (!e.target.closest(".icon-btn")) openSaved(p); } },
+      items.length ? pagedList(items, (p) => h("div.item.clickable", { onclick: (e) => { if (!e.target.closest(".icon-btn")) openSaved(p); } },
         h("span.thumb", { style: { background: l.color } }, h("span.fm-white", ico(l.icon))),
         h("span.meta", h("span.title", p.name), h("span.sub", [p.address || formatLatLon(p.lat, p.lon), me ? distText(haversine(me, [p.lon, p.lat])) : null].filter(Boolean).join(" · ")),
           (p.labels || []).length ? h("span.fm-labelline.small", ico("label"), p.labels.join(", ")) : null),
-        ibtn("more", "Place options", (e) => placeMenu(e, p, lists))))) :
+        ibtn("more", "Place options", (e) => placeMenu(e, p, lists))), { shown: shownN, onMore: (n) => { shownN = n; } }) :
         h("div.empty", ico(l.icon), h("h3", "No places yet"), h("p", "Open a place and tap Save to add it to this list.")));
     if (items.length && !fitted) {
       fitted = true;
-      const lons = items.map((p) => p.lon), lats = items.map((p) => p.lat);
-      app.fitBounds([Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)], 16);
+      app.fitBounds(clusterBounds(items), 16);
     }
   };
   const off = data.onData(() => render());
@@ -327,6 +383,7 @@ function placeMenu(e, p, lists) {
     { label: "Rename", icon: "edit", onclick: async () => { const n = await promptDialog("Rename place", { value: p.name }); if (n && n.trim()) data.savePlace({ ...p, name: n.trim() }); } },
     { label: "Edit note", icon: "edit", onclick: async () => { const n = await promptDialog("Note", { value: p.note || "" }); if (n != null) data.savePlace({ ...p, note: n.trim() }); } },
     { label: (p.labels || []).length ? "Labels: " + p.labels.join(", ") : "Add labels…", icon: "label", onclick: () => labelsDialog(p) },
+    { label: "Remind me when I'm nearby…", icon: "bell", onclick: () => addReminder(p) },
     ...lists.filter((l) => l.id !== p.list).map((l) => ({ label: "Move to " + l.name, icon: l.icon, onclick: () => data.savePlace({ ...p, list: l.id }) })),
     { label: "Delete", icon: "delete", danger: true, onclick: async () => { await data.deletePlace(p.id); toast("Deleted", { action: "Undo", onAction: () => data.savePlace(p) }); } },
   ]);
@@ -406,12 +463,11 @@ export function placesView(params, query, isCurrent) {
     clearMarks();
     clear(listEl);
     if (!shown.length) { listEl.append(h("div.empty", ico("search"), h("h3", all.length ? "Nothing matches" : "No saved places yet"), h("p", all.length ? "Try another word, label or list." : "Open a place and tap Save, or import your places from Google Takeout, GPX or KML."))); return; }
-    const top = shown.slice(0, 300);
-    for (const p of top.slice(0, 150)) {
+    for (const p of shown.slice(0, 150)) {
       const l = L[p.list];
       marks.push(app.map.addMarker({ lon: p.lon, lat: p.lat, z: 2, el: poiMarker(l ? l.icon : "star", { title: p.name, small: true, color: l ? l.color : undefined, onclick: () => openSaved(p) }) }));
     }
-    listEl.append(h("div.list", top.map((p) => {
+    listEl.append(pagedList(shown, (p) => {
       const l = L[p.list];
       return h("div.item.clickable", { onclick: (e) => { if (!e.target.closest(".icon-btn")) openSaved(p); } },
         h("span.thumb", { style: { background: l ? l.color : "#6b7280" } }, h("span.fm-white", ico(l ? l.icon : "place"))),
@@ -419,9 +475,9 @@ export function placesView(params, query, isCurrent) {
           h("span.sub", [l ? l.name : null, p.address || null, F.sort === "near" ? distText(haversine(near, [p.lon, p.lat])) : null].filter(Boolean).join(" · ")),
           (p.labels || []).length ? h("span.fm-labelline.small", ico("label"), p.labels.join(", ")) : null),
         ibtn("more", "Place options", (e) => placeMenu(e, p, lists)));
-    })), shown.length > 300 ? h("p.muted.small.fm-hint", `Showing 300 of ${shown.length}. Search or filter to narrow it down.`) : null);
+    }, { shown: F.shownN, onMore: (n) => { F.shownN = n; } }), shown.length > 150 ? h("p.muted.small.fm-hint", `The map shows the first 150 of ${shown.length}. Search or filter to narrow it down.`) : null);
   };
-  search.addEventListener("input", debounce(() => { F.q = search.value.trim(); sync(); render(); }, 150));
+  search.addEventListener("input", debounce(() => { F.q = search.value.trim(); F.shownN = 0; sync(); render(); }, 150));
   const load = async () => {
     try { [all, lists] = await Promise.all([data.getPlaces(), data.getLists()]); render(); }
     catch (e) { if (isCurrent()) clear(listEl).append(errorBox("Couldn't read your saved places. " + (e.message || ""))); }

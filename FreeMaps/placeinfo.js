@@ -9,6 +9,7 @@ import { app, ico, ibtn, copyText, errorBox, loadingBox, distText, lineBadge } f
 import { weatherCard } from "./weather.js";
 import { rainNote } from "./radar.js";
 import { travelBox, isCityLike } from "./travel.js";
+import { stopLinesBox } from "./stoplines.js";
 
 const isStop = (p) => {
   const t = p.tags || {};
@@ -28,10 +29,12 @@ export function coordFormats(lat, lon) {
   return h("div.fm-coords", rows.map(([k, v]) => h("div.fm-coordrow", h("span.muted.small", k), h("span.mono.grow", v), ibtn("copy", "Copy " + k, () => copyText(v, k + " copied"), "sm"))));
 }
 
+export { isStop };
 export function placeExtras(p) {
   const el = h("div.fm-extras");
   const wikiBox = h("div");
   const depBox = h("div");
+  const linesBox = h("div");
   let wikiKey = null, depLoaded = false;
   const details = (title, iconName, load) => {
     const d = h("details.fm-more", h("summary", ico(iconName), h("span", title)));
@@ -42,7 +45,7 @@ export function placeExtras(p) {
   };
   el.append(
     h("div.fm-sec", "Weather"), weatherCard(p.lat, p.lon, p.pin ? "" : p.name), rainNote(p.lat, p.lon),
-    depBox, wikiBox,
+    depBox, linesBox, wikiBox,
     isCityLike(p) ? travelBox(p) : details("Local time and country", "guide", (box) => box.append(travelBox(p))),
     details("Photos nearby", "camera", (box) => photos(box, p)),
     details("Street-level imagery", "visibility", (box) => street(box, p)),
@@ -62,7 +65,7 @@ export function placeExtras(p) {
           h("a.small", { href: s.url, target: "_blank", rel: "noopener" }, "Read more on Wikipedia")));
       }).catch(() => clear(wikiBox));
     }
-    if (!depLoaded && isStop(p)) { depLoaded = true; departuresBox(depBox, p.lat, p.lon, p.name); }
+    if (!depLoaded && isStop(p)) { depLoaded = true; departuresBox(depBox, p.lat, p.lon, p.name); linesBox.append(stopLinesBox(p)); }
   };
   update();
   return { el, update };

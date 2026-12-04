@@ -150,9 +150,10 @@ function nominatim(path, params, signal) {
   return p;
 }
 
-export async function search(q, { viewbox, signal } = {}) {
+// bounded: only results inside viewbox ("search this area").
+export async function search(q, { viewbox, bounded = false, signal } = {}) {
   try {
-    const j = await nominatim("/search", { format: "jsonv2", q, limit: 15, addressdetails: 1, extratags: 1, viewbox: viewbox ? viewbox.join(",") : null }, signal);
+    const j = await nominatim("/search", { format: "jsonv2", q, limit: 15, addressdetails: 1, extratags: 1, viewbox: viewbox ? viewbox.join(",") : null, bounded: bounded && viewbox ? 1 : null }, signal);
     return j.map(placeFromNominatim);
   } catch (e) { throw explain(e, "search"); }
 }
@@ -370,15 +371,16 @@ export function normalizeRoute(r, mode = "car") {
 // points: [[lon, lat], ...] (2..20). Returns an array of routes (first = best).
 // Valhalla first (it honours avoid options and has more profiles); OSRM if
 // Valhalla is down. Each route gets .source and, after a fallback, .fallback.
-export async function route(mode, points, { alternatives = true, bearing = null, avoid = [], signal } = {}) {
+// exclude: [[lon, lat], ...] spots to keep away from ("avoid this road here").
+export async function route(mode, points, { alternatives = true, bearing = null, avoid = [], exclude = [], signal } = {}) {
   const M = MODES[mode] || MODES.car;
   try {
-    return await valhallaRoute(M, points, { alternatives, bearing, avoid, signal });
+    return await valhallaRoute(M, points, { alternatives, bearing, avoid, exclude, signal });
   } catch (e) {
     if (e.name === "AbortError") throw e;
     if (e.final || !M.osrm) throw e; // a real "no route" answer: don't hide it behind the fallback
     const routes = await osrmRoute(M.osrm, points, { alternatives, bearing, signal });
-    routes.forEach((r) => { r.mode = mode; r.fallback = true; r.ignoredAvoid = avoid.length > 0; });
+    routes.forEach((r) => { r.mode = mode; r.fallback = true; r.ignoredAvoid = avoid.length > 0 || exclude.length > 0; });
     return routes;
   }
 }
@@ -393,7 +395,12 @@ function valhallaCosting(M, avoid) {
   if (M.valhalla === "bicycle") o.bicycle_type = "Hybrid";
   return o;
 }
-async function valhallaRoute(M, points, { alternatives, bearing, avoid, signal }) {
+// Valhalla's exclude_locations: each spot removes the nearest road edges from the search.
+export function excludeLocations(list) {
+  return (list || []).filter((p) => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])).slice(0, 10)
+    .map(([lon, lat]) => ({ lat: +(+lat).toFixed(6), lon: +(+lon).toFixed(6) }));
+}
+async function valhallaRoute(M, points, { alternatives, bearing, avoid, exclude = [], signal }) {
   const locations = points.map(([lon, lat], i) => {
     const l = { lat: +(+lat).toFixed(6), lon: +(+lon).toFixed(6) };
     if (i === 0 && bearing != null && isFinite(bearing)) { l.heading = Math.round(bearing) % 360; l.heading_tolerance = 60; }
@@ -401,6 +408,8 @@ async function valhallaRoute(M, points, { alternatives, bearing, avoid, signal }
   });
   const req = { locations, costing: M.valhalla, costing_options: { [M.valhalla]: valhallaCosting(M, avoid) }, format: "osrm", shape_format: "geojson",
     alternates: alternatives && points.length === 2 ? 2 : 0, units: "kilometers", language: "en-US", directions_options: { units: "kilometers" } };
+  const ex = excludeLocations(exclude);
+  if (ex.length) req.exclude_locations = ex;
   let j, status = 0;
   try {
     const r = await fetch(VALHALLA + "/route?json=" + encodeURIComponent(JSON.stringify(req)), { signal });
@@ -413,7 +422,7 @@ async function valhallaRoute(M, points, { alternatives, bearing, avoid, signal }
   // 442/443 = no path; 171/170/158 = point too far from a road; 154 = over the distance limit
   const code = j.error_code || 0;
   if (j.code === "NoRoute" || code === 442 || code === 443 || /no path|impossible route/i.test(msg))
-    throw new ApiError(avoid.length ? "No route found with these avoid options. Try allowing tolls, motorways or ferries." : "No route found between these places with this mode of travel.", { retryable: false, final: true });
+    throw new ApiError(avoid.length || ex.length ? "No route found with these avoid options. Try allowing tolls, motorways or ferries" + (ex.length ? ", or clear the spots you chose to avoid." : ".") : "No route found between these places with this mode of travel.", { retryable: false, final: true });
   if (code === 170 || code === 171 || /no suitable edges/i.test(msg))
     throw new ApiError("One of the points is too far from any road or path. Try a point closer to a road.", { retryable: false, final: true });
   if (code === 154 || /exceeds the max/i.test(msg)) throw new ApiError("This route is too long for this travel mode on the free routing server.", { retryable: false });

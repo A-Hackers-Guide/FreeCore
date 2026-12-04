@@ -2,10 +2,23 @@
 // it snaps them to the route, tracks the current step, decides what to
 // announce and when to re-route. Voice and simulation helpers at the bottom.
 import { snapToLine, pointAlong, haversine, spokenDistance, wayName } from "./geo.js";
+import { wrongWay } from "./gpsfilter.js";
 
 export const OFF_ROUTE_M = 40;       // further than this from the line counts as off route
 export const OFF_ROUTE_MS = 4000;    // ...for at least this long
 export const REROUTE_GAP_MS = 12000; // never re-route more often than this
+export const REROUTE_MAX_GAP_MS = 60000; // ...and back off to this after failures
+export const POOR_FIX_M = 100;       // fixes worse than this can't put us off route
+export const BACK_JITTER_M = 30;     // small backward moves along the route are GPS noise
+export const WRONG_WAY_FIXES = 3;    // fixes heading against the route before we re-route
+// Seconds between deciding to speak and the driver hearing the key words
+// (speech start-up + the words before the distance + GPS lag). Prompts are
+// timed against where you'll be then, not where the last fix was.
+export const VOICE_LAG_S = 1.5;
+// Which prompts each verbosity level keeps: "full" everything, "turns" no
+// early far-away and "continue for" prompts, "minimal" only the last two.
+export const VERBOSITY = { full: ["far", "mid", "near", "now", "continue"], turns: ["mid", "near", "now"], minimal: ["near", "now"] };
+export const rerouteGap = (fails) => Math.min(REROUTE_MAX_GAP_MS, REROUTE_GAP_MS * 2 ** Math.max(0, fails || 0));
 
 // Announcement distances for a speed in m/s ("far" only at road speeds).
 export function thresholds(speed) {
@@ -31,7 +44,12 @@ export class NavEngine {
     this.arrived = false;
     this.speedAvg = null;
     this.state = null;
+    this.rerouteFails = 0;
+    this.wrongCount = 0;
   }
+  // Still away from the route? (a re-route that comes back after we found our way again is dropped)
+  stillOff() { return !!this.offSince || this.wrongCount >= WRONG_WAY_FIXES; }
+  verbosity() { const v = this.opts.verbosity ? this.opts.verbosity() : "full"; return VERBOSITY[v] || VERBOSITY.full; }
   setRoute(route, initial = false) {
     this.route = route;
     this.lastIdx = 0;
@@ -76,15 +94,24 @@ export class NavEngine {
       if (g.dist < snap.dist - 10) snap = g;
     }
     const tol = Math.max(OFF_ROUTE_M, Math.min(pos.accuracy || 0, 80));
-    const onRoute = snap.dist <= tol;
+    const poor = (pos.accuracy || 0) > POOR_FIX_M;
+    // Driving against the route direction for a few fixes counts as off route (missed a U-turn).
+    const brgHere = pointAlong(r.coords, r.cum, snap.along, snap.index).bearing;
+    if (snap.dist <= tol && wrongWay(pos.heading, brgHere, spd ?? speed)) this.wrongCount++; else if (snap.dist <= tol) this.wrongCount = 0;
+    const wrong = this.wrongCount >= WRONG_WAY_FIXES;
+    // A poor fix can't take us off the route (urban canyons, tunnels): keep the last state.
+    const onRoute = poor ? (this.offSince === 0 || snap.dist <= tol) && !wrong : snap.dist <= tol && !wrong;
     if (onRoute) {
-      this.lastIdx = snap.index; this.lastAlong = snap.along;
+      // Small steps backwards along the line are jitter: hold position instead of re-announcing.
+      const back = this.lastAlong - snap.along;
+      if (back > 0 && back < Math.max(BACK_JITTER_M, Math.min(pos.accuracy || 0, 60)) && !poor) { /* keep lastAlong / lastIdx */ }
+      else if (!poor || snap.dist <= tol) { this.lastIdx = snap.index; this.lastAlong = snap.along; }
       this.offSince = 0; this.offCount = 0;
-    } else {
+    } else if (!poor || wrong) {
       if (!this.offSince) this.offSince = now;
       this.offCount++;
     }
-    const along = onRoute ? snap.along : this.lastAlong;
+    const along = this.lastAlong;
     const total = r.cum[r.cum.length - 1];
     const i = this.stepAt(along);
     const stepChanged = i !== this.stepIdx;
@@ -128,34 +155,42 @@ export class NavEngine {
         this.say(s + ".", 2);
         if (nk >= 0) this.markAbove(nk, distToNext, speed);
       } else if (onRoute && next) {
-        this.announce(nk, next, distToNext, speed, nextNext, gapToNextNext);
+        this.announce(nk, next, Math.max(0, distToNext - speed * VOICE_LAG_S), speed, nextNext, gapToNextNext);
         if (stepChanged && distToNext > thresholdsFor(speed).continueAt && !this.continueSaid.has(i)) {
           this.continueSaid.add(i);
           const way = wayName(cur);
-          this.say(`Continue${way ? " on " + way : ""} for ${spokenDistance(distToNext, this.units())}.`, 1);
+          if (this.verbosity().includes("continue")) this.say(`Continue${way ? " on " + way : ""} for ${spokenDistance(distToNext, this.units())}.`, 1);
         }
       }
     }
 
     // Re-routing.
-    let wantReroute = false;
-    if (!onRoute && !this.arrived && this.offSince && now - this.offSince >= OFF_ROUTE_MS && this.offCount >= 2 &&
-        now - this.lastReroute >= REROUTE_GAP_MS && !this.rerouting && this.opts.reroute) {
-      wantReroute = true;
-      this.lastReroute = now;
-      this.rerouting = true;
-      this.say("Rerouting.", 2);
-      Promise.resolve(this.opts.reroute(pos, this)).then((nr) => {
-        if (nr) { this.setRoute(nr); this.offSince = 0; this.offCount = 0; }
-      }).catch(() => {}).finally(() => { this.rerouting = false; });
+    let wantReroute = false, offline = false;
+    const offFor = this.offSince ? now - this.offSince : 0;
+    if (!onRoute && !this.arrived && this.offSince && offFor >= (wrong ? 0 : OFF_ROUTE_MS) && this.offCount >= 2 &&
+        now - this.lastReroute >= rerouteGap(this.rerouteFails) && !this.rerouting && this.opts.reroute) {
+      if (this.opts.online && !this.opts.online()) {
+        // No network: say it once, then keep guiding back to the old line.
+        offline = true;
+        if (!this.offlineSaid) { this.offlineSaid = true; this.say("You're off the route, and there's no connection to plan a new one. Head back to the route.", 2); }
+      } else {
+        wantReroute = true;
+        this.lastReroute = now;
+        this.rerouting = true;
+        this.say(wrong ? "Make a U-turn when possible. Rerouting." : "Rerouting.", 2);
+        Promise.resolve(this.opts.reroute(pos, this)).then((nr) => {
+          if (nr) { this.setRoute(nr); this.offSince = 0; this.offCount = 0; this.wrongCount = 0; this.rerouteFails = 0; this.offlineSaid = false; }
+          else if (this.stillOff()) this.rerouteFails++;
+        }).catch(() => { this.rerouteFails++; }).finally(() => { this.rerouting = false; });
+      }
     }
 
     const at = pointAlong(r.coords, r.cum, along, this.lastIdx);
     this.state = {
-      onRoute, offBy: snap.dist, snapped: onRoute ? snap.point : p, routeBearing: at.bearing, along, total,
+      onRoute, offBy: snap.dist, snapped: onRoute ? at.point : p, routeBearing: at.bearing, along, total,
       stepIndex: i, step: cur, next, nextIndex: nk, nextNext, gapToNextNext, distToNext,
       remainingDist, remainingTime, eta: new Date(now + remainingTime * 1000),
-      speed: spd ?? speed, arrived: this.arrived, justArrived, rerouting: this.rerouting, wantReroute, leg,
+      speed: spd ?? speed, arrived: this.arrived, justArrived, rerouting: this.rerouting, wantReroute, leg, wrongWay: wrong, offline, poorFix: poor,
     };
     return this.state;
   }
@@ -181,6 +216,8 @@ export class NavEngine {
     else if (dist <= t.mid) level = "mid";
     else if (t.far && dist <= t.far && dist > t.mid * 1.5) level = "far";
     if (!level || set.has(level)) return;
+    // Levels the user turned off still count as said (so a lower one isn't skipped as "repeat").
+    if (!this.verbosity().includes(level)) { set.add(level); return; }
     // Don't repeat ourselves when two levels fall close together on short steps.
     if (level === "near" && set.lastDist != null && set.lastDist - dist < t.near) { set.add("near"); return; }
     set.lastDist = dist;
@@ -263,14 +300,24 @@ export const Voice = {
     return vs.find((v) => v.lang && v.lang.toLowerCase() === lang && /^en/.test(v.lang.toLowerCase())) ||
       vs.find((v) => v.lang && v.lang.toLowerCase().startsWith("en") && v.default) || vs.find((v) => v.lang && v.lang.toLowerCase().startsWith("en")) || null;
   },
+  rate: 1,
+  pending: 0,
   speak(text, prio = 1, force = false) {
     if ((!this.enabled && !force) || !this.supported || !text) return;
-    if (prio >= 2) speechSynthesis.cancel();
+    // Urgent prompts cut in; a routine one is dropped when two are already
+    // waiting (it would be heard too late to be right).
+    if (prio >= 2) { speechSynthesis.cancel(); this.pending = 0; }
+    else if (this.pending >= 2) return;
     const u = new SpeechSynthesisUtterance(text);
     const v = this.pick();
     if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "en-US";
-    u.rate = 1; u.pitch = 1;
+    u.rate = Math.min(1.6, Math.max(0.6, +this.rate || 1)); u.pitch = 1;
+    this.pending++;
+    const done = () => { this.pending = Math.max(0, this.pending - 1); };
+    u.onend = done; u.onerror = done;
+    // Some engines stay paused after the tab was in the background.
+    try { if (speechSynthesis.paused) speechSynthesis.resume(); } catch {}
     speechSynthesis.speak(u);
   },
-  stop() { if (this.supported) speechSynthesis.cancel(); },
+  stop() { if (this.supported) speechSynthesis.cancel(); this.pending = 0; },
 };
