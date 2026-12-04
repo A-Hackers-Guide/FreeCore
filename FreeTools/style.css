@@ -845,7 +845,10 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .ckx-hiit > .small.muted { text-align: center; }
 .ckx-hbtns { justify-content: center; gap: 10px; }
 .ckx-hbtns .btn { flex: 1 1 0; max-width: 200px; }
-.ckx-x { font-weight: 700; padding-left: 2px; }
+.ckx-pair { display: inline-flex; gap: 2px; align-items: stretch; }
+.ckx-pair > .chip:first-child { border-top-right-radius: 4px; border-bottom-right-radius: 4px; }
+.ckx-x { font-weight: 700; min-width: 2.2em; justify-content: center; border-top-left-radius: 4px; border-bottom-left-radius: 4px; }
+.exif-map-note { flex-basis: 100%; font-weight: 400; }
 :root[data-form="tv"] .ckx-hface { width: 420px; }
 
 /* chess clock */

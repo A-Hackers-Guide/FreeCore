@@ -273,7 +273,8 @@ export function exif(ctx) {
         h("div.exif-head", h("img.exif-thumb", { src: url, alt: "" }), h("div.grow", h("h3", f.name), h("div.small.muted", `${info.type.toUpperCase()} · ${fmt.bytes(f.size)} · ${info.blocks.map((b) => b.kind).join(", ") || "no metadata found"}`),
           sensitive.length ? h("p.warn-text", `Contains: ${sensitive.join(", ")}`) : h("p.good", "No location or camera details found."))),
         info.gps ? h("div.gps", ic("place"), `Taken at ${info.gps.lat.toFixed(6)}, ${info.gps.lon.toFixed(6)}`, info.gps.alt != null ? ` · ${Math.round(info.gps.alt)} m` : "",
-          h("a.btn.ghost.sm", { href: `https://www.openstreetmap.org/?mlat=${info.gps.lat}&mlon=${info.gps.lon}#map=16/${info.gps.lat}/${info.gps.lon}`, target: "_blank", rel: "noopener noreferrer" }, "Show on map")) : null,
+          h("a.btn.ghost.sm", { href: `https://www.openstreetmap.org/?mlat=${info.gps.lat}&mlon=${info.gps.lon}#map=16/${info.gps.lat}/${info.gps.lon}`, target: "_blank", rel: "noopener noreferrer", "aria-describedby": "exif-map-note" }, "Show on map"),
+          h("span.small.muted.exif-map-note", { id: "exif-map-note" }, "Opens this location on an external map site (openstreetmap.org).")) : null,
         tags.length ? h("details", h("summary", `${tags.length} details`), h("div.kvs.kvs-grid", tags.map(([k, v]) => kv(k.replace(/([a-z])([A-Z])/g, "$1 $2"), describeTag(k, v))))) : null,
         info.blocks.filter((b) => b.text).map((b) => h("details", h("summary", b.kind), h("pre.code.small", b.text.slice(0, 4000)))),
         h("div.row.wrap", btn("delete", "Remove metadata & download", clean, "primary"))));

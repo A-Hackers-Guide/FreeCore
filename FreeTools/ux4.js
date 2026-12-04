@@ -6,7 +6,7 @@
 // tests/ux4.test.mjs.
 
 // Tools whose inputs may be secret: never put them in links or on-device input history.
-export const NO_STATE = new Set(["password", "pwcheck", "jwt", "jwtsign", "totp", "clipboard", "snippets", "qr", "recipe", "pdfsign", "ciphers"]);
+export const NO_STATE = new Set(["password", "pwcheck", "jwt", "jwtsign", "totp", "clipboard", "snippets", "qr", "recipe", "pdfsign", "ciphers", "checkdigit", "secretsanta"]);
 const SKIP_TYPES = new Set(["password", "file", "hidden", "button", "submit", "reset", "image"]);
 
 // A stable key for a form field: tag, type and its label, plus how many came before it.

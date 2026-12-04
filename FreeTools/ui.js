@@ -208,3 +208,24 @@ export function table(rows, { cls = "" } = {}) {
 }
 // Disclaimer line for health/finance estimates.
 export const disclaimer = (text) => h("p.small.muted.disclaimer", ic("info"), " ", text);
+
+/* -------------------------------------------- printable documents (round 6) */
+// A sandboxed preview of a generated HTML document (no scripts; its own CSP blocks network loads).
+export function docFrame(label = "Preview") {
+  const f = h("iframe.r6-doc", { title: label, sandbox: "allow-same-origin", tabindex: "0", loading: "lazy" });
+  f.set = (html) => { f.srcdoc = html; };
+  return f;
+}
+// Print a generated HTML document through a hidden sandboxed frame, so only the document prints.
+export function printHTML(html) {
+  const f = h("iframe", { title: "Print", sandbox: "allow-modals allow-same-origin", "aria-hidden": "true", tabindex: "-1", style: "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0" });
+  let done = false;
+  const cleanup = () => { if (!done) { done = true; setTimeout(() => f.remove(), 1000); } };
+  f.onload = () => {
+    try { f.contentWindow.addEventListener("afterprint", cleanup); f.contentWindow.focus(); f.contentWindow.print(); }
+    catch { toast("Printing isn't available here. Download the HTML and print it from there."); }
+    setTimeout(cleanup, 120000);
+  };
+  f.srcdoc = html;
+  document.body.append(f);
+}

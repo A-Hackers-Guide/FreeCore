@@ -643,6 +643,57 @@ export const TOOLS = [
     "Enter the picture's pixels and a DPI to get the print size and a table of common print sizes, or enter a print size to see the pixels it needs. 300 DPI is photo quality."),
   T("feelslike", "learn", "q5", "🌡", "Feels-like temperature", "Heat index, wind chill, dew point and humidity comfort.", "feels like temperature heat index wind chill dew point humidity apparent temperature weather comfort humid",
     "Enter the temperature, humidity and wind. Cold and windy uses wind chill, hot uses the heat index; the dew point shows how muggy it feels."),
+  /* ------------------------------------------------------- round 6: dev */
+  T("regexexplain", "dev", "r6dev", "(?:)", "Regex explainer", "A regular expression explained piece by piece, in plain English.", "regex regexp regular expression explain explainer meaning what does this regex mean pattern breakdown decode tokens groups lookahead",
+    "Paste a pattern (with or without /slashes/flags). Each part is listed with what it matches, indented inside its group. Add test text to see the matches."),
+  T("idinspect", "dev", "r6dev", "ID", "ID inspector & ULID", "What kind of ID it is and when it was made: UUID, ULID, ObjectId, snowflake.", "id inspector decode uuid ulid objectid snowflake id nanoid guid timestamp creation date version v1 v4 v7 generate ulid parse identifier",
+    "Paste an ID to see its type, version and the time it was created (for time-based IDs). Snowflake IDs count from a start date that depends on the service; pick the right one. Make fresh ULIDs and UUIDs below."),
+  T("specificity", "dev", "r6dev", "#.a", "CSS specificity", "Which CSS selector wins, with (id, class, type) scores.", "css specificity selector weight priority which rule wins cascade calculator id class element where is not has",
+    "Type selectors, one per line. Each gets its (IDs, classes, types) score; the strongest is highlighted. :where() counts zero, :is()/:not()/:has() count their strongest argument."),
+  T("htmljsx", "dev", "r6dev", "</>", "HTML to JSX", "Turn HTML into JSX: className, style objects, self-closing tags.", "html to jsx convert jsx component classname htmlfor style object self closing tags markup converter",
+    "Paste HTML. class becomes className, for becomes htmlFor, style strings become objects, empty tags close themselves and several top-level elements are wrapped in a fragment. Check the notes under the result."),
+  T("csvsql", "dev", "r6dev", "⇄SQL", "CSV ⇄ SQL", "CSV to CREATE TABLE and INSERT statements, or INSERTs back to CSV.", "csv to sql insert statements create table import database spreadsheet to sql sql to csv export rows convert",
+    "Paste CSV with a header row. Column types are guessed from the data (numbers with leading zeros stay text). Pick the quoting style and how many rows per INSERT. Switch direction to turn INSERT statements back into CSV."),
+  T("cssgrid", "dev", "r6dev", "▦", "CSS grid builder", "Design a CSS grid layout with named areas and copy the code.", "css grid layout generator builder template areas columns rows gap fr minmax repeat page layout",
+    "Type column and row sizes (fr, px, %, auto, minmax(), repeat()), the gaps and optionally area names, one row per line. The preview updates live; copy the CSS and HTML."),
+  T("svgpath", "dev", "r6dev", "M L", "SVG path editor", "Preview, measure, move, scale and tidy SVG path data.", "svg path d attribute editor viewer preview absolute relative convert scale translate bounding box optimise icon",
+    "Paste a path's d attribute. See it drawn with its size and bounding box, switch between absolute and relative commands, round the numbers, move or scale it, then copy the path or a complete SVG."),
+  T("checkdigit", "dev", "r6dev", "✓#", "Check digit validator", "Check ISBN, EAN/UPC barcodes, ISSN, IBAN and Luhn numbers, or work out a check digit.", "check digit validator isbn ean upc gtin barcode issn iban bank account luhn mod 10 mod 97 validate verify checksum",
+    "Type a code: it's recognised and its check digit tested. Below, type a code without its last digit to work that digit out. A valid check digit only means the code is well-formed."),
+
+  /* --------------------------------------------------- round 6: everyday */
+  T("secretsanta", "life", "r6life", "🎁", "Gift exchange draw", "Draw names for a gift exchange, with households and rules.", "secret santa gift exchange draw names hat random pairs christmas present swap kris kringle households exclusions",
+    "List people, one household per line (people on the same line never draw each other). Add rules like Ann > Ben if needed, then Draw. Each person taps their button to see their match, or copy each message to send privately."),
+  T("bingo", "life", "r6life", "B·7", "Bingo cards & caller", "Call 75-ball bingo numbers, or print number or word bingo cards.", "bingo cards caller number generator 75 ball printable word bingo party game call numbers",
+    "Number caller: press Next (or Space) to draw each number; the board shows what's been called. Number cards and Word bingo print as many different cards as you need.", { tv: true }),
+  T("dice", "life", "r6life", "2d6", "Dice roller", "Roll any dice in tabletop notation: 3d6+2, 4d6kh3, d100, 4dF, exploding dice.", "dice roller roll dice notation d20 d6 d100 d% tabletop rpg board game keep highest advantage disadvantage fudge exploding odds probability",
+    "Type dice like 2d6+3 and press Roll (or Enter), or tap a quick button. kh/kl keep the highest/lowest, dh/dl drop, ! explodes, dF are fudge dice. Odds shows the range, average and the chance of reaching a number.", { tv: true, hist: true }),
+  T("cashcount", "life", "r6life", "💵", "Cash counter", "Count notes and coins, check the till against the expected total.", "cash counter count money till drawer register float coins notes bills denomination tally banking deposit cashing up",
+    "Pick the currency and type how many of each note and coin you have. Add the expected total to see if you're over or short, and a float to see how much to bank."),
+  T("wordsearch", "learn", "r6life", "🔍A", "Word search maker", "Make printable word-search puzzles with an answer key.", "word search maker puzzle generator printable wordsearch find words grid classroom worksheet answer key",
+    "Type a title and the words, choose the grid size and directions, then Make puzzle. Print it, with or without a separate answer page."),
+
+  /* -------------------------------------------------- round 6: documents */
+  T("mdprint", "files", "r6docs", "MD▸", "Markdown to PDF", "Turn Markdown into a neatly printed page or PDF.", "markdown to pdf print md document pdf export printable page break table of contents convert notes report",
+    "Write or paste Markdown. Pick paper, font and margins; a line with \\pagebreak starts a new page. Print / save as PDF opens the print window: choose Save as PDF there for a PDF file."),
+  T("invoice", "files", "r6docs", "🧾", "Invoice & receipt maker", "Make invoices, receipts and quotes with tax and discounts; print or save as PDF.", "invoice maker receipt quote estimate bill generator template pdf tax vat discount freelance small business billing",
+    "Fill in your details, the customer and the items. Tax, discount and shipping are worked out exactly. Print / save as PDF, or Save to list to keep a copy on this device."),
+  T("resume", "files", "r6docs", "CV", "Resume builder", "Build a resume (CV) with three print layouts; save as PDF.", "resume cv builder curriculum vitae job application template pdf print layout work experience",
+    "Fill in your details, jobs, education and skills; the preview updates as you type and everything is kept on this device. Pick a layout and Print / save as PDF. Back up to a .json file to move it to another device."),
+  T("mailmerge", "text", "r6docs", "{{}}", "Mail merge", "Fill a text template from CSV rows: one personalised message per row.", "mail merge template csv personalise personalize bulk letters emails fill placeholders variables batch messages",
+    "Write a template with column names in {{double braces}} and paste CSV data whose first row names the columns. Copy each result, copy them all, or download them as one file or a ZIP."),
+
+  /* ------------------------------------------------------ round 6: media */
+  T("bgremove", "media", "r6media", "✂▢", "Background remover", "Make a plain background transparent and save a PNG.", "background remover remove background transparent png cut out erase backdrop green screen chroma key white background logo product photo",
+    "Choose a picture. The background colour is found from the edges; raise Tolerance to remove more shades and Soft edge for a smoother outline. Tap leftover patches to remove them too, then download the PNG."),
+  T("spritesheet", "media", "r6media", "▤▶", "Sprite-sheet slicer", "Cut a sprite sheet into frames, preview the animation, export a ZIP.", "sprite sheet slicer splitter cut frames tileset game animation preview atlas extract png zip css",
+    "Choose a sprite sheet. Slice by an even grid (columns and rows, or frame size with margin and spacing), or let it find the separate sprites. Watch the animation, then download the frames or copy frame data."),
+  T("screenrec", "media", "r6media", "⏺", "Screen recorder", "Record your screen, a window or a tab, with sound, and save the video.", "screen recorder record screen capture video window tab desktop screencast tutorial demo",
+    "Choose whether to include sound and your microphone, press Start and pick what to share in the browser's picker. Press Stop (or the browser's Stop sharing) and download the video. Desktop browsers only."),
+  T("bpm", "media", "r6media", "♩=", "Tempo (BPM) finder", "Find the beats per minute of a song file, or tap along.", "bpm tempo finder detector beats per minute song music tap tempo analyse audio file dj",
+    "Choose an audio file: its tempo is worked out on this device. Or tap the button (or T) in time with the music. Results can be half or double the true tempo.", { hist: true }),
+  T("piano", "media", "r6media", "🎹", "Piano & chord finder", "Play a piano, name the chord you tap, and look up chords and scales.", "piano keyboard chord finder identify chord name notes chord dictionary scales music theory major minor seventh",
+    "Find a chord: tap keys to select notes and see the chord's name. Chord dictionary and Scales show any chord or scale on the keys and play it."),
 ];
 
 export const byId = Object.fromEntries(TOOLS.map((t) => [t.id, t]));

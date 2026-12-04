@@ -317,8 +317,13 @@ export async function hiit(ctx) {
       el.onchange = () => { const v = isCount ? parseInt(el.value) : C.parseSecs(el.value); if (Number.isFinite(v) && v >= (isCount ? 1 : 0)) { cfg[k] = Math.min(v, isCount ? 99 : 5999); ctx.setPref("cfg", cfg); reset(); } el.value = isCount ? String(cfg[k]) : C.fmtSecs(cfg[k]); };
       return field(label, el); };
     fieldsBox.replaceChildren(f("warm", "Warm up"), f("work", "Work"), f("rest", "Rest"), f("rounds", "Rounds", true), f("sets", "Sets", true), f("setRest", "Rest between sets"), f("cool", "Cool down"));
-    presetsBox.replaceChildren(...[...HIIT_PRESETS, ...custom].map((p, k) => h("button.chip", { type: "button", onclick: () => { cfg = { ...p }; ctx.setPref("cfg", cfg); renderCfg(); reset(); } }, p.name,
-      k >= HIIT_PRESETS.length ? h("span.ckx-x", { role: "button", "aria-label": "Delete preset " + p.name, onclick: (e) => { e.stopPropagation(); custom = custom.filter((x) => x !== p); ctx.saved.set("hiitPresets", custom); renderCfg(); } }, " ×") : null)));
+    // Custom presets get their own Delete button next to the chip (not nested inside it), so Tab / the remote reaches it.
+    presetsBox.replaceChildren(...[...HIIT_PRESETS, ...custom].map((p, k) => {
+      const chip = h("button.chip", { type: "button", onclick: () => { cfg = { ...p }; ctx.setPref("cfg", cfg); renderCfg(); reset(); } }, p.name);
+      if (k < HIIT_PRESETS.length) return chip;
+      return h("span.ckx-pair", chip, h("button.chip.ckx-x", { type: "button", "aria-label": "Delete preset " + p.name, title: "Delete preset " + p.name,
+        onclick: () => { custom = custom.filter((x) => x !== p); ctx.saved.set("hiitPresets", custom); renderCfg(); toast("Preset deleted."); } }, "×"));
+    }));
   };
   renderCfg(); reset();
   return h("div.stack.ckx-hiit",
