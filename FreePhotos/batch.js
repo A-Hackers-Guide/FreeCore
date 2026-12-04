@@ -1,0 +1,48 @@
+// Batch operations: paste edits / apply a filter to many photos, and the
+// small edited thumbnails that make the grid show edits. All on-device.
+import { h, toast, dialog } from "../core/core.js";
+import { store } from "./store.js";
+import { getEdit, saveEdit, thumbFrom } from "./library.js";
+import { loadBitmap, render } from "./render.js";
+import { normalizeRecipe, pasteInto, FILTERS } from "./recipe.js";
+
+export async function renderThumbFor(item, recipe) {
+  try {
+    const bmp = await loadBitmap(item, { maxSide: 900 });
+    const c = render(bmp, recipe, { maxSide: 700 });
+    return await thumbFrom(c, c.width, c.height);
+  } catch { return null; }
+}
+
+async function applyEach(items, makeRecipe, label) {
+  const imgs = items.filter((i) => i.kind === "image" && !i.missing);
+  if (!imgs.length) { toast("Choose some photos first."); return 0; }
+  const t = toast(`${label} 0 of ${imgs.length}…`, { ms: 600000 });
+  const span = t.querySelector("span");
+  let n = 0;
+  try {
+    for (const it of imgs) {
+      const r = makeRecipe(normalizeRecipe(getEdit(it.id) || {}));
+      await saveEdit(it.id, r, await renderThumbFor(it, r));
+      n++;
+      if (span) span.textContent = `${label} ${n} of ${imgs.length}…`;
+    }
+  } finally { t.remove(); }
+  toast(`${label.replace(/…$/, "")} done on ${n} photo${n === 1 ? "" : "s"}.`);
+  return n;
+}
+
+export function pasteEditsTo(items) {
+  const c = store.get("clipboard", null);
+  if (!c) { toast("Copy edits from a photo first (Editor → Copy edits)."); return; }
+  return applyEach(items, (r) => pasteInto(r, c), "Pasting edits");
+}
+
+export async function applyFilterTo(items) {
+  let pick = null, amount = 100;
+  const grid = h("div.filter-pick", FILTERS.map((f) => h("button.chip", { type: "button", onclick: (e) => { pick = f.id; for (const b of grid.children) b.classList.toggle("on", b === e.currentTarget); } }, f.name)));
+  const amt = h("input.range", { type: "range", min: "10", max: "100", value: "100", "aria-label": "Strength", oninput: () => { amount = +amt.value; } });
+  const ok = await dialog({ title: `Apply a filter to ${items.length} photo${items.length === 1 ? "" : "s"}`, body: h("div.stack", grid, h("label.field", h("span", "Strength"), amt), h("p.small.muted", "Edits are non-destructive: each photo keeps its original and its other edits.")), actions: [{ label: "Cancel", value: false }, { label: "Apply", primary: true, value: true }] });
+  if (!ok || !pick) return;
+  return applyEach(items, (r) => ({ ...r, filter: { id: pick, amount } }), "Applying filter");
+}

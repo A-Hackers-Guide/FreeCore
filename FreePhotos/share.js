@@ -1,0 +1,156 @@
+// Sharing, downloading and exporting. Location and camera details are removed
+// before anything leaves the app unless the user chooses otherwise. Nothing
+// is ever uploaded: sharing hands files to the system share sheet; downloads
+// save to this device.
+import { h, toast, dialog, downloadBlob, sendToMessenger, fmt } from "../core/core.js";
+import { store, prefs } from "./store.js";
+import { getEdit, getFile, addGenerated } from "./library.js";
+import { exportItem, originalForSharing, FORMATS, canEncode, extFor, baseName, loadBitmap } from "./render.js";
+import { normalizeRecipe, rotatedSize, resizeTo, croppedSize } from "./recipe.js";
+import { chipRow, slider } from "./ui.js";
+
+const META_OPTS = [["strip", "Remove all (safest)"], ["nogps", "Keep camera info, remove location"], ["keep", "Keep everything"]];
+
+// File ready to leave the app: the edited version if there is one, else the original.
+async function fileFor(item, { metadata = prefs.metadata } = {}) {
+  const r = getEdit(item.id);
+  if (r && item.kind === "image") {
+    const type = item.type === "image/png" ? "image/png" : "image/jpeg";
+    const blob = await exportItem(item, r, { format: type, quality: 92, metadata });
+    return new File([blob], baseName(item.name) + "-edited." + extFor(type), { type: blob.type });
+  }
+  const blob = await originalForSharing(item, metadata);
+  if (!blob) return null;
+  const sameType = blob.type === item.type || !blob.type;
+  const name = sameType ? item.name : baseName(item.name) + "." + extFor(blob.type);
+  return new File([blob], name, { type: blob.type || item.type });
+}
+
+export async function shareItems(items) {
+  if (!items.length) return;
+  const t = toast(items.length > 1 ? `Preparing ${items.length} files…` : "Preparing…", { ms: 60000 });
+  let list = [];
+  try {
+    for (const it of items) { const f = await fileFor(it); if (f) list.push(f); }
+  } finally { t.remove(); }
+  if (!list.length) { toast("The files aren't available on this device."); return; }
+  if (navigator.canShare && navigator.canShare({ files: list })) {
+    try { await navigator.share({ files: list, title: list.length === 1 ? list[0].name : `${list.length} photos` }); return; }
+    catch (e) { if (e.name === "AbortError") return; }
+  }
+  const ok = await dialog({ title: "Share", body: "This browser can't hand photos to other apps directly. Save them to this device instead, then send them from there.", actions: [{ label: "Cancel", value: false }, { label: list.length > 1 ? `Save ${list.length} files` : "Save file", primary: true, value: true }] });
+  if (ok) await saveFiles(list);
+}
+
+async function saveFiles(list) {
+  for (let i = 0; i < list.length; i++) {
+    downloadBlob(list[i], list[i].name);
+    if (list.length > 1) await new Promise((r) => setTimeout(r, 350)); // browsers throttle bursts of downloads
+  }
+  if (list.length > 3) toast(`Saved ${list.length} files. If some are missing, allow multiple downloads for this site.`, { ms: 6000 });
+}
+
+export async function downloadItems(items, { original = false } = {}) {
+  const list = [];
+  const t = items.length > 1 ? toast(`Preparing ${items.length} files…`, { ms: 60000 }) : null;
+  try {
+    for (const it of items) {
+      if (original) { const f = await getFile(it, { ask: true }); if (f) list.push(new File([f], it.name, { type: f.type })); }
+      else { const f = await fileFor(it); if (f) list.push(f); }
+    }
+  } finally { t && t.remove(); }
+  if (!list.length) { toast("The files aren't available on this device."); return; }
+  await saveFiles(list);
+}
+
+export async function messengerItem(item) {
+  // FreeMessenger links carry text only: save the photo, then open a chat ready to attach it.
+  const f = await fileFor(item);
+  if (f) downloadBlob(f, f.name);
+  sendToMessenger({ text: `Photo: ${f ? f.name : item.name} (saved on my device, attaching it here)` });
+  toast("Photo saved. Attach it in FreeMessenger.", { ms: 6000 });
+}
+
+export async function shareBlob(blob, name, title = name) {
+  const file = new File([blob], name, { type: blob.type });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title }); return true; } catch (e) { if (e.name === "AbortError") return false; }
+  }
+  downloadBlob(file, name);
+  toast("Saved to this device.");
+  return true;
+}
+
+// Output bar used by the editor export and the Create tools.
+export function outputActions({ getBlob, name, taken, copyOf, title }) {
+  const run = async (what) => {
+    const t = toast("Rendering…", { ms: 60000 });
+    let blob;
+    try { blob = await getBlob(); } catch (e) { t.remove(); toast(e.message || "Couldn't create the image."); return; }
+    t.remove();
+    if (!blob) return;
+    const file = name() + (blob.type === "image/gif" ? ".gif" : blob.type === "video/webm" ? ".webm" : "." + extFor(blob.type));
+    if (what === "download") { downloadBlob(blob, file); toast(`Saved ${file} (${fmt.bytes(blob.size)}).`); }
+    else if (what === "share") shareBlob(blob, file, title);
+    else if (what === "library") { await addGenerated(blob, file, { taken, copyOf }); toast("Saved to your library."); }
+  };
+  return h("div.row.wrap.out-actions",
+    h("button.btn.primary", { type: "button", onclick: () => run("download") }, "Download"),
+    h("button.btn", { type: "button", onclick: () => run("library") }, "Save to library"),
+    h("button.btn.ghost", { type: "button", onclick: () => run("share") }, "Share"));
+}
+
+/* ----------------------------------------------------------- export dialog */
+
+export async function exportDialog(item, recipe, { action = "download" } = {}) {
+  const r = normalizeRecipe(recipe || getEdit(item.id) || {});
+  let src;
+  try { src = await loadBitmap(item); } catch (e) { toast(e.message); return; }
+  const full = croppedSize(src.width, src.height, r);
+  const formats = [];
+  for (const f of FORMATS) if (await canEncode(f.type)) formats.push(f);
+  let format = formats.some((f) => f.type === prefs.exportFormat) ? prefs.exportFormat : "image/jpeg";
+  let quality = prefs.exportQuality, metadata = action === "share" ? (store.get("shareMetadata", "strip")) : prefs.metadata;
+  let resize = { mode: "original" };
+  const sizeInfo = h("span.muted.small");
+  const updSize = () => { const s = resizeTo(full.w, full.h, resize); sizeInfo.textContent = `${s.w} × ${s.h} px · ${((s.w * s.h) / 1e6).toFixed(1)} MP`; };
+  const q = slider({ label: "Quality", min: 40, max: 100, value: quality, format: (v) => v + "%", reset: 90, onInput: (v) => { quality = v; } });
+  const qWrap = h("div", q);
+  const showQ = () => { qWrap.hidden = !(FORMATS.find((f) => f.type === format) || {}).lossy; };
+  const longIn = h("input.input", { type: "number", min: "16", max: "16384", value: "2048", "aria-label": "Long edge in pixels", oninput: () => { resize = { mode: "long", long: +longIn.value }; updSize(); } });
+  const wIn = h("input.input", { type: "number", min: "1", placeholder: String(full.w), "aria-label": "Width", oninput: () => { resize = { mode: "exact", w: +wIn.value || 0, h: 0 }; hIn.value = wIn.value ? Math.round(full.h * wIn.value / full.w) : ""; updSize(); } });
+  const hIn = h("input.input", { type: "number", min: "1", placeholder: String(full.h), "aria-label": "Height", oninput: () => { resize = { mode: "exact", h: +hIn.value || 0, w: 0 }; wIn.value = hIn.value ? Math.round(full.w * hIn.value / full.h) : ""; updSize(); } });
+  const custom = h("div.row", wIn, h("span", "×"), hIn);
+  custom.hidden = true;
+  const longRow = h("div.row", longIn, h("span.muted.small", "px long edge"));
+  longRow.hidden = true;
+  const sizes = chipRow([["original", "Original"], ["4096", "4K"], ["2048", "2048"], ["1080", "1080"], ["720", "720"], ["long", "Long edge…"], ["exact", "Exact…"]], "original", (v) => {
+    custom.hidden = v !== "exact"; longRow.hidden = v !== "long";
+    resize = v === "original" ? { mode: "original" } : v === "exact" ? { mode: "exact", w: +wIn.value || full.w } : v === "long" ? { mode: "long", long: +longIn.value } : { mode: "long", long: +v };
+    updSize();
+  }, "wrap");
+  const fmtRow = chipRow(formats.map((f) => [f.type, f.label]), format, (v) => { format = v; showQ(); });
+  const metaSel = h("select.input", { onchange: () => { metadata = metaSel.value; } }, META_OPTS.map(([v, l]) => h("option", { value: v, selected: v === metadata }, l)));
+  showQ(); updSize();
+  const body = h("div.stack",
+    h("label.field", h("span", "Format"), fmtRow),
+    qWrap,
+    h("label.field", h("span", "Size"), sizes, longRow, custom, sizeInfo),
+    h("label.field", h("span", "Location & camera details"), metaSel),
+    item.gps ? h("p.small.muted", "This photo has a location. \"Remove all\" keeps where it was taken private.") : null,
+    h("p.small.muted", "Your original stays untouched. The new file is made on this device."));
+  const how = await dialog({ title: "Export", body, actions: [{ label: "Cancel", value: null }, { label: "Save as copy in library", value: "library" }, { label: action === "share" ? "Share" : "Download", primary: true, value: action }] });
+  if (!how) return;
+  store.set("exportFormat", format); store.set("exportQuality", quality);
+  if (how === "share") store.set("shareMetadata", metadata); else store.set("metadata", metadata);
+  const t = toast("Exporting…", { ms: 120000 });
+  try {
+    const blob = await exportItem(item, r, { format, quality, resize, metadata });
+    const name = baseName(item.name) + "-edited." + extFor(blob.type);
+    if (how === "library") { await addGenerated(blob, name, { taken: item.taken, copyOf: item.id }); toast("Saved a copy in your library."); }
+    else if (how === "share") await shareBlob(blob, name);
+    else { downloadBlob(blob, name); toast(`Saved ${name} (${fmt.bytes(blob.size)}).`); }
+  } catch (e) { toast(e.message || "Export failed."); }
+  finally { t.remove(); }
+}
+void rotatedSize;

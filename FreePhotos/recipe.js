@@ -1,0 +1,354 @@
+// Edit recipes: the non-destructive description of every change made to a
+// photo. The original file is never touched; the recipe is rendered on demand
+// (render.js) and saved in IndexedDB. Pure data + math, no DOM.
+
+export const VERSION = 1;
+
+// Slider definitions. Values are stored as integers in [min, max]; 0 = untouched.
+export const ADJUST = [
+  { key: "exposure", label: "Exposure", min: -100, max: 100, group: "light" },
+  { key: "brightness", label: "Brightness", min: -100, max: 100, group: "light" },
+  { key: "contrast", label: "Contrast", min: -100, max: 100, group: "light" },
+  { key: "highlights", label: "Highlights", min: -100, max: 100, group: "light" },
+  { key: "shadows", label: "Shadows", min: -100, max: 100, group: "light" },
+  { key: "whites", label: "Whites", min: -100, max: 100, group: "light" },
+  { key: "blacks", label: "Blacks", min: -100, max: 100, group: "light" },
+  { key: "saturation", label: "Saturation", min: -100, max: 100, group: "color" },
+  { key: "vibrance", label: "Vibrance", min: -100, max: 100, group: "color" },
+  { key: "temperature", label: "Warmth", min: -100, max: 100, group: "color" },
+  { key: "tint", label: "Tint", min: -100, max: 100, group: "color" },
+  { key: "sharpen", label: "Sharpen", min: 0, max: 100, group: "detail" },
+  { key: "clarity", label: "Clarity", min: -100, max: 100, group: "detail" },
+  { key: "blur", label: "Soften", min: 0, max: 100, group: "detail" },
+  { key: "vignette", label: "Vignette", min: -100, max: 100, group: "effects" },
+  { key: "grain", label: "Grain", min: 0, max: 100, group: "effects" },
+  { key: "fade", label: "Fade", min: 0, max: 100, group: "effects" },
+];
+export const ADJUST_KEYS = ADJUST.map((a) => a.key);
+export const HSL_BANDS = [
+  { key: "red", label: "Red", hue: 0, color: "#e5484d" },
+  { key: "orange", label: "Orange", hue: 30, color: "#f08c2e" },
+  { key: "yellow", label: "Yellow", hue: 58, color: "#e8c22d" },
+  { key: "green", label: "Green", hue: 115, color: "#3fae4f" },
+  { key: "aqua", label: "Aqua", hue: 180, color: "#2bb6c4" },
+  { key: "blue", label: "Blue", hue: 225, color: "#3a6ff0" },
+  { key: "purple", label: "Purple", hue: 275, color: "#8b5cf6" },
+  { key: "magenta", label: "Magenta", hue: 320, color: "#db3fb2" },
+];
+
+export const ASPECTS = [
+  { id: "free", label: "Free", ratio: 0 },
+  { id: "original", label: "Original", ratio: -1 },
+  { id: "1:1", label: "Square", ratio: 1 },
+  { id: "4:5", label: "4:5", ratio: 4 / 5 },
+  { id: "5:4", label: "5:4", ratio: 5 / 4 },
+  { id: "3:2", label: "3:2", ratio: 3 / 2 },
+  { id: "2:3", label: "2:3", ratio: 2 / 3 },
+  { id: "4:3", label: "4:3", ratio: 4 / 3 },
+  { id: "3:4", label: "3:4", ratio: 3 / 4 },
+  { id: "16:9", label: "16:9", ratio: 16 / 9 },
+  { id: "9:16", label: "9:16 Story", ratio: 9 / 16 },
+  { id: "21:9", label: "21:9", ratio: 21 / 9 },
+];
+
+const IDENTITY_CURVE = () => [[0, 0], [1, 1]];
+
+export function defaultRecipe() {
+  return {
+    v: VERSION,
+    rotate: 0, flipH: false, flipV: false, straighten: 0,
+    perspective: { h: 0, v: 0 },
+    crop: null,              // { x, y, w, h } normalized to the rotated + straightened frame
+    aspect: "free",
+    adj: {},                 // { exposure: 20, ... } only non-zero keys
+    filter: null,            // { id, amount: 0..100 }
+    curves: null,            // { rgb, r, g, b } each [[x,y], ...] in 0..1
+    hsl: null,               // { red: { h, s, l }, ... } -100..100
+    overlays: [],            // text, stickers, drawings, privacy masks, red-eye fixes
+  };
+}
+
+export function normalizeRecipe(r) {
+  const d = defaultRecipe();
+  if (!r || typeof r !== "object") return d;
+  const out = { ...d, ...r };
+  out.rotate = (((Math.round((+r.rotate || 0) / 90) * 90) % 360) + 360) % 360;
+  out.straighten = clampN(+r.straighten || 0, -45, 45);
+  out.perspective = { h: clampN(+(r.perspective && r.perspective.h) || 0, -100, 100), v: clampN(+(r.perspective && r.perspective.v) || 0, -100, 100) };
+  out.flipH = !!r.flipH; out.flipV = !!r.flipV;
+  out.adj = {};
+  for (const a of ADJUST) { const v = Math.round(+((r.adj || {})[a.key]) || 0); if (v) out.adj[a.key] = clampN(v, a.min, a.max); }
+  out.crop = r.crop && r.crop.w > 0 && r.crop.h > 0 ? clampCrop(r.crop) : null;
+  if (out.crop && out.crop.x === 0 && out.crop.y === 0 && out.crop.w === 1 && out.crop.h === 1) out.crop = null;
+  out.filter = r.filter && r.filter.id && r.filter.id !== "none" && FILTER_MAP[r.filter.id] ? { id: r.filter.id, amount: clampN(r.filter.amount == null ? 100 : +r.filter.amount, 0, 100) } : null;
+  out.curves = normalizeCurves(r.curves);
+  out.hsl = normalizeHsl(r.hsl);
+  out.overlays = Array.isArray(r.overlays) ? r.overlays.filter((o) => o && o.type) : [];
+  return out;
+}
+function normalizeCurves(c) {
+  if (!c) return null;
+  const out = {};
+  let any = false;
+  for (const k of ["rgb", "r", "g", "b"]) {
+    const pts = Array.isArray(c[k]) ? c[k].map(([x, y]) => [clampN(+x, 0, 1), clampN(+y, 0, 1)]).sort((a, b) => a[0] - b[0]) : IDENTITY_CURVE();
+    out[k] = pts.length >= 2 ? pts : IDENTITY_CURVE();
+    if (!isIdentityCurve(out[k])) any = true;
+  }
+  return any ? out : null;
+}
+export const isIdentityCurve = (pts) => !pts || pts.every(([x, y]) => Math.abs(x - y) < 1e-4);
+function normalizeHsl(hsl) {
+  if (!hsl) return null;
+  const out = {};
+  let any = false;
+  for (const b of HSL_BANDS) {
+    const v = hsl[b.key];
+    if (!v) continue;
+    const o = { h: clampN(Math.round(+v.h || 0), -100, 100), s: clampN(Math.round(+v.s || 0), -100, 100), l: clampN(Math.round(+v.l || 0), -100, 100) };
+    if (o.h || o.s || o.l) { out[b.key] = o; any = true; }
+  }
+  return any ? out : null;
+}
+
+export function isIdentity(r) {
+  const n = normalizeRecipe(r);
+  return !n.rotate && !n.flipH && !n.flipV && !n.straighten && !n.perspective.h && !n.perspective.v && !n.crop &&
+    !Object.keys(n.adj).length && !n.filter && !n.curves && !n.hsl && !n.overlays.length;
+}
+export const hasGeometry = (r) => !!(r && (r.rotate || r.flipH || r.flipV || r.straighten || r.crop || (r.perspective && (r.perspective.h || r.perspective.v))));
+export const hasPixelOps = (r) => !!(r && (Object.keys(r.adj || {}).length || r.filter || r.curves || r.hsl));
+
+// What "Copy edits" carries to other photos: the look, not the framing or the markup.
+export function pickCopyable(r) {
+  const n = normalizeRecipe(r);
+  return { adj: { ...n.adj }, filter: n.filter ? { ...n.filter } : null, curves: n.curves ? JSON.parse(JSON.stringify(n.curves)) : null, hsl: n.hsl ? JSON.parse(JSON.stringify(n.hsl)) : null };
+}
+export function pasteInto(target, copied) {
+  const n = normalizeRecipe(target);
+  const c = copied || {};
+  return normalizeRecipe({ ...n, adj: { ...(c.adj || {}) }, filter: c.filter || null, curves: c.curves || null, hsl: c.hsl || null });
+}
+
+export function recipeSummary(r) {
+  const n = normalizeRecipe(r);
+  const out = [];
+  if (n.crop || n.straighten || n.perspective.h || n.perspective.v) out.push("Cropped");
+  if (n.rotate) out.push("Rotated");
+  if (n.flipH || n.flipV) out.push("Flipped");
+  if (n.filter) out.push((FILTER_MAP[n.filter.id] || {}).name + " filter");
+  const k = Object.keys(n.adj).length;
+  if (k) out.push(k === 1 ? ADJUST.find((a) => a.key === Object.keys(n.adj)[0]).label : k + " adjustments");
+  if (n.curves) out.push("Curves");
+  if (n.hsl) out.push("Colour mix");
+  const ov = n.overlays.length;
+  if (ov) out.push(ov === 1 ? "1 markup" : ov + " markups");
+  return out;
+}
+
+/* --------------------------------------------------------------- filters */
+
+// Each filter is a set of adjustment deltas plus optional colour extras.
+// `amount` (0-100) scales the whole filter.
+export const FILTERS = [
+  { id: "vivid", name: "Vivid", adj: { contrast: 18, saturation: 25, vibrance: 20, clarity: 10 } },
+  { id: "bright", name: "Bright", adj: { exposure: 18, shadows: 25, highlights: -15, vibrance: 10 } },
+  { id: "warm", name: "Warm", adj: { temperature: 35, vibrance: 10, contrast: 5 } },
+  { id: "cool", name: "Cool", adj: { temperature: -35, tint: -5, contrast: 6 } },
+  { id: "golden", name: "Golden", adj: { temperature: 45, tint: 8, highlights: -10, saturation: 10 }, split: { sh: [0.05, 0.02, -0.04], hi: [0.08, 0.05, -0.02] } },
+  { id: "lush", name: "Lush", adj: { saturation: 15, vibrance: 30, shadows: 15, contrast: 10 }, hsl: { green: { s: 25, l: -5 }, yellow: { s: 15 } } },
+  { id: "teal", name: "Teal & Orange", adj: { contrast: 15, vibrance: 10 }, split: { sh: [-0.06, 0.02, 0.07], hi: [0.07, 0.03, -0.05] } },
+  { id: "cinema", name: "Cinema", adj: { contrast: 22, blacks: -10, saturation: -10, vignette: 25, fade: 8 }, split: { sh: [-0.04, 0.01, 0.06], hi: [0.05, 0.02, -0.03] } },
+  { id: "dramatic", name: "Dramatic", adj: { contrast: 35, clarity: 30, highlights: -30, shadows: 20, saturation: -10, vignette: 30 } },
+  { id: "moody", name: "Moody", adj: { exposure: -12, contrast: 18, saturation: -25, temperature: -10, vignette: 35, fade: 10 } },
+  { id: "matte", name: "Matte", adj: { contrast: -10, fade: 30, saturation: -5, highlights: -10 } },
+  { id: "film", name: "Film", adj: { contrast: 10, fade: 18, grain: 25, saturation: -8, temperature: 8 }, split: { sh: [0.0, 0.03, 0.04], hi: [0.04, 0.02, 0.0] } },
+  { id: "fadedfilm", name: "Faded film", adj: { contrast: -15, fade: 35, saturation: -20, temperature: 12, grain: 15 } },
+  { id: "vintage", name: "Vintage", adj: { contrast: -5, fade: 25, saturation: -30, temperature: 25, vignette: 30 }, sepia: 0.25 },
+  { id: "retro", name: "Retro 70s", adj: { temperature: 30, tint: 10, fade: 20, saturation: 10, contrast: -5 }, split: { sh: [0.02, -0.02, 0.06], hi: [0.08, 0.05, -0.06] } },
+  { id: "polaroid", name: "Instant", adj: { exposure: 10, contrast: -8, fade: 22, temperature: 10, tint: -6, vignette: 15 }, split: { sh: [-0.02, 0.03, 0.05], hi: [0.05, 0.04, 0.0] } },
+  { id: "pastel", name: "Pastel", adj: { exposure: 12, contrast: -25, saturation: -15, fade: 20, highlights: -10 } },
+  { id: "chrome", name: "Chrome", adj: { contrast: 25, saturation: 15, clarity: 15, highlights: -10, blacks: -10 } },
+  { id: "desert", name: "Desert", adj: { temperature: 30, saturation: -10, contrast: 10, fade: 10 }, hsl: { orange: { s: 20, l: 5 }, blue: { s: -30 } } },
+  { id: "arctic", name: "Arctic", adj: { temperature: -40, exposure: 8, saturation: -20, highlights: 10, contrast: 5 } },
+  { id: "rose", name: "Rosé", adj: { tint: 20, temperature: 8, exposure: 5, fade: 12, contrast: -5 } },
+  { id: "bw", name: "B&W", adj: { contrast: 12 }, mono: true },
+  { id: "noir", name: "Noir", adj: { contrast: 45, blacks: -25, whites: 15, clarity: 20, vignette: 35, grain: 10 }, mono: true },
+  { id: "monosoft", name: "Mono soft", adj: { contrast: -15, fade: 20, exposure: 6 }, mono: true },
+  { id: "silver", name: "Silver", adj: { contrast: 20, highlights: -20, shadows: 15, clarity: 10 }, mono: true, split: { sh: [-0.01, 0.0, 0.03], hi: [0.0, 0.0, 0.0] } },
+  { id: "sepia", name: "Sepia", adj: { contrast: 8, fade: 10 }, sepia: 1 },
+  { id: "infrared", name: "Dreamy", adj: { exposure: 10, blur: 12, highlights: 15, contrast: -10, fade: 10, vibrance: 15 } },
+];
+export const FILTER_MAP = Object.fromEntries(FILTERS.map((f) => [f.id, f]));
+
+// Adjustments actually applied = user's sliders + the filter's deltas × amount.
+export function effectiveAdjust(r) {
+  const out = { ...(r.adj || {}) };
+  const f = r.filter && FILTER_MAP[r.filter.id];
+  if (f) {
+    const k = (r.filter.amount == null ? 100 : r.filter.amount) / 100;
+    for (const [key, v] of Object.entries(f.adj || {})) {
+      const def = ADJUST.find((a) => a.key === key);
+      out[key] = clampN((out[key] || 0) + v * k, def ? def.min : -100, def ? def.max : 100);
+    }
+  }
+  return out;
+}
+export function effectiveHsl(r) {
+  const f = r.filter && FILTER_MAP[r.filter.id];
+  if (!f || !f.hsl) return r.hsl || null;
+  const k = (r.filter.amount == null ? 100 : r.filter.amount) / 100;
+  const out = JSON.parse(JSON.stringify(r.hsl || {}));
+  for (const [band, v] of Object.entries(f.hsl)) {
+    const o = out[band] || { h: 0, s: 0, l: 0 };
+    o.h = clampN((o.h || 0) + (v.h || 0) * k, -100, 100); o.s = clampN((o.s || 0) + (v.s || 0) * k, -100, 100); o.l = clampN((o.l || 0) + (v.l || 0) * k, -100, 100);
+    out[band] = o;
+  }
+  return out;
+}
+export function filterExtras(r) {
+  const f = r.filter && FILTER_MAP[r.filter.id];
+  if (!f) return null;
+  const k = (r.filter.amount == null ? 100 : r.filter.amount) / 100;
+  if (!f.mono && !f.sepia && !f.split) return null;
+  return { mono: f.mono ? k : 0, sepia: (f.sepia || 0) * k, split: f.split ? { sh: f.split.sh.map((x) => x * k), hi: f.split.hi.map((x) => x * k) } : null };
+}
+
+/* ---------------------------------------------------------------- curves */
+
+// Monotone cubic interpolation (Fritsch–Carlson) through the points.
+export function monotoneCurve(points) {
+  const p = (points && points.length >= 2 ? points : IDENTITY_CURVE()).slice().sort((a, b) => a[0] - b[0]);
+  // merge duplicate x
+  const xs = [], ys = [];
+  for (const [x, y] of p) { if (xs.length && Math.abs(x - xs[xs.length - 1]) < 1e-6) { ys[ys.length - 1] = y; continue; } xs.push(x); ys.push(y); }
+  const n = xs.length;
+  if (n === 1) return () => ys[0];
+  const d = [], m = new Array(n);
+  for (let i = 0; i < n - 1; i++) d.push((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]));
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i];
+    const s = a * a + b * b;
+    if (s > 9) { const t = 3 / Math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+  }
+  return (x) => {
+    if (x <= xs[0]) return ys[0];
+    if (x >= xs[n - 1]) return ys[n - 1];
+    let i = 0;
+    while (i < n - 2 && x > xs[i + 1]) i++;
+    const h = xs[i + 1] - xs[i], t = (x - xs[i]) / h;
+    const t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h * m[i + 1];
+  };
+}
+export function curveLUT(points) {
+  const f = monotoneCurve(points);
+  const lut = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) lut[i] = Math.round(clampN(f(i / 255), 0, 1) * 255);
+  return lut;
+}
+
+/* -------------------------------------------------------------- geometry */
+
+export const rotatedSize = (w, h, rotate) => (rotate % 180 ? { w: h, h: w } : { w, h });
+
+// Scale needed so an image rotated by `deg` still covers its own w×h frame
+// (no empty corners after straightening).
+export function coverScale(w, h, deg) {
+  const a = Math.abs(deg) * Math.PI / 180;
+  const c = Math.cos(a), s = Math.sin(a);
+  return Math.max((w * c + h * s) / w, (w * s + h * c) / h);
+}
+
+export function clampCrop(c, min = 0.02) {
+  let w = clampN(+c.w || 1, min, 1), h = clampN(+c.h || 1, min, 1);
+  const x = clampN(+c.x || 0, 0, 1 - w), y = clampN(+c.y || 0, 0, 1 - h);
+  const r = (v) => Math.round(v * 1e5) / 1e5;
+  return { x: r(x), y: r(y), w: r(w), h: r(h) };
+}
+
+// Largest crop with pixel aspect `ratio` (w/h) inside the frame W×H, centred on
+// the current crop's centre (or the frame's).
+export function fitAspect(crop, ratio, W, H) {
+  const c = crop || { x: 0, y: 0, w: 1, h: 1 };
+  if (!ratio || ratio <= 0) return clampCrop(c);
+  const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
+  // normalized width/height for this ratio: (w*W)/(h*H) = ratio
+  let w = 1, h = (W / H) / ratio;
+  if (h > 1) { h = 1; w = ratio * H / W; }
+  // keep roughly the current size if it's smaller
+  const cur = Math.sqrt(c.w * c.h), full = Math.sqrt(w * h);
+  if (cur < full * 0.98) { const k = cur / full; w *= k; h *= k; }
+  return clampCrop({ x: cx - w / 2, y: cy - h / 2, w, h });
+}
+
+// Size (px) of the cropped result for a W×H (already EXIF-oriented) source.
+export function croppedSize(W, H, r) {
+  const { w, h } = rotatedSize(W, H, r.rotate || 0);
+  const c = r.crop || { w: 1, h: 1 };
+  return { w: Math.max(1, Math.round(w * c.w)), h: Math.max(1, Math.round(h * c.h)) };
+}
+
+// Export resize: { mode: "original" | "long" | "exact" | "percent", long, w, h, percent }.
+export function resizeTo(w, h, opt) {
+  if (!opt || opt.mode === "original" || !opt.mode) return { w, h };
+  if (opt.mode === "long") {
+    const L = Math.max(1, +opt.long || Math.max(w, h));
+    if (Math.max(w, h) <= L) return { w, h };
+    const k = L / Math.max(w, h);
+    return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) };
+  }
+  if (opt.mode === "percent") { const k = clampN(+opt.percent || 100, 1, 400) / 100; return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) }; }
+  if (opt.mode === "exact") {
+    let W = Math.round(+opt.w || 0), H = Math.round(+opt.h || 0);
+    if (W && !H) H = Math.round(h * W / w);
+    if (H && !W) W = Math.round(w * H / h);
+    return { w: clampN(W || w, 1, 16384), h: clampN(H || h, 1, 16384) };
+  }
+  return { w, h };
+}
+
+// Maps a point in output (cropped) normalized coords back to the source's normalized coords,
+// ignoring straighten/perspective (used for red-eye placement hints, thumbnails).
+export function outputToFrame(pt, r) {
+  const c = r.crop || { x: 0, y: 0, w: 1, h: 1 };
+  return { x: c.x + pt.x * c.w, y: c.y + pt.y * c.h };
+}
+
+/* --------------------------------------------------------- auto-enhance */
+
+// From RGB + luma histograms (256 bins each) of a preview, suggest sliders:
+// stretch levels to the 0.5% / 99.5% points, centre the midtones, neutralise
+// colour casts halfway (grey world) and add a touch of vibrance.
+export function autoEnhance(hist) {
+  const total = hist.l.reduce((a, b) => a + b, 0) || 1;
+  const pct = (arr, p) => { let acc = 0; for (let i = 0; i < 256; i++) { acc += arr[i]; if (acc >= total * p) return i; } return 255; };
+  const lo = pct(hist.l, 0.005), hi = pct(hist.l, 0.995);
+  let mean = 0;
+  for (let i = 0; i < 256; i++) mean += i * hist.l[i];
+  mean /= total;
+  const avg = (arr) => { let s = 0; for (let i = 0; i < 256; i++) s += i * arr[i]; return s / total; };
+  const r = avg(hist.r), g = avg(hist.g), b = avg(hist.b);
+  const adj = {};
+  if (lo > 4) adj.blacks = -Math.round(clampN((lo / 255) * 260, 0, 60));
+  if (hi < 250) adj.whites = Math.round(clampN(((255 - hi) / 255) * 260, 0, 60));
+  const target = 118;
+  const m = mean + (adj.whites || 0) * 0.3 - (adj.blacks || 0) * 0.1;
+  if (Math.abs(m - target) > 6) adj.exposure = Math.round(clampN((target - m) / 1.6, -45, 45));
+  const spread = hi - lo;
+  if (spread < 170) adj.contrast = Math.round(clampN((170 - spread) / 3, 0, 30));
+  if (mean > 150) adj.highlights = -Math.round(clampN((mean - 150) / 2, 0, 35));
+  if (mean < 90) adj.shadows = Math.round(clampN((90 - mean) / 1.5, 0, 40));
+  const grey = (r + g + b) / 3 || 1;
+  const warm = (b - r) / grey;        // >0: too blue → warm it up
+  const green = (g - (r + b) / 2) / grey; // >0: too green → magenta
+  if (Math.abs(warm) > 0.03) adj.temperature = Math.round(clampN(warm * 160, -35, 35));
+  if (Math.abs(green) > 0.03) adj.tint = Math.round(clampN(green * 160, -30, 30));
+  adj.vibrance = 15;
+  return adj;
+}
+
+export function clampN(v, a, b) { return v < a ? a : v > b ? b : v; }
