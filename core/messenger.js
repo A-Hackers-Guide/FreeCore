@@ -26,6 +26,9 @@
 //             FreeMaps live location over the same fc-sync relay (app "maps",
 //             a "loc" message type). Opt-in, per chat, time-limited (at most
 //             8 h), at most one position every 5 s.
+//   Games     startGameSync / joinGameSync / resumeGameSync / validateGame:
+//             FreeGames' turn-based two-player games played over a chat on the
+//             same relay (app "games": "move", "state", "sync", "ctl" types).
 //
 // No network calls, no DOM at import time, nothing from core.js at import
 // time (core.js re-exports this file; UI is loaded on demand).
@@ -647,15 +650,23 @@ function randomId(bytes = 16) {
 const pageApp = () => { try { const a = document.documentElement.dataset.app; return SYNC_APPS.includes(a) ? a : ""; } catch { return ""; } };
 
 class SyncSession {
-  constructor({ sid, app, role, item = "", route = "", until = 0 }, { channel, clock } = {}) {
+  constructor({ sid, app, role, item = "", route = "", until = 0, from = "", peerFrom = "" }, { channel, clock } = {}) {
     this.id = sid; this.app = app; this.role = role; this.item = item; this.route = route;
-    // Live location (app "maps") has its own message rules and an end time.
-    this.check = app === LOC_APP ? validateLoc : validateSync;
+    // Live location (app "maps") and games have their own message rules.
+    this.isGame = app === GAME_APP;
+    this.check = app === LOC_APP ? validateLoc : this.isGame ? validateGame : validateSync;
     this.until = until;   // epoch ms; 0 = no end time
     this.lastLocAt = -Infinity;
     this.clock = clock || REAL_CLOCK;
-    this.from = randomId(12);
-    this.seq = 0;
+    // A game tab that reloads keeps its sender id (resumeGameSync), so the other
+    // side still knows it; its seq starts at the clock so it keeps growing.
+    this.from = typeof from === "string" && FROM_RE.test(from) ? from : randomId(12);
+    this.seq = this.isGame ? Math.max(0, Math.floor(this.clock.now())) : 0;
+    // Games, host side: the one opponent this session plays (the first guest heard).
+    this.peerFrom = this.isGame && role === "host" && typeof peerFrom === "string" && FROM_RE.test(peerFrom) ? peerFrom : "";
+    this.peerAt = 0;
+    this.helloExtra = null; // games: () => { r, n, h, first } for the heartbeat
+    this.hidden = false;    // games: closed by pagehide (a reload), not by End
     this.relay = "unknown";
     this.status = "connecting";
     this.hostFrom = role === "host" ? this.from : "";
@@ -674,7 +685,9 @@ class SyncSession {
     try { this.bc = channel ? channel(SYNC_CHANNEL) : new BroadcastChannel(SYNC_CHANNEL); } catch { this.bc = null; }
     if (this.bc) this.bc.onmessage = (e) => this._receive(e && e.data);
     this.timer = this.clock.setInterval(() => this._tick(), 1000);
-    this._onHide = () => this.end();
+    // A game survives a reload (the page resumes it from sessionStorage), so
+    // pagehide only closes this tab's end quietly; End / Resign say leave.
+    this._onHide = () => { if (this.isGame) { this.hidden = true; this.end({ remote: true }); } else this.end(); };
     try { addEventListener("pagehide", this._onHide); } catch {}
     if (role === "guest") this._post("join");
     this._hello();
@@ -690,7 +703,7 @@ class SyncSession {
   // send({ t, playing, rate, track? }) -> true when sent or queued. Over the
   // outgoing limit only the newest state is kept and sent when there's room.
   send(state) {
-    if (this.ended || !state || typeof state !== "object") return false;
+    if (this.ended || !state || typeof state !== "object" || this.isGame) return false;
     if (this.app === LOC_APP) return this._sendLoc(state);
     const extra = { t: state.t, playing: state.playing, rate: state.rate };
     if (state.track !== undefined) extra.track = state.track;
@@ -727,6 +740,13 @@ class SyncSession {
     this.lastLoc = { lat: extra.lat, lon: extra.lon, acc: extra.acc, at: this.lastLocAt };
     return true;
   }
+  // Games: sendGame("move" | "state" | "sync" | "ctl", fields) -> true when
+  // posted. Checked with validateGame first (a bad move is a programming error).
+  sendGame(type, extra = {}) {
+    if (!this.isGame || this.ended || !["move", "state", "sync", "ctl"].includes(type) || !extra || typeof extra !== "object") return false;
+    if (!this.check(this._msg(type, { game: this.item, ...extra }, 0))) return false;
+    return this._post(type, { game: this.item, ...extra });
+  }
   end({ remote = false } = {}) {
     if (this.ended) return;
     if (!remote) this._post("leave");
@@ -743,7 +763,7 @@ class SyncSession {
   }
   _post(type, extra) {
     if (!this.bc || (this.ended && type !== "leave")) return false;
-    if (type !== "state" && type !== "loc") this.outLimit.take(); // counted, never refused (rare, and needed)
+    if (type === "hello" || type === "join" || type === "leave") this.outLimit.take(); // counted, never refused (rare, and needed)
     else if (!this.outLimit.take()) return false;
     const m = this._msg(type, extra);
     if (!this.check(m)) return false;
@@ -754,7 +774,13 @@ class SyncSession {
     this.lastHelloAt = this.clock.now();
     const extra = {};
     if (this.app === LOC_APP) { if (this.role === "host" && this.until) extra.until = this.until; }
-    else {
+    else if (this.isGame) {
+      if (this.item) extra.game = this.item;
+      let more = null;
+      try { more = this.helloExtra ? this.helloExtra() : null; } catch { more = null; }
+      if (more && typeof more === "object") for (const k of ["r", "n", "h", "first"]) if (more[k] !== undefined) extra[k] = more[k];
+      if (!this.check(this._msg("hello", extra, 0))) { for (const k of ["r", "n", "h", "first"]) delete extra[k]; }
+    } else {
       if (this.item) extra.item = this.item;
       if (this.route) extra.route = this.route;
     }
@@ -783,12 +809,23 @@ class SyncSession {
     const m = this.check(d, { now: n });
     if (!m || m.sid !== this.id || m.app !== this.app || m.from === this.from) return;
     if (!this.inLimit.take() || !this.guard(m)) return;
+    // Games are two-player: a guest listens only to the host, and the host to
+    // one opponent (the first guest heard; another only after that one has
+    // been silent for SYNC_LIMITS.silenceMs, e.g. a new tab of the same friend).
+    if (this.isGame && !m.host) {
+      if (this.role !== "host") return;
+      const free = !this.peerFrom || (m.type === "join" && n - this.peerAt >= SYNC_LIMITS.silenceMs);
+      if (free && m.from !== this.peerFrom && m.type !== "leave") this.peerFrom = m.from;
+      if (m.from !== this.peerFrom) return;
+      this.peerAt = n;
+    }
     if (m.host) {
       if (this.role === "host") return; // there is one host: this tab
       if (!this.hostFrom) this.hostFrom = m.from;
       else if (m.from !== this.hostFrom) return;
       this.lastHostAt = n;
-      if (m.type === "hello" && m.item && this.item) this.mismatch = m.item !== this.item;
+      const what = this.isGame ? m.game : m.item;
+      if (m.type === "hello" && what && this.item) this.mismatch = what !== this.item;
       // The sharer's end time can only shorten ours (a stop, or a card that claimed longer).
       if (m.until && (!this.until || m.until < this.until)) this.until = m.until;
     }
@@ -796,7 +833,7 @@ class SyncSession {
     // Someone new: say hello back so they learn who we are (and the host's item) at once.
     if (m.type === "join") this._hello();
     for (const f of [...this.listeners]) try { f(m, this); } catch {}
-    if (m.host && m.type === "leave") { this.end({ remote: true }); return; }
+    if (m.type === "leave" && (m.host || this.isGame)) { this.end({ remote: true }); return; } // the host left, or a game's opponent
     this._updateStatus();
   }
   _updateStatus() {
@@ -807,6 +844,8 @@ class SyncSession {
     else if (this.relay !== "ready") s = this.relay === "unknown" ? "connecting" : "waiting";
     else if (this.role === "guest" && (!this.hostFrom || this.mismatch)) s = "waiting";
     else if (this.role === "guest" && n - this.lastHostAt > SYNC_LIMITS.silenceMs) s = "lost";
+    else if (this.isGame && this.role === "host" && !this.peerFrom) s = "waiting"; // nobody has joined yet
+    else if (this.isGame && this.role === "host" && n - this.peerAt > SYNC_LIMITS.silenceMs) s = "lost";
     else s = "live";
     this._setStatus(s);
   }
@@ -1073,7 +1112,7 @@ export const LOC_LIMITS = Object.freeze({
   refreshMs: 60e3,       // or once a minute while standing still (so "updated" stays true)
 });
 // Every app whose sessions the relay carries (validateRelay for sessions).
-const RELAY_APPS = Object.freeze([...SYNC_APPS, LOC_APP]);
+const RELAY_APPS = Object.freeze([...SYNC_APPS, LOC_APP, "games"]);
 const LOC_TYPE_KEYS = { hello: ["until"], join: [], leave: [], loc: ["lat", "lon", "acc", "until"] };
 const round5 = (v) => { const r = Math.round(v * 1e5) / 1e5; return r === 0 ? 0 : r; }; // no -0
 
@@ -1112,9 +1151,10 @@ export function validateLoc(x, { now } = {}) {
   return m;
 }
 
-// Everything the fc-sync relay carries: a watch / listen message or a live
-// location one. (What FreeMessenger runs on each message; see INTEGRATION.md.)
-export function validateRelayed(x, opts) { return validateSync(x, opts) || validateLoc(x, opts); }
+// Everything the fc-sync relay carries: a watch / listen message, a live
+// location one or a game one. (What FreeMessenger runs on each message; see
+// INTEGRATION.md.)
+export function validateRelayed(x, opts) { return validateSync(x, opts) || validateLoc(x, opts) || validateGame(x, opts); }
 
 // A position as it may leave this device: { lat, lon, acc } rounded, or null
 // (not a number, off the Earth, or an accuracy worse than LOC_LIMITS.accMax).
@@ -1165,4 +1205,101 @@ export function joinLocShare(sid, { until } = {}, opts = {}) {
   if (typeof sid !== "string" || !SYNC_ID_RE.test(sid)) return null;
   if (!Number.isSafeInteger(until) || until <= now || until > now + LOC_LIMITS.maxMs + SYNC_LIMITS.skewMs) return null;
   return new SyncSession({ sid, app: LOC_APP, role: "guest", until }, opts);
+}
+
+/* ------------------------------------- play together (FreeGames) */
+//
+// startGameSync({ game, first })         -> session (this tab is the host)
+// joinGameSync(sid, { game })            -> session (this tab is the guest)
+// resumeGameSync({ sid, role, game, from, peerFrom }) -> the same session after a reload
+//   session.sendGame("move" | "state" | "sync" | "ctl", fields)
+//   session.on(cb), onStatus(cb), end()  as for startSync / joinSync
+//   session.helloExtra = () => ({ r, n, h, first })  what the 5 s heartbeat carries
+// validateGame(x, { now })               every message of a game session
+//
+// The same channel and relay as watch together: BroadcastChannel("fc-sync"),
+// relayed by FreeMessenger as ephemeral { kind: "fc-sync", app: "games", sid, m }
+// payloads, only for the chat the invite card was sent in (or joined from).
+// Both players move: each side's messages carry its own `host` flag (true only
+// from the card's sender, as the messenger requires), so "move" goes both ways
+// with host true or false. Only the host sends a full "state" (resync, host:
+// true) and only the guest asks for one ("sync", host: false). The rules of
+// each game live in FreeGames (lib/together.js); here only the shape is checked.
+
+export const GAME_APP = "games";
+export const GAME_IDS = Object.freeze(["fourup", "flipside", "checkers", "mancala"]);
+export const GAME_TYPES = Object.freeze(["hello", "join", "move", "state", "sync", "ctl", "leave"]);
+export const GAME_ACTS = Object.freeze(["resign", "rematch", "accept", "decline"]);
+export const GAME_SIDES = Object.freeze(["host", "guest"]);
+export const GAME_LIMITS = Object.freeze({
+  raw: 1024,     // characters of JSON, refused before parsing
+  round: 999,    // r: rematch number
+  moveNo: 9999,  // n: moves played so far in this round
+  mv: 48,        // a move: [0-9a-z] parts joined by "." (a column, a square, a jump path)
+  st: 640,       // a position: [0-9a-z] with "," "." ":" separators
+});
+const GAME_MV_RE = /^[0-9a-z]{1,3}(?:\.[0-9a-z]{1,3}){0,15}$/;
+const GAME_ST_RE = /^[0-9a-z,.:]+$/;
+const GAME_HASH_RE = /^[0-9a-f]{8}$/;
+const GAME_TYPE_KEYS = {
+  hello: ["game", "first", "r", "n", "h"], join: ["game"], leave: [],
+  move: ["game", "r", "n", "mv", "h"], state: ["game", "r", "n", "st", "h", "first", "resigned"],
+  sync: ["game", "r", "n", "h"], ctl: ["game", "r", "act"],
+};
+const GAME_REQUIRED = { move: ["game", "r", "n", "mv"], state: ["game", "r", "n", "st", "h", "first"], sync: ["game", "r", "n"], ctl: ["game", "r", "act"] };
+const intIn = (v, max) => Number.isSafeInteger(v) && v >= 0 && v <= max;
+
+// validateGame(anything, { now }) -> a fresh, clean message or null. Never throws.
+// Strict like validateSync: any other key, or a missing required one, refuses it.
+export function validateGame(x, { now } = {}) {
+  let raw = x;
+  if (typeof x !== "string") { try { raw = JSON.stringify(x); } catch { return null; } }
+  if (typeof raw !== "string" || raw.length > GAME_LIMITS.raw) return null;
+  let o;
+  try { o = JSON.parse(raw); } catch { return null; }
+  if (!isPlain(o)) return null;
+  const type = own(o, "type") ? o.type : null;
+  if (typeof type !== "string" || !GAME_TYPES.includes(type)) return null;
+  const allowed = new Set([...COMMON_KEYS, ...GAME_TYPE_KEYS[type]]);
+  for (const k of Object.keys(o)) if (!allowed.has(k)) return null;
+  for (const k of GAME_REQUIRED[type] || []) if (!own(o, k)) return null;
+  if (o.v !== SYNC_VERSION || o.app !== GAME_APP) return null;
+  if (typeof o.sid !== "string" || !SYNC_ID_RE.test(o.sid)) return null;
+  if (typeof o.from !== "string" || !FROM_RE.test(o.from)) return null;
+  if (!Number.isSafeInteger(o.seq) || o.seq < 0 || o.seq > SYNC_LIMITS.seqMax) return null;
+  if (!finite(o.at) || o.at < 1e12 || o.at > 1e14) return null;
+  if (finite(now) && Math.abs(o.at - now) > SYNC_LIMITS.skewMs) return null;
+  if (own(o, "host") && typeof o.host !== "boolean") return null;
+  const m = { v: SYNC_VERSION, type, sid: o.sid, app: GAME_APP, from: o.from, seq: o.seq, at: o.at, host: o.host === true };
+  if (type === "state" && !m.host) return null; // only the host sends a full position
+  if (type === "sync" && m.host) return null;   // ...and only the guest asks for one
+  if (own(o, "game")) { if (typeof o.game !== "string" || !GAME_IDS.includes(o.game)) return null; m.game = o.game; }
+  if (own(o, "r")) { if (!intIn(o.r, GAME_LIMITS.round)) return null; m.r = o.r; }
+  if (own(o, "n")) { if (!intIn(o.n, GAME_LIMITS.moveNo)) return null; m.n = o.n; }
+  if (own(o, "h")) { if (typeof o.h !== "string" || !GAME_HASH_RE.test(o.h)) return null; m.h = o.h; }
+  if (own(o, "first")) { if (typeof o.first !== "string" || !GAME_SIDES.includes(o.first)) return null; m.first = o.first; }
+  if (own(o, "mv")) { if (typeof o.mv !== "string" || o.mv.length > GAME_LIMITS.mv || !GAME_MV_RE.test(o.mv)) return null; m.mv = o.mv; }
+  if (own(o, "st")) { if (typeof o.st !== "string" || o.st.length > GAME_LIMITS.st || !GAME_ST_RE.test(o.st)) return null; m.st = o.st; }
+  if (own(o, "resigned")) { if (typeof o.resigned !== "string" || !GAME_SIDES.includes(o.resigned)) return null; m.resigned = o.resigned; }
+  if (own(o, "act")) { if (typeof o.act !== "string" || !GAME_ACTS.includes(o.act)) return null; m.act = o.act; }
+  return m;
+}
+
+// startGameSync({ game }) -> a host session for one of GAME_IDS.
+export function startGameSync({ game } = {}, opts = {}) {
+  if (!GAME_IDS.includes(game)) throw new Error(`startGameSync: game must be one of ${GAME_IDS.join(", ")}`);
+  return new SyncSession({ sid: randomId(16), app: GAME_APP, role: "host", item: game }, opts);
+}
+// joinGameSync(sid, { game }) -> a guest session, or null (bad id or game).
+export function joinGameSync(sid, { game } = {}, opts = {}) {
+  if (typeof sid !== "string" || !SYNC_ID_RE.test(sid) || !GAME_IDS.includes(game)) return null;
+  return new SyncSession({ sid, app: GAME_APP, role: "guest", item: game }, opts);
+}
+// resumeGameSync({ sid, role, game, from, peerFrom }) -> the session again after
+// a reload, with the same sender id (so the opponent still accepts it), or null.
+// A guest's resumed tab says join again, so the host answers with the position.
+export function resumeGameSync({ sid, role, game, from, peerFrom = "" } = {}, opts = {}) {
+  if (typeof sid !== "string" || !SYNC_ID_RE.test(sid) || !GAME_IDS.includes(game) || !GAME_SIDES.includes(role)) return null;
+  if (typeof from !== "string" || !FROM_RE.test(from)) return null;
+  return new SyncSession({ sid, app: GAME_APP, role: role === "host" ? "host" : "guest", item: game, from, peerFrom }, opts);
 }

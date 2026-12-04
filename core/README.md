@@ -214,6 +214,7 @@ No new servers: an invite is a card whose route starts the shared thing.
 |---|---|---|
 | FreeGames challenge | `kind: "challenge"`, route `#/play/<id>?seed=<n>&diff=<d>&beat=<score>&from=<name>` (already checked by FreeGames' `linkOpts`); daily: `&daily=1` | No: pure link. Optional (phase 3): show the score in the card. |
 | FreeGames pass-and-play | `kind: "game"`, route `#/party` or `#/play/<id>?mode=<versus mode>` | No |
+| FreeGames live game in a chat | `kind: "play"`, route `#/together/<game>?sync=<sid>&first=<host\|guest>`, `data: { sync, live: true, game, first }`; moves over the `fc-sync` relay as `app: "games"` (section 7) | Yes: the relay must accept `app: "games"` |
 | FreeVideo watch together | (a) synced start link: `kind: "watch"`, route `#/watch/<source>/<id>?t=<pos>&at=<epoch ms>` (party.js `partyLink`), pure link. (b) live over the chat: `kind: "watch"`, route `#/watch/<source>/<id>?t=<pos>&sync=<sid>`, `data: { sync, live: true }` (section 5) | (a) no, (b) yes: the `fc-sync` relay |
 | FreeNotes event | `kind: "event"`, `data: { start, end, allDay, where, tz }` (ISO local date-times, an .ics-like subset), route `#/calendar?add=<base64url of the same fields>`; FreeNotes shows the event and only saves it after "Add to my calendar" | Card button "Add to my calendar" (phase 3); FreeNotes needs the `?add=` confirm screen (phase 2) |
 | FreeMaps place / meet here | `kind: "place"`, route `#/@lat,lon,zoom?q=<name>` (FreeMaps `atView`) | No |
@@ -436,6 +437,111 @@ member) and `FreeMaps/tests/liveloc.test.mjs`.
 Note: the hub's `sw.js` precaches `core/messenger.js`; `core/sw-lib.js`'s `CORE`
 list should include `../core/messenger.js` too so apps saved offline from the hub
 (never opened online) have it.
+
+### 7. Play together in a chat (FreeGames)
+
+FreeGames' turn-based two-player board games (**Four Up, Flipside, Checkers,
+Mancala**: `GAME_IDS`) can be played live with someone in a chat, each on their
+own device. Same transport as sections 5–6: `BroadcastChannel("fc-sync")`, the
+same `hello` / `join` / `leave`, `relay` answers and session statuses, relayed
+by FreeMessenger as ephemeral `{ kind: "fc-sync", app: "games", sid, m }`
+payloads. Additions: the app id `"games"` and four message types. Watch
+together, listen along and live location are unchanged; `validateRelayed(x)` is
+now `validateSync(x) || validateLoc(x) || validateGame(x)`.
+
+```js
+const s = startGameSync({ game: "fourup" });                 // host (the card's sender)
+const s = joinGameSync(sid, { game: "fourup" });             // guest, after Join
+const s = resumeGameSync({ sid, role, game, from, peerFrom }); // the same tab after a reload
+s.sendGame("move", { r, n, mv, h });  s.on((m) => …);  s.onStatus((st) => …);  s.end();
+s.helloExtra = () => ({ r, n, h, first });                   // what the 5 s hello carries
+```
+
+**Invite card** (`FreeGames/lib/cards.js` `togetherCard`): `kind: "play"`, "Play
+Four Up with me", subtitle "Live in this chat · I move first", route
+`#/together/<game>?sync=<sid>&first=<host|guest>`, `data: { sync, live: true,
+game, first }`. Sent through the usual flow (`shareCard`; in pick mode
+`returnCard(card, { stay: true })`, since the tab keeps playing).
+
+**Messages** (`validateGame(x, { now })`: strict, never throws, fresh object):
+
+| Field | Rule |
+|---|---|
+| `v`, `sid`, `from`, `seq`, `at`, `host` | as in section 5 |
+| `app` | exactly `"games"` |
+| `type` | `"hello"`, `"join"`, `"move"`, `"state"`, `"sync"`, `"ctl"`, `"leave"` |
+| `game` | one of `GAME_IDS`; required in `move` / `state` / `sync` / `ctl`, optional in `hello` / `join` |
+| `r` | round (rematch number), integer 0–999; required in `move` / `state` / `sync` / `ctl` |
+| `n` | moves played so far in the round (for `move`: before this one), integer 0–9999 |
+| `mv` | the move, game-specific: 1–16 parts of `[0-9a-z]{1,3}` joined by `.`, ≤ 48 chars (Four Up `"3"` = column, Flipside `"19"` = square, Checkers `"41.32"` / `"45.36.27"` = the path, Mancala `"9"` = pit) |
+| `h` | 8 lowercase hex: FNV-1a hash of the position (and who resigned) after the move |
+| `st` | `state` only: the whole position, `[0-9a-z,.:]`, ≤ 640 chars (Four Up 44, Flipside 66, Checkers ≤ 69, Mancala ≤ 44) |
+| `first` | `"host"` or `"guest"`: who moves first in this round |
+| `resigned` | `state` only, optional: `"host"` or `"guest"` |
+| `act` | `ctl` only: `"resign"`, `"rematch"`, `"accept"`, `"decline"` |
+| who | `state` only with `host: true`; `sync` only with `host: false`; `move` / `ctl` from either |
+| size | ≤ 1 KB of JSON, refused before parsing; any other key, or a missing required one, refuses the message |
+
+Per type: `move { game, r, n, mv, h? }`, `state { game, r, n, st, h, first, resigned? }`,
+`sync { game, r, n, h? }`, `ctl { game, r, act }`, `hello { game?, r?, n?, h?, first? }`, `join { game? }`.
+
+**How the two-host problem is solved.** Unlike watch together, both players
+send authoritative moves on their own turn. Each side's messages carry its own
+`host` flag as before (`true` only from the card's sender, which is all the
+messenger ever lets through as `host: true`), so the guest's moves are simply
+`host: false`. The host is the **referee**: only it sends `state`. Both sides
+check every move with the game's own rules (`FreeGames/lib/together.js`):
+- A move with the wrong round, an old `n` (a resend) is ignored; a gap (`n` ahead)
+  → resync. Out of turn, illegal or after the end → refused, shown ("Your friend's
+  move (column 9) was refused: that move isn't allowed"), then resync.
+- After applying a move, `h` is compared: a mismatch → resync.
+- Resync: the guest sends `sync`; the host answers with `state`, which the guest
+  always takes for this round or a newer one (the host's board wins). The host
+  also sends `state` on a guest's `join`, after a rejected move and at a new round.
+- The 5 s `hello` carries `{ r, n, h, first }`: a guest that is behind or on a
+  different board asks for `state` (≤ 1 per 2 s); a side whose last move the other
+  hasn't got (their `n` equals it, ≥ 2.5 s later) sends it again (same `n`, so it is
+  applied once); a resign the other side missed is said again.
+
+**Sessions** (core): a game session listens to **one opponent**: a guest only to the
+host (`host: true`, the first host heard), the host only to the first guest that
+speaks (another sender only after that one has been silent 30 s and sends `join`,
+e.g. the same friend in a new tab). `seq` starts at the clock so a resumed tab
+(same `from`) keeps increasing. `pagehide` closes a game **without** `leave` (a
+reload must not end it; the page resumes from `sessionStorage`); an explicit End
+sends `leave`, which ends the game for both. Statuses as in section 5, plus for the
+host: `waiting` until someone joins, `lost` after 30 s without the opponent.
+
+**FreeGames** (`lib/together.js` pure rules + `Match`, `lib/together-ui.js` the
+screens): the game page's **Play with someone in a chat** (in pick mode: **Play live
+in this chat**; also in the palette) → "I move first / My friend moves first" → the
+card goes through the send flow and the board opens at `#/together/<game>?sync=`.
+The friend's page asks first ("Play Four Up with your friend? … Join / Not now");
+nothing is joined before that. The board is DOM buttons (keyboard and screen-reader
+usable), moves only on your turn while the session is `live`. Bar: "Playing Four
+Up with a chat · your turn · Board · Resign · End" (`syncBar` with `text`), on every
+FreeGames screen while the game runs. Game over → **Rematch** (the other side moves
+first; both asking at once counts as yes) or End. Reload: the game is kept in
+`sessionStorage["freegames.together"]` (session id, role, this tab's random id, the
+opponent's random id, round, move count, position: ≤ 400 bytes, strictly checked
+by `loadTogether`, ignored after 12 h) and resumed; closing the tab forgets it.
+Nothing is stored anywhere else and nothing but the relay is used (no network).
+
+Tests: `node --test tools/test-games-sync.test.mjs` (hostile vectors, a 20,000-case
+fuzz, sessions, and two devices through a stand-in relay with 0–400 ms delay: all
+four games to the end, an illegal and an out-of-turn move, a desync repaired from
+the host, a lost move resent, a reload, resign, rematch, decline, a disconnect,
+End, and a third chat member who can't move for anyone) and
+`FreeGames/tests/together.test.mjs` (rules adapters, 200 random games each, hostile
+positions, the card, the page in a fake DOM).
+
+**Messenger side** (`FreeMessenger-pages/client/fcsync.js`, to do there): accept
+`app: "games"` everywhere `RELAY_APPS` is used, run `validateGame` in
+`validateRelayed`, treat a `kind: "play"` games card with `data.sync` and a
+`data.game` in `GAME_IDS` as a live card, relay `move` / `ctl` / `sync` like hello
+(never coalesced), and on the host's device let `host: false` game messages through
+only from the one member who joined. The exact list is in INTEGRATION.md once it
+is added there.
 
 ## Cross-app actions (core/intents.js)
 

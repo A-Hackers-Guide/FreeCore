@@ -297,3 +297,50 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 :root[data-form="tv"] .gs-challenge, :root[data-bigui] .gs-challenge { font-size: 18px; padding: 8px 8px 8px 18px; }
 .g-pickwrap { display: grid; gap: 6px; align-content: start; min-width: 0; }
 .g-pickwrap .g-sendchat { width: 100%; justify-content: center; }
+/* Play together in a chat (lib/together-ui.js) */
+.fg-tg { max-width: 720px; padding-bottom: 150px; }
+.fg-tg .page-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fg-tg-join { display: grid; gap: 10px; }
+.fg-tg-sides { gap: 14px; flex-wrap: wrap; align-items: center; margin: 4px 0 8px; }
+.fg-tg-side { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.fg-tg-side i { width: 16px; height: 16px; border-radius: 50%; display: inline-block; }
+.fg-tg-side.s0 i, .fg-tg-disc.s0, .fg-tg-man.s0 { background: #7b3fd1; }
+.fg-tg-side.s1 i, .fg-tg-disc.s1, .fg-tg-man.s1 { background: #1fb5a8; }
+.fg-tg-flipside .fg-tg-disc.s0, .fg-tg[data-game="flipside"] .fg-tg-side.s0 i { background: #111; }
+.fg-tg-flipside .fg-tg-disc.s1, .fg-tg[data-game="flipside"] .fg-tg-side.s1 i { background: #f5f5f5; box-shadow: inset 0 0 0 1px #999; }
+.fg-tg-checkers .fg-tg-man.s0, .fg-tg[data-game="checkers"] .fg-tg-side.s0 i { background: #c0392b; }
+.fg-tg-checkers .fg-tg-man.s1, .fg-tg[data-game="checkers"] .fg-tg-side.s1 i { background: #f2efe6; box-shadow: inset 0 0 0 2px #9a948a; }
+.fg-tg[data-game="mancala"] .fg-tg-side.s0 i { background: #ffe9a8; } .fg-tg[data-game="mancala"] .fg-tg-side.s1 i { background: #fff; }
+.fg-tg-status { font-size: 18px; font-weight: 700; margin: 6px 0; }
+.fg-tg-status[data-turn="me"] { color: var(--accent); }
+.fg-tg-note:empty { display: none; }
+.fg-tg-note { color: var(--muted); }
+.fg-tg-board { display: grid; gap: 4px; width: 100%; max-width: min(560px, 100%); margin: 8px 0 12px; user-select: none; }
+.fg-tg-cell { position: relative; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; background: none; cursor: default; display: grid; place-items: center; min-width: 0; }
+.fg-tg-cell.ok { cursor: pointer; }
+.fg-tg-cell:disabled { opacity: 1; color: inherit; }
+.fg-tg-cell:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; z-index: 1; }
+.fg-tg-disc, .fg-tg-man { display: block; width: 78%; aspect-ratio: 1; border-radius: 50%; box-shadow: inset 0 -3px 0 #0003; }
+.fg-tg-fourup { grid-template-columns: repeat(7, 1fr); background: #f5a524; padding: 8px; border-radius: 14px; }
+.fg-tg-fourup .fg-tg-cell { display: grid; grid-template-rows: repeat(6, auto); place-items: stretch; gap: 4px; padding: 2px; border-radius: 10px; }
+.fg-tg-fourup .fg-tg-cell.ok:hover { background: #fff3; }
+.fg-tg-slot { display: grid; place-items: center; width: 100%; aspect-ratio: 1; border-radius: 50%; background: #0a1130; }
+.fg-tg-flipside, .fg-tg-checkers { grid-template-columns: repeat(8, 1fr); gap: 2px; padding: 6px; border-radius: 10px; }
+.fg-tg-flipside { background: #1b4d1f; }
+.fg-tg-flipside .fg-tg-cell { aspect-ratio: 1; background: #2e7d32; border-radius: 3px; }
+.fg-tg-flipside .fg-tg-cell.ok::after { content: ""; width: 22%; aspect-ratio: 1; border-radius: 50%; background: #fff7; }
+.fg-tg-checkers { background: #5a3a22; }
+.fg-tg-checkers .fg-tg-cell { aspect-ratio: 1; }
+.fg-tg-checkers .light { background: #f0d9b5; } .fg-tg-checkers .dark { background: #b58863; }
+.fg-tg-checkers .ok { box-shadow: inset 0 0 0 3px #ffd23f; }
+.fg-tg-checkers .sel { box-shadow: inset 0 0 0 4px var(--accent); }
+.fg-tg-man.king::after { content: "♛"; display: grid; place-items: center; height: 100%; color: #b8860b; font-size: 1.1em; }
+.fg-tg-mancala { grid-template-columns: 1fr 6fr 1fr; gap: 8px; background: #7a4a1d; padding: 10px; border-radius: 40px; align-items: stretch; }
+.fg-tg-pits { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.fg-tg-pits .fg-tg-cell, .fg-tg-store { background: #3a200b; color: #fff; border-radius: 50%; aspect-ratio: 1; font-size: 18px; }
+.fg-tg-store { display: grid; place-items: center; border-radius: 30px; aspect-ratio: auto; }
+.fg-tg-pits .fg-tg-cell.ok { box-shadow: inset 0 0 0 3px #ffd23f; }
+.fg-tg-store.mine, .fg-tg-pits .mine { color: #ffe9a8; }
+.fg-tg-board:not(.myturn) .fg-tg-cell { cursor: default; }
+.fg-tg-offer { margin: 0; font-weight: 700; }
+.fg-tg-bar a.btn { text-decoration: none; }

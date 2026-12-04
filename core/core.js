@@ -551,7 +551,8 @@ export { LINKS, STORAGE_LINKS };
 import { initMessenger } from "./messenger.js";
 export { makeCard, validateCard, cardToText, cardUrl, cardShareUrl, shareCard, messengerStatus, onMessengerStatus, unreadLabel, safeAvatar, pickMode, isPicking, returnCard, cancelPick, pageCard, requestPick, CARD_APPS, CARD_KINDS,
   startSync, joinSync, syncMedia, syncDrift, syncBar, syncIdFrom, validateSync,
-  startLocShare, joinLocShare, validateLoc, roundLoc, locGate, locDistance, LOC_DURATIONS, LOC_LIMITS } from "./messenger.js";
+  startLocShare, joinLocShare, validateLoc, roundLoc, locGate, locDistance, LOC_DURATIONS, LOC_LIMITS,
+  startGameSync, joinGameSync, resumeGameSync, validateGame, GAME_IDS } from "./messenger.js";
 // Cross-app actions ("Weather here", "Save to FreeNotes"...) and the hub's Today summaries (core/intents.js).
 export { openIn, intentUrl, safeRoute, actionsFor, actionFor, routes, ACCEPTS, coordsOf, publishSummary, clearSummary, readSummary, SUMMARY_APPS } from "./intents.js";
 

@@ -10,6 +10,8 @@
 //   playCard(meta, o)       { kind: "game", "Play <game> with me", route: the same seeded game }
 //   pickCard(meta)          { kind: "game", "Let's play <game>", route: "#/game/<id>" } (pick mode list)
 //   partyCard()             { kind: "game", route: "#/party" }
+//   togetherCard(meta, o)   { kind: "play", "Play <game> with me", route: "#/together/<id>?sync=<sid>&first=<host|guest>",
+//                             data: { sync, live: true, game, first } }: a live game over the chat (lib/together.js)
 //   sendCard(card)          pick mode: hand it back (returnCard); otherwise open FreeMessenger with it.
 //
 // Every route here is one that playPage() reads back through lib/safe.js linkOpts(), and every
@@ -112,6 +114,14 @@ export function pickCard(meta) {
 }
 export function partyCard() {
   return tryCard({ app: "games", kind: "game", title: "Party mode: let's play together", subtitle: "2–6 players take turns on one device", route: "#/party" });
+}
+
+// A live two-player game in a chat. first: who moves first, "host" (the sender) or "guest".
+const SYNC_RE = /^[A-Za-z0-9_-]{16,32}$/;
+export function togetherCard(meta, { sid, first = "host" } = {}) {
+  if (!meta || typeof sid !== "string" || !SYNC_RE.test(sid) || (first !== "host" && first !== "guest")) return null;
+  return tryCard({ app: "games", kind: "play", title: `Play ${meta.name} with me`, subtitle: `Live in this chat · ${first === "host" ? "I move first" : "you move first"}`,
+    route: `#/together/${meta.id}?sync=${sid}&first=${first}`, data: { sync: sid, live: true, game: meta.id, first } });
 }
 
 /* ------------------------------------------------------------------ send */

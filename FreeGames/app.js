@@ -11,6 +11,7 @@ import { PALETTES } from "./lib/palette.js";
 import { featuredDaily as pickDaily, msToNextDay, dailyHistory } from "./lib/progress.js";
 import { linkOpts } from "./lib/safe.js";
 import { pickCard, partyCard, inviteCard, sendCard, sendLabel, picking, practiceAction } from "./lib/cards.js";
+import { canPlayTogether, startTogether, togetherPage, resumeTogether, onResume, activeTogether } from "./lib/together-ui.js";
 import { levelCard, weeklyCard, achievementsPage, historyChart, leaderboard, gameSettingsCard, profilesDialog, partyPage, partyPlay, personalBests, bestsPage } from "./pages.js";
 
 const { main } = shell({
@@ -163,6 +164,8 @@ function gamePage(id) {
           g.daily ? h("button.btn", { type: "button", onclick: () => play(g.modes?.[0]?.id || "solo", { daily: true }) },
             h("span", { html: icon("timer"), style: "display:contents" }), "Daily puzzle") : null,
           !picking() && inviteCard(g) ? h("button.btn", { type: "button", onclick: () => sendGameCard(inviteCard(g)) }, h("span", { html: icon("chat"), style: "display:contents" }), "Invite to play") : null,
+          // Turn-based two-player games: a live game over a FreeMessenger chat (lib/together-ui.js).
+          canPlayTogether(g) ? h("button.btn.g-together", { type: "button", onclick: () => startTogether(g) }, h("span", { html: icon("chat"), style: "display:contents" }), picking() ? "Play live in this chat" : "Play with someone in a chat") : null,
           // Number games: the matching skill in FreeArithmetic (core/intents.js).
           !picking() && practiceAction(id) ? h("button.btn.ghost.g-practice", { type: "button", title: "Opens FreeArithmetic", dataset: { action: "math:practice" }, onclick: () => practiceAction(id).run() },
             h("span", { html: icon("calc"), style: "display:contents" }), "Practise sums in FreeArithmetic") : null))),
@@ -292,6 +295,7 @@ router
   .add("/achievements/:id", (p) => achievementsPage(p.id))
   .add("/bests", () => bestsPage())
   .add("/party", () => partyPage())
+  .add("/together/:id", (p, q) => (byId[p.id] ? togetherPage(byId[p.id], q) : notFound()))
   .add("/party/play/:round/:turn", (p) => partyPlay(/^\d{1,3}$/.test(p.round) ? Number(p.round) : -1, /^\d{1,2}$/.test(p.turn) ? Number(p.turn) : -1))
   .add("/stats", () => statsPage());
 router.onChange((path) => {
@@ -302,6 +306,9 @@ router.onChange((path) => {
   const g = byId[parts[1] === "party" ? "" : parts[2]];
   document.title = g ? `${g.name} - FreeGames` : "FreeGames";
 });
+// A game in a chat that a reload interrupted carries on (sessionStorage, this tab only).
+resumeTogether((id) => byId[id] || null);
+onResume(() => { resumeTogether((id) => byId[id] || null); router.render(); });
 router.render();
 
 /* ------------------------------------------------------------ settings */
@@ -367,6 +374,9 @@ registerCommand({ id: "games:share", label: "Challenge a friend in FreeMessenger
 } });
 registerCommand({ id: "games:send-game", label: "Send this game to chat", icon: "chat", keywords: ["pick", "messenger", "let's play"], when: () => picking() && !!gameOnPage(), run: () => sendGameCard(pickCard(gameOnPage())) });
 registerCommand({ id: "games:invite", label: "Invite a friend to play this game (one device)", icon: "person", keywords: ["pass and play", "2 players", "messenger"], when: () => !!gameOnPage() && !!inviteCard(gameOnPage()), run: () => sendGameCard(inviteCard(gameOnPage())) });
+registerCommand({ id: "games:together", label: "Play this game with someone in a chat", icon: "chat", keywords: ["online", "friend", "messenger", "live", "versus", "2 players"],
+  when: () => canPlayTogether(gameOnPage()), run: () => startTogether(gameOnPage()) });
+registerCommand({ id: "games:together-end", label: "End the game in the chat", icon: "close", keywords: ["stop", "quit", "messenger"], when: () => !!activeTogether(), run: () => activeTogether()?.session.end() });
 registerCommand({ id: "games:party-invite", label: "Invite friends to party mode in FreeMessenger", icon: "person", keywords: ["party", "game night", "messenger", "invite"], run: () => sendGameCard(partyCard()) });
 
 const notPlaying = () => (document.documentElement.dataset.route || "") !== "play";
