@@ -4,6 +4,8 @@
 export const TILE = 256;
 export const EARTH_R = 6371008.8; // mean radius, metres
 export const MAX_LAT = 85.0511287798;
+import { ohIsOpen, ohState, ohStatusText } from "./oh.js";
+
 const D2R = Math.PI / 180;
 const R2D = 180 / Math.PI;
 
@@ -417,61 +419,24 @@ export function trackStats(points) {
 }
 
 /* ------------------------------------------------------ opening hours */
-
-const DAY = { Mo: 0, Tu: 1, We: 2, Th: 3, Fr: 4, Sa: 5, Su: 6 };
-const DAY_NAME = { Mo: "Mon", Tu: "Tue", We: "Wed", Th: "Thu", Fr: "Fri", Sa: "Sat", Su: "Sun", PH: "Public holidays", SH: "School holidays" };
-const toMin = (s) => { const [h, m] = s.split(":").map(Number); return h * 60 + (m || 0); };
-
-// Evaluates common OSM opening_hours values ("Mo-Fr 09:00-17:30; Sa 10:00-14:00",
-// "24/7", "Mo-Su 18:00-02:00", "Su off"). Returns true/false, or null when the
-// value uses syntax we don't evaluate (months, sunrise, week numbers...).
-export function isOpenNow(oh, date = new Date()) {
+// Evaluation lives in oh.js (full opening_hours syntax); these wrappers keep
+// the old names working. Returns true/false, or null when unknown.
+export function isOpenNow(oh, date = new Date(), opts) {
   if (!oh) return null;
-  const s = String(oh).trim();
-  if (/^24\/7$/.test(s)) return true;
-  if (/\|\||"|sunrise|sunset|dawn|dusk|week|\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b|\[/i.test(s)) return null;
-  const d = (date.getDay() + 6) % 7, m = date.getHours() * 60 + date.getMinutes();
-  const rules = [];
-  for (let r of s.split(";")) {
-    r = r.trim();
-    if (!r) continue;
-    if (/^(PH|SH)\b/.test(r)) continue; // holiday rules: can't know today's holidays offline
-    const mm = r.match(/^((?:Mo|Tu|We|Th|Fr|Sa|Su)(?:-(?:Mo|Tu|We|Th|Fr|Sa|Su))?(?:\s*,\s*(?:Mo|Tu|We|Th|Fr|Sa|Su|PH)(?:-(?:Mo|Tu|We|Th|Fr|Sa|Su))?)*)?\s*(.*)$/);
-    if (!mm) return null;
-    const days = new Set();
-    if (mm[1]) {
-      for (const part of mm[1].split(",").map((x) => x.trim())) {
-        if (part === "PH") continue;
-        const [a, b] = part.split("-");
-        if (b == null) days.add(DAY[a]);
-        else for (let i = DAY[a]; ; i = (i + 1) % 7) { days.add(i); if (i === DAY[b]) break; }
-      }
-    } else for (let i = 0; i < 7; i++) days.add(i);
-    const rest = mm[2].trim();
-    let ranges = [], off = false;
-    if (/^(off|closed)$/i.test(rest)) off = true;
-    else if (/^24\/7$/.test(rest) || rest === "00:00-24:00") ranges = [[0, 1440]];
-    else {
-      for (const t of rest.split(",").map((x) => x.trim())) {
-        let q = t.match(/^(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\+?$/);
-        if (q) { ranges.push([toMin(q[1]), toMin(q[2])]); continue; }
-        q = t.match(/^(\d{1,2}:\d{2})\+$/);
-        if (q) { ranges.push([toMin(q[1]), 1440]); continue; }
-        return null;
-      }
-    }
-    rules.push({ days, ranges, off });
-  }
-  if (!rules.length) return null;
-  let today = null;
-  for (const r of rules) if (r.days.has(d)) today = r.off ? false : r.ranges.some(([a, b]) => (b > a ? m >= a && m < b : m >= a));
-  // Ranges past midnight from yesterday ("Fr 20:00-03:00" on Saturday 01:00).
-  const yd = (d + 6) % 7;
-  let carry = false;
-  for (const r of rules) if (r.days.has(yd)) carry = !r.off && r.ranges.some(([a, b]) => b <= a && m < b);
-  return !!(today || carry);
+  return ohIsOpen(oh, date, opts);
+}
+// Sunrise/sunset in minutes after local midnight, for "sunrise-sunset" hours.
+export function sunMinutes(lat, lon) {
+  return (day) => {
+    const noon = new Date(day); noon.setHours(12, 0, 0, 0);
+    const t = sunTimes(noon, lat, lon);
+    if (!t.sunrise) return null;
+    const mins = (d) => (d - day) / 60000;
+    return { sunrise: mins(t.sunrise), sunset: mins(t.sunset), dawn: mins(t.sunrise) - 30, dusk: mins(t.sunset) + 30 };
+  };
 }
 
+const DAY_NAME = { Mo: "Mon", Tu: "Tue", We: "Wed", Th: "Thu", Fr: "Fri", Sa: "Sat", Su: "Sun", PH: "Public holidays", SH: "School holidays" };
 export function formatHours(oh) {
   return String(oh || "").split(";").map((r) => r.trim()).filter(Boolean).map((r) =>
     r.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH|SH)\b/g, (x) => DAY_NAME[x])
@@ -528,6 +493,30 @@ export function sampleLine(coords, n, cum = cumulative(coords)) {
     hint = at.index;
     out.push({ point: at.point, along: d });
   }
+  return out;
+}
+
+// Cuts a line into pieces of about `step` metres and returns each piece's
+// bounding box [w, s, e, n] grown by `pad` metres. ranges: [[from, to]] in
+// metres along the line, to keep only some parts (null = the whole line).
+export function routeChunks(coords, cum = cumulative(coords), { step = 12000, pad = 0, ranges = null } = {}) {
+  const keep = (d) => !ranges || ranges.some(([a, b]) => d >= a && d <= b);
+  const out = [];
+  let box = null, start = 0;
+  const flush = () => {
+    if (!box) return;
+    const dLat = pad / 111320, dLon = pad / (111320 * Math.max(0.05, Math.cos(((box[1] + box[3]) / 2) * D2R)));
+    out.push([box[0] - dLon, box[1] - dLat, box[2] + dLon, box[3] + dLat]);
+    box = null;
+  };
+  for (let i = 0; i < coords.length; i++) {
+    const [lon, lat] = coords[i];
+    if (!keep(cum[i])) { flush(); continue; }
+    if (!box) { box = [lon, lat, lon, lat]; start = cum[i]; }
+    else { box[0] = Math.min(box[0], lon); box[1] = Math.min(box[1], lat); box[2] = Math.max(box[2], lon); box[3] = Math.max(box[3], lat); }
+    if (cum[i] - start >= step && i < coords.length - 1) { flush(); box = [lon, lat, lon, lat]; start = cum[i]; }
+  }
+  flush();
   return out;
 }
 
@@ -671,26 +660,14 @@ export function toUTM(lat, lon) {
 /* ------------------------------------------------------ opening hours: next change */
 
 // When does the open/closed state next change? { open, at: Date } or null.
-export function nextChange(oh, date = new Date()) {
-  const now = isOpenNow(oh, date);
-  if (now == null || /^\s*24\/7\s*$/.test(oh)) return null;
-  const t0 = Math.ceil(date.getTime() / 300000) * 300000;
-  for (let t = t0, end = t0 + 7 * 864e5; t < end; t += t - t0 < 2 * 864e5 ? 300000 : 1800000) {
-    const v = isOpenNow(oh, new Date(t));
-    if (v !== now) return { open: now, at: new Date(t) };
-  }
-  return { open: now, at: null };
+export function nextChange(oh, date = new Date(), opts) {
+  const st = ohState(oh, date, opts);
+  if (st.open == null || st.always) return null;
+  return { open: st.open, at: st.next };
 }
-// "Open · closes 9 pm", "Closed · opens 8 am tomorrow"
-export function openStatusText(oh, date = new Date()) {
-  const n = nextChange(oh, date);
-  if (!n) { const o = isOpenNow(oh, date); return o == null ? null : { open: o, text: o ? "Open 24 hours" : "Closed" }; }
-  if (!n.at) return { open: n.open, text: n.open ? "Open" : "Closed" };
-  const t = n.at.toLocaleTimeString([], { hour: "numeric", minute: n.at.getMinutes() ? "2-digit" : undefined });
-  const days = Math.round((new Date(n.at).setHours(0, 0, 0, 0) - new Date(date).setHours(0, 0, 0, 0)) / 864e5);
-  const when = days === 0 ? t : days === 1 ? t + " tomorrow" : n.at.toLocaleDateString([], { weekday: "short" }) + " " + t;
-  const soon = n.at - date < 3600e3;
-  return { open: n.open, soon, text: n.open ? `Open · closes ${when}` : `Closed · opens ${when}` };
+// "Open · closes 9 pm", "Closed · opens 8 am tomorrow" → { open, soon, text } (open null = unknown)
+export function openStatusText(oh, date = new Date(), opts) {
+  return ohStatusText(oh, date, opts);
 }
 
 /* ------------------------------------------------------ KML */

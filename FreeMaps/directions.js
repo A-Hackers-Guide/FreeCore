@@ -16,6 +16,8 @@ import { rainNote } from "./radar.js";
 import { bikeShareSuggestion } from "./bikes.js";
 import { stepFreeNote } from "./access.js";
 import { shareRoute } from "./share.js";
+import { routeExtras, landmarkDialog } from "./navextra.js";
+import { profileLocal } from "./terrain.js";
 
 const MAX_STOPS = 8;
 const me = () => ({ me: true, label: "Your location" });
@@ -441,6 +443,7 @@ export function directionsView(params, query, isCurrent) {
         { label: "Save route offline", icon: "offline", onclick: () => saveOffline(r) },
         { label: "Weather along the route", icon: "cloud", onclick: () => weatherAlongDialog(r) },
         { label: "Search along the route…", icon: "search", onclick: alongDialog },
+        { label: "Steps with landmarks (screen reader)", icon: "accessible", onclick: () => landmarkDialog(r) },
         { label: "How far can I get from the start?", icon: "reach", onclick: () => { const p = D.points[0]; const ll = p.me ? Loc.last : p; if (ll) app.go(`/reach?lat=${(+ll.lat).toFixed(5)}&lon=${(+ll.lon).toFixed(5)}&mode=${D.mode}`); } },
         "-",
         { label: "Download route as GPX", icon: "download", onclick: () => {
@@ -454,6 +457,7 @@ export function directionsView(params, query, isCurrent) {
         { label: "Show whole route", icon: "route", onclick: () => app.fitBounds(r.bbox) },
       ]))));
     results.append(routeNotes(r));
+    results.append(extrasFor(r));
     // Elevation profile for bike / walk / hike.
     if (M().elev) results.append(elevBox(r));
     if (D.along) results.append(alongBox());
@@ -484,6 +488,17 @@ export function directionsView(params, query, isCurrent) {
     return el;
   };
 
+  // Leave-by planner, speed cameras and break suggestions (driving modes).
+  const extrasMemo = new WeakMap();
+  const extrasFor = (r) => {
+    const k = D.mode + "|" + toQuery();
+    const hit = extrasMemo.get(r);
+    if (hit && hit.k === k) return hit.el;
+    const el = routeExtras(r, D.mode, { destName: D.points.at(-1).label });
+    extrasMemo.set(r, { k, el });
+    return el;
+  };
+
   const elevBox = (r) => {
     const box = h("div.fm-elevbox");
     const show = (prof) => {
@@ -498,7 +513,9 @@ export function directionsView(params, query, isCurrent) {
     if (cached) show(cached);
     else {
       box.append(h("div.fm-loading.small", h("div.spinner.sm"), h("span.muted", "Loading elevation…")));
-      api.elevationProfile(r.coords).then((prof) => { D.elev.set(r, prof); if (box.isConnected) show(prof); })
+      // Online services first; terrain tiles (AWS open data) as the fallback.
+      api.elevationProfile(r.coords).catch((e) => profileLocal(r.coords).then((p) => { if (!p) throw e; return p; }))
+        .then((prof) => { D.elev.set(r, prof); if (box.isConnected) show(prof); })
         .catch((e) => { clear(box).append(h("p.muted.small.fm-hint", e.message)); });
     }
     return box;
@@ -616,7 +633,7 @@ export function directionsView(params, query, isCurrent) {
   return node;
 }
 
-const AVOID_ICON = { tolls: "atm", highways: "car", ferries: "directions" };
+const AVOID_ICON = { tolls: "atm", highways: "car", ferries: "directions", unpaved: "terrain" };
 const localInput = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
 // Lane guidance: arrows for each lane, the ones to use highlighted.

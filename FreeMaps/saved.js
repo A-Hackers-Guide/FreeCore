@@ -7,6 +7,8 @@ import { Loc } from "./location.js";
 import { haversine, formatLatLon, toGPX, toKML } from "./geo.js";
 import { app, ico, ibtn, header, errorBox, loadingBox, poiMarker, distText } from "./ui.js";
 import { setDirections } from "./directions.js";
+import { shareSheet } from "./share.js";
+import { encodeList, decodeList, LINK_MAX } from "./listshare.js";
 
 const placeId = (p) => p.osm ? "osm:" + p.osm : "saved:" + p.id;
 function openSaved(p) {
@@ -206,6 +208,8 @@ export function savedListView(params, query, isCurrent) {
     const listMenu = (e) => menu(e, [
       { label: "Rename list", icon: "edit", onclick: async () => { const n = await promptDialog("Rename list", { value: l.name }); if (n && n.trim()) data.saveList({ ...l, name: n.trim().slice(0, 60) }); } },
       { label: "Change icon and colour", icon: "star", onclick: () => styleList(l) },
+      { label: "Share list as a link", icon: "share", onclick: () => shareListLink(l, items) },
+      { label: "Share list as a file (GeoJSON)", icon: "file", onclick: () => shareListFile(l, items, lists) },
       { label: "Export this list…", icon: "download", onclick: (ev) => exportMenu(ev || e, l.id) },
       l.builtin ? null : { label: "Delete list", icon: "delete", danger: true, onclick: async () => {
         if (await confirmDialog("Delete list?", `“${l.name}” will be deleted. Its places move to Favourites.`, "Delete", true)) { await data.deleteList(l.id); app.go("/saved"); }
@@ -227,6 +231,58 @@ export function savedListView(params, query, isCurrent) {
   const off = data.onData(() => render());
   app.onLeave(off);
   render();
+  return node;
+}
+
+/* ------------------------------------------------ share a list (link / file) */
+// The list rides in the link's #fragment, so no server ever sees it.
+async function shareListLink(l, items) {
+  if (!items.length) { toast("This list is empty"); return; }
+  const code = await encodeList(l, items);
+  const url = location.origin + location.pathname + "#/listshare?d=" + code;
+  if (url.length > LINK_MAX) {
+    if (await confirmDialog("List too long for a link", `“${l.name}” has ${items.length} places, which makes a link too long for most chat apps. Share it as a file instead?`, "Share file")) shareListFile(l, items, await data.getLists());
+    return;
+  }
+  shareSheet({ title: `Share “${l.name}”`, text: `${l.name}: ${items.length} place${items.length === 1 ? "" : "s"} on FreeMaps`, url, kind: "list" });
+}
+async function shareListFile(l, items, lists) {
+  if (!items.length) { toast("This list is empty"); return; }
+  const name = (l.name || "places").replace(/[^\w\- ]+/g, "").trim() || "places";
+  const blob = new Blob([JSON.stringify(data.placesToGeoJSON(items, lists), null, 1)], { type: "application/geo+json" });
+  const file = new File([blob], name + ".geojson", { type: "application/geo+json" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: l.name }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  downloadBlob(blob, name + ".geojson");
+  toast("Saved as a file. Send it to anyone; FreeMaps, OsmAnd, Organic Maps and QGIS can open it.");
+}
+
+// #/listshare?d=… : preview a shared list, then add it as a new list.
+export function listShareView(params, query, isCurrent) {
+  app.view("listshare", "half");
+  const node = h("div", header("Shared list", { onClose: app.home }), loadingBox("Opening the list…"));
+  decodeList(query.d).then(({ list, places }) => {
+    if (!isCurrent()) return;
+    for (const p of places) app.addViewMarker({ lon: p.lon, lat: p.lat, el: poiMarker(list.icon, { title: p.name, small: true, color: list.color || undefined }) });
+    if (places.length) {
+      const lons = places.map((p) => p.lon), lats = places.map((p) => p.lat);
+      app.fitBounds([Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)], 16);
+    }
+    const add = async () => {
+      const nl = await data.saveList({ name: list.name, icon: list.icon, color: list.color || undefined });
+      for (const p of places) await data.savePlace({ ...p, icon: list.icon, list: nl.id });
+      persistStorage();
+      toast(`Added “${nl.name}” with ${places.length} place${places.length === 1 ? "" : "s"}`);
+      app.go("/saved/" + nl.id);
+    };
+    clear(node).append(header(list.name, { onClose: app.home, sub: `Shared list · ${places.length} place${places.length === 1 ? "" : "s"}` }),
+      h("p.muted.small", "Someone shared this list with you. Nothing is saved until you add it."),
+      h("div.fm-actions", h("button.btn.primary", { type: "button", onclick: add, disabled: !places.length }, ico("add"), h("span", "Add to my lists"))),
+      h("div.list", places.map((p) => h("button.item", { type: "button", onclick: () => app.openPlace({ id: p.osm ? "osm:" + p.osm : `pt:${p.lat.toFixed(6)},${p.lon.toFixed(6)}`, name: p.name, lat: p.lat, lon: p.lon, osm: p.osm, address: p.address, icon: list.icon, tags: {} }) },
+        h("span.thumb", { style: list.color ? { background: list.color } : {} }, h("span.fm-white", ico(list.icon))),
+        h("span.meta", h("span.title", p.name), h("span.sub", [p.address, p.note].filter(Boolean).join(" · ") || formatLatLon(p.lat, p.lon)))))));
+  }).catch((e) => { if (isCurrent()) clear(node).append(header("Shared list", { onClose: app.home }), errorBox(e.message)); });
   return node;
 }
 

@@ -2,6 +2,8 @@
 import { h, clear, dialog, confirmDialog, promptDialog, menu, toast, downloadBlob, pickFiles, keepAwake, fmt } from "../core/core.js";
 import * as data from "./data.js";
 import { Loc } from "./location.js";
+import { trackFitBox, exportTCX, activityOf } from "./fitness.js";
+import { ACTIVITIES, guessActivity, movingTime } from "./fitstats.js";
 import { haversine, trackStats, toGPX, parseGPX, parseGeoJSON, parseKML, toKML, trackToGeoJSON, bboxOf, simplify } from "./geo.js";
 import { app, ico, ibtn, header, errorBox, loadingBox, distText, durText, dotMarker, lineChart } from "./ui.js";
 import { openSavedRoute } from "./directions.js";
@@ -116,15 +118,17 @@ export async function stopRecording() {
   const st = trackStats(R.points);
   const def = "Trip on " + new Date(R.started).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const nameIn = h("input.input", { value: def, "aria-label": "Track name" });
+  const guess = R.points.length > 1 ? guessActivity(st.distance, movingTime(R.points)) : "other";
+  const typeSel = h("select.input", { "aria-label": "Activity type" }, Object.entries(ACTIVITIES).map(([k, a]) => h("option", { value: k, selected: k === guess }, a.label)));
   const v = await dialog({ title: "Stop recording?", body: h("div.stack",
-    h("p.muted", `${distText(st.distance)} in ${durText(elapsed())}, ${R.points.length} points.`), h("label.field", h("span", "Name"), nameIn)),
+    h("p.muted", `${distText(st.distance)} in ${durText(elapsed())}, ${R.points.length} points.`), h("label.field", h("span", "Name"), nameIn), h("label.field", h("span", "Activity"), typeSel)),
   actions: [{ label: "Keep recording", value: "keep" }, { label: "Discard", value: "discard", danger: true }, { label: "Save", value: "save", primary: true }] });
   if (v === "keep" || v == null) { if (!wasPaused) resume(); return; }
   if (v === "discard" && R.points.length > 5 && !(await confirmDialog("Discard this trip?", "The recorded track will be lost.", "Discard", true))) { if (!wasPaused) resume(); return; }
   let saved = null;
   if (v === "save") {
     if (R.points.length < 2) { toast("Not enough points were recorded to save a track"); }
-    else saved = await data.saveTrack({ name: nameIn.value.trim() || def, points: R.points, stats: trackStats(R.points), source: "recorded", created: R.started });
+    else saved = await data.saveTrack({ name: nameIn.value.trim() || def, points: R.points, stats: { ...trackStats(R.points), moving: movingTime(R.points) }, source: "recorded", created: R.started, activity: typeSel.value });
   }
   R.on = false; R.paused = false; R.points = [];
   clearInterval(R.tick); R.tick = null;
@@ -226,7 +230,8 @@ export function tracksView(params, query, isCurrent) {
   app.onLeave(() => R.listeners.delete(rc.render));
   const list = h("div", loadingBox());
   const node = h("div", header("Trips and tracks", { onClose: app.home }), rc.card,
-    h("div.row.wrap.fm-gap", h("button.btn.ghost.sm", { type: "button", onclick: async () => importFiles(await pickFiles({ accept: ".gpx,.kml,.geojson,.json,application/gpx+xml,application/vnd.google-earth.kml+xml,application/geo+json,application/json" })) }, ico("upload"), "Import GPX / KML / GeoJSON")),
+    h("div.row.wrap.fm-gap", h("button.btn.ghost.sm", { type: "button", onclick: async () => importFiles(await pickFiles({ accept: ".gpx,.kml,.geojson,.json,application/gpx+xml,application/vnd.google-earth.kml+xml,application/geo+json,application/json" })) }, ico("upload"), "Import GPX / KML / GeoJSON"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => app.go("/activities") }, ico("run"), "Activities & records")),
     list);
   const render = async () => {
     const tracks = await data.getTracks();
@@ -238,7 +243,7 @@ export function tracksView(params, query, isCurrent) {
         e.stopPropagation(); showTrack(t, !isShown(t.id)); render();
       }, isShown(t.id) ? "on sm" : "sm");
       return h("div.item.clickable", { onclick: (e) => { if (!e.target.closest(".icon-btn")) app.go("/track/" + t.id); } },
-        h("span.thumb", ico(t.source === "imported" ? "file" : t.source === "route" ? "offline" : "route")),
+        h("span.thumb", ico(t.source === "route" ? "offline" : t.activity || t.source !== "imported" ? ACTIVITIES[activityOf(t)].icon : "file")),
         h("span.meta", h("span.title", t.name), h("span.sub", [new Date(t.created).toLocaleDateString(), distText(t.stats ? t.stats.distance : 0), t.stats && t.stats.duration ? durText(t.stats.duration) : null].filter(Boolean).join(" · "))),
         eye);
     })));
@@ -268,6 +273,8 @@ export function trackView(params, query, isCurrent) {
       { label: "Export GPX", icon: "download", onclick: () => exportGPX(t) },
       { label: "Export KML", icon: "download", onclick: () => exportKML(t) },
       { label: "Export GeoJSON", icon: "download", onclick: () => exportGeoJSON(t) },
+      { label: "Export TCX (Strava, Garmin Connect)", icon: "download", onclick: () => exportTCX(t) },
+      { label: "All activities", icon: "run", onclick: () => app.go("/activities") },
       { label: "Delete", icon: "delete", danger: true, onclick: async () => {
         if (await confirmDialog("Delete track?", `“${t.name}” will be deleted from this device.`, "Delete", true)) { showTrack(t, false); track = null; await data.deleteTrack(t.id); app.go("/tracks"); }
       } },
@@ -283,6 +290,7 @@ export function trackView(params, query, isCurrent) {
         st.hasEle ? stat("Climb", "↑ " + distText(st.gain)) : null,
         st.hasEle ? stat("Descent", "↓ " + distText(st.loss)) : null,
         stat("Points", String(t.points.length))),
+      t.source !== "route" ? trackFitBox(t, () => render()) : null,
       st.hasEle ? elevationProfile(t.points) : null,
       st.duration ? speedGraph(t.points) : null,
       h("div.fm-actions",

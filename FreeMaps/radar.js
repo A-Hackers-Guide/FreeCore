@@ -24,13 +24,15 @@ const frameLayer = (f, opacity, credit) => ({
   id: "rv:" + f.time, url: `${R.host}${f.path}/512/{z}/{x}/{y}/2/1_1.png`, maxZoom: 7, zoomOffset: -1, opacity, overlay: true, credit: credit ? CREDIT : "",
 });
 function apply() {
-  if (!R.on || !R.frames.length) { app.map.setExtraTiles([]); return; }
+  // Tiles marked `under` (the imagery time machine) belong to another screen: keep them.
+  const keep = app.map.extraTiles.filter((t) => t.under);
+  if (!R.on || !R.frames.length) { app.map.setExtraTiles(keep); return; }
   const f = R.frames[R.idx];
   const list = [frameLayer(f, R.opacity, true)];
   // Preload the next frames invisibly so the animation doesn't flicker.
   const ahead = device.lowEnd ? 1 : 2;
   for (let k = 1; k <= ahead; k++) { const n = R.frames[(R.idx + k) % R.frames.length]; if (n !== f) list.push(frameLayer(n, 0, false)); }
-  app.map.setExtraTiles(list);
+  app.map.setExtraTiles([...keep, ...list]);
   renderBar();
 }
 const frameLabel = (f) => {

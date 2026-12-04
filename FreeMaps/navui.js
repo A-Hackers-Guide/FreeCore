@@ -4,7 +4,7 @@
 // landscape tablets, or forced on) makes everything huge and glanceable;
 // night colours switch on automatically after sunset.
 // Real GPS and "Simulate" use the same path: both arrive as Loc "position".
-import { h, clear, toast, dialog, keepAwake, fmt, settings, device, haptic } from "../core/core.js";
+import { h, clear, toast, dialog, menu, keepAwake, fmt, settings, device, haptic } from "../core/core.js";
 import * as api from "./api.js";
 import { Loc } from "./location.js";
 import { NavEngine, Simulator, Voice, remainingWaypoints } from "./nav.js";
@@ -12,6 +12,7 @@ import { bboxOf, haversine, isNight } from "./geo.js";
 import { app, ico, ibtn, maneuverIcon, distText, durText } from "./ui.js";
 import { mi } from "./icons.js";
 import { lanesEl } from "./directions.js";
+import * as extra from "./navextra.js";
 
 let S = null;
 export const navigating = () => !!S;
@@ -88,9 +89,10 @@ function buildDom(simulate) {
     toast(next === "on" ? "Driving mode on" : "Driving mode off", { action: "Auto", onAction: () => { app.store.set("driveMode", "auto"); applyDriveMode(); } });
   });
   const stepsBtn = ibtn("listView", "Steps", () => stepsDialog());
+  const moreBtn = ibtn("more", "More navigation options", () => moreMenu(moreBtn));
   const exitBtn = h("button.btn.danger.sm.fm-exit", { type: "button", onclick: () => stopNavigation() }, ico("close"), "Exit");
   const arriveAt = h("b.fm-narr");
-  const bottom = h("div.fm-navbottom", h("div.fm-nstats", time, sub), h("div.fm-narrbox", h("span", "Arrive"), arriveAt), voiceBtn, driveBtn, overviewBtn, stepsBtn, exitBtn);
+  const bottom = h("div.fm-navbottom", h("div.fm-nstats", time, sub), h("div.fm-narrbox", h("span", "Arrive"), arriveAt), voiceBtn, driveBtn, overviewBtn, stepsBtn, moreBtn, exitBtn);
   const speed = h("div.fm-speed", { "aria-label": "Current speed" }, h("b", "–"), h("span", settings.get("units") === "imperial" ? "mph" : "km/h"));
   const limit = h("div.fm-limit", { hidden: true, role: "img" });
   const recenter = h("button.btn.fm-recenter", { type: "button", hidden: true, onclick: () => { app.follow = "nav"; app.updateLocateBtn(); recenter.hidden = true; app.map.redraw(); } }, ico("navigation"), "Re-centre");
@@ -130,11 +132,12 @@ export async function startNavigation({ route, waypoints, mode, destName, simula
   S.engine = new NavEngine(route, {
     units: () => settings.get("units"),
     // Turn alerts also buzz on phones: a short tap ahead of time, a stronger one at the turn.
-    speak: (t, p) => { Voice.speak(t, p); haptic(p >= 2 ? "warn" : "tap"); },
+    speak: (t, p) => { Voice.speak(t, p); extra.turnHaptic(S && S.state && S.state.next, p); },
     reroute: (pos, eng) => reroute(pos, eng),
     destName,
   });
   S.off.push(Loc.on("position", onPos));
+  extra.navStart(S);
   app.map.easeTo({ zoom: 17, duration: 600 });
   if (simulate) {
     const sim = S.sim = new Simulator(route, { rate: 1 });
@@ -212,6 +215,7 @@ function onPos(p) {
   if (/^(car|truck|scooter)$/.test(S.mode)) checkLimit(st);
   dom.speed.classList.toggle("over", !!(S.limit && isFinite(S.limit.kmh) && st.speed * 3.6 > S.limit.kmh * 1.05 + 2));
   checkNight(st.snapped[0], st.snapped[1]);
+  extra.navUpdate(S, st, p);
   app.map.redraw();
   if (st.justArrived) { haptic("success"); showArrival(); }
 }
@@ -227,6 +231,7 @@ async function reroute(pos, eng) {
     S.waypoints = [null, ...rest];
     eng.waypointsPassed = 0;
     S.route = nr;
+    extra.navRerouted(S, nr);
     if (S.sim) S.sim.retarget(nr, pos);
     toast("Route updated");
     return nr;
@@ -255,6 +260,22 @@ function stepsDialog() {
   dialog({ title: "Remaining steps", body: h("ol.fm-steps", steps.map((s) => h("li", h("div.fm-step", maneuverIcon(s), h("span.grow", s.text), s.type !== "arrive" && s.distance > 0 ? h("span.muted.small", distText(s.distance)) : null)))) });
 }
 
+function moreMenu(anchor) {
+  if (!S) return;
+  const S0 = S;
+  menu(anchor, [
+    { label: "Share arrival time", icon: "share", onclick: () => extra.shareEta(S0) },
+    { label: "HUD mode (windscreen)", icon: "mirror", onclick: () => extra.toggleHud() },
+    { label: "Steps with landmarks", icon: "accessible", onclick: () => extra.landmarkDialog(S0.engine.route) },
+    { label: extra.camerasWanted() ? "Speed camera alerts: on" : "Speed camera alerts: off", icon: "speedcam", onclick: () => {
+      const on = !extra.camerasWanted(); app.store.set("speedCams", on);
+      extra.navRerouted(S0, S0.engine.route);
+      toast(on ? "Speed camera alerts on (check they're legal where you drive)" : "Speed camera alerts off");
+    } },
+  ]);
+}
+export const navState = () => S;
+
 function showArrival() {
   const a = S.dom.arrive;
   clear(a).append(h("div.fm-arrivecard", ico("flag"),
@@ -268,6 +289,7 @@ export function stopNavigation({ quiet = false } = {}) {
   if (!S) return;
   const s = S;
   S = null;
+  extra.navStop(s);
   s.off.forEach((f) => f());
   if (s.sim) { s.sim.stop(); Loc.stopSimulation(); }
   Voice.stop();

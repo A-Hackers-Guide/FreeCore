@@ -5,6 +5,7 @@ import { h, clear, fmt, settings } from "../core/core.js";
 import { haversine, polygonArea, formatLatLon } from "./geo.js";
 import { app, ico, ibtn, header, copyText } from "./ui.js";
 import { mi } from "./icons.js";
+import { elevationDialog } from "./draw.js";
 
 function areaText(m2) {
   if (settings.get("units") === "imperial") {
@@ -99,10 +100,11 @@ export function measureView(params, query, isCurrent) {
   const closeBtn = h("button.btn.sm", { type: "button", onclick: () => { closed = !closed; update(); } }, ico("polygon"), "Close shape");
   const clearBtn = h("button.btn.sm", { type: "button", onclick: () => { pts.length = 0; closed = false; update(); } }, ico("delete"), "Clear");
   const copyBtn = ibtn("copy", "Copy measurement", () => copyText(`${fmt.distance(total())}${closed && pts.length > 2 ? ", area " + areaText(polygonArea(pts)) : ""}`, "Measurement copied"), "sm");
+  const elevBtn = h("button.btn.sm", { type: "button", onclick: () => elevationDialog(closed ? [...pts, pts[0]] : pts.slice()) }, ico("terrain"), "Elevation");
   const node = h("div.fm-measure",
     header("Measure distance", { onClose: () => app.back() }),
     h("div.fm-mresult", h("div.grow", totalEl, areaEl), copyBtn),
-    h("div.row.wrap.fm-gap", undoBtn, closeBtn, clearBtn),
+    h("div.row.wrap.fm-gap", undoBtn, closeBtn, clearBtn, elevBtn),
     segEl);
 
   function update(handlesToo = true) {
@@ -111,6 +113,7 @@ export function measureView(params, query, isCurrent) {
     areaEl.textContent = closed && n > 2 ? "Area " + areaText(polygonArea(pts)) : n >= 2 ? `${n} points · drag to move, tap a point to remove it` : "";
     undoBtn.disabled = !n; clearBtn.disabled = !n;
     closeBtn.disabled = n < 3;
+    elevBtn.disabled = n < 2;
     closeBtn.innerHTML = mi("polygon") + `<span>${closed ? "Open shape" : "Close shape"}</span>`;
     clear(segEl);
     if (n >= 2) {

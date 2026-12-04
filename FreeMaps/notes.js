@@ -1,0 +1,89 @@
+// Reviews-lite: your own star rating, "been here" date and private notes for
+// any place, kept only on this device (IndexedDB "freemaps", included in the
+// suite backup). Shown on place sheets and listed in "My ratings & notes".
+import { h, clear, toast, debounce, downloadBlob, fmt } from "../core/core.js";
+import * as data from "./data.js";
+import { haversine } from "./geo.js";
+import { app, ico, ibtn, header, loadingBox, distText } from "./ui.js";
+import { Loc } from "./location.js";
+
+const PREFIX = "pn:";
+// Stable key for a place: its OSM id, else its rounded position.
+export const noteKey = (p) => (p.osm ? "osm:" + p.osm : `pt:${(+p.lat).toFixed(5)},${(+p.lon).toFixed(5)}`);
+export const getNote = (p) => data.getState(PREFIX + noteKey(p)).catch(() => null);
+export async function setNote(p, patch) {
+  const key = noteKey(p);
+  const cur = (await data.getState(PREFIX + key).catch(() => null)) || { key, created: Date.now() };
+  const rec = { ...cur, name: p.pin ? (p.title || cur.name || "Dropped pin") : p.name || cur.name, lat: +p.lat, lon: +p.lon, osm: p.osm || null, type: p.type || cur.type || "", ...patch, updated: Date.now() };
+  if (!rec.rating && !rec.note && !rec.visited) { await data.delState(PREFIX + key); return null; }
+  await data.setState(PREFIX + key, rec);
+  return rec;
+}
+export async function allNotes() {
+  const entries = await data.db.entries("state");
+  return entries.filter(([k]) => String(k).startsWith(PREFIX)).map(([, v]) => v).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+}
+
+const stars = (n, onPick, size = "") => h("div.fm-stars" + size, { role: onPick ? "radiogroup" : "img", "aria-label": n ? `${n} of 5 stars` : "Not rated" },
+  [1, 2, 3, 4, 5].map((i) => onPick
+    ? h("button.fm-star" + (i <= n ? ".on" : ""), { type: "button", role: "radio", "aria-checked": String(i === n), "aria-label": `${i} star${i > 1 ? "s" : ""}`, onclick: () => onPick(i === n ? 0 : i), html: STAR })
+    : h("span.fm-star" + (i <= n ? ".on" : ""), { html: STAR })));
+const STAR = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17.3l6.2 3.7-1.6-7 5.4-4.7-7.1-.6L12 2 9.1 8.7 2 9.3l5.4 4.7-1.6 7z"/></svg>`;
+
+// Section for the place sheet.
+export function notesBox(p) {
+  const box = h("div.fm-notes");
+  let rec = null;
+  const save = async (patch, msg) => { rec = await setNote(p, { ...(rec || {}), ...patch }); render(); if (msg) toast(msg); };
+  // Typing saves quietly (no re-render, so the cursor stays put).
+  const saveText = debounce(async (v) => { rec = await setNote(p, { ...(rec || {}), note: v.trim() }); }, 600);
+  const render = () => {
+    clear(box);
+    const visited = rec && rec.visited;
+    const ta = h("textarea.input.fm-notearea", { rows: 2, placeholder: "Private notes: what you ordered, the best table, opening quirks…", "aria-label": "Your private notes", value: (rec && rec.note) || "",
+      oninput: (e) => saveText(e.target.value) });
+    box.append(h("div.fm-sec.row", h("span.grow", "Your rating & notes"), h("span.muted.small", "Only on this device")),
+      h("div.row.wrap.fm-noterow",
+        stars((rec && rec.rating) || 0, (n) => save({ rating: n }, n ? `Rated ${n} star${n > 1 ? "s" : ""}` : "Rating removed")),
+        h("button.chip" + (visited ? ".on" : ""), { type: "button", "aria-pressed": String(!!visited), onclick: () => save({ visited: visited ? null : Date.now() }) },
+          ico(visited ? "check" : "flag"), visited ? "Been here · " + new Date(visited).toLocaleDateString([], { month: "short", year: "numeric" }) : "Mark as been here")),
+      ta);
+  };
+  render();
+  getNote(p).then((r) => { rec = r; render(); });
+  return box;
+}
+
+export function notesView(params, query, isCurrent) {
+  app.view("notes", "half");
+  let filter = query.f || "all";
+  const node = h("div", header("My ratings & notes", { onClose: app.home }), loadingBox());
+  const render = async () => {
+    const all = await allNotes();
+    if (!isCurrent()) return;
+    const me = Loc.last ? [Loc.last.lon, Loc.last.lat] : null;
+    const shown = all.filter((r) => filter === "all" || (filter === "visited" ? r.visited : filter === "top" ? r.rating >= 4 : filter === "notes" ? r.note : true));
+    app.clearViewMarkers();
+    clear(node).append(
+      header("My ratings & notes", { onClose: app.home, sub: `${all.length} place${all.length === 1 ? "" : "s"}`, actions: all.length ? [ibtn("download", "Export as GeoJSON", () => exportNotes(all))] : [] }),
+      h("div.chips", [["all", "All"], ["top", "4+ stars"], ["visited", "Been here"], ["notes", "With notes"]].map(([v, l]) =>
+        h("button.chip" + (filter === v ? ".on" : ""), { type: "button", onclick: () => { filter = v; render(); } }, l))),
+      !all.length ? h("div.empty", ico("star"), h("h3", "No ratings yet"), h("p", "Open any place and give it stars, mark it as visited or jot a private note. It stays on this device.")) :
+      h("div.list", shown.map((r) => {
+        app.addViewMarker({ lon: r.lon, lat: r.lat, el: h("div.fm-notedot", { title: r.name }, r.rating ? String(r.rating) : "•") });
+        return h("button.item", { type: "button", onclick: () => app.openPlace({ id: r.osm ? "osm:" + r.osm : `pt:${(+r.lat).toFixed(6)},${(+r.lon).toFixed(6)}`, name: r.name, lat: r.lat, lon: r.lon, osm: r.osm, type: r.type, icon: "place", tags: {} }) },
+          h("span.thumb", ico(r.visited ? "check" : "star")),
+          h("span.meta", h("span.title", r.name || "Place"), r.rating ? stars(r.rating, null, ".sm") : null, h("span.sub", [r.note, r.visited ? "been " + fmt.ago(r.visited) : null].filter(Boolean).join(" · "))),
+          me ? h("span.muted.small", distText(haversine(me, [r.lon, r.lat]))) : null);
+      })));
+  };
+  render();
+  return node;
+}
+
+function exportNotes(all) {
+  const gj = { type: "FeatureCollection", features: all.map((r) => ({ type: "Feature", properties: { name: r.name, rating: r.rating || undefined, note: r.note || undefined, visited: r.visited ? new Date(r.visited).toISOString() : undefined, osm: r.osm || undefined },
+    geometry: { type: "Point", coordinates: [+(+r.lon).toFixed(7), +(+r.lat).toFixed(7)] } })) };
+  downloadBlob(new Blob([JSON.stringify(gj, null, 1)], { type: "application/geo+json" }), "freemaps-ratings-and-notes.geojson");
+}
+export { stars };

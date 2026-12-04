@@ -5,7 +5,9 @@
 import { h, clear, toast, dialog, confirmDialog, promptDialog, downloadBlob, pickFiles, fmt, settings, uid, menu } from "../core/core.js";
 import * as data from "./data.js";
 import { haversine, polygonArea, niceScale, formatLatLon } from "./geo.js";
-import { app, ico, ibtn, header, isMobile } from "./ui.js";
+import { app, ico, ibtn, header, isMobile, lineChart, climb, eleText, distText } from "./ui.js";
+import * as api from "./api.js";
+import { profileLocal } from "./terrain.js";
 import { iconPath, mi } from "./icons.js";
 
 const COLORS = ["#e0405e", "#f06a00", "#e8a317", "#1f9d6b", "#00a3bf", "#2f6fed", "#7a4dff", "#111111"];
@@ -370,6 +372,7 @@ export function drawView(params, query, isCurrent) {
     const sel = DR.doc.features.find((f) => f.id === DR.sel);
     if (sel && !d) status.append(h("div.fm-drawsel", h("span.thumb", { style: { background: sel.props.color } }, h("span.fm-white", ico(sel.type === "marker" ? sel.props.icon || "place" : TYPES[sel.type].icon))),
       h("span.grow", h("b", sel.type === "text" ? sel.props.text || "Text" : sel.props.name || TYPES[sel.type].label), h("span.muted.small.block", featInfo(sel))),
+      sel.type === "line" && sel.coords.length > 1 ? ibtn("terrain", "Elevation profile", () => elevationDialog(sel.coords, sel.props.name || "Elevation profile"), "sm") : null,
       ibtn("edit", "Edit", () => editFeature(sel), "sm"), ibtn("delete", "Delete", () => removeFeature(sel), "sm"), ibtn("close", "Deselect", () => select(null), "sm")));
     if (sel && sel.props.note && !d) status.append(h("p.fm-note", sel.props.note));
     clear(listEl);
@@ -394,4 +397,27 @@ export function drawView(params, query, isCurrent) {
   });
   return node;
 }
+// Elevation profile for any drawn or measured line: online elevation services
+// first, then the open AWS terrain tiles (also used offline once cached).
+export async function elevationDialog(coords, title = "Elevation profile") {
+  const body = h("div.stack", h("div.fm-loading", h("span.spinner"), h("span.muted", "Loading elevation…")));
+  dialog({ title, body, wide: true });
+  let prof = null, err = null;
+  try { prof = await api.elevationProfile(coords); } catch (e) { err = e; }
+  if (!prof || prof.length < 2) { try { prof = await profileLocal(coords); } catch {} }
+  clear(body);
+  if (!prof || prof.length < 2) { body.append(h("p.muted", err ? err.message : "No elevation data for this line.")); return; }
+  const c = climb(prof.map((p) => p[1]));
+  const hi = Math.max(...prof.map((p) => p[1])), lo = Math.min(...prof.map((p) => p[1]));
+  let steep = 0;
+  for (let i = 1; i < prof.length; i++) { const dx = prof[i][0] - prof[i - 1][0]; if (dx > 20) steep = Math.max(steep, Math.abs(prof[i][1] - prof[i - 1][1]) / dx); }
+  body.append(h("div.fm-stats",
+    h("div.fm-stat", h("span", "Length"), h("b", distText(prof.at(-1)[0]))),
+    h("div.fm-stat", h("span", "Climb"), h("b", "↑ " + eleText(c.gain))), h("div.fm-stat", h("span", "Descent"), h("b", "↓ " + eleText(c.loss))),
+    h("div.fm-stat", h("span", "Highest"), h("b", eleText(hi))), h("div.fm-stat", h("span", "Lowest"), h("b", eleText(lo))),
+    h("div.fm-stat", h("span", "Steepest"), h("b", Math.round(steep * 100) + "%"))),
+  lineChart(prof, { label: "Elevation", yText: (v) => eleText(v), xText: (v) => distText(v) }),
+  h("p.muted.small", "Heights are sampled along the straight segments of the line."));
+}
+
 export const drawingsCount = () => (DR.doc ? DR.doc.features.length : 0);

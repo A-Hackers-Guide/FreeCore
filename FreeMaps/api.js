@@ -297,9 +297,9 @@ export function parseMaxspeed(v, name) {
 // Travel modes. `valhalla` is the costing model, `osrm` the fallback profile.
 // avoid: which "avoid" options make sense; elev: show an elevation profile.
 export const MODES = {
-  car: { id: "car", label: "Drive", icon: "car", speed: 13, valhalla: "auto", osrm: "car", avoid: ["tolls", "highways", "ferries"] },
+  car: { id: "car", label: "Drive", icon: "car", speed: 13, valhalla: "auto", osrm: "car", avoid: ["tolls", "highways", "ferries", "unpaved"] },
   transit: { id: "transit", label: "Transit", icon: "train", speed: 8, transit: true },
-  bike: { id: "bike", label: "Cycle", icon: "bike", speed: 5, valhalla: "bicycle", osrm: "bike", avoid: ["ferries"], elev: true },
+  bike: { id: "bike", label: "Cycle", icon: "bike", speed: 5, valhalla: "bicycle", osrm: "bike", avoid: ["ferries", "unpaved"], elev: true },
   foot: { id: "foot", label: "Walk", icon: "walk", speed: 1.4, valhalla: "pedestrian", osrm: "foot", avoid: ["ferries"], elev: true },
   hike: { id: "hike", label: "Hike", icon: "hike", speed: 1.2, valhalla: "pedestrian", osrm: "foot", avoid: ["ferries"], elev: true,
     costing: { max_hiking_difficulty: 6, walking_speed: 4.2, use_tracks: 1, walkway_factor: 1.5 } },
@@ -307,9 +307,9 @@ export const MODES = {
   wheelchair: { id: "wheelchair", label: "Wheelchair", icon: "accessible", speed: 1.1, valhalla: "pedestrian", osrm: "foot", avoid: ["ferries"], elev: true, stepFree: true,
     costing: { type: "wheelchair", max_grade: 6, step_penalty: 1800, use_ferry: 0.2 } },
   scooter: { id: "scooter", label: "Scooter", icon: "scooter", speed: 9, valhalla: "motor_scooter", osrm: "car", avoid: ["ferries"] },
-  truck: { id: "truck", label: "Truck", icon: "truck", speed: 11, valhalla: "truck", osrm: "car", avoid: ["tolls", "highways", "ferries"] },
+  truck: { id: "truck", label: "Truck", icon: "truck", speed: 11, valhalla: "truck", osrm: "car", avoid: ["tolls", "highways", "ferries", "unpaved"] },
 };
-export const AVOID_LABELS = { tolls: "Tolls", highways: "Motorways", ferries: "Ferries" };
+export const AVOID_LABELS = { tolls: "Tolls", highways: "Motorways", ferries: "Ferries", unpaved: "Unpaved roads" };
 
 // Turns an OSRM route into the model used by directions + navigation:
 // one polyline (coords + cumulative metres) and steps that index into it.
@@ -373,6 +373,8 @@ function valhallaCosting(M, avoid) {
   if (avoid.includes("tolls")) o.use_tolls = 0;
   if (avoid.includes("highways")) o.use_highways = 0;
   if (avoid.includes("ferries")) o.use_ferry = 0;
+  // Unpaved: cars/trucks skip them entirely; bikes strongly avoid rough surfaces.
+  if (avoid.includes("unpaved")) { if (M.valhalla === "bicycle") o.avoid_bad_surfaces = 1; else o.exclude_unpaved = true; }
   if (M.valhalla === "bicycle") o.bicycle_type = "Hybrid";
   return o;
 }

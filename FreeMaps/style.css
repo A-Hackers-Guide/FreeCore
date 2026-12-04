@@ -689,3 +689,113 @@ button.fm-step:hover { background: var(--panel-2); }
 /* low-end: no gradients/animations on the new bits */
 :root[data-lowend] .fm-radarlegend i { background: #2f9bff; }
 .fm-next { transform: rotate(180deg); }
+
+/* ================= round 4: offline, terrain, compass, notes, parking, fitness, nav extras ================= */
+/* opening hours week table */
+.fm-week { border-collapse: collapse; margin-top: 4px; font-size: 14px; }
+.fm-week th { text-align: left; font-weight: 500; padding: 1px 14px 1px 0; color: var(--muted); white-space: nowrap; }
+.fm-week td { padding: 1px 0; }
+.fm-week tr.today th, .fm-week tr.today td { font-weight: 700; color: var(--text); }
+.fm-week tr.closed td { color: var(--muted); }
+.fm-ohraw summary { cursor: pointer; margin-top: 4px; }
+/* ratings & notes */
+.fm-notes { padding: 0 0 6px; }
+.fm-noterow { gap: 10px; padding: 0 18px 6px; align-items: center; }
+.fm-notearea { display: block; width: calc(100% - 36px); margin: 0 18px; min-height: 52px; resize: vertical; }
+.fm-stars { display: inline-flex; gap: 2px; }
+.fm-star { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; padding: 0; background: none; border: 0; cursor: pointer; }
+span.fm-star { width: 16px; height: 16px; cursor: default; }
+.fm-star svg { width: 26px; height: 26px; fill: none; stroke: var(--muted); stroke-width: 1.6; }
+span.fm-star svg { width: 15px; height: 15px; }
+.fm-star.on svg { fill: #f5a623; stroke: #f5a623; }
+.fm-star:hover:not(span) { background: var(--panel-2); }
+.fm-notedot { min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px; display: grid; place-items: center; transform: translate(-50%, -50%);
+  background: #f5a623; color: #1b1b1b; font: 700 12px/1 system-ui, sans-serif; box-shadow: 0 1px 4px rgba(0,0,0,.35); border: 2px solid #fff; }
+/* parked car extras */
+.fm-parkbox { padding: 0 18px 8px; display: grid; gap: 8px; }
+.fm-parkbox .fm-sec { padding: 8px 0 0; }
+.fm-parkbox > .row { padding: 0; margin: 0; }
+.fm-parkphoto { position: relative; border-radius: 12px; overflow: hidden; background: var(--panel-2); }
+.fm-parkphoto img { display: block; width: 100%; max-height: 260px; object-fit: cover; }
+.fm-parkphoto .icon-btn { position: absolute; top: 6px; right: 6px; background: color-mix(in srgb, var(--panel) 85%, transparent); }
+.fm-meter { gap: 8px; align-items: center; }
+.fm-timechip { display: inline-flex; align-items: center; gap: 6px; }
+.fm-timechip .input { width: auto; }
+/* compass */
+.fm-compassview { padding-bottom: 10px; }
+.fm-dialwrap { display: grid; place-items: center; padding: 4px 0; }
+.fm-dial { width: min(72vw, 280px); height: auto; }
+.fm-rose, .fm-target, .fm-sunmk, .fm-moonmk { transform-origin: 100px 100px; transition: transform .15s linear; }
+.fm-cbig { text-align: center; font-size: 34px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.fm-csub, .fm-chead { text-align: center; }
+.fm-cwarn { margin: 4px 18px; }
+.fm-sunkey, .fm-moonkey { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #f5a623; vertical-align: middle; }
+.fm-moonkey { background: #9aa4b5; }
+.fm-coordsview .input { margin: 0 18px; width: calc(100% - 36px); }
+.fm-coordsview .fm-coords { padding: 6px 18px; }
+/* offline areas */
+.fm-offcard { margin: 6px 14px; display: grid; gap: 8px; }
+.fm-offprog { display: grid; gap: 4px; }
+.fm-offprog progress { width: 100%; height: 8px; accent-color: var(--accent); }
+.fm-offsize { color: var(--muted); }
+/* terrain legend */
+.fm-slopelegend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.fm-slopeband { display: inline-flex; align-items: center; gap: 4px; }
+.fm-slopeband i { width: 14px; height: 10px; border-radius: 2px; border: 1px solid var(--line); }
+/* directions extras */
+.fm-routeextras { padding: 0 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.fm-routeextras > * { min-width: 0; }
+.fm-note-warn .grow { min-width: 0; }
+.fm-routeextras:empty { display: none; }
+.fm-optrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fm-optrow .input.sm { width: auto; }
+.fm-routeextras .fm-hint { margin: 0; }
+.fm-cambox .row, .fm-restbox .row { gap: 8px; align-items: center; }
+.fm-note-warn { display: flex; gap: 10px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--warn) 13%, transparent); }
+.fm-restlist { margin: 6px -6px 0; }
+.fm-lmsteps { padding-left: 22px; margin: 0; display: grid; gap: 8px; }
+.fm-lmsteps .fm-step { display: flex; gap: 10px; align-items: flex-start; }
+/* navigation: speed camera banner and HUD */
+.fm-camalert { position: absolute; left: 50%; top: calc(150px + var(--top-safe)); transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
+  padding: 10px 16px; border-radius: 999px; background: #e0405e; color: #fff; font-size: 16px; box-shadow: var(--shadow); pointer-events: none; z-index: 2; }
+.fm-camalert[hidden] { display: none; }
+.fm-camalert svg { fill: #fff; width: 22px; height: 22px; }
+.fm-hud { position: fixed; inset: 0; z-index: 1000; background: #000; color: #fff; display: grid; place-items: center; cursor: pointer; }
+.fm-hudin { transform: scaleY(-1); text-align: center; display: grid; justify-items: center; gap: 2vh; padding: 4vw; }
+.fm-hud .fm-hudman > *, .fm-hud .fm-hudman svg { width: 26vmin !important; height: 26vmin !important; max-width: none; fill: #7dffb0; color: #7dffb0; }
+.fm-huddist { font-size: 16vmin; font-weight: 800; line-height: 1; color: #7dffb0; font-variant-numeric: tabular-nums; }
+.fm-hudinstr { font-size: 6vmin; font-weight: 600; max-width: 90vw; }
+.fm-hudrow { display: flex; gap: 8vw; font-size: 6vmin; font-weight: 700; color: #cde; }
+.fm-hudhint { position: absolute; bottom: 12px; left: 0; right: 0; text-align: center; font-size: 13px; color: #777; }
+/* ETA snapshot */
+.fm-etabig { display: grid; gap: 2px; padding: 4px 18px 8px; }
+.fm-etabig b { font-size: 40px; line-height: 1.1; }
+.fm-eta > p { margin: 4px 18px; }
+/* fitness */
+.fm-fitbox { display: grid; gap: 4px; padding: 4px 0; }
+.fm-fitbox > .row { padding: 0 18px; align-items: center; }
+.fm-fitbox select.input { width: auto; }
+.fm-fitbox > p, .fm-fitbox > .row.wrap { padding: 0 18px; margin: 4px 0; }
+.fm-splits { margin: 0 18px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.fm-splits th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 2px 10px 2px 0; }
+.fm-splits td { padding: 3px 10px 3px 0; }
+.fm-splits td:nth-child(3) { width: 45%; }
+.fm-splitbar { display: block; height: 8px; border-radius: 4px; background: var(--accent-soft); }
+.fm-splits tr.best .fm-splitbar { background: var(--accent); }
+.fm-splits tr.best td { font-weight: 700; }
+.fm-weekchart { margin: 4px 14px 0; color: var(--text); }
+.fm-weekchart svg { display: block; width: 100%; height: auto; }
+/* imagery time machine */
+.fm-wbmid { display: grid; gap: 4px; text-align: center; }
+.fm-wbslider { width: 100%; accent-color: var(--accent); }
+.fm-wbdate { font-size: 17px; }
+[data-view="wayback"] .fm-panel .row.fm-gap, [data-view="wayback"] .fm-panel label.row { padding: 0 14px; }
+/* TV: bigger targets for the new controls */
+:root[data-form="tv"] .fm-star { width: 48px; height: 48px; }
+:root[data-form="tv"] .fm-dial { width: 300px; }
+:root[data-form="tv"] .fm-week { font-size: 18px; }
+/* watch: keep only the essentials */
+:root[data-form="watch"] .fm-weekchart, :root[data-form="watch"] .fm-splits, :root[data-form="watch"] .fm-notes { display: none; }
+:root[data-form="watch"] .fm-dial { width: 70vw; }
+:root[data-form="watch"] .fm-camalert { top: 30%; font-size: 13px; padding: 6px 10px; }
+@media (prefers-reduced-motion: reduce) { .fm-rose, .fm-target, .fm-sunmk, .fm-moonmk { transition: none; } }

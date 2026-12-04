@@ -85,6 +85,7 @@ export class MapView {
     this.overlays = [];   // active OVERLAYS entries
     this.extraTiles = []; // app-managed tile layers on top (rain radar frames...): { id, url, maxZoom, opacity, overlay: true }
     this.lowEnd = false;  // no tile fades, lower resolution canvas
+    this.bigLabels = false; // draw the base map one zoom level lower, scaled up: labels twice as big
     this.setLayer(layer);
     this._bind();
     this.resize();
@@ -116,7 +117,7 @@ export class MapView {
   // App-managed tile layers drawn above the overlays (e.g. animated rain radar).
   setExtraTiles(list) { this.extraTiles = list || []; this.updateAttribution(); this.redraw(); }
   updateAttribution() {
-    const extra = [this.layer, ...this.overlays, ...(this.extraTiles || [])].map((l) => l.credit).filter(Boolean).map((c) => " | " + c).join("");
+    const extra = [...new Set([this.layer, ...this.overlays, ...(this.extraTiles || [])].map((l) => l.credit).filter(Boolean))].map((c) => " | " + c).join("");
     this.attribEl.innerHTML = OSM_CREDIT + extra;
   }
   _clampState() {
@@ -233,7 +234,7 @@ export class MapView {
     if (t) { this.tiles.delete(k); this.tiles.set(k, t); }
     if (t && t.error && load && performance.now() > t.retryAt && t.tries < 4) { t.error = false; this._load(t); }
     if (!t && load) {
-      t = { k, z, x, y, img: null, loaded: false, error: false, tries: 0, loadedAt: 0, frame: 0, url: this._tileUrl(L, z, x, y), cors: L.cors !== false, recolor: L.recolor || null, overlay: L.id in OVERLAYS || !!L.overlay };
+      t = { k, z, x, y, img: null, loaded: false, error: false, tries: 0, loadedAt: 0, frame: 0, url: L.gen ? null : this._tileUrl(L, z, x, y), gen: L.gen || null, cors: L.cors !== false, recolor: L.recolor || null, overlay: L.id in OVERLAYS || !!L.overlay };
       this.tiles.set(k, t);
       this._load(t);
     }
@@ -241,6 +242,16 @@ export class MapView {
     return t;
   }
   _load(t) {
+    if (t.gen) {
+      // Tiles drawn on the device (contours, slope shading...): gen(z, x, y) → canvas | null.
+      const token = {}; t.img = token; t.tries++;
+      Promise.resolve().then(() => t.gen(t.z, t.x, t.y)).then((c) => {
+        if (t.img !== token) return;
+        if (!c) { t.error = true; t.retryAt = performance.now() + 8000 * t.tries; return; }
+        t.img = c; t.loaded = true; t.loadedAt = performance.now(); this.redraw();
+      }).catch(() => { if (t.img === token) { t.error = true; t.retryAt = performance.now() + 8000 * t.tries; } });
+      return;
+    }
     const img = new Image();
     if (t.cors) img.crossOrigin = "anonymous";
     img.decoding = "async";
@@ -254,7 +265,7 @@ export class MapView {
     for (const [k, t] of this.tiles) {
       if (this.tiles.size <= CACHE_MAX * 0.85) break;
       if (t.frame >= this.frameNo - 1) continue;
-      if (!t.loaded && t.img) { t.img.onload = t.img.onerror = null; t.img.src = ""; }
+      if (!t.loaded && t.img && !t.gen) { t.img.onload = t.img.onerror = null; t.img.src = ""; }
       this.tiles.delete(k);
     }
   }
@@ -262,11 +273,14 @@ export class MapView {
   _cancelStale() {
     for (const [k, t] of this.tiles) {
       if (!t.loaded && !t.error && t.img && t.frame < this.frameNo - 30) {
-        t.img.onload = t.img.onerror = null; t.img.src = ""; this.tiles.delete(k);
+        if (!t.gen) { t.img.onload = t.img.onerror = null; t.img.src = ""; }
+        this.tiles.delete(k);
       }
     }
   }
-  clearTiles() { for (const t of this.tiles.values()) if (t.img) { t.img.onload = t.img.onerror = null; } this.tiles.clear(); this.redraw(); }
+  clearTiles() { for (const t of this.tiles.values()) if (t.img && !t.gen) { t.img.onload = t.img.onerror = null; } this.tiles.clear(); this.redraw(); }
+  // Drops the cached tiles of one layer (e.g. after the settings of a generated overlay change).
+  clearLayerTiles(id) { for (const k of [...this.tiles.keys()]) if (k.startsWith(id + "/") || k.startsWith(id + "@")) this.tiles.delete(k); this.redraw(); }
 
   // Draws one tile layer (the base map, or a transparent overlay on top).
   _renderTiles(now, L, overlay = false) {
@@ -274,7 +288,8 @@ export class MapView {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (!overlay) { ctx.fillStyle = this.background || "#dcdcdc"; ctx.fillRect(0, 0, W, H); }
     // zoomOffset -1 with 512 px tiles: same sharpness, a quarter of the requests.
-    const tz = Math.max(0, Math.min(L.maxZoom, Math.round(this.zoom) + (L.zoomOffset || 0)));
+    const boost = this.bigLabels && !overlay && !L.noBoost ? 1 : 0;
+    const tz = Math.max(0, Math.min(L.maxZoom, Math.round(this.zoom - boost) + (L.zoomOffset || 0)));
     const n = 2 ** tz;
     const scale = 2 ** (this.zoom - tz);
     // world (tile-pixel) coordinates at tz of the 4 screen corners

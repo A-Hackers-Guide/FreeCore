@@ -6,10 +6,12 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freemaps",
-  version: 3,
+  version: 4,
   shell: ["./", "index.html", "app.js", "style.css", "map.js", "geo.js", "api.js", "services.js", "data.js", "location.js", "nav.js", "navui.js",
     "ui.js", "icons.js", "directions.js", "saved.js", "tracks.js", "measure.js", "weather.js", "reach.js", "placeinfo.js",
     "radar.js", "events.js", "bikes.js", "hike.js", "sky.js", "iss.js", "draw.js", "qr.js", "share.js", "travel.js", "access.js", "quiz.js", "commute.js", "countries.js",
+    "oh.js", "coords.js", "fitstats.js", "fitness.js", "terrain.js", "offpack.js", "offline.js", "compass.js", "notes.js", "parking.js",
+    "navextra.js", "listshare.js", "wayback.js",
     "manifest.webmanifest", "icon.svg", "icon-192.png"],
   runtime: [
     /^https:\/\/tile\.openstreetmap\.org\//,
@@ -20,6 +22,8 @@ freecoreSW({
     /^https:\/\/tileserver\.memomaps\.de\//,
     /^https:\/\/tile\.waymarkedtrails\.org\//,
     /^https:\/\/[abc]\.tiles\.openrailwaymap\.org\//,
+    // Terrain tiles (AWS open data) behind contours, slope, relief and elevation.
+    /^https:\/\/s3\.amazonaws\.com\/elevation-tiles-prod\//,
   ],
   runtimeMax: 1500,
 });
