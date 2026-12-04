@@ -119,7 +119,7 @@ export async function clipUrl(raw, { full = true, open = true } = {}) {
     }
   } catch (e) { blocked = true; }
   const x = clipNote(url, meta, text, { blocked });
-  const n = newNote({ title: x.title, body: x.body, manualTags: ["clipped"], source: url });
+  const n = newNote({ title: x.title, body: x.body, manualTags: ["clipped"], source: url, mark: null });
   await saveNote(n);
   toast(blocked ? "Saved the link — that site doesn't allow reading it from here." : "Clipped “" + x.title.slice(0, 50) + "”.", { id: "clip", action: open ? null : "Open", onAction: () => go("#/note/" + n.id) });
   if (open) go("#/note/" + n.id);

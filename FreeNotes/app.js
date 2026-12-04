@@ -13,6 +13,9 @@ import { calendarPage, editEvent } from "./calendar.js";
 import { searchPage, watchPage, openDaily, startReminders, askNotifications, carryOverNow, rolloverSettings } from "./views.js";
 import { comfortDialog, applyComfort } from "./comfort.js";
 import { runCodeAllowed, setRunCode } from "./runner.js";
+import { remoteImageMode, setRemoteImageMode, dropLegacyRunCode } from "./trust.js";
+// Round 2: "allow running code" used to be a backed-up setting a restore could switch on; it is device-only now.
+dropLegacyRunCode();
 import { currentEditor, openWiki } from "./editor.js";
 import { importDialog, exportDialog, importFiles, exportICS, importFolder, printNotesDialog } from "./io.js";
 import { lockAll } from "./lock.js";
@@ -220,7 +223,7 @@ async function handleShared() {
     const link = url || (text.match(/https?:\/\/\S+/) || [""])[0];
     let body = text.replace(link, "").trim();
     if (link) body += (body ? "\n\n" : "") + (title ? `[${title}](${link})` : link);
-    const n = newNote({ title: title || (body ? "" : "Shared link"), body, manualTags: ["shared"] });
+    const n = newNote({ title: title || (body ? "" : "Shared link"), body, manualTags: ["shared"], mark: null }); // came from another app
     await saveNote(n);
     go("#/note/" + n.id);
     toast("Saved what you shared as a new note.");
@@ -427,6 +430,10 @@ extraSettings.notes = () => {
     const s = h("select.input", { onchange: () => prefs.set(key, conv(s.value)) }, opts.map(([v, l]) => h("option", { value: String(v), selected: String(prefs.get(key, def)) === String(v) }, l)));
     return h("label.field", h("span", label), s);
   };
+  const deviceSel = (label, value, opts, onPick) => {
+    const s = h("select.input", { onchange: () => onPick(s.value, s) }, opts.map(([v, l]) => h("option", { value: v, selected: v === value }, l)));
+    return h("label.field", h("span", label), s);
+  };
   const usage = h("span.small.muted", "");
   storageInfo().then((s) => { if (s && s.quota) usage.textContent = `Storage used on this device: ${fmt.bytes(s.used || s.usage || 0)} of ${fmt.bytes(s.quota)}${s.persisted ? " (protected from clean-up)" : ""}.`; });
   return h("div.stack.notes-settings",
@@ -442,7 +449,9 @@ extraSettings.notes = () => {
       sel("Journal to-dos", "rollover", true, [[true, "Carry unfinished ones to the next entry"], [false, "Leave them where they are"]], (v) => v === "true"),
       sel("Daily writing goal", "dailyWords", 0, [[0, "Off"], [250, "250 words"], [500, "500 words"], [1000, "1,000 words"], [1667, "1,667 words (a novel in a month)"]], (v) => +v),
       sel("Unlocked notes lock again", "relockMins", 15, [[5, "After 5 minutes away"], [15, "After 15 minutes away"], [60, "After an hour away"], [0, "Only when I lock them"]], (v) => +v),
-      sel("Run JavaScript code blocks", "runCode", false, [[false, "Off"], [true, "On (sandboxed, no network)"]], (v) => v === "true"),
+      // Round 2: these two are kept on this device only (backups can't change them); turning code on asks first.
+      deviceSel("Run JavaScript code blocks", runCodeAllowed() ? "on" : "off", [["off", "Off"], ["on", "On (sandboxed, no network)"]], async (v, s) => { const ok = await setRunCode(v === "on"); s.value = ok ? "on" : "off"; }),
+      deviceSel("Load web images in notes", remoteImageMode(), [["mine", "In notes written on this device"], ["always", "In every note"], ["never", "Only when I click"]], (v) => setRemoteImageMode(v)),
       sel("Transcribe voice memos", "voiceTranscribe", true, [[true, "When speech recognition is available"], [false, "Never"]], (v) => v === "true")),
     h("div.row.wrap",
       h("button.btn.ghost.sm", { type: "button", onclick: appLockSettings }, appLockOn() ? "App lock settings" : "Turn on app lock"),

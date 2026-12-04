@@ -33,7 +33,7 @@ async function importBook(x) {
     await saveNote(n);
     return { added: r.added, note: n };
   }
-  n = newNote({ title, body: bookNoteBody(x.book, x.hs, { pct: x.pct, date: todayYmd() }), folder: "Books", bookId: x.book.id, manualTags: ["book"] });
+  n = newNote({ title, body: bookNoteBody(x.book, x.hs, { pct: x.pct, date: todayYmd() }), folder: "Books", bookId: x.book.id, manualTags: ["book"], mark: null }); // text from another app's data
   await saveNote(n);
   return { added: newHighlights("", x.hs).length, note: n, created: true };
 }

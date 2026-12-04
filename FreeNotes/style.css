@@ -1202,3 +1202,13 @@ details.callout[open] > summary.callout-title::after { transform: rotate(90deg);
 .sec-ok .sec-ic { color: #2e9d57; }
 .sec-warn .sec-ic { color: #d98a00; }
 .sec-info .sec-ic { color: var(--muted, #888); }
+
+/* Security round 2: web images that wait for a click (imported / restored notes) */
+.rimg { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 10px; margin: 2px 0; border: 1px dashed var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text); font-size: 0.9em; cursor: pointer; vertical-align: middle; flex-wrap: wrap; overflow-wrap: break-word; }
+.rimg-alt, .rimg-host { min-width: 0; }
+.rimg:hover, .rimg:focus-visible { border-color: var(--accent); }
+.rimg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rimg-host { color: var(--accent); }
+.rimg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); color: var(--muted); }
+.rimg-bar .grow { flex: 1 1 220px; }
+@media print { .rimg-bar { display: none; } }

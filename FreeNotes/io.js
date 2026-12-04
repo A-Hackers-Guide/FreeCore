@@ -15,6 +15,8 @@ export const exportVault = (...a) => import("./vault.js").then((m) => m.exportVa
 const importZip = (...a) => import("./vault.js").then((m) => m.importZip(...a));
 import { parseFrontMatter } from "./frontmatter.js";
 import { importKind } from "./securecore.js";
+import { normalizeNote, normalizeEvent, normalizeTask, str, time, IMPORT_MAX } from "./notesafe.js";
+import { remoteImagesFor } from "./trust.js";
 export { parseFrontMatter };
 
 const safeName = (s) => (String(s || "note").replace(/[\\/:*?"<>|#^[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "note");
@@ -67,7 +69,7 @@ export async function printNote(n) {
   if (body == null) { toast("Unlock the note first."); return; }
   await (await import("./md.js")).loadRenderers().catch(() => {}); // maths / diagrams print rendered
   document.getElementById("print-root")?.remove();
-  const md = h("div.md", { html: render(body, { readOnly: true }).html });
+  const md = h("div.md", { html: render(body, { readOnly: true, remoteImages: remoteImagesFor(n) }).html });
   const root = h("div#print-root", h("h1.print-title", noteTitle(n)), h("p.print-meta", new Date(n.updated).toLocaleString() + (n.folder ? " · " + n.folder : "")), md);
   document.body.append(root);
   hydrate(md, n, { readOnly: true });
@@ -133,38 +135,47 @@ export async function importMarkdown(text, filename = "") {
   // deleting the #tag later still removes the tag; the export lists both kinds.
   const fmTags = (Array.isArray(meta.tags) ? meta.tags : meta.tags ? String(meta.tags).split(/[\s,]+/) : []).map((t) => String(t).replace(/^#/, "").toLowerCase()).filter(Boolean);
   const inBody = new Set(extractTags(body));
-  const n = newNote({ title, body, folder: meta.folder || "", manualTags: fmTags.filter((t) => !inBody.has(t)),
-    pinned: meta.pinned === "true", archived: meta.archived === "true", color: meta.color || "", daily: meta.journal || null, locked });
+  // round 2: front matter values can be lists or objects; the note is normalised like a stored one
+  const n = normalizeNote(newNote({ title: str(title), body, folder: str(meta.folder), manualTags: fmTags.filter((t) => !inBody.has(t)),
+    pinned: meta.pinned === "true", archived: meta.archived === "true", color: str(meta.color), daily: meta.journal || null, locked, mark: null }));
   if (locked) n.tags = n.manualTags;
-  if (meta.created && !isNaN(Date.parse(meta.created))) n.created = Date.parse(meta.created);
+  const created = time(Date.parse(str(meta.created))), updated = time(Date.parse(str(meta.updated)));
+  if (created != null) n.created = created;
   await saveNote(n, { quiet: true });
-  if (meta.updated && !isNaN(Date.parse(meta.updated))) { n.updated = Date.parse(meta.updated); await saveNote(n, { touch: false, quiet: true }); }
+  if (updated != null) { n.updated = updated; await saveNote(n, { touch: false, quiet: true }); }
   return n;
 }
 const KEEP_COLORS = { RED: "red", ORANGE: "orange", YELLOW: "yellow", GREEN: "green", TEAL: "teal", BLUE: "blue", CERULEAN: "blue", PURPLE: "purple", PINK: "pink", BROWN: "brown", GRAY: "gray", GREY: "gray" };
 export const isKeepNote = (o) => o && typeof o === "object" && ("textContent" in o || "listContent" in o) && ("userEditedTimestampUsec" in o || "isTrashed" in o || "isPinned" in o);
 export async function importKeep(o) {
-  let body = o.textContent || "";
-  if (Array.isArray(o.listContent)) body = (body ? body + "\n\n" : "") + o.listContent.map((i) => `- [${i.isChecked ? "x" : " "}] ${i.text || ""}`).join("\n");
+  // round 2: every field is checked (a Takeout file is just JSON from somewhere)
+  let body = str(o.textContent);
+  if (Array.isArray(o.listContent)) body = (body ? body + "\n\n" : "") + o.listContent.slice(0, 10000).map((i) => `- [${i && i.isChecked ? "x" : " "}] ${str(i && i.text)}`).join("\n");
   if (Array.isArray(o.attachments) && o.attachments.length) body += `\n\n_${o.attachments.length} attachment(s) from Google Keep weren't imported._`;
-  const n = newNote({ title: o.title || "", body, pinned: !!o.isPinned, archived: !!o.isArchived, trashed: o.isTrashed ? Date.now() : null,
-    color: KEEP_COLORS[String(o.color || "").toUpperCase()] || "", manualTags: (o.labels || []).map((l) => String(l.name || "").toLowerCase()).filter(Boolean) });
-  if (o.createdTimestampUsec) n.created = Math.round(o.createdTimestampUsec / 1000);
+  const n = normalizeNote(newNote({ title: str(o.title), body, pinned: !!o.isPinned, archived: !!o.isArchived, trashed: o.isTrashed ? Date.now() : null,
+    color: KEEP_COLORS[str(o.color).toUpperCase()] || "", manualTags: (Array.isArray(o.labels) ? o.labels.slice(0, 1000) : []).map((l) => str(l && l.name).toLowerCase()).filter(Boolean), mark: null }));
+  const created = time(Math.round(Number(o.createdTimestampUsec) / 1000)), edited = time(Math.round(Number(o.userEditedTimestampUsec) / 1000));
+  if (o.createdTimestampUsec && created != null) n.created = created;
   await saveNote(n, { quiet: true });
-  if (o.userEditedTimestampUsec) { n.updated = Math.round(o.userEditedTimestampUsec / 1000); await saveNote(n, { touch: false, quiet: true }); }
+  if (o.userEditedTimestampUsec && edited != null) { n.updated = edited; await saveNote(n, { touch: false, quiet: true }); }
   return n;
 }
 export async function importICS(text) {
   const { events, todos } = parseICS(text);
   const have = new Set([...state.events.values()].map((e) => e.uid).filter(Boolean));
   let ne = 0, nt = 0;
-  for (const e of events) {
+  // round 2: capped, and each item normalised like a stored one (a "20261399" date is dropped)
+  for (const e of events.slice(0, IMPORT_MAX.icsItems)) {
     if (e.uid && have.has(e.uid)) continue;
-    await saveEvent(newEvent({ ...e, color: /^#[0-9a-f]{6}$/i.test(e.color || "") ? e.color : "" }));
+    const ev = normalizeEvent(newEvent({ ...e, color: /^#[0-9a-f]{6}$/i.test(e.color || "") ? e.color : "" }));
+    if (!ev) continue;
+    await saveEvent(ev);
     ne++;
   }
-  for (const t of todos) {
-    await saveTask(newTask({ title: t.title, notes: t.notes, due: t.due, time: t.time, priority: t.priority, tags: t.tags, recur: t.recur, done: t.done, status: t.done ? "done" : "todo", completedAt: t.done ? Date.now() : null }), true);
+  for (const t of todos.slice(0, IMPORT_MAX.icsItems)) {
+    const task = normalizeTask(newTask({ title: t.title, notes: t.notes, due: t.due, time: t.time, priority: t.priority, tags: t.tags, recur: t.recur, done: t.done, status: t.done ? "done" : "todo", completedAt: t.done ? Date.now() : null }));
+    if (!task) continue;
+    await saveTask(task, true);
     nt++;
   }
   emit("tasks");
@@ -181,19 +192,23 @@ async function importFilesInner(files) {
     const name = f.name || "";
     try {
       if (isZip(f)) { const r = await importZip(f); notes += r.notes; if (r.last) last = r.last; continue; }
+      // round 2: size caps before a file is read into memory
+      const json = /\.json$/i.test(name);
+      const cap = json ? IMPORT_MAX.json : IMPORT_MAX.text;
+      if (f.size > cap) { msgs.push(`${name}: too big (over ${Math.round(cap / 1048576)} MB)`); continue; }
       const text = await f.text();
       if (/\.ics$/i.test(name) || /^BEGIN:VCALENDAR/m.test(text.slice(0, 200))) {
         const r = await importICS(text);
         msgs.push(`${r.events} events${r.todos ? `, ${r.todos} tasks` : ""} from ${name || "calendar"}`);
         other += r.events + r.todos;
-      } else if (/\.json$/i.test(name) || /^\s*[[{]/.test(text)) {
+      } else if (json || /^\s*[[{]/.test(text.slice(0, 200))) {
         const data = JSON.parse(text);
         // Round 7: an encrypted export is only merged (it used to fall through to importAll too)
         const kind = importKind(data);
         if (kind === "encrypted") { other += await importEncrypted(data); msgs.push("encrypted FreeNotes export"); }
         else if (kind === "backup") { other += await importAll(data); msgs.push("FreeNotes backup"); }
         else if (kind === "keep") { last = await importKeep(data); notes++; }
-        else if (kind === "keep-list") { for (const o of data.filter(isKeepNote)) { last = await importKeep(o); notes++; } }
+        else if (kind === "keep-list") { for (const o of data.filter(isKeepNote).slice(0, IMPORT_MAX.keepNotes)) { last = await importKeep(o); notes++; } }
         else msgs.push(`${name}: not a FreeNotes or Google Keep file`);
       } else {
         last = await importMarkdown(text, name);
@@ -231,6 +246,7 @@ export async function importFolder() {
     for (const f of notes) {
       try {
         const path = rel(f);
+        if (f.size > IMPORT_MAX.text) continue; // round 2: too big for one note
         let text = await f.text();
         // store the images this note uses (once per file)
         for (const r of localImageRefs(text)) {
@@ -271,7 +287,7 @@ export async function printNotes(list, { title = "FreeNotes", toc = true } = {})
   root.append(h("section.print-cover", h("h1.print-title", title), h("p.print-meta", `${notes.length} note${notes.length === 1 ? "" : "s"} · ${new Date().toLocaleDateString()}`),
     toc ? h("ol.print-toc", notes.map((n, i) => h("li", h("a", { href: "#pn-" + i }, noteTitle(n))))) : null));
   notes.forEach((n, i) => {
-    const md = h("div.md", { html: render(bodyOf(n), { readOnly: true, idPrefix: "pn" + i + "-" }).html });
+    const md = h("div.md", { html: render(bodyOf(n), { readOnly: true, idPrefix: "pn" + i + "-", remoteImages: remoteImagesFor(n) }).html });
     root.append(h("section.print-note", { id: "pn-" + i }, h("h1.print-title", noteTitle(n)), h("p.print-meta", new Date(n.updated).toLocaleString() + (n.folder ? " · " + n.folder : "") + (n.tags && n.tags.length ? " · " + n.tags.map((t) => "#" + t).join(" ") : "")), md));
     hydrate(md, n, { readOnly: true });
   });

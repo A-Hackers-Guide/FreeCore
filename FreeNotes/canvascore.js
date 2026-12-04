@@ -61,10 +61,10 @@ export function fromJSONCanvas(data, { findNote = () => null, newId = () => Math
     const base = { id, x: int(n.x), y: int(n.y), w: Math.max(40, int(n.width, 250)), h: Math.max(30, int(n.height, 120)) };
     const color = n.color != null ? String(n.color) : "";
     const col = PRESETS[color] ? color : HEX.test(color) ? color : "";
-    if (n.type === "group") items.push({ ...base, type: "group", text: "", label: String(n.label || ""), color: col });
+    if (n.type === "group") items.push({ ...base, type: "group", text: "", label: typeof n.label === "string" ? n.label.slice(0, 2000) : "", color: col });
     else if (n.type === "link") items.push({ ...base, type: "link", url: /^https?:\/\//i.test(String(n.url || "")) ? String(n.url) : "", text: "", color: col });
     else if (n.type === "file") {
-      const path = String(n.file || "");
+      const path = typeof n.file === "string" ? n.file.slice(0, 2000) : "";
       const noteId = findNote(path);
       if (noteId) items.push({ ...base, type: "note", noteId, text: "", color: col });
       else {
@@ -72,13 +72,14 @@ export function fromJSONCanvas(data, { findNote = () => null, newId = () => Math
         const name = path.split("/").pop().replace(/\.md$/i, "");
         items.push({ ...base, type: "card", text: /\.md$/i.test(path) || !/\./.test(path) ? `[[${name}]]` : `📎 ${path}`, color: col });
       }
-    } else items.push({ ...base, type: col === "3" ? "sticky" : "card", text: String(n.text ?? ""), color: col });
+    } else items.push({ ...base, type: col === "3" ? "sticky" : "card", text: typeof n.text === "string" ? n.text.slice(0, 200000) : "", color: col });
   }
   const edges = [];
-  for (const e of Array.isArray(data.edges) ? data.edges : []) {
-    const from = idMap.get(String(e && e.fromNode)), to = idMap.get(String(e && e.toNode));
+  for (const e of Array.isArray(data.edges) ? data.edges.slice(0, 20000) : []) { // round 2: capped like the nodes
+    if (!e || typeof e !== "object") continue; // round 2: a null edge threw a TypeError
+    const from = idMap.get(String(e.fromNode)), to = idMap.get(String(e.toNode));
     if (!from || !to) continue;
-    edges.push({ id: newId(), from, to, label: String(e.label || ""), ...(e.fromSide ? { fromSide: String(e.fromSide) } : {}), ...(e.toSide ? { toSide: String(e.toSide) } : {}), ...(e.color ? { color: String(e.color) } : {}) });
+    edges.push({ id: newId(), from, to, label: typeof e.label === "string" ? e.label.slice(0, 2000) : "", ...(e.fromSide ? { fromSide: String(e.fromSide) } : {}), ...(e.toSide ? { toSide: String(e.toSide) } : {}), ...(e.color ? { color: String(e.color) } : {}) });
   }
   return { items, edges, missing };
 }

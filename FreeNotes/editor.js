@@ -5,11 +5,12 @@
 // menu, outline mode, find & replace, dictation, word goals, writing stats,
 // unlinked mentions, local graph, block references, image annotation.
 import { h, toast, menu, dialog, promptDialog, debounce, pickFiles, sendToMessenger, device, keepAwake, fmt, uid } from "../core/core.js";
-import { render, toggleTask, countWords, readingMinutes, headings, stripMarkdown, taskStats, upgradeLazy, loadRenderers, renderersReady } from "./md.js";
+import { render, toggleTask, countWords, readingMinutes, headings, stripMarkdown, taskStats, upgradeLazy, loadRenderers, renderersReady, isRemoteUrl, safeUrl } from "./md.js";
 import { state, prefs, saveNote, noteTitle, trashNote, findNoteByTitle, backlinks, snapshot, versions, putFile, fileURL, allFolders, unlocked, on, newNote, blockIndex, getFile } from "./store.js";
 import { ico, ibtn, btn, go, colorDots, plural, popover } from "./ui.js";
 import { setLock, unlockNote, bodyOf, saveLockedBody, removeLock, beforeLockAll, changePasscode } from "./lock.js";
 import { opensDirectly } from "./storecore.js";
+import { isMine, markFor, remoteImagesFor } from "./trust.js";
 import { openSketch, recordVoice, canRecord } from "./media.js";
 import { saveAsTemplate } from "./templates.js";
 import { lineDiff, compact, diffStats } from "./diff.js";
@@ -30,6 +31,31 @@ import { wikiQuery, rankTitles, headingTargets, backlinkContexts } from "./linkc
 import { findTableAt, tsvToTable } from "./tablecore.js";
 
 let current = null; // { note, el, destroy }
+
+/* ------------------------------------- web images that wait for a click */
+// Security round 2: md.js renders a web image in an imported / restored note
+// (or with "Load web images: never") as a "Load image" placeholder. Clicking it
+// (or Enter / Space) swaps in the picture, fetched without a referrer.
+function loadRemoteImage(el) {
+  const src = safeUrl(el.dataset.rimg || "");
+  if (!isRemoteUrl(src)) return;
+  const img = document.createElement("img");
+  img.referrerPolicy = "no-referrer";
+  img.alt = el.dataset.alt || "";
+  if (el.dataset.title) img.title = el.dataset.title;
+  img.src = src;
+  el.replaceWith(img);
+}
+const rimgTarget = (e) => (e.target && e.target.closest ? e.target.closest(".rimg[data-rimg]") : null);
+addEventListener("click", (e) => { const el = rimgTarget(e); if (!el) return; e.preventDefault(); e.stopPropagation(); loadRemoteImage(el); }, true);
+addEventListener("keydown", (e) => { if (e.key !== "Enter" && e.key !== " ") return; const el = rimgTarget(e); if (!el) return; e.preventDefault(); e.stopPropagation(); loadRemoteImage(el); }, true);
+// The bar above a note whose web images are waiting.
+function remoteImagesBar(note, { onceAll, always }) {
+  return h("div.rimg-bar.small", { role: "note" },
+    h("span.grow", "Web images in this note weren't loaded. Loading them lets those sites see that you opened it."),
+    h("button.btn.ghost.sm", { type: "button", onclick: onceAll }, "Load images"),
+    isMine(note) ? null : h("button.btn.ghost.sm", { type: "button", onclick: always }, "Always load in this note"));
+}
 // Database row properties: collections.js is only fetched for notes that are database rows.
 function lazyRowProps(note) {
   const slot = h("div.row-props-slot");
@@ -103,11 +129,14 @@ const resolveBlock = (id) => {
   const n = state.notes.get(b.noteId);
   return { text: b.text || "(empty block)", href: "#/note/" + b.noteId, from: n ? "From " + noteTitle(n) : "" };
 };
-export const renderNote = (body, opts = {}) => render(body, { resolveWiki, resolveBlock, lines: true, ...opts });
+// Security round 2: web images load only in notes written on this device (or
+// as the "Load web images" setting says); elsewhere they wait for a click.
+// Pass { note } (or { remoteImages }) — without either, they wait.
+export const renderNote = (body, opts = {}) => render(body, { resolveWiki, resolveBlock, lines: true, remoteImages: remoteImagesFor(opts.note || null), ...opts });
 // One outline block → HTML (a leading [ ] / [x] becomes a checkbox).
-const renderBlock = (t) => {
+const renderBlock = (t, note = null) => {
   const m = /^\[([ xX])\]\s+([\s\S]*)$/.exec(t);
-  const inner = renderNote(m ? m[2] : t, { lines: false }).html;
+  const inner = renderNote(m ? m[2] : t, { lines: false, note }).html;
   return m ? `<span class="ol-task${m[1] !== " " ? " done" : ""}"><label class="task-box"><input type="checkbox"${m[1] !== " " ? " checked" : ""} aria-label="Done"><span></span></label><span class="ol-task-text">${inner}</span></span>` : inner;
 };
 
@@ -362,7 +391,7 @@ export function noteEditor(note, { onBack } = {}) {
   const olPane = h("div.outline-pane");
   const ensureOutline = () => {
     if (!ol) {
-      ol = outliner({ note, getBody: () => body, setBody: (b) => { body = b; ta.value = b; changed(); updateStats(); }, renderInline: renderBlock, hydrateLinks: hydrateAtts });
+      ol = outliner({ note, getBody: () => body, setBody: (b) => { body = b; ta.value = b; changed(); updateStats(); }, renderInline: (t) => renderBlock(t, note), hydrateLinks: hydrateAtts });
       olPane.append(ol.el);
       hydrate(olPane, note, { readOnly: true });
     } else ol.reload();
@@ -386,10 +415,15 @@ export function noteEditor(note, { onBack } = {}) {
   const flush = async () => { if (dirty) { save(); dirty = false; note.title = title.value; if (note.locked) await saveLockedBody(note, body); else { note.body = body; await saveNote(note); } } if (!note.locked) snapshot(note); };
 
   /* ---- preview + stats */
+  let showImages = false; // "Load images" for this visit only
   const renderPreview = () => {
     if (mode === "edit") return;
-    const r = renderNote(body, { readOnly: !!note.trashed });
+    const r = renderNote(body, { readOnly: !!note.trashed, note, ...(showImages ? { remoteImages: true } : {}) });
     preview.innerHTML = r.html || '<p class="muted">Nothing here yet.</p>';
+    if (preview.querySelector(".rimg")) preview.prepend(remoteImagesBar(note, {
+      onceAll: () => { showImages = true; renderPreview(); },
+      always: async () => { note.mark = markFor(note.id); showImages = true; renderPreview(); await saveNote(note, { touch: false, quiet: true }); },
+    }));
     hydratePreview();
   };
   let hydrated = false;
@@ -429,7 +463,7 @@ export function noteEditor(note, { onBack } = {}) {
       sortableTables(preview);
       if (!note.trashed) blockHandles(preview, (from, to, starts) => { body = moveBlockLines(body, from, to, starts); ta.value = body; changed(); renderPreview(); });
       preview.addEventListener("dblclick", (e) => {
-        if (note.trashed || e.target.closest("a, input, button, audio")) return;
+        if (note.trashed || e.target.closest("a, input, button, audio, .rimg, .rimg-bar")) return;
         const b = e.target.closest("[data-ln]");
         setMode("edit");
         if (b) gotoLine(ta, +b.dataset.ln);
@@ -777,7 +811,7 @@ export function noteEditor(note, { onBack } = {}) {
     { label: "Print / save as PDF", icon: "print", onclick: () => flush().then(() => printNote(note)) },
     "-",
     { label: "Save as template", icon: "template", onclick: async () => { await flush(); const name = await promptDialog("Template name", { value: noteTitle(note) }); if (name) saveAsTemplate({ ...note, body }, name); } },
-    { label: "Duplicate", icon: "copy", onclick: async () => { await flush(); if (note.locked) { toast("Remove the lock to duplicate this note."); return; } const n = newNote({ ...note, id: uid(), title: noteTitle(note) + " (copy)", body, pinned: false, daily: null, created: Date.now() }); await saveNote(n); go("#/note/" + n.id); } },
+    { label: "Duplicate", icon: "copy", onclick: async () => { await flush(); if (note.locked) { toast("Remove the lock to duplicate this note."); return; } const n = newNote({ ...note, id: uid(), title: noteTitle(note) + " (copy)", body, pinned: false, daily: null, created: Date.now(), mark: isMine(note) ? undefined : null }); await saveNote(n); go("#/note/" + n.id); } },
     { label: note.archived ? "Unarchive" : "Archive", icon: "archive", onclick: async () => { note.archived = !note.archived; await saveNote(note, { touch: false }); toast(note.archived ? "Archived." : "Back in your notes."); } },
     { label: "Move to trash", icon: "delete", danger: true, onclick: async () => { await flush(); await trashNote(note); toast("Moved to trash. Restore it within 30 days.", { action: "Undo", onAction: async () => { note.trashed = null; await saveNote(note, { touch: false }); go("#/note/" + note.id); } }); onBack ? onBack(true) : go("#/notes"); } },
   ]));

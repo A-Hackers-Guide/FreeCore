@@ -11,6 +11,7 @@ import { state, saveMeta, noteTitle, liveNotes, newNote, saveNote, on } from "./
 import { stripMarkdown } from "./md.js";
 import { isWebUrl } from "./securecore.js";
 import { renderNote } from "./editor.js";
+import { isMine, markFor, remoteImagesFor } from "./trust.js";
 import { ico, ibtn, btn, go, emptyState, plural } from "./ui.js";
 
 const STICKY = ["#fff3a3", "#ffd6a5", "#caffbf", "#9bf6ff", "#bdb2ff", "#ffc6ff", "#fdffb6"];
@@ -20,7 +21,8 @@ async function saveCanvas(c) { c.updated = Date.now(); state.canvases = state.ca
 export async function newCanvas(name) {
   name = name ?? (await promptDialog("New canvas", { label: "Name", value: "Untitled canvas", okLabel: "Create" }));
   if (name == null) return;
-  const c = { id: uid(), name: name.trim() || "Untitled canvas", items: [
+  const id = uid();
+  const c = { id, mark: markFor(id), name: name.trim() || "Untitled canvas", items: [
     { id: uid(), type: "card", x: -150, y: -60, w: 300, h: 120, text: "## Welcome to your canvas\nDouble-click empty space to add a card. Drag the dot on a card's edge to another card to connect them." },
   ], edges: [], view: { x: 0, y: 0, z: 1 }, created: Date.now(), updated: Date.now() };
   state.canvases = [...state.canvases, c];
@@ -30,6 +32,7 @@ export async function newCanvas(name) {
 // Import an Obsidian / JSON Canvas file as a new canvas. Notes are matched by title (file name).
 export async function importCanvasFile(file) {
   if (!file) { const [f] = await pickFiles({ accept: ".canvas,.json,application/json", multiple: false }); if (!f) return; file = f; }
+  if (file.size > 20 * 1024 * 1024) { toast("That canvas file is too big (over 20 MB)."); return; } // round 2
   let r;
   try {
     const byTitle = new Map(liveNotes().map((n) => [noteTitle(n).toLowerCase(), n.id]));
@@ -95,7 +98,7 @@ export function canvasPage(params) {
     if (it.type === "note") {
       const n = state.notes.get(it.noteId);
       if (!n) return '<p class="muted">Note not found (deleted?)</p>';
-      return `<h3>${escape(noteTitle(n))}</h3>` + (n.locked ? '<p class="muted">Locked</p>' : renderNote((n.body || "").slice(0, 1500), { readOnly: true, lines: false }).html);
+      return `<h3>${escape(noteTitle(n))}</h3>` + (n.locked ? '<p class="muted">Locked</p>' : renderNote((n.body || "").slice(0, 1500), { readOnly: true, lines: false, note: n }).html);
     }
     if (it.type === "group") return "";
     if (it.type === "link") {
@@ -105,7 +108,7 @@ export function canvasPage(params) {
       if (!isWebUrl(it.url)) return `<p>${escape(it.title || it.url)}</p>`;
       return `<p class="cv-linkhost">${escape(host)}</p><p><a href="${escape(it.url)}" target="_blank" rel="noopener noreferrer">${escape(it.title || it.url)}</a></p>`;
     }
-    return it.text ? renderNote(it.text, { readOnly: true, lines: false }).html : '<p class="muted">Double-click to write</p>';
+    return it.text ? renderNote(it.text, { readOnly: true, lines: false, remoteImages: remoteImagesFor(c) }).html : '<p class="muted">Double-click to write</p>';
   };
   const drawItem = (it) => {
     let el = els.get(it.id);
@@ -382,7 +385,7 @@ export function canvasPage(params) {
       { label: "Export as Markdown note", icon: "note", onclick: async () => {
         const body = c.items.map((i) => (i.type === "note" ? `- [[${noteTitle(state.notes.get(i.noteId) || { title: "?" })}]]` : "- " + (i.text || "").replace(/\n/g, "\n  "))).join("\n") +
           (c.edges.length ? "\n\n## Connections\n" + c.edges.map((e) => { const t = (id) => { const i = c.items.find((x) => x.id === id); return i ? (i.type === "note" ? noteTitle(state.notes.get(i.noteId) || { title: "?" }) : (i.text || "").split("\n")[0].replace(/^#+\s*/, "").slice(0, 40)) : "?"; }; return `- ${t(e.from)} → ${t(e.to)}${e.label ? ` (${e.label})` : ""}`; }).join("\n") : "");
-        const n = newNote({ title: c.name, body });
+        const n = newNote({ title: c.name, body, mark: isMine(c) ? undefined : null });
         await saveNote(n);
         go("#/note/" + n.id);
       } },

@@ -155,7 +155,9 @@ export function guessType(samples) {
   const s = samples.filter((x) => x !== "" && x != null);
   if (!s.length) return "text";
   if (s.every((x) => /^(true|false|yes|no|x|✓)$/i.test(x))) return "checkbox";
-  if (s.every((x) => /^-?[\d,]*\.?\d+$/.test(x))) return "number";
+  // round 2: "[\d,]*\.?\d+" backtracked quadratically on a long run of digits
+  // that didn't end in one (a 1 MB cell took minutes); now one pass.
+  if (s.every((x) => x.length <= 64 && /^-?(?:[\d,]*\.\d+|[\d,]*\d)$/.test(x))) return "number";
   if (s.every((x) => /^\d{4}-\d{2}-\d{2}$/.test(x))) return "date";
   if (s.every((x) => /^https?:\/\//.test(x))) return "url";
   const uniq = new Set(s);

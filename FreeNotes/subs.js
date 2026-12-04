@@ -9,6 +9,8 @@ import { state, saveMeta, filesDB, emit } from "./store.js";
 import { parseICS } from "./ics.js";
 import { btn, ibtn, plural } from "./ui.js";
 import { EVENT_COLORS } from "./ui.js";
+import { isMine, markFor } from "./trust.js";
+import { calendarLink } from "./notesafe.js";
 
 const cache = new Map(); // subId → [event]
 let loaded = false;
@@ -36,8 +38,11 @@ export async function loadSubs() {
     } catch {}
   }
   if ((state.calsubs || []).length) emit("events");
-  // refresh stale ones quietly
-  for (const s of state.calsubs || []) if (!s.off && Date.now() - (s.fetched || 0) > REFRESH_MS) refresh(s, { quiet: true });
+  // refresh stale ones quietly — round 2: only subscriptions added on this device.
+  // One that arrived in a restored backup or an import isn't contacted until you
+  // press "Refresh now" (that confirms it), so a backup can't make FreeNotes call
+  // a server of the file author's choosing on launch.
+  for (const s of state.calsubs || []) if (!s.off && isMine(s) && Date.now() - (s.fetched || 0) > REFRESH_MS) refresh(s, { quiet: true });
 }
 
 function toEvents(s, text) {
@@ -47,7 +52,9 @@ function toEvents(s, text) {
 
 export async function refresh(s, { quiet = false } = {}) {
   try {
-    const res = await fetch(normalizeUrl(s.url), { credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer" });
+    const url = calendarLink(s.url);
+    if (!url) throw new Error("That isn't a web address.");
+    const res = await fetch(url, { credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer" });
     if (!res.ok) throw new Error("HTTP " + res.status);
     const text = await res.text();
     if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error("That address didn't return a calendar (.ics) file.");
@@ -75,7 +82,8 @@ export async function addSubscription() {
     actions: [{ label: "Cancel", value: null }, { label: "Subscribe", primary: true, value: () => url.value.trim() }] });
   if (!v) return;
   if (!/^(https?|webcals?):\/\//i.test(v)) { toast("Enter a web address starting with https:// or webcal://"); return; }
-  const s = { id: uid(), url: v, name: name.value.trim() || new URL(normalizeUrl(v)).hostname, color: EVENT_COLORS[(state.calsubs.length + 3) % EVENT_COLORS.length], off: false, fetched: 0, created: Date.now(), updated: Date.now() };
+  const id = uid();
+  const s = { id, mark: markFor(id), url: v, name: name.value.trim() || new URL(normalizeUrl(v)).hostname, color: EVENT_COLORS[(state.calsubs.length + 3) % EVENT_COLORS.length], off: false, fetched: 0, created: Date.now(), updated: Date.now() };
   state.calsubs = [...state.calsubs, s];
   await saveMeta("calsubs");
   if (!(await refresh(s))) toast("Saved — it will retry later. You can remove it under Calendar → Subscriptions.", { ms: 6000 });
@@ -87,8 +95,9 @@ export async function manageSubscriptions() {
     ...(state.calsubs.length ? state.calsubs.map((s) => h("div.sub-row.row", { style: { "--ec": s.color } },
       h("label.row.grow", h("input", { type: "checkbox", checked: !s.off, "aria-label": "Show " + s.name, onchange: async (e) => { s.off = !e.target.checked; s.updated = Date.now(); await saveMeta("calsubs"); emit("events"); } }),
         h("span.sub-dot"), h("div", h("b", s.name), h("div.small.muted.ellipsis", normalizeUrl(s.url)),
-          h("div.small" + (s.error ? ".danger-text" : ".muted"), s.error || (s.fetched ? `${plural((cache.get(s.id) || []).length, "event")} · updated ${new Date(s.fetched).toLocaleString()}` : "Not downloaded yet")))),
-      ibtn("sync", "Refresh now", async () => { await refresh(s); draw(); }),
+          h("div.small" + (s.error ? ".danger-text" : ".muted"), s.error || (s.fetched ? `${plural((cache.get(s.id) || []).length, "event")} · updated ${new Date(s.fetched).toLocaleString()}` : "Not downloaded yet")),
+          isMine(s) ? null : h("div.small.muted", "Added on another device or from a backup: it updates only when you press Refresh (that also turns on automatic updates)."))),
+      ibtn("sync", "Refresh now", async () => { if (!isMine(s)) { s.mark = markFor(s.id); await saveMeta("calsubs"); } await refresh(s); draw(); }),
       ibtn("delete", "Unsubscribe", async () => {
         if (!(await confirmDialog("Unsubscribe?", `“${s.name}” disappears from your calendar. Your own events aren't touched.`, "Unsubscribe", true))) return;
         state.calsubs = state.calsubs.filter((x) => x.id !== s.id); cache.delete(s.id);

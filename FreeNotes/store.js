@@ -11,6 +11,8 @@ import { mergeRecords, mergeMeta } from "./merge.js";
 import { decryptWith } from "./crypto.js";
 import { lockedWithHistory } from "./securecore.js";
 import { nextVersions, writeErrorMessage, assignInPlace, mergeVersionLists, safeAttachmentType } from "./storecore.js";
+import { normalizeNote, normalizeTask, normalizeEvent, normalizeMeta } from "./notesafe.js";
+import { markFor, hadDeviceKey, deviceKey } from "./trust.js";
 export { nextVersions, writeErrorMessage, assignInPlace };
 
 const rawDB = openDB("freenotes", ["notes", "tasks", "events", "versions", "meta"]);
@@ -59,22 +61,56 @@ export const emit = (ev, data) => (subs[ev] || []).forEach((f) => { try { f(data
 
 export const META_KEYS = ["folders", "templates", "lists", "categories", "log", "collections", "canvases", "habits", "moods", "goals", "pomo", "smart", "calsubs", "boards", "cards", "projects"];
 const META_DEFAULTS = () => ({ folders: [], templates: [], lists: ["Inbox"], categories: [], log: [], collections: [], canvases: [], habits: [], moods: {}, goals: [], pomo: [], smart: [], calsubs: [], boards: {}, cards: {}, projects: [] });
+// Security round 2: every record is normalised as it is read (notesafe.js), so
+// a restored backup or another tab can't hand the lists a title that isn't
+// text, a date that isn't a date or a link that isn't a web link. The database
+// key wins over a different "id" inside the record.
+const NORMALIZE = { notes: normalizeNote, tasks: normalizeTask, events: normalizeEvent };
+export const normalizeIn = (store, v, key) => {
+  const fn = NORMALIZE[store];
+  if (!fn || !v || typeof v !== "object" || Array.isArray(v)) return null;
+  return fn(typeof key === "string" && key && v.id !== key ? { ...v, id: key } : v);
+};
+const readStore = async (dbx, store) => (await dbx.entries(store)).map(([k, v]) => normalizeIn(store, v, k)).filter(Boolean);
+function setMeta(k, v) {
+  if (!META_KEYS.includes(k) || v == null) return false;
+  const x = normalizeMeta(k, v);
+  if (x === undefined) return false;
+  state[k] = x;
+  return true;
+}
 export async function load() {
-  const [notes, tasks, events, meta] = await Promise.all([db.all("notes"), db.all("tasks"), db.all("events"), db.entries("meta")]);
+  const firstMarks = !hadDeviceKey();
+  deviceKey();
+  const [notes, tasks, events, meta] = await Promise.all([readStore(db, "notes"), readStore(db, "tasks"), readStore(db, "events"), db.entries("meta")]);
   for (const n of notes) state.notes.set(n.id, n);
   for (const t of tasks) state.tasks.set(t.id, t);
   for (const e of events) state.events.set(e.id, e);
-  for (const [k, v] of meta) {
-    if (!META_KEYS.includes(k) || v == null) continue;
-    if (k === "cards" && (typeof v !== "object" || Array.isArray(v))) continue; // newer key: ignore anything malformed
-    if (k === "projects" && !Array.isArray(v)) continue;
-    state[k] = v;
-  }
+  for (const [k, v] of meta) setMeta(k, v);
   if (!state.lists.includes("Inbox")) state.lists.unshift("Inbox");
+  if (firstMarks) await markExisting();
   state.loaded = true;
   await purgeTrash();
   await purgeLockedHistory();
   emit("loaded");
+}
+// The first time this version runs on a device where FreeNotes was already in
+// use (its offline copy from an older version is still there), the notes that
+// are here were written here: mark them, so their web images keep loading.
+// On a new device (nothing cached yet) restored notes stay unmarked.
+const MARKS_SINCE_SW = 8; // sw.js version that introduced the mark
+async function markExisting() {
+  let older = false;
+  try { older = !!globalThis.caches && (await caches.keys()).some((k) => { const m = /^freenotes-v(\d+)$/.exec(k); return m && +m[1] < MARKS_SINCE_SW; }); } catch {}
+  if (!older) return 0;
+  let k = 0;
+  for (const n of state.notes.values()) if (!n.mark) { n.mark = markFor(n.id); await rawDB.put("notes", n.id, n).catch(() => {}); k++; }
+  for (const key of ["canvases", "calsubs"]) {
+    if (!state[key].some((c) => !c.mark)) continue;
+    for (const c of state[key]) if (!c.mark) c.mark = markFor(c.id);
+    await rawDB.put("meta", key, state[key]).catch(() => {});
+  }
+  return k;
 }
 export const saveMeta = (k) => { emit("meta:" + k, state[k]); return db.put("meta", k, state[k]).then((r) => { announce("meta", k); return r; }); };
 
@@ -101,7 +137,7 @@ export async function applyRemote(msg) {
   const { kind, id } = msg;
   if (kind === "note" || kind === "task" || kind === "event") {
     const store = kind + "s", map = state[store];
-    const rec = await rawDB.get(store, id).catch(() => undefined);
+    const rec = normalizeIn(store, await rawDB.get(store, id).catch(() => undefined), id);
     const cur = map.get(id);
     if (!rec) { if (cur) { map.delete(id); if (kind === "note") unlocked.delete(id); } }
     else if (cur) { assignInPlace(cur, rec); if (kind === "note") await refreshLockedCopy(cur); }
@@ -112,7 +148,7 @@ export async function applyRemote(msg) {
   } else if (kind === "meta") {
     if (!META_KEYS.includes(id)) return;
     const v = await rawDB.get("meta", id).catch(() => undefined);
-    state[id] = v == null ? META_DEFAULTS()[id] : v;
+    if (!setMeta(id, v)) state[id] = META_DEFAULTS()[id];
     if (id === "lists" && !state.lists.includes("Inbox")) state.lists.unshift("Inbox");
     emit("meta:" + id, state[id]);
     emit("remote", { kind, id });
@@ -127,7 +163,7 @@ export async function applyRemote(msg) {
 }
 // Re-read everything (after an import / merge / erase in another tab).
 export async function reloadAll() {
-  const [notes, tasks, events, meta] = await Promise.all([rawDB.all("notes"), rawDB.all("tasks"), rawDB.all("events"), rawDB.entries("meta")]);
+  const [notes, tasks, events, meta] = await Promise.all([readStore(rawDB, "notes"), readStore(rawDB, "tasks"), readStore(rawDB, "events"), rawDB.entries("meta")]);
   const sync = (map, list) => {
     const seen = new Set();
     for (const r of list) { seen.add(r.id); const cur = map.get(r.id); if (cur) assignInPlace(cur, r); else map.set(r.id, r); }
@@ -135,7 +171,7 @@ export async function reloadAll() {
   };
   sync(state.notes, notes); sync(state.tasks, tasks); sync(state.events, events);
   Object.assign(state, META_DEFAULTS());
-  for (const [k, v] of meta) if (META_KEYS.includes(k) && v != null) state[k] = v;
+  for (const [k, v] of meta) setMeta(k, v);
   if (!state.lists.includes("Inbox")) state.lists.unshift("Inbox");
   for (const n of state.notes.values()) if (unlocked.has(n.id)) await refreshLockedCopy(n);
   emit("notes"); emit("tasks"); emit("events");
@@ -144,10 +180,14 @@ export async function reloadAll() {
 if (bc) bc.onmessage = (e) => { applyRemote(e.data).catch((err) => console.error(err)); };
 
 /* ------------------------------------------------------------------ notes */
+// A note made on this device carries its mark (see trust.js); importers pass
+// { mark: null } so what came from a file is treated as not written here.
 export function newNote(fields = {}) {
   const now = Date.now();
-  return { id: uid(), title: "", body: "", folder: "", tags: [], color: "", pinned: false, archived: false, trashed: null,
+  const n = { id: uid(), title: "", body: "", folder: "", tags: [], color: "", pinned: false, archived: false, trashed: null,
     created: now, updated: now, locked: null, daily: null, ...fields };
+  n.mark = fields.mark === null ? null : markFor(n.id);
+  return n;
 }
 // Derived data kept on the note for fast lists/search.
 function derive(n) {
@@ -382,7 +422,15 @@ export async function importAll(data) {
   muted++;
   try { return await importAllInner(data); } finally { muted--; announce("all"); }
 }
+// Records from a file go through the same normalising as stored ones.
+function cleanImport(data) {
+  const out = { ...data };
+  for (const s of ["notes", "tasks", "events"]) out[s] = Array.isArray(data[s]) ? data[s].map((x) => normalizeIn(s, x)).filter(Boolean) : [];
+  for (const k of META_KEYS) { if (data[k] == null) continue; const v = normalizeMeta(k, data[k]); if (v === undefined) delete out[k]; else out[k] = v; }
+  return out;
+}
 async function importAllInner(data) {
+  data = cleanImport(data);
   let n = 0;
   const lockedIn = [];
   for (const x of data.notes || []) { if (!x.id) continue; await saveNote(x, { touch: false, quiet: true }); n++; if (x.locked) lockedIn.push(x.id); }
@@ -404,6 +452,7 @@ export async function mergeAll(data) {
   try { return await mergeAllInner(data); } finally { muted--; announce("all"); }
 }
 async function mergeAllInner(data) {
+  data = cleanImport(data);
   const res = { notes: 0, tasks: 0, events: 0, meta: 0, skipped: 0 };
   const n = mergeRecords(state.notes, data.notes);
   for (const x of n.write) { derive(x); state.notes.set(x.id, x); await db.put("notes", x.id, x); }

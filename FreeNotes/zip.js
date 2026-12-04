@@ -92,7 +92,7 @@ export async function makeZip(entries, { deflate = true } = {}) {
   return out;
 }
 
-export async function readZip(input, { maxEntry = ZIP_LIMITS.entry, maxTotal = ZIP_LIMITS.total } = {}) {
+export async function readZip(input, { maxEntry = ZIP_LIMITS.entry, maxTotal = ZIP_LIMITS.total, maxEntries = 65535 } = {}) {
   let total = 0;
   const u8 = input instanceof Uint8Array ? input : new Uint8Array(input);
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
@@ -101,6 +101,7 @@ export async function readZip(input, { maxEntry = ZIP_LIMITS.entry, maxTotal = Z
   for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   if (eocd < 0) throw new Error("Not a zip file");
   const count = dv.getUint16(eocd + 10, true);
+  if (count > maxEntries) throw new Error("The zip has more than " + maxEntries + " files");
   let p = dv.getUint32(eocd + 16, true);
   const out = [];
   for (let k = 0; k < count; k++) {
@@ -157,4 +158,30 @@ export function commonRoot(names) {
   if (!names.length) return "";
   const first = names[0].split("/")[0];
   return names.every((n) => n.includes("/") && n.split("/")[0] === first) ? first : "";
+}
+
+/* ------------------------------------ images inside imported notes (round 2) */
+// Image links in a note from a zip → att:ID for the files stored from the same
+// zip. Each distinct link is looked up once and every copy replaced in one pass
+// (it used to split/join the whole note once per link: a note with 20,000
+// links to one picture took minutes). find(ref, kind) → zip entry or null;
+// attach(entry) → attachment id or null (called once per entry).
+export const ZIP_MD_IMG = /!\[([^[\]]*)\]\(<?([^()\s<>]+)>?(?:\s+"[^"]*")?\)/g;
+export const ZIP_WIKI_IMG = /!\[\[([^[\]|]+\.(?:png|jpe?g|gif|webp|svg|bmp|avif|mp3|m4a|ogg|webm|wav))(?:\|[^[\]]*)?\]\]/gi;
+export async function linkZipImages(text, find, attach) {
+  const ids = new Map();
+  const idOf = async (e) => { if (!ids.has(e)) ids.set(e, await attach(e)); return ids.get(e); };
+  // One regex: look every distinct link up once, then replace them all in one pass.
+  const pass = async (src, re, refOf, label) => {
+    const plan = new Map();
+    for (const m of src.matchAll(re)) {
+      if (plan.has(m[0])) continue;
+      const ref = refOf(m), t = ref ? find(ref, re === ZIP_MD_IMG ? "md" : "wiki") : null;
+      const id = t ? await idOf(t) : null;
+      plan.set(m[0], id ? `![${label(m, t)}](att:${id})` : null);
+    }
+    return plan.size ? src.replace(re, (m0) => plan.get(m0) || m0) : src;
+  };
+  text = await pass(String(text), ZIP_MD_IMG, (m) => (/^[a-z]+:/i.test(m[2]) ? null : m[2]), (m, t) => m[1] || basename(t.name));
+  return pass(text, ZIP_WIKI_IMG, (m) => m[1], (m) => basename(m[1]));
 }

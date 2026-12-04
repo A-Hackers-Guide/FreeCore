@@ -65,7 +65,7 @@ async function embedBlock(p, depth) {
   const src = heading ? sectionOf(n.body, heading) : n.body;
   if (src == null) { box.append(h("p.small.muted", `No heading “${heading}” in that note.`)); p.replaceWith(box); return; }
   const { renderNote, hydrateAtts } = await import("./editor.js");
-  const inner = h("div.md.ne-body", { html: renderNote(src, { readOnly: true, lines: false }).html });
+  const inner = h("div.md.ne-body", { html: renderNote(src, { readOnly: true, lines: false, note: n }).html });
   inner.querySelectorAll("input[type=checkbox]").forEach((c) => { c.disabled = true; });
   box.append(inner);
   p.replaceWith(box);

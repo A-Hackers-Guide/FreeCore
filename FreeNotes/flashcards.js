@@ -5,6 +5,7 @@ import { h, toast, haptic, device } from "../core/core.js";
 import { state, prefs, liveNotes, noteTitle, saveMeta, on } from "./store.js";
 import { extractCards, schedule, previews, studyQueue, deckStats, GRADES } from "./cards.js";
 import { renderMarkdown } from "./md.js";
+import { remoteImagesFor } from "./trust.js";
 import { todayYmd } from "./dates.js";
 import { ibtn, btn, go, emptyState, plural } from "./ui.js";
 
@@ -22,7 +23,7 @@ export function allCards() {
 }
 const dayLog = () => { const d = prefs.get("cardsDay", null); return d && d.d === todayYmd() ? d : { d: todayYmd(), n: 0, fresh: 0 }; };
 export const dueCount = () => studyQueue(allCards(), state.cards || {}, todayYmd(), { newLimit: prefs.get("cardsNew", 20), newSeenToday: dayLog().fresh }).length;
-const inline = (s) => renderMarkdown(s, { readOnly: true }).replace(/^<p[^>]*>|<\/p>$/g, "");
+const inline = (s, note = null) => renderMarkdown(s, { readOnly: true, remoteImages: remoteImagesFor(note) }).replace(/^<p[^>]*>|<\/p>$/g, "");
 
 export function cardsPage(params, query) {
   const page = h("div.page.cards-page");
@@ -91,8 +92,8 @@ function study(page, queue, done) {
     const n = state.notes.get(c.noteId);
     const pv = previews((state.cards || {})[c.id], today);
     const card = h("div.flashcard", { class: shown ? "flipped" : "", tabindex: "-1" },
-      h("div.fc-front.md", { html: inline(c.front).replace(/\[…\]/g, '<span class="cloze">[…]</span>') }),
-      shown ? h("div.fc-back.md", { html: inline(c.kind === "cloze" ? c.full.replace(c.back, "==" + c.back + "==") : c.back) }) : null);
+      h("div.fc-front.md", { html: inline(c.front, n).replace(/\[…\]/g, '<span class="cloze">[…]</span>') }),
+      shown ? h("div.fc-back.md", { html: inline(c.kind === "cloze" ? c.full.replace(c.back, "==" + c.back + "==") : c.back, n) }) : null);
     const actions = shown
       ? h("div.fc-grades", GRADES.map(([id, label], g) => h("button.btn.fc-g", { type: "button", class: "g-" + id, onclick: () => grade(g) }, h("b", label), h("span.small", pv[g]), h("kbd.small", String(g + 1)))))
       : h("div.fc-grades", h("button.btn.primary.fc-show", { type: "button", onclick: () => { shown = true; draw(); } }, "Show answer", h("kbd.small", "Space")));

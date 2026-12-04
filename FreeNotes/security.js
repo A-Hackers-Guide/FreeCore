@@ -5,6 +5,7 @@ import { h, dialog } from "../core/core.js";
 import { state, prefs, unlocked } from "./store.js";
 import { ITERATIONS } from "./crypto.js";
 import { securityReport } from "./securecore.js";
+import { runCodeAllowed, remoteImageMode } from "./trust.js";
 import { lockAll, relockMinutes } from "./lock.js";
 import { appLockOn, appLockSettings, lockNow } from "./applock.js";
 import { ico } from "./ui.js";
@@ -14,7 +15,7 @@ const ICON = { ok: "check", warn: "info", info: "info" };
 export async function securityCheckup() {
   const rows = securityReport({
     notes: [...state.notes.values()], iterations: ITERATIONS, appLock: appLockOn(), relockMins: relockMinutes(),
-    runCode: !!prefs.get("runCode", false), stun: !!prefs.get("syncStun", false), lastEncExport: +prefs.get("lastEncExport", 0) || 0,
+    runCode: runCodeAllowed(), remoteImages: remoteImageMode(), stun: !!prefs.get("syncStun", false), lastEncExport: +prefs.get("lastEncExport", 0) || 0,
   });
   const open = unlocked.size;
   const v = await dialog({ title: "Security check-up", wide: true, body: h("div.stack.sec-check",

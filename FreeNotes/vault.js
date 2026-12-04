@@ -8,7 +8,8 @@
 //            and .ics inside the zip go through the normal importer.
 import { toast, downloadBlob } from "../core/core.js";
 import { state, liveNotes, liveTasks, noteTitle, getFile, putFile, saveNote, emit } from "./store.js";
-import { makeZip, readZip, dirname, basename, resolvePath, upTo, uniquePath, commonRoot } from "./zip.js";
+import { makeZip, readZip, dirname, basename, resolvePath, upTo, uniquePath, commonRoot, linkZipImages } from "./zip.js";
+import { IMPORT_MAX } from "./notesafe.js";
 import { noteToMarkdown, importMarkdown, importFiles } from "./io.js";
 import { generateICS } from "./ics.js";
 import { todayYmd } from "./dates.js";
@@ -73,8 +74,9 @@ export async function buildVaultZip({ archived = true } = {}) {
 export const isZip = (f) => /\.zip$/i.test(f.name || "") || f.type === "application/zip" || f.type === "application/x-zip-compressed";
 
 export async function importZip(file) {
+  if (file.size > IMPORT_MAX.zip) throw new Error(`that zip is over ${Math.round(IMPORT_MAX.zip / 1048576)} MB`);
   toast("Reading " + (file.name || "zip") + "…", { id: "vault" });
-  const entries = (await readZip(new Uint8Array(await file.arrayBuffer())))
+  const entries = (await readZip(new Uint8Array(await file.arrayBuffer()), { maxTotal: IMPORT_MAX.zipTotal, maxEntries: IMPORT_MAX.zipEntries }))
     .filter((e) => !/(^|\/)(__MACOSX|\.obsidian|\.trash|\.git)\//.test(e.name) && !/(^|\/)\.[^/]*$/.test(e.name));
   const root = commonRoot(entries.map((e) => e.name));
   const rel = (name) => (root ? name.slice(root.length + 1) : name);
@@ -91,29 +93,19 @@ export async function importZip(file) {
     return id;
   };
   const td = new TextDecoder();
-  let notes = 0, last = null;
+  let notes = 0, last = null, tooBig = 0;
   const other = [];
   for (const e of entries) {
     const p = rel(e.name), ext = extOf(p);
     if (ext === "md" || ext === "markdown" || ext === "txt") {
+      if (e.data.length > IMPORT_MAX.text) { tooBig++; continue; } // round 2: too big for one note
       let text = td.decode(e.data);
       const dir = dirname(p);
-      // ![alt](relative/path.png) → attachment
-      const links = [...text.matchAll(/!\[([^\]]*)\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)/g)];
-      for (const m of links) {
-        if (/^[a-z]+:/i.test(m[2])) continue;
-        const target = byPath.get(resolvePath(dir, m[2])) || byBase.get(basename(resolvePath("", m[2])).toLowerCase());
-        if (!target) continue;
-        const id = await attach(target);
-        if (id) text = text.split(m[0]).join(`![${m[1] || basename(target.name)}](att:${id})`);
-      }
-      // Obsidian embeds ![[image.png]] / ![[image.png|300]]
-      for (const m of [...text.matchAll(/!\[\[([^\]|]+\.(?:png|jpe?g|gif|webp|svg|bmp|avif|mp3|m4a|ogg|webm|wav))(?:\|[^\]]*)?\]\]/gi)]) {
-        const target = byPath.get(resolvePath(dir, m[1])) || byBase.get(basename(m[1]).toLowerCase());
-        if (!target) continue;
-        const id = await attach(target);
-        if (id) text = text.split(m[0]).join(`![${basename(m[1])}](att:${id})`);
-      }
+      // ![alt](relative/path.png) and Obsidian embeds ![[image.png|300]] → attachments
+      // (round 2: one pass per note, see linkZipImages in zip.js)
+      text = await linkZipImages(text, (ref, kind) => kind === "md"
+        ? byPath.get(resolvePath(dir, ref)) || byBase.get(basename(resolvePath("", ref)).toLowerCase())
+        : byPath.get(resolvePath(dir, ref)) || byBase.get(basename(ref).toLowerCase()), attach);
       const n = await importMarkdown(text, basename(p));
       const folder = dir.replace(/^Notes(\/|$)/, "");
       if (!n.folder && folder) { n.folder = folder; await saveNote(n, { touch: false, quiet: true }); }
@@ -124,6 +116,7 @@ export async function importZip(file) {
   }
   emit("notes");
   toast(`Imported ${notes} note${notes === 1 ? "" : "s"}${attIds.size ? ` with ${attIds.size} attachment${attIds.size === 1 ? "" : "s"}` : ""} from ${file.name || "the zip"}.`, { id: "vault", ms: 5000 });
+  if (tooBig) toast(`${tooBig} file${tooBig === 1 ? " was" : "s were"} too big to import (over ${Math.round(IMPORT_MAX.text / 1048576)} MB).`);
   if (other.length) { const r = await importFiles(other); if (!last && r.last) last = r.last; }
   return { notes, last };
 }

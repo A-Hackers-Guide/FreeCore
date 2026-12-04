@@ -32,7 +32,7 @@ export const chunkFits = (got, size, expect, max, chunk = 16384) => got + size <
 
 // Security check-up (round 7): what protects the notes on this device, as a
 // list of { level: "ok" | "warn" | "info", text }. Pure; security.js shows it.
-export function securityReport({ notes = [], iterations = 600000, appLock = false, relockMins = 15, runCode = false, stun = false, lastEncExport = 0, now = Date.now() } = {}) {
+export function securityReport({ notes = [], iterations = 600000, appLock = false, relockMins = 15, runCode = false, remoteImages = "mine", stun = false, lastEncExport = 0, now = Date.now() } = {}) {
   const out = [];
   const locked = notes.filter((n) => n && n.locked && !n.trashed);
   const old = locked.filter((n) => (n.locked.iter == null ? 310000 : n.locked.iter) < iterations);
@@ -45,6 +45,7 @@ export function securityReport({ notes = [], iterations = 600000, appLock = fals
   out.push(relockMins > 0 ? { level: "ok", text: `Unlocked notes lock again after ${relockMins} minutes away.` }
     : { level: "warn", text: "Unlocked notes stay open until you lock them or close FreeNotes." });
   if (runCode) out.push({ level: "info", text: "Code blocks can run (in a sandbox with no network and no access to your notes)." });
+  if (remoteImages === "always") out.push({ level: "info", text: "Web images load in every note, including imported and restored ones. Those sites can see when a note is opened." });
   if (stun) out.push({ level: "info", text: "Direct sync may ask a public STUN server for a route; it sees your IP address, never your notes." });
   const days = lastEncExport ? Math.floor((now - lastEncExport) / 864e5) : null;
   out.push(days == null ? { level: "info", text: "No encrypted export made on this device yet. It's the safest way to keep a copy elsewhere." }

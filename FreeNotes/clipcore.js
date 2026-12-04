@@ -13,18 +13,27 @@ const decode = (s) => String(s || "")
   .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
   .replace(/\s+/g, " ").trim();
 function metaContent(html, attr, name) {
-  const re = new RegExp(`<meta\\b[^>]*\\b${attr}\\s*=\\s*["']${name}["'][^>]*>`, "i");
+  // round 2: "[^<>]" (not "[^>]") so a page of unclosed "<meta …" tags is read
+  // in one pass instead of re-scanning the rest of the page from each one
+  const re = new RegExp(`<meta\\b[^<>]*\\b${attr}\\s*=\\s*["']${name}["'][^<>]*>`, "i");
   const tag = re.exec(html);
   if (!tag) return "";
   const c = /\bcontent\s*=\s*("([^"]*)"|'([^']*)')/i.exec(tag[0]);
   return c ? decode(c[2] ?? c[3]) : "";
 }
+// The first <title>…</title> (indexOf, not a lazy regex that re-scanned from every "<title").
+function titleOf(h) {
+  const lower = h.toLowerCase(), a = lower.indexOf("<title");
+  if (a < 0) return null;
+  const b = lower.indexOf(">", a), c = b < 0 ? -1 : lower.indexOf("</title>", b);
+  return c < 0 ? null : [null, h.slice(b + 1, c)];
+}
 // → { title, description, image, site, author, published, canonical }
 export function extractMeta(html, url = "") {
   const h = String(html || "").slice(0, 300000);
   const get = (...keys) => { for (const [a, n] of keys) { const v = metaContent(h, a, n); if (v) return v; } return ""; };
-  const t = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(h);
-  const canon = /<link\b[^>]*rel\s*=\s*["']canonical["'][^>]*>/i.exec(h);
+  const t = titleOf(h);
+  const canon = /<link\b[^<>]*rel\s*=\s*["']canonical["'][^<>]*>/i.exec(h);
   const href = canon && /href\s*=\s*["']([^"']+)["']/i.exec(canon[0]);
   const abs = (u) => { if (!u) return ""; try { return new URL(u, url || undefined).href; } catch { return ""; } };
   let host = "";

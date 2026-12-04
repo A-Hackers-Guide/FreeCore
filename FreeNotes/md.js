@@ -116,7 +116,11 @@ function inline(src, ctx) {
     return put(`<a class="blockref" href="${attr(b.href)}" data-block="${attr(id)}" title="${attr(b.from || "")}">${inline(cleanControls(b.text), { ...ctx, resolveBlock: null, wikiLinks: null })}</a>`);
   });
   // images ![alt](src "title")
-  s = s.replace(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"([^"]*)")?\s*\)/g, (_, alt, url, title) => put(image(plain(alt), plain(url), title == null ? title : plain(title))));
+  // Security round 2: the bracket part can't contain another "[" and the URL
+  // only balanced "(…)" pairs (one level), so a line of "![![![…" or
+  // "[a](" repeated is matched in one pass instead of re-scanning the rest of
+  // the line from every bracket (seconds per long line before).
+  s = s.replace(/!\[([^[\]]*)\]\(\s*<?((?:[^()\s<>]|\([^()\s<>]*\))+)>?(?:\s+"([^"]*)")?\s*\)/g, (_, alt, url, title) => put(image(plain(alt), plain(url), title == null ? title : plain(title), ctx)));
   // footnote references [^id] (only when the note defines that footnote; round 6)
   if (ctx.fn) s = s.replace(/\[\^([^\]\s]{1,40})\]/g, (m, id) => {
     if (!ctx.fn.defs.has(id)) return m;
@@ -127,7 +131,7 @@ function inline(src, ctx) {
     return put(`<sup class="fn-ref"><a href="#${p}fn-${attr(id)}"${first ? ` id="${p}fnref-${attr(id)}"` : ""} data-fn="${p}fn-${attr(id)}" aria-label="Footnote ${k + 1}">${k + 1}</a></sup>`);
   });
   // wiki links [[Target#heading|alias]]
-  s = s.replace(/\[\[([^\]|#\n]+)(?:#([^\]|\n]+))?(?:\|([^\]\n]+))?\]\]/g, (_, target, head, alias) => {
+  s = s.replace(/\[\[([^[\]|#\n]+)(?:#([^[\]|\n]+))?(?:\|([^[\]\n]+))?\]\]/g, (_, target, head, alias) => {
     target = plain(target).trim();
     const r = ctx.resolveWiki ? ctx.resolveWiki(target) : null;
     const label = escapeHtml((alias || target + (head ? " › " + head : "")).trim());
@@ -136,13 +140,13 @@ function inline(src, ctx) {
     return put(`<a class="wiki${r ? "" : " missing"}" data-wiki="${attr(target)}" href="${attr(href)}">${label}</a>`);
   });
   // links [text](url "title")
-  s = s.replace(/\[((?:[^\]\\]|\\.)+)\]\(\s*<?([^)\s>]+)>?(?:\s+"([^"]*)")?\s*\)/g, (_, text, url, title) => {
+  s = s.replace(/\[((?:[^[\]\\]|\\.)+)\]\(\s*<?((?:[^()\s<>]|\([^()\s<>]*\))+)>?(?:\s+"([^"]*)")?\s*\)/g, (_, text, url, title) => {
     const href = safeUrl(plain(url));
     const ext = /^(https?:)?\/\//i.test(href); // web links (also "//host/…") open in a new tab, without opener or referrer
     return put(`<a href="${attr(href)}"${title ? ` title="${attr(title)}"` : ""}${ext ? ' target="_blank" rel="noopener noreferrer"' : ""}>${inline(text, { ...ctx, wikiLinks: null })}</a>`);
   });
   // autolinks <https://…> and bare URLs
-  s = s.replace(/<(https?:\/\/[^>\s]+)>/g, (_, u) => put(`<a href="${attr(u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(plain(u))}</a>`));
+  s = s.replace(/<(https?:\/\/[^<>\s]+)>/g, (_, u) => put(`<a href="${attr(u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(plain(u))}</a>`));
   s = s.replace(URL_RE, (_, pre, u) => pre + put(`<a href="${attr(u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(plain(u))}</a>`));
   // #tags
   if (ctx.tags !== false) s = s.replace(TAG_RE, (_, pre, t) => pre + put(`<a class="tag" data-tag="${attr(t.toLowerCase())}" href="#/notes?tag=${encodeURIComponent(t.toLowerCase())}">#${escapeHtml(t)}</a>`));
@@ -159,11 +163,23 @@ function inline(src, ctx) {
   for (let k = 0; k < 5 && s.includes("\u0000"); k++) s = s.replace(/\u0000(\d+)\u0001/g, (_, i) => stash[+i]);
   return s;
 }
-function image(alt, url, title) {
+// Security round 2: with { remoteImages: false } an image from another site
+// becomes a "Load image" placeholder (data-rimg holds the cleaned URL; the
+// editor swaps it for the <img> on click), so opening an imported or restored
+// note doesn't tell that site you read it. Every remote <img> is sent without
+// a referrer.
+export const isRemoteUrl = (u) => /^\s*(https?:)?\/\//i.test(String(u || ""));
+export function hostOf(u) { try { return new URL(String(u).startsWith("//") ? "https:" + u : u).hostname.replace(/^www\./, ""); } catch { return ""; } }
+export function remotePlaceholder(src, alt = "", title = "") {
+  const host = hostOf(src) || "the web";
+  return `<span class="rimg" role="button" tabindex="0" data-rimg="${escAttr(src)}" data-alt="${escAttr(alt)}"${title ? ` data-title="${escAttr(title)}"` : ""} title="Load this image from ${escAttr(host)}"><span class="rimg-ic" aria-hidden="true">🖼</span> <span class="rimg-alt">${escapeHtml(alt || "Image")}</span> <span class="rimg-host">Load image from ${escapeHtml(host)}</span></span>`;
+}
+function image(alt, url, title, ctx = {}) {
   const t = title ? ` title="${escAttr(title)}"` : "";
   if (/^att:/i.test(url)) return `<img class="att" data-att="${escAttr(url.slice(4))}" alt="${escAttr(alt)}"${t}>`;
   const src = safeUrl(url);
   if (src === "#") return escapeHtml(alt);
+  if (ctx.remoteImages === false && isRemoteUrl(src)) return remotePlaceholder(src, alt, title || "");
   return `<img src="${escAttr(src)}" alt="${escAttr(alt)}"${t} loading="lazy" referrerpolicy="no-referrer">`;
 }
 
@@ -174,7 +190,8 @@ const RE = {
   hr: /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/,
   quote: /^ {0,3}> ?(.*)$/,
   list: /^( *)([-*+]|\d{1,9}[.)])(?:[ \t]+(.*))?$/,
-  tableSep: /^ *\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/,
+  // round 2: no two " *" side by side (that backtracked quadratically on long lines)
+  tableSep: /^ *(?:\| *)?:?-+:? *(?:\| *:?-+:? *)*(?:\| *)?$/,
 };
 const isBlank = (l) => !l || /^\s*$/.test(l.t);
 const lnAttr = (ctx, line) => (ctx.lines ? ` data-ln="${line.ln}"` : "");
@@ -203,9 +220,16 @@ function splitRow(t) {
   return cells;
 }
 
+// Round 2: nesting (quotes in quotes, lists in lists) is capped; deeper levels
+// are shown as text. 10,000 ">" used to overflow the stack and break the note.
+const MAX_DEPTH = 24;
 function blocks(lines, ctx) {
+  const depth = (ctx.depth || 0) + 1;
+  if (depth > MAX_DEPTH) return `<p>${lines.map((l) => escapeHtml(l.t)).join("<br>")}</p>`;
+  ctx = { ...ctx, depth };
   let out = "";
   let i = 0;
+  let mathClose = null; // last line that ends with "$$" (found once, not per "$$" line)
   while (i < lines.length) {
     const line = lines[i];
     if (isBlank(line)) { i++; continue; }
@@ -237,8 +261,10 @@ function blocks(lines, ctx) {
       const one = /^ {0,3}\$\$(.+)\$\$\s*$/.exec(t);
       if (one) { out += `<div class="math-block"${lnAttr(ctx, line)}>${renderMath(one[1], true)}</div>`; i++; continue; }
       const body = [t.replace(/^ {0,3}\$\$/, "")];
+      if (mathClose == null) { mathClose = -1; for (let k = lines.length - 1; k > 0; k--) if (/\$\$\s*$/.test(lines[k].t)) { mathClose = k; break; } }
       let j = i + 1;
-      while (j < lines.length && !/\$\$\s*$/.test(lines[j].t)) body.push(lines[j++].t);
+      if (mathClose > i) while (j < lines.length && !/\$\$\s*$/.test(lines[j].t)) body.push(lines[j++].t);
+      else j = lines.length;
       if (j < lines.length) {
         body.push(lines[j].t.replace(/\$\$\s*$/, ""));
         out += `<div class="math-block"${lnAttr(ctx, line)}>${renderMath(body.join(" "), true)}</div>`;
@@ -318,10 +344,13 @@ function list(lines, start, ctx) {
     const l = lines[i];
     if (isBlank(l)) {
       // a blank line ends the list unless more indented content or another item follows
-      const nxt = lines.slice(i + 1).find((x) => !isBlank(x));
+      // (round 2: the run of blank lines is skipped in one go; it was re-scanned per line)
+      let j = i + 1;
+      while (j < lines.length && isBlank(lines[j])) j++;
+      const nxt = lines[j];
       if (!nxt) break;
       const nm = RE.list.exec(nxt.t);
-      if ((nm && nm[1].length === base && /\d/.test(nm[2]) === ordered) || indentOf(nxt.t) > base + 1) { sawBlank = true; cur && cur.lines.push({ t: "", ln: l.ln }); i++; continue; }
+      if ((nm && nm[1].length === base && /\d/.test(nm[2]) === ordered) || indentOf(nxt.t) > base + 1) { sawBlank = true; if (cur) for (let k = i; k < j; k++) cur.lines.push({ t: "", ln: lines[k].ln }); i = j; continue; }
       break;
     }
     const m = RE.list.exec(l.t);
@@ -437,11 +466,24 @@ export const renderMarkdown = (src, opts) => render(src, opts).html;
 
 // ---------------------------------------------------------------- helpers
 // Remove fenced/inline code so links/tags inside code don't count.
-const withoutCode = (src) => String(src || "").replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*?^ {0,3}\1\s*$/gm, "").replace(/`[^`\n]*`/g, "");
+// Round 2: a line scanner (the old regex re-scanned the rest of the note from
+// every unclosed fence: quadratic on imported text).
+function withoutCode(src) {
+  const out = [];
+  let fence = null;
+  for (const line of String(src || "").split("\n")) {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) { if (f && f[1][0] === fence[0] && f[1].length >= fence.length && /^ {0,3}(`{3,}|~{3,})\s*$/.test(line)) fence = null; continue; }
+    if (f) { fence = f[1]; continue; }
+    out.push(line);
+  }
+  // an unclosed fence runs to the end, as in render()
+  return out.join("\n").replace(/`[^`\n]*`/g, "");
+}
 
 export function extractWikiLinks(src) {
   const out = [];
-  withoutCode(src).replace(/\[\[([^\]|#\n]+)(?:#[^\]|\n]+)?(?:\|[^\]\n]+)?\]\]/g, (_, t) => { out.push(t.trim()); return ""; });
+  withoutCode(src).replace(/\[\[([^[\]|#\n]+)(?:#[^[\]|\n]+)?(?:\|[^[\]\n]+)?\]\]/g, (_, t) => { out.push(t.trim()); return ""; });
   return [...new Set(out)];
 }
 export function extractTags(src) {
@@ -461,16 +503,18 @@ export function extractTags(src) {
 export function stripMarkdown(src) {
   return String(src || "")
     .replace(/^ {0,3}(`{3,}|~{3,}).*$/gm, "")
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
-    .replace(/\[\[([^\]]+)\]\]/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    // round 2: bracket parts exclude "[" (a line of "[[[[" re-scanned itself from every bracket)
+    .replace(/!\[([^[\]]*)\]\([^()]*\)/g, "$1")
+    .replace(/\[\[([^[\]|]+)\|([^[\]]+)\]\]/g, "$2")
+    .replace(/\[\[([^[\]]+)\]\]/g, "$1")
+    .replace(/\[([^[\]]+)\]\([^()]*\)/g, "$1")
     .replace(/^ {0,3}#{1,6}\s+/gm, "")
-    .replace(/^ {0,3}>\s?(\[!\w+\]\s*)?/gm, "")
-    .replace(/^(\s*)([-*+]|\d+[.)])\s+\[[ xX]\]\s+/gm, "$1")
-    .replace(/^(\s*)([-*+])\s+/gm, "$1• ")
-    .replace(/^ {0,3}([-*_])(?:\s*\1){2,}\s*$/gm, "")
-    .replace(/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/gm, "")
+    // round 2: [ \t] instead of \s in line patterns (\s crossed newlines: a note of blank lines took seconds)
+    .replace(/^ {0,3}>[ \t]?(\[!\w+\][ \t]*)?/gm, "")
+    .replace(/^([ \t]*)([-*+]|\d+[.)])[ \t]+\[[ xX]\][ \t]+/gm, "$1")
+    .replace(/^([ \t]*)([-*+])[ \t]+/gm, "$1• ")
+    .replace(/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/gm, "")
+    .replace(/^[ \t]*(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$/gm, "")
     .replace(/(\*\*|__|~~|==)(?=\S)([\s\S]*?\S)\1/g, "$2")
     .replace(/(^|[^*\w])[*_](?=\S)([^*_\n]*?\S)[*_](?!\w)/g, "$1$2")
     .replace(/`([^`]*)`/g, "$1")

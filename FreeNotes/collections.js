@@ -6,6 +6,7 @@
 import { h, toast, dialog, confirmDialog, promptDialog, menu, uid, debounce, device, downloadBlob, pickFiles } from "../core/core.js";
 import { state, prefs, on, saveMeta, newNote, saveNote, noteTitle, trashNote } from "./store.js";
 import { stripMarkdown } from "./md.js";
+import { IMPORT_MAX } from "./notesafe.js";
 import { PROP_TYPES, VIEW_TYPES, OPS, coerce, formatValue, applyFilters, sortRows, groupRows, aggregate, toCSV, parseCSV, guessType, isEmpty } from "./dbcore.js";
 import { todayYmd, addDays, addMonths, startOfMonth, startOfWeek, parseYmd, monthTitle, fmtDate } from "./dates.js";
 import { ico, ibtn, btn, go, emptyState, plural, snippet } from "./ui.js";
@@ -49,7 +50,11 @@ export async function createDatabase(starterId) {
 export async function importCSVDatabase() {
   const [file] = await pickFiles({ accept: ".csv,text/csv" });
   if (!file) return;
-  const rows = parseCSV(await file.text());
+  // round 2: size, row and column caps (a CSV is just text from anywhere)
+  if (file.size > IMPORT_MAX.text) { toast(`That CSV file is too big (over ${Math.round(IMPORT_MAX.text / 1048576)} MB).`); return; }
+  const all = parseCSV(await file.text());
+  const rows = all.slice(0, IMPORT_MAX.csvRows + 1).map((r) => r.slice(0, IMPORT_MAX.csvCols));
+  if (all.length > rows.length) toast(`Only the first ${IMPORT_MAX.csvRows.toLocaleString()} rows are imported.`);
   if (rows.length < 1) { toast("That CSV file is empty."); return; }
   const [head, ...data] = rows;
   const props = head.slice(1).map((name, i) => {
@@ -63,7 +68,7 @@ export async function importCSVDatabase() {
   state.collections = [...state.collections, db];
   await saveMeta("collections");
   for (const r of data) {
-    const n = newNote({ title: r[0] || "", coll: db.id, props: Object.fromEntries(props.map((p, i) => [p.id, coerce(r[i + 1] ?? "", p.type)])) });
+    const n = newNote({ title: r[0] || "", coll: db.id, props: Object.fromEntries(props.map((p, i) => [p.id, coerce(r[i + 1] ?? "", p.type)])), mark: null });
     await saveNote(n, { quiet: true });
   }
   (await import("./store.js")).emit("notes");
