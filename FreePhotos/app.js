@@ -18,6 +18,10 @@ import "./vault.js"; // registers the encrypted-Hidden hooks before anything rea
 import { loadLuts } from "./luts.js";
 import { calendarPage, insightsPage, shiftDatesDialog, locationDialog } from "./insights.js";
 import { facesPage, facesAvailable } from "./faces.js";
+import { cullPage } from "./cull.js";
+import { openPhotoFrame } from "./frame.js";
+import { LABELS, nextLabel } from "./cullmath.js";
+import { setLabel } from "./library.js";
 
 const { main } = shell({
   app: "photos",
@@ -33,6 +37,7 @@ const { main } = shell({
     { href: "#/calendar", label: "Calendar", icon: "calendar" },
     { href: "#/map", label: "Places map", icon: "map" },
     { href: "#/smart", label: "Smart tools", icon: "dupe" },
+    { href: "#/cull", label: "Cull & compare", icon: "flag" },
     ...(facesAvailable() ? [{ href: "#/faces", label: "People photos", icon: "face" }] : []),
     { href: "#/album/smart%3Avideos", label: "Videos", icon: "movie" },
     { href: "#/insights", label: "Insights", icon: "insights" },
@@ -51,6 +56,8 @@ const { main } = shell({
       { label: "Places map", icon: "map", onclick: () => go("#/map") },
       { label: "Insights", icon: "insights", onclick: () => go("#/insights") },
       { label: "Smart tools", icon: "dupe", onclick: () => go("#/smart") },
+      { label: "Cull & compare", icon: "flag", onclick: () => go("#/cull") },
+      { label: "Photo frame (TV / tablet)", icon: "frameTv", onclick: () => openPhotoFrame() },
       { label: "Hidden", icon: "lock", onclick: () => go("#/hidden") },
       { label: "Videos", icon: "movie", onclick: () => go("#/album/smart%3Avideos") },
       { label: "Trash", icon: "delete", onclick: () => go("#/trash") },
@@ -82,6 +89,7 @@ router
   .add("/calendar", whenLoaded((p, q) => calendarPage(q)))
   .add("/insights", whenLoaded(() => insightsPage()))
   .add("/faces", whenLoaded((p, q) => facesPage(q)))
+  .add("/cull", whenLoaded((p, q) => cullPage(q)))
   .add("/create", () => createHub())
   .add("/create/:id", whenLoaded((p) => createPage(p.id) || notFound()));
 router.onChange((path) => { document.documentElement.dataset.route = path.split("/")[1] || "home"; });
@@ -143,6 +151,14 @@ cmd("bigger", "Bigger thumbnails", "zoomIn", () => setDensity(densityIndex() + 1
 cmd("smaller", "Smaller thumbnails", "zoomOut", () => setDensity(densityIndex() - 1), { key: "-" });
 cmd("selectall", "Select all", "select", () => setSelection(sel.order, null), { key: "Ctrl+A" });
 const editAny = (it) => { if (it.kind === "video") import("./video.js").then((m) => m.openVideoEditor(it)); else openEditor(it); };
+cmd("frame", "Photo frame: slideshow with clock and weather", "frameTv", () => openPhotoFrame(), { keywords: ["tv", "digital frame", "screensaver", "clock", "weather", "ambient", "kiosk"] });
+cmd("merge", "Merge photos: HDR, focus stacking, long exposure", "hdr", () => { const l = selectedItems().filter((i) => i.kind === "image"); if (l.length >= 2) import("./create.js").then((m) => m.createWith("merge", l.slice(0, 9))); else go("#/create/merge"); }, { keywords: ["hdr", "bracket", "exposure fusion", "focus stack", "long exposure", "light trails", "remove people", "median"] });
+cmd("social", "Social sizes & share card (smart crop)", "aspect", () => { const l = selectedItems().filter((i) => i.kind === "image"); if (l.length) import("./create.js").then((m) => m.createWith("social", l.slice(0, 12))); else go("#/create/social"); }, { keywords: ["instagram", "story", "square", "banner", "header", "thumbnail", "resize", "crop", "caption", "share card", "wallpaper"] });
+cmd("effects", "Edit: effects (grading, B&W mix, denoise, film)", "sparkle", () => { const v = modes.viewer; const it = v ? v.current() : selectedItems()[0]; if (it && it.kind === "image") openEditor(it, { tool: "fx" }); else toast("Open or select a photo first."); }, { keywords: ["colour grading", "color wheels", "black and white", "duotone", "halation", "light leak", "noise reduction", "denoise", "white balance", "eyedropper", "vignette"] });
+cmd("liquify", "Edit: liquify (push, bloat, pucker)", "hand", () => { const v = modes.viewer; const it = v ? v.current() : selectedItems()[0]; if (it && it.kind === "image") openEditor(it, { tool: "liquify" }); else toast("Open or select a photo first."); }, { keywords: ["warp", "reshape", "bloat", "pucker", "twirl"] });
+cmd("retouch", "Edit: retouch (smooth skin, whiten teeth, brighten eyes)", "face", () => { const v = modes.viewer; const it = v ? v.current() : selectedItems()[0]; if (it && it.kind === "image") openEditor(it, { tool: "masks" }); else toast("Open or select a photo first."); }, { keywords: ["skin", "teeth", "eyes", "portrait", "beauty", "frequency separation"] });
+cmd("raw", "Add RAW photos (DNG, CR2, NEF, ARW…)", "upload", () => addPhotos(), { keywords: ["raw", "dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf", "tiff"] });
+for (const l of LABELS) cmd("label-" + l.id, "Colour label: " + l.name.toLowerCase(), "tag", () => { const v = V(); const ids = v ? [v.current().id] : [...sel.ids]; if (!ids.length) return toast("Open or select photos first."); setLabel(ids, l.id); toast(l.name + " label."); }, { keywords: ["label", "colour", "color", "tag"] });
 cmd("edit", "Edit this photo or video", "edit", () => { const v = modes.viewer; const it = v ? v.current() : selectedItems()[0]; if (it) (v ? v.edit() : editAny(it)); else toast("Open or select a photo first."); }, { key: "E" });
 for (const [v, l] of [["day", "days"], ["month", "months"], ["year", "years"], ["all", "one grid"]]) cmd("group-" + v, "Group photos by " + l, "grid", () => { store.set("group", v); go("#/"); router.render(); });
 
@@ -161,6 +177,7 @@ for (const n of [0, 1, 2, 3, 4, 5]) shortcut(String(n), n ? `Rate ${n} star${n >
 }, { when: () => V() || (free() && selecting()) });
 shortcut("p", "Flag as pick", () => (V() ? V().flag("pick") : setFlag([...sel.ids], "pick")), { when: () => V() || (free() && selecting()) });
 shortcut("x", "Reject", () => (V() ? V().flag("reject") : setFlag([...sel.ids], "reject")), { when: () => V() || (free() && selecting()) });
+for (const l of LABELS) if (l.key) shortcut(l.key, l.name + " label", () => { if (V()) { const it = V().current(); setLabel([it.id], nextLabel(it.label, l.id)); toast(it.label ? l.name + " label" : "Label cleared", { ms: 1000 }); } else { setLabel([...sel.ids], l.id); toast(l.name + " label.", { ms: 1000 }); } }, { when: () => V() || (free() && selecting()) });
 shortcut("u", "Clear flag", () => (V() ? V().flag(null) : setFlag([...sel.ids], null)), { when: () => V() || (free() && selecting()) });
 shortcut("c", "Camera", () => openCameraImport(), { when: free });
 shortcut("m", "Places map", () => go("#/map"), { when: () => free() && !selecting() });

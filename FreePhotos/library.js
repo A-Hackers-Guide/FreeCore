@@ -3,7 +3,9 @@
 // trash, search and linked folders. Everything happens on this device.
 import { device, persistStorage, toast } from "../core/core.js";
 import { db, files, emit, prefs, hashStr } from "./store.js";
-import { parseMeta, parseMoov, cameraName } from "./exif.js";
+import { parseMeta, parseMoov, cameraName, sniff } from "./exif.js";
+import { isRawName, rawImage } from "./raw.js";
+import { parseSearchTokens, matchFilter, normLabel } from "./cullmath.js";
 import { exifDateToMs, dateFromFilename, isScreenshotName, parseDateQuery, matchesDateQuery } from "./dates.js";
 import { normalizeRecipe, isIdentity } from "./recipe.js";
 import { analyzeImage, ANALYSIS_VERSION, isBlurry, colourScore, COLOURS } from "./analyze.js";
@@ -11,11 +13,11 @@ import { renderName, clampRating } from "./organize.js";
 
 export const lib = { items: new Map(), albums: new Map(), edits: new Map(), dirs: [], loaded: false, needsPermission: [] };
 
-const IMAGE_EXT = /\.(jpe?g|jfif|png|webp|gif|avif|heic|heif|bmp|svg|tiff?)$/i;
+const IMAGE_EXT = /\.(jpe?g|jfif|png|webp|gif|avif|heic|heif|bmp|svg|tiff?|dng|cr2|cr3|crw|nef|nrw|arw|srf|sr2|orf|rw2|raf|pef|srw|3fr|erf|kdc|dcr|mrw|iiq|rwl|x3f)$/i;
 const VIDEO_EXT = /\.(mp4|m4v|mov|webm|mkv|ogv|3gp)$/i;
 export const isMedia = (name, type = "") => /^(image|video)\//.test(type) || IMAGE_EXT.test(name) || VIDEO_EXT.test(name);
 export const kindOf = (name, type = "") => (/^video\//.test(type) || VIDEO_EXT.test(name) ? "video" : "image");
-const mimeFor = (name, type) => type || (/\.jpe?g$|\.jfif$/i.test(name) ? "image/jpeg" : /\.png$/i.test(name) ? "image/png" : /\.webp$/i.test(name) ? "image/webp" : /\.gif$/i.test(name) ? "image/gif" : /\.avif$/i.test(name) ? "image/avif" : /\.hei[cf]$/i.test(name) ? "image/heic" : /\.mov$/i.test(name) ? "video/quicktime" : /\.webm$/i.test(name) ? "video/webm" : /\.(mp4|m4v)$/i.test(name) ? "video/mp4" : "");
+const mimeFor = (name, type) => type || (/\.jpe?g$|\.jfif$/i.test(name) ? "image/jpeg" : /\.png$/i.test(name) ? "image/png" : /\.webp$/i.test(name) ? "image/webp" : /\.gif$/i.test(name) ? "image/gif" : /\.avif$/i.test(name) ? "image/avif" : /\.hei[cf]$/i.test(name) ? "image/heic" : /\.mov$/i.test(name) ? "video/quicktime" : /\.webm$/i.test(name) ? "video/webm" : /\.(mp4|m4v)$/i.test(name) ? "video/mp4" : /\.tiff?$/i.test(name) ? "image/tiff" : /\.dng$/i.test(name) ? "image/x-adobe-dng" : isRawName(name) ? "image/x-raw" : "");
 export const THUMB = () => (device.lowEnd ? 220 : 420);
 
 /* ------------------------------------------------------------------ load */
@@ -72,9 +74,38 @@ async function readVideoMeta(file) {
   return null;
 }
 
+// RAW files (embedded preview or uncompressed DNG) and TIFFs the browser can't decode: raw.js.
+async function decodeRaw(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const r = rawImage(bytes, { maxSide: 8000 });
+  if (!r) return null;
+  let src, o = r.orientation || 1;
+  if (r.kind === "jpeg") {
+    const own = parseMeta(r.jpeg.subarray(0, 131072)).orientation;
+    if (own && own !== 1) o = 1; // the preview carries its own orientation: createImageBitmap applies it
+    src = await createImageBitmap(new Blob([r.jpeg], { type: "image/jpeg" }), { imageOrientation: "from-image" });
+  } else {
+    src = canvasOf(r.width, r.height);
+    src.getContext("2d").putImageData(new ImageData(r.data, r.width, r.height), 0, 0);
+  }
+  if (o === 1) return typeof ImageBitmap !== "undefined" && src instanceof ImageBitmap ? src : createImageBitmap(src);
+  const sw = src.width, sh = src.height, swap = o >= 5;
+  const c = canvasOf(swap ? sh : sw, swap ? sw : sh), x = c.getContext("2d");
+  const T = { 2: [-1, 0, 0, 1, sw, 0], 3: [-1, 0, 0, -1, sw, sh], 4: [1, 0, 0, -1, 0, sh], 5: [0, 1, 1, 0, 0, 0], 6: [0, 1, -1, 0, sh, 0], 7: [0, -1, -1, 0, sh, sw], 8: [0, -1, 1, 0, 0, sw] }[o];
+  x.setTransform(...T);
+  x.drawImage(src, 0, 0);
+  src.close && src.close();
+  return createImageBitmap(c);
+}
+const rawLike = async (blob) => {
+  if (isRawName(blob.name) || /tiff|raw|dng/.test(blob.type || "")) return true;
+  try { const h = new Uint8Array(await blob.slice(0, 16).arrayBuffer()); return sniff(h) === "tiff" || String.fromCharCode(...h.subarray(0, 8)) === "FUJIFILM" || (h[0] === 0x49 && h[1] === 0x49 && (h[2] === 0x52 || h[2] === 0x55)); } catch { return false; }
+};
 async function decodeBitmap(blob) {
+  if (isRawName(blob.name)) { try { const b = await decodeRaw(blob); if (b) return b; } catch (e) { console.warn("FreePhotos: RAW decode failed", e); } }
   try { return await createImageBitmap(blob, { imageOrientation: "from-image" }); }
   catch {
+    if (!isRawName(blob.name) && (await rawLike(blob))) { try { const b = await decodeRaw(blob); if (b) return b; } catch {} }
     // Some formats (HEIC on Safari, SVG) only decode through <img>.
     const url = URL.createObjectURL(blob);
     try {
@@ -314,6 +345,14 @@ export async function setFlag(ids, flag) {
   await saveItems(list);
   emit("library");
 }
+// Colour label (Lightroom-style: red, yellow, green, blue, purple) or null.
+export async function setLabel(ids, label) {
+  const list = ids.map((id) => lib.items.get(id)).filter(Boolean);
+  const v = normLabel(label);
+  for (const it of list) { if (v) it.label = v; else delete it.label; }
+  await saveItems(list);
+  emit("library");
+}
 export async function setHidden(ids, on) {
   const list = ids.map((id) => lib.items.get(id)).filter(Boolean);
   if (!on && hooks.beforeUnhide && !(await hooks.beforeUnhide(list))) return 0;
@@ -496,10 +535,14 @@ export function byColour(c, min = 0.25) {
 export function search(q) {
   let query = norm(q).trim();
   if (!query) return [];
+  // structured tokens: iso:100-800 f<2.8 mm:35 lens:… camera:… label:red rating>=3 flag:pick from:2024-05 to:… keyword:…
+  const { filters: sf, rest } = parseSearchTokens(query);
+  if (sf.length) query = rest;
+  const sfOK = (i) => sf.every((f) => matchFilter(i, f));
   let minStars = 0;
   query = query.replace(/(\d)\s*(?:stars?|★)|★{1,5}/g, (m, d) => { minStars = d ? +d : m.length; return " "; }).replace(/\bmostly\b|\bcolou?r\b/g, " ").trim();
   const starsOK = (i) => !minStars || (i.rating || 0) >= minStars;
-  const all = allItems().filter(starsOK);
+  const all = allItems().filter((i) => starsOK(i) && sfOK(i));
   if (!query) return byTaken(all.filter((i) => minStars ? (i.rating || 0) >= minStars : true));
   const whole = parseDateQuery(query);
   if (whole) return byTaken(all.filter((i) => matchesDateQuery(i.taken, whole)));

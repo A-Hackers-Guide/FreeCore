@@ -4,6 +4,7 @@
 // so it's pure and testable in node. render.js handles the canvas side.
 import { effectiveAdjust, effectiveHsl, filterExtras, channelLUTs, HSL_BANDS, clampN } from "./recipe.js";
 import { getLut, applyLUT } from "./lut.js";
+import { fxColorPass, fxFinishPass, vignetteDist, vignetteInner, boxBlurF } from "./fx.js";
 
 const smooth = (a, b, x) => { const t = clampN((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
@@ -242,9 +243,17 @@ export function detailPass(img, recipe, scale = 1) {
     }
   }
   if (adj.sharpen) {
-    const blurred = boxBlur(d, w, h, Math.max(1, 1.2 * scale * (side > 1500 ? 1.5 : 1)), 1);
+    const fx = recipe.fx || {};
+    const rad = (fx.sharpRadius || 10) / 10;
+    const blurred = boxBlur(d, w, h, Math.max(1, 1.2 * rad * scale * (side > 1500 ? 1.5 : 1)), 1);
     const k = adj.sharpen / 100 * 1.6;
-    for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) d[i + c] = d[i + c] + (d[i + c] - blurred[i + c]) * k;
+    const th = (fx.sharpThreshold || 0) * 0.3; // ignore differences smaller than this (keeps skies and skin smooth)
+    if (!th) { for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) d[i + c] = d[i + c] + (d[i + c] - blurred[i + c]) * k; }
+    else for (let i = 0; i < d.length; i += 4) {
+      const diff = Math.abs(d[i] - blurred[i]) + Math.abs(d[i + 1] - blurred[i + 1]) + Math.abs(d[i + 2] - blurred[i + 2]);
+      const m = smooth(th * 0.5, th * 1.5 + 1, diff / 3);
+      if (m) for (let c = 0; c < 3; c++) d[i + c] = d[i + c] + (d[i + c] - blurred[i + c]) * k * m;
+    }
   }
   if (adj.blur) {
     const r = (adj.blur / 100) * side * 0.012;
@@ -265,7 +274,8 @@ export function finishPass(img, recipe, scale = 1, seed = 7) {
   const vig = (adj.vignette || 0) / 100, grain = (adj.grain || 0) / 100;
   if (!vig && !grain) return img;
   const { width: w, height: h, data: d } = img;
-  const cx = w / 2, cy = h / 2, maxR = Math.sqrt(cx * cx + cy * cy);
+  const cx = w / 2, cy = h / 2;
+  const vShape = (recipe.fx && recipe.fx.vigShape) || 0, vIn = vignetteInner(recipe.fx && recipe.fx.vigFeather != null ? recipe.fx.vigFeather : 50);
   const rnd = mulberry32(seed);
   // grain cell grows with image size so it reads the same at any resolution
   const cell = Math.max(1, Math.round(1.4 * scale * Math.max(1, Math.min(w, h) / 1400)));
@@ -277,8 +287,8 @@ export function finishPass(img, recipe, scale = 1, seed = 7) {
       let m = 1, add = 0;
       if (vig) {
         const dx = x - cx, dy = y - cy;
-        const r = Math.sqrt(dx * dx + dy * dy) / maxR;
-        const f = smooth(0.35, 1.05, r);
+        const r = vignetteDist(dx, dy, cx, cy, vShape);
+        const f = smooth(vIn, 1.05, r);
         m = vig > 0 ? 1 - vig * 0.75 * f : 1;
         if (vig < 0) add = -vig * 160 * f;
       }
@@ -298,8 +308,10 @@ export function processPixels(img, recipe, { scale = 1, seed = 7, A, crop, skipC
   const a = A || (effectiveAdjust(recipe).dehaze || (recipe.local || []).some((L) => L.adj && L.adj.dehaze) ? airlight(img) : 0.9);
   if (!skipColor) colorPass(img, recipe, { A: a });
   lutPass(img, recipe);
+  if (recipe.fx) fxColorPass(img, recipe.fx, scale);
   detailPass(img, recipe, scale);
-  localPass(img, recipe, { crop, A: a });
+  localPass(img, recipe, { crop, A: a, scale });
+  if (recipe.fx) fxFinishPass(img, recipe.fx, scale);
   finishPass(img, recipe, scale, seed);
   return img;
 }
@@ -369,22 +381,61 @@ export function localMask(L, w, h, crop = { x: 0, y: 0, w: 1, h: 1 }) {
   return m;
 }
 export const bokehRadius = (amount, w, h) => Math.max(1, Math.round((amount / 100) * Math.max(w, h) * 0.012));
-export function localPass(img, recipe, { crop, A = 0.9 } = {}) {
+export function localPass(img, recipe, { crop, A = 0.9, scale = 1 } = {}) {
   const list = (recipe.local || []).filter((L) => L.adj && Object.keys(L.adj).length);
   if (!list.length) return img;
   const { width: w, height: h, data: d } = img;
   for (const L of list) {
     const m = localMask(L, w, h, crop);
-    const { bokeh = 0, ...rest } = L.adj;
+    const { bokeh = 0, smooth: skin = 0, whiten = 0, ...rest } = L.adj;
     // Lens blur: three box passes ≈ Gaussian, radius relative to the image so previews match exports.
     const copy = { data: bokeh ? boxBlur(d, w, h, bokehRadius(bokeh, w, h), 3) : new Uint8ClampedArray(d), width: w, height: h };
+    if (skin) smoothSkin(copy, skin / 100);
+    if (whiten) whitenTeeth(copy, whiten / 100);
     if (Object.keys(rest).length) colorPass(copy, { adj: rest }, { A });
+    void scale;
     const c = copy.data;
     for (let i = 0, j = 0; j < m.length; i += 4, j++) {
       const k = m[j];
       if (k <= 0.002) continue;
       d[i] += (c[i] - d[i]) * k; d[i + 1] += (c[i + 1] - d[i + 1]) * k; d[i + 2] += (c[i + 2] - d[i + 2]) * k;
     }
+  }
+  return img;
+}
+
+// Skin smoothing, frequency-separation style: blemish-sized detail (middle
+// frequencies) is smoothed while the finest texture (pores) is kept, so skin
+// doesn't turn to plastic. Radii are relative to the image size.
+export function smoothSkin(img, k) {
+  const { width: w, height: h, data: d } = img;
+  const n = w * h, side = Math.min(w, h);
+  const r1 = Math.max(1, Math.round(side * 0.0015)), r2 = Math.max(2, Math.round(side * 0.008));
+  for (let c = 0; c < 3; c++) {
+    const ch = new Float32Array(n);
+    for (let j = 0, i = c; j < n; j++, i += 4) ch[j] = d[i];
+    const fine = boxBlurF(ch, w, h, r1);
+    const base = boxBlurF(boxBlurF(ch, w, h, r2), w, h, r2);
+    for (let j = 0, i = c; j < n; j++, i += 4) {
+      const texture = ch[j] - fine[j];            // pores, kept (slightly reduced)
+      const target = base[j] + texture * (1 - k * 0.35);
+      d[i] = ch[j] + (target - ch[j]) * Math.min(1, k * 1.1);
+    }
+  }
+  return img;
+}
+// Teeth whitening: takes the yellow out and lifts the brightness a little.
+export function whitenTeeth(img, k) {
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    const L = 0.299 * r + 0.587 * g + 0.114 * b;
+    const yellow = Math.max(0, (r + g) / 2 - b) / 255; // how yellow the pixel is
+    const desat = Math.min(1, k * (0.4 + yellow * 2.2));
+    let R = r + (L - r) * desat, G = g + (L - g) * desat, B = b + (L - b) * desat;
+    const lift = k * 22 * (L / 255);
+    R += lift; G += lift; B += lift + yellow * k * 10;
+    d[i] = R; d[i + 1] = G; d[i + 2] = B;
   }
   return img;
 }

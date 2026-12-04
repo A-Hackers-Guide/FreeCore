@@ -118,7 +118,17 @@ export function openViewer(list, index = 0, opts = {}) {
       const full = new Image();
       full.src = u;
       try { await full.decode(); if (still() && media === img) img.src = u; }
-      catch { if (still()) stage.append(h("div.v-note", icon("warning") && h("span", { html: icon("warning"), style: "display:contents" }), h("span", `This browser can't display ${(it.type || "this file").replace("image/", "").toUpperCase()} files.`))); }
+      catch {
+        // RAW / TIFF: the browser can't show the file itself, but our decoder can (raw.js)
+        try {
+          const bmp = await loadBitmap(it, { maxSide: screenMax() });
+          if (!still() || media !== img) return;
+          const c = render(bmp, null, { maxSide: screenMax() });
+          c.className = "v-media"; c.setAttribute("role", "img"); c.setAttribute("aria-label", it.name);
+          img.replaceWith(c); media = c; applyZoom();
+          return;
+        } catch {}
+        if (still()) stage.append(h("div.v-note", icon("warning") && h("span", { html: icon("warning"), style: "display:contents" }), h("span", `This browser can't display ${(it.type || "this file").replace("image/", "").toUpperCase()} files.`))); }
     });
     return img;
   }

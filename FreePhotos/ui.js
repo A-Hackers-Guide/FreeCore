@@ -6,6 +6,7 @@ import { store, prefs, emit, on, onWhile } from "./store.js";
 import { lib, thumbURL, allItems, byTaken } from "./library.js";
 import { groupItems } from "./dates.js";
 
+import { labelColor } from "./cullmath.js";
 export const DENSITY = [56, 80, 110, 150, 200, 280, 380];
 export function densityIndex() {
   const d = store.get("density", null);
@@ -93,6 +94,7 @@ export function tile(it, { onOpen, list }) {
     it.edited || it.copyOf ? h("span.ph-badge.ed", { html: icon("tune"), title: "Edited" }) : null,
     it.rating ? h("span.ph-badge.stars", { title: it.rating + " star" + (it.rating === 1 ? "" : "s") }, "★" + it.rating) : null,
     it.flag === "pick" ? h("span.ph-badge.pick", { html: icon("flag"), title: "Pick" }) : it.flag === "reject" ? h("span.ph-badge.rej", { html: icon("reject"), title: "Rejected" }) : null,
+    it.label ? h("span.ph-badge.lbl", { style: { background: labelColor(it.label) }, title: it.label[0].toUpperCase() + it.label.slice(1) + " label" }) : null,
     it.missing ? h("span.ph-badge.miss", { html: icon("warning"), title: "File not on this device" }) : null,
     h("span.ph-check", { html: icon("check") }));
   if (sel.ids.has(it.id)) t.classList.add("sel");

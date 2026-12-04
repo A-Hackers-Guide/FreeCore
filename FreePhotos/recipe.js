@@ -2,6 +2,9 @@
 // photo. The original file is never touched; the recipe is rendered on demand
 // (render.js) and saved in IndexedDB. Pure data + math, no DOM.
 
+import { normalizeFx } from "./fx.js";
+import { normalizeLiquify } from "./liquify.js";
+
 export const VERSION = 1;
 
 // Slider definitions. Values are stored as integers in [min, max]; 0 = untouched.
@@ -72,11 +75,15 @@ export function defaultRecipe() {
     lens: 0,                 // radial distortion correction -100..100
     levels: null,            // { rgb, r, g, b } each [inBlack, gamma, inWhite, outBlack, outWhite] (0..255, gamma 0.1..9.99)
     lut: null,               // 3D colour lookup table (.cube) { id, amount: 0..100 }, data kept by luts.js
+    fx: null,                // darkroom effects (fx.js): denoise, B&W mixer, grading wheels, duotone, halation, leaks, vignette shape...
+    liquify: null,           // liquify strokes (liquify.js) in frame coords
   };
 }
 // Adjustments a selective mask can carry (all per-pixel tone/colour).
 // "bokeh" is a lens blur (0..100) for background blur / tilt-shift, the rest are -100..100.
-export const LOCAL_ADJ = ["exposure", "contrast", "highlights", "shadows", "saturation", "temperature", "tint", "dehaze", "bokeh"];
+export const LOCAL_ADJ = ["exposure", "contrast", "highlights", "shadows", "saturation", "temperature", "tint", "dehaze", "bokeh", "smooth", "whiten"];
+// Mask adjustments that only go up (0..100): lens blur, skin smoothing, teeth whitening.
+export const LOCAL_POSITIVE = new Set(["bokeh", "smooth", "whiten"]);
 
 export function normalizeRecipe(r) {
   const d = defaultRecipe();
@@ -101,6 +108,8 @@ export function normalizeRecipe(r) {
   out.levels = normalizeLevels(r.levels);
   out.lut = r.lut && typeof r.lut.id === "string" && r.lut.id ? { id: r.lut.id.slice(0, 40), amount: clampN(r.lut.amount == null ? 100 : Math.round(+r.lut.amount) || 0, 0, 100), name: r.lut.name ? String(r.lut.name).slice(0, 60) : "" } : null;
   if (out.lut && !out.lut.amount) out.lut = null;
+  out.fx = normalizeFx(r.fx);
+  out.liquify = normalizeLiquify(r.liquify);
   return out;
 }
 /* ---------------------------------------------------------------- levels */
@@ -169,8 +178,8 @@ const num = (v, d) => (v == null || v === "" || isNaN(+v) ? d : +v);
 function normalizeLocal(L) {
   if (!L || !["radial", "linear", "brush"].includes(L.kind)) return null;
   const adj = {};
-  for (const k of LOCAL_ADJ) { const v = Math.round(+((L.adj || {})[k]) || 0); if (v) adj[k] = clampN(v, k === "bokeh" ? 0 : -100, 100); }
-  if (!adj.bokeh) delete adj.bokeh;
+  for (const k of LOCAL_ADJ) { const v = Math.round(+((L.adj || {})[k]) || 0); if (v) adj[k] = clampN(v, LOCAL_POSITIVE.has(k) ? 0 : -100, 100); }
+  for (const k of LOCAL_POSITIVE) if (!adj[k]) delete adj[k];
   const out = { id: String(L.id || Math.random().toString(36).slice(2, 8)), kind: L.kind, adj, invert: !!L.invert, feather: clampN(num(L.feather, 50), 0, 100), name: L.name ? String(L.name).slice(0, 40) : "" };
   if (L.kind === "radial") Object.assign(out, { cx: num(L.cx, 0.5), cy: num(L.cy, 0.5), rx: clampN(num(L.rx, 0.25), 0.005, 2), ry: clampN(num(L.ry, 0.25), 0.005, 2), rot: num(L.rot, 0) });
   else if (L.kind === "linear") Object.assign(out, { x1: num(L.x1, 0.5), y1: num(L.y1, 0.2), x2: num(L.x2, 0.5), y2: num(L.y2, 0.6) });
@@ -211,20 +220,20 @@ function normalizeHsl(hsl) {
 export function isIdentity(r) {
   const n = normalizeRecipe(r);
   return !n.rotate && !n.flipH && !n.flipV && !n.straighten && !n.perspective.h && !n.perspective.v && !n.crop &&
-    !Object.keys(n.adj).length && !n.filter && !n.curves && !n.hsl && !n.overlays.length && !n.split && !n.local.length && !n.warp && !n.lens && !n.levels && !n.lut;
+    !Object.keys(n.adj).length && !n.filter && !n.curves && !n.hsl && !n.overlays.length && !n.split && !n.local.length && !n.warp && !n.lens && !n.levels && !n.lut && !n.fx && !n.liquify;
 }
-export const hasGeometry = (r) => !!(r && (r.rotate || r.flipH || r.flipV || r.straighten || r.crop || r.warp || r.lens || (r.perspective && (r.perspective.h || r.perspective.v))));
-export const hasPixelOps = (r) => !!(r && (Object.keys(r.adj || {}).length || r.filter || r.curves || r.hsl || r.split || r.levels || r.lut || (r.local && r.local.some((L) => Object.keys(L.adj || {}).length))));
+export const hasGeometry = (r) => !!(r && (r.rotate || r.flipH || r.flipV || r.straighten || r.crop || r.warp || r.lens || (r.perspective && (r.perspective.h || r.perspective.v)) || (r.liquify && r.liquify.length)));
+export const hasPixelOps = (r) => !!(r && (Object.keys(r.adj || {}).length || r.filter || r.curves || r.hsl || r.split || r.levels || r.lut || r.fx || (r.local && r.local.some((L) => Object.keys(L.adj || {}).length))));
 
 // What "Copy edits" carries to other photos: the look, not the framing or the markup.
 export function pickCopyable(r) {
   const n = normalizeRecipe(r);
-  return { adj: { ...n.adj }, filter: n.filter ? { ...n.filter } : null, curves: n.curves ? JSON.parse(JSON.stringify(n.curves)) : null, hsl: n.hsl ? JSON.parse(JSON.stringify(n.hsl)) : null, split: n.split ? { ...n.split } : null, lens: n.lens || 0, levels: n.levels ? JSON.parse(JSON.stringify(n.levels)) : null, lut: n.lut ? { ...n.lut } : null };
+  return { adj: { ...n.adj }, filter: n.filter ? { ...n.filter } : null, curves: n.curves ? JSON.parse(JSON.stringify(n.curves)) : null, hsl: n.hsl ? JSON.parse(JSON.stringify(n.hsl)) : null, split: n.split ? { ...n.split } : null, lens: n.lens || 0, levels: n.levels ? JSON.parse(JSON.stringify(n.levels)) : null, lut: n.lut ? { ...n.lut } : null, fx: n.fx ? JSON.parse(JSON.stringify(n.fx)) : null };
 }
 export function pasteInto(target, copied) {
   const n = normalizeRecipe(target);
   const c = copied || {};
-  return normalizeRecipe({ ...n, adj: { ...(c.adj || {}) }, filter: c.filter || null, curves: c.curves || null, hsl: c.hsl || null, split: c.split || null, lens: c.lens != null ? c.lens : n.lens, levels: c.levels || null, lut: c.lut || null });
+  return normalizeRecipe({ ...n, adj: { ...(c.adj || {}) }, filter: c.filter || null, curves: c.curves || null, hsl: c.hsl || null, split: c.split || null, lens: c.lens != null ? c.lens : n.lens, levels: c.levels || null, lut: c.lut || null, fx: c.fx || null });
 }
 
 /* --------------------------------------------------------------- presets */
@@ -282,6 +291,8 @@ export function recipeSummary(r) {
   if (n.local.length) out.push(n.local.length === 1 ? "1 mask" : n.local.length + " masks");
   if (n.warp) out.push("Perspective");
   if (n.lens) out.push("Lens correction");
+  if (n.fx) out.push("Effects");
+  if (n.liquify) out.push("Liquify");
   const ov = n.overlays.length;
   const heals = n.overlays.filter((o) => o.type === "heal" || o.type === "clone").length;
   if (heals) out.push(heals === 1 ? "1 retouch" : heals + " retouches");

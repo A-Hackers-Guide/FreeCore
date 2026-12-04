@@ -4,6 +4,7 @@
 import { normalizeRecipe, rotatedSize, coverScale, resizeTo, hasPixelOps, effectiveAdjust } from "./recipe.js";
 import { processPixels, fixRedEye, pixelate, boxBlur, healPass, airlight } from "./pixels.js";
 import { warpMap, perspectiveFn, lensFn } from "./geometry.js";
+import { liquifyField, liquifyMapper } from "./liquify.js";
 import { glColorPass } from "./glpipe.js";
 import { exifSegment, insertExifSegment, setOrientation, stripGps, stripJpegMetadata, stripPngMetadata, sniff, parseMeta, orientationSegment } from "./exif.js";
 import { decodeBitmap, getFile, canvasToBlob } from "./library.js";
@@ -70,7 +71,20 @@ export function geometryCanvas(src, r, scale = 1) {
   ctx.drawImage(src, -W / 2, -H / 2, W, H);
   const p = r.perspective || {};
   const k2 = p.v || p.h ? keystone(c, p.h || 0, p.v || 0) : c;
-  return r.warp || r.lens ? warpCanvas(k2, r) : k2;
+  const k3 = r.warp || r.lens ? warpCanvas(k2, r) : k2;
+  return r.liquify && r.liquify.length ? liquifyCanvas(k3, r.liquify) : k3;
+}
+// Liquify strokes (liquify.js) as a displacement-field warp of the whole frame.
+function liquifyCanvas(src, strokes) {
+  const W = src.width, H = src.height;
+  const F = liquifyField(strokes, W / H);
+  const map = liquifyMapper(F, W, H);
+  const sctx = src.getContext("2d", { willReadFrequently: true });
+  const img = sctx.getImageData(0, 0, W, H);
+  const out = warpMap(img, W, H, (x, y) => { const q = map(x, y); return [Math.min(W - 0.5, Math.max(0.5, q[0])), Math.min(H - 0.5, Math.max(0.5, q[1]))]; });
+  const c = makeCanvas(W, H);
+  c.getContext("2d").putImageData(new ImageData(out.data, W, H), 0, 0);
+  return c;
 }
 
 // True perspective (4-point homography) and lens distortion, one resampling pass.
@@ -94,7 +108,7 @@ function hazeOf(canvas) {
   return airlight(x.getImageData(0, 0, s.width, s.height));
 }
 const needsHaze = (r) => !!(effectiveAdjust(r).dehaze || (r.local || []).some((L) => L.adj && L.adj.dehaze));
-const needsCpuAfterColor = (r) => { const a = effectiveAdjust(r); return !!(a.clarity || a.sharpen || a.blur || a.vignette || a.grain || r.lut || (r.local || []).some((L) => L.adj && Object.keys(L.adj).length)); };
+const needsCpuAfterColor = (r) => { const a = effectiveAdjust(r); return !!(a.clarity || a.sharpen || a.blur || a.vignette || a.grain || r.lut || r.fx || (r.local || []).some((L) => L.adj && Object.keys(L.adj).length)); };
 
 // Perspective-lite: rows (vertical) or columns (horizontal) are scaled
 // progressively, then the result is zoomed just enough to hide the edges.

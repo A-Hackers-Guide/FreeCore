@@ -21,7 +21,7 @@ const open = (albumId) => (it, list) => openViewer(list, list.indexOf(it), { alb
 /* ------------------------------------------------------------ add photos */
 
 export async function addPhotos() {
-  const f = await pickFiles({ accept: "image/*,video/*,.heic,.heif,.avif", multiple: true });
+  const f = await pickFiles({ accept: "image/*,video/*,.heic,.heif,.avif,.tif,.tiff,.dng,.cr2,.cr3,.nef,.nrw,.arw,.orf,.rw2,.raf,.pef,.srw", multiple: true });
   if (f.length) importFiles(f);
 }
 export async function addFolder() {
@@ -408,6 +408,8 @@ export function buildActionBar() {
       imgs.length === 1 ? { label: "Frame & mockup", icon: "phone", onclick: () => { createWith("mockup", imgs); clearSelection(); } } : null,
       imgs.length ? { label: "Movie (pan & zoom, music)", icon: "movie", onclick: () => { createWith("movie", imgs.sort((a, b) => a.taken - b.taken).slice(0, 100)); clearSelection(); } } : null,
       imgs.length ? { label: "Design (poster, card, post)", icon: "layers", onclick: () => { createWith("design", imgs.slice(0, 20)); clearSelection(); } } : null,
+      imgs.length >= 2 && imgs.length <= 9 ? { label: "Merge: HDR, focus stack, long exposure", icon: "hdr", onclick: () => { createWith("merge", imgs); clearSelection(); } } : null,
+      imgs.length ? { label: "Social sizes & share card (smart crop)", icon: "aspect", onclick: () => { createWith("social", imgs.slice(0, 12)); clearSelection(); } } : null,
       imgs.length ? { label: "Year-in-review collage", icon: "star", onclick: () => { createWith("year", imgs.sort((a, b) => a.taken - b.taken).slice(0, 16)); clearSelection(); } } : null,
       imgs.length ? { label: "Print layouts (ID photos, prints, contact sheet)", icon: "print", onclick: () => { createWith("print", imgs.slice(0, 300)); clearSelection(); } } : null,
       imgs.length ? { label: "Batch export to ZIP (convert, resize, watermark)", icon: "archive", onclick: () => { createWith("batch", imgs); clearSelection(); } } : null,
@@ -426,6 +428,8 @@ export function buildActionBar() {
       { label: "Flag as pick", icon: "flag", onclick: async () => { await setFlag(items.map((i) => i.id), "pick"); toast("Flagged as picks."); } },
       { label: "Reject", icon: "reject", onclick: async () => { await setFlag(items.map((i) => i.id), "reject"); toast("Rejected. Find them in Albums → Rejected."); } },
       { label: "Clear flag", icon: "close", onclick: () => setFlag(items.map((i) => i.id), null) },
+      { label: "Colour label…", icon: "tag", onclick: (ev) => import("./cullmath.js").then(({ LABELS }) => menu(ev, [...LABELS.map((l) => ({ label: l.name + (l.key ? " (" + l.key + ")" : ""), icon: "tag", onclick: async () => { const { setLabel } = await import("./library.js"); await setLabel(items.map((i) => i.id), l.id); toast(l.name + " label."); } })), { label: "No label", icon: "close", onclick: async () => { const { setLabel } = await import("./library.js"); await setLabel(items.map((i) => i.id), null); } }])) },
+      items.length > 1 ? { label: "Cull these (loupe, compare)", icon: "flag", onclick: () => import("./cull.js").then((m) => { m.cullWith(items); clearSelection(); }) } : null,
       { label: "Rename…", icon: "rename", onclick: () => bulkRename(items) },
       { label: "Hide (locked album)", icon: "visibilityOff", onclick: async () => { const ids = items.map((i) => i.id); await setHidden(ids, true); clearSelection(); toast(`Hid ${ids.length}.`, { action: "Undo", onAction: () => setHidden(ids, false), ms: 6000 }); } },
       { label: "Send in FreeMessenger", icon: "chat", onclick: () => messengerItems(items) },

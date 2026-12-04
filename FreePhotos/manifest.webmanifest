@@ -142,6 +142,25 @@
         ],
         "video/quicktime": [
           ".mov"
+        ],
+        "image/tiff": [
+          ".tif",
+          ".tiff"
+        ],
+        "image/x-adobe-dng": [
+          ".dng"
+        ],
+        "image/x-raw": [
+          ".cr2",
+          ".cr3",
+          ".nef",
+          ".nrw",
+          ".arw",
+          ".orf",
+          ".rw2",
+          ".raf",
+          ".pef",
+          ".srw"
         ]
       },
       "icons": [

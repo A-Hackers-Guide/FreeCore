@@ -7,7 +7,7 @@ import { h, icon, iconBtn, clear, toast, menu, confirmDialog, promptDialog, devi
 import { store, db } from "./store.js";
 import { getEdit, saveEdit, clearEdit, thumbFrom, lib } from "./library.js";
 import { loadBitmap, render, drawOverlays, hitOverlay, makeCanvas, FONTS, dropBitmaps } from "./render.js";
-import { defaultRecipe, normalizeRecipe, ADJUST, FILTERS, HSL_BANDS, ASPECTS, fitAspect, clampCrop, rotatedSize, pickCopyable, pasteInto, autoEnhance, monotoneCurve, isIdentity, recipeSummary, LOCAL_ADJ, makePreset, parsePreset, presetToCode, presetFromCode, levelsLUT, autoLevels, IDENTITY_LEVELS } from "./recipe.js";
+import { defaultRecipe, normalizeRecipe, ADJUST, FILTERS, HSL_BANDS, ASPECTS, fitAspect, clampCrop, rotatedSize, pickCopyable, pasteInto, autoEnhance, monotoneCurve, isIdentity, recipeSummary, LOCAL_ADJ, LOCAL_POSITIVE, makePreset, parsePreset, presetToCode, presetFromCode, levelsLUT, autoLevels, IDENTITY_LEVELS } from "./recipe.js";
 import { loadLuts, lutList, importCubeFile, deleteLutFile, downloadLook } from "./luts.js";
 import { histogram, localMask, autoHealSource } from "./pixels.js";
 import { estimateHorizon } from "./analyze.js";
@@ -16,6 +16,7 @@ import { glAvailable } from "./glpipe.js";
 import { slider, chipRow, swatches } from "./ui.js";
 import { modes } from "./viewer.js";
 import { exportDialog } from "./share.js";
+import { fxState, fxPanel, fxPick, liquifyPanel, liquifyPointer, paintLiquify } from "./editorfx.js";
 
 const EMOJI = "😀 😂 🥰 😍 😎 🤩 🥳 😜 🤔 😴 😱 🤯 👍 👏 🙌 💪 🙏 👀 ❤️ 🧡 💛 💚 💙 💜 🖤 💯 ✨ ⭐ 🌟 🔥 💥 🎉 🎂 🎁 🎈 🌈 ☀️ 🌙 ⛄ 🌸 🌻 🍀 🍁 🌊 🐶 🐱 🦄 🐻 🐼 🦋 🍕 🍔 🍦 ☕ 🍾 ⚽ 🏀 🎮 🎵 📸 ✈️ 🚗 🏖️ 🏔️ 🗽 🕶️ 👑 💎 💋 👻 💀 🤖 👽 💬 ❗ ❓ ✅ ❌ ➡️ ⬆️".split(" ");
 
@@ -32,11 +33,13 @@ const TOOLS = [
   { id: "stickers", label: "Stickers", icon: "emoji" },
   { id: "privacy", label: "Blur", icon: "blurOn" },
   { id: "redeye", label: "Red-eye", icon: "eye" },
+  { id: "fx", label: "Effects", icon: "sparkle" },
+  { id: "liquify", label: "Liquify", icon: "hand" },
   { id: "layers", label: "Layers", icon: "layers" },
   { id: "history", label: "History", icon: "history" },
 ];
 const BLENDS = [["normal", "Normal"], ["multiply", "Multiply"], ["screen", "Screen"], ["overlay", "Overlay"], ["soft-light", "Soft light"], ["hard-light", "Hard light"], ["darken", "Darken"], ["lighten", "Lighten"], ["color-dodge", "Colour dodge"], ["difference", "Difference"], ["luminosity", "Luminosity"]];
-const LOCAL_LABEL = { exposure: "Exposure", contrast: "Contrast", highlights: "Highlights", shadows: "Shadows", saturation: "Saturation", temperature: "Warmth", tint: "Tint", dehaze: "Dehaze", bokeh: "Lens blur" };
+const LOCAL_LABEL = { exposure: "Exposure", contrast: "Contrast", highlights: "Highlights", shadows: "Shadows", saturation: "Saturation", temperature: "Warmth", tint: "Tint", dehaze: "Dehaze", bokeh: "Lens blur", smooth: "Smooth skin", whiten: "Whiten teeth" };
 export const editorOpen = () => !!modes.editor;
 
 export async function openEditor(item, opts = {}) {
@@ -69,6 +72,7 @@ export async function openEditor(item, opts = {}) {
   const brush = { size: store.get("maskBrush", 8), flow: 1, erase: false, feather: 60 };
   const heal = { mode: "spot", size: store.get("healSize", 3) };
   let cloneSrc = null, settingSrc = false;
+  const fxs = fxState();
 
   /* ---------- DOM ---------- */
   const undoB = iconBtn("undo", "Undo (Ctrl+Z)", () => undo());
@@ -121,6 +125,7 @@ export async function openEditor(item, opts = {}) {
     if (!cropMode && !comparing) drawOverlays(view, rr.overlays.filter((o) => o.type !== "redeye" && o.type !== "heal" && o.type !== "clone"), { selected });
     if (!cropMode && !comparing && tool === "masks") paintMasks(ctx);
     if (!cropMode && !comparing && tool === "heal") paintHeals(ctx);
+    if (!cropMode && !comparing && tool === "liquify") paintLiquify(E, ctx);
     if (!comparing && tool === "redeye") for (const o of redeyes) { ctx.save(); ctx.strokeStyle = "rgba(255,255,255,.8)"; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.arc(o.x * view.width, o.y * view.height, o.r * Math.min(view.width, view.height), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
     root.classList.toggle("comparing", comparing);
     if (cropMode) (quadMode ? placeQuad() : placeCrop()); else ol.replaceChildren();
@@ -162,7 +167,7 @@ export async function openEditor(item, opts = {}) {
   let curvePaint = null;
   function buildPanel() {
     curvePaint = null;
-    clear(panel).append(({ crop: cropPanel, adjust: adjustPanel, filters: filtersPanel, curves: curvesPanel, color: colorPanel, masks: masksPanel, heal: healPanel, markup: markupPanel, text: textPanel, stickers: stickerPanel, privacy: privacyPanel, redeye: redeyePanel, layers: layersPanel, history: historyPanel })[tool]());
+    clear(panel).append(({ crop: cropPanel, adjust: adjustPanel, filters: filtersPanel, curves: curvesPanel, color: colorPanel, masks: masksPanel, heal: healPanel, markup: markupPanel, text: textPanel, stickers: stickerPanel, privacy: privacyPanel, redeye: redeyePanel, layers: layersPanel, history: historyPanel, fx: () => fxPanel(E), liquify: () => liquifyPanel(E) })[tool]());
   }
 
   /* crop */
@@ -604,11 +609,15 @@ export async function openEditor(item, opts = {}) {
       : kind === "linear" ? { id: newId(), kind, x1: cx, y1: c.y + c.h * 0.05, x2: cx, y2: c.y + c.h * 0.5, feather: 50, adj: { exposure: -30, dehaze: 15 }, invert: false }
       : kind === "bgblur" ? { id: newId(), kind: "brush", strokes: [], feather: 70, adj: { bokeh: 60 }, invert: true }
       : kind === "tiltshift" ? { id: newId(), kind: "radial", cx, cy, rx: c.w * 1.2, ry: (c.w * 0.13 * FW) / FH, feather: 85, adj: { bokeh: 55, saturation: 15 }, invert: true }
+      : kind === "skin" ? { id: newId(), kind: "brush", strokes: [], feather: 80, adj: { smooth: 65 }, invert: false }
+      : kind === "teeth" ? { id: newId(), kind: "brush", strokes: [], feather: 60, adj: { whiten: 60 }, invert: false }
+      : kind === "eyes" ? { id: newId(), kind: "brush", strokes: [], feather: 70, adj: { exposure: 22, contrast: 15, saturation: 10 }, invert: false }
       : { id: newId(), kind: "brush", strokes: [], feather: brush.feather, adj: { exposure: 30 }, invert: false };
-    L.name = { radial: "Radial", linear: "Gradient", brush: "Brush", bgblur: "Background blur", tiltshift: "Tilt-shift" }[kind] + " " + (r.local.length + 1);
+    L.name = { radial: "Radial", linear: "Gradient", brush: "Brush", bgblur: "Background blur", tiltshift: "Tilt-shift", skin: "Smooth skin", teeth: "Whiten teeth", eyes: "Brighten eyes" }[kind] + " " + (r.local.length + 1);
     set(() => { r.local.push(L); maskSel = L.id; });
     buildPanel();
     if (kind === "brush") toast("Paint over the area to adjust. A stylus paints lighter with less pressure.", { ms: 2600 });
+    if (kind === "skin" || kind === "teeth" || kind === "eyes") { maskShow = true; brush.erase = false; brush.size = kind === "skin" ? 10 : 3; toast(kind === "skin" ? "Paint over skin (avoid eyes, lips and hair). Fine texture is kept." : kind === "teeth" ? "Zoom in and paint over the teeth." : "Paint over the irises and the whites of the eyes.", { ms: 3200 }); }
     if (kind === "bgblur") { maskShow = true; brush.erase = false; toast("Paint over your subject to keep it sharp. Everything else is blurred. Use Erase to fix edges.", { ms: 3600 }); }
     if (kind === "tiltshift") toast("Drag to move the sharp band, drag its edge to widen it, change the angle below.", { ms: 3000 });
   }
@@ -621,9 +630,13 @@ export async function openEditor(item, opts = {}) {
       h("button.btn.ghost.sm", { type: "button", onclick: () => addMask("brush") }, h("span", { html: icon("brush"), style: "display:contents" }), "Brush"),
       h("button.btn.ghost.sm", { type: "button", title: "Paint over your subject; everything else gets a soft lens blur", onclick: () => addMask("bgblur") }, h("span", { html: icon("blurOn"), style: "display:contents" }), "Blur background"),
       h("button.btn.ghost.sm", { type: "button", title: "Miniature look: a sharp band, blurred above and below", onclick: () => addMask("tiltshift") }, h("span", { html: icon("blurOn"), style: "display:contents" }), "Tilt-shift"));
-    if (!L) return h("div.stack", add, r.local.length ? list : null, h("p.small.muted", "Masks change only part of the photo: brighten a face with a radial, darken a sky with a gradient, or paint exactly where you want it."));
+    const retouch = h("div.row.wrap.ed-retouch", h("span.small.muted", "Retouch:"),
+      h("button.btn.ghost.sm", { type: "button", title: "Frequency-separation skin smoothing that keeps pores", onclick: () => addMask("skin") }, h("span", { html: icon("face"), style: "display:contents" }), "Smooth skin"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => addMask("teeth") }, h("span", { html: icon("sparkle"), style: "display:contents" }), "Whiten teeth"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => addMask("eyes") }, h("span", { html: icon("eye"), style: "display:contents" }), "Brighten eyes"));
+    if (!L) return h("div.stack", add, retouch, r.local.length ? list : null, h("p.small.muted", "Masks change only part of the photo: brighten a face with a radial, darken a sky with a gradient, or paint exactly where you want it."));
     const upd = (fn, d = false) => { fn(); if (!d) { r = normalizeRecipe(r); commit(); } schedule(d); };
-    return h("div.stack", add, list,
+    return h("div.stack", add, retouch, list,
       h("div.row.wrap",
         toggleChip("Invert", L.invert, (v) => upd(() => { curMask().invert = v; })),
         toggleChip("Show mask", maskShow, (v) => { maskShow = v; store.set("maskShow", v); schedule(); }),
@@ -635,7 +648,7 @@ export async function openEditor(item, opts = {}) {
         slider({ label: "Flow", min: 5, max: 100, value: Math.round(brush.flow * 100), format: (v) => v + "%", reset: 100, onInput: (v) => { brush.flow = v / 100; } })) : null,
       slider({ label: "Feather", min: 0, max: 100, value: L.feather, format: String, reset: 50, onInput: (v) => upd(() => { curMask().feather = v; }, true), onChange: () => upd(() => {}) }),
       L.kind === "radial" ? slider({ label: "Angle", min: -90, max: 90, value: Math.round(L.rot || 0), format: (v) => v + "°", onInput: (v) => upd(() => { curMask().rot = v; }, true), onChange: () => upd(() => {}) }) : null,
-      h("div.ed-group", h("h4", "Adjust inside the mask"), LOCAL_ADJ.map((k) => slider({ label: LOCAL_LABEL[k], value: L.adj[k] || 0, ...(k === "bokeh" ? { min: 0, max: 100, format: String } : {}),
+      h("div.ed-group", h("h4", "Adjust inside the mask"), LOCAL_ADJ.map((k) => slider({ label: LOCAL_LABEL[k], value: L.adj[k] || 0, ...(LOCAL_POSITIVE.has(k) ? { min: 0, max: 100, format: String } : {}),
         onInput: (v) => { const m = curMask(); if (v) m.adj[k] = v; else delete m.adj[k]; schedule(true); }, onChange: () => upd(() => {}) }))),
       h("p.small.muted", L.kind === "radial" ? "Drag inside to move, drag the edge to resize." : L.kind === "linear" ? "Drag the ends: full effect at the first line, none past the second." : "Paint on the photo. [ and ] change the brush size."));
   }
@@ -779,7 +792,7 @@ export async function openEditor(item, opts = {}) {
   }
 
   /* ---------- history & snapshots ---------- */
-  const KEY_LABEL = { crop: "Crop", rotate: "Rotate", flipH: "Flip", flipV: "Flip", straighten: "Straighten", perspective: "Perspective", warp: "4-corner perspective", lens: "Lens correction", aspect: "Aspect ratio", filter: "Filter", curves: "Curves", hsl: "Colour mix", split: "Split toning", local: "Mask", overlays: "Markup / retouch" };
+  const KEY_LABEL = { crop: "Crop", rotate: "Rotate", flipH: "Flip", flipV: "Flip", straighten: "Straighten", perspective: "Perspective", warp: "4-corner perspective", lens: "Lens correction", aspect: "Aspect ratio", filter: "Filter", curves: "Curves", hsl: "Colour mix", split: "Split toning", local: "Mask", overlays: "Markup / retouch", fx: "Effects", liquify: "Liquify" };
   function describe(a, b) {
     try {
       const A = JSON.parse(a), B = JSON.parse(b), out = [];
@@ -831,6 +844,8 @@ export async function openEditor(item, opts = {}) {
     }
     if (x < -0.05 || y < -0.05 || x > 1.05 || y > 1.05) return;
     stage.setPointerCapture(e.pointerId);
+    if (tool === "fx" && fxs.pick) { fxPick(E, clamp(x, 0, 1), clamp(y, 0, 1)); return; }
+    if (tool === "liquify") { liquifyPointer(E, e, clamp(x, 0, 1), clamp(y, 0, 1)); return; }
     if (tool === "masks") { maskPointer(e, clamp(x, 0, 1), clamp(y, 0, 1)); return; }
     if (tool === "heal") { if (x >= 0 && y >= 0 && x <= 1 && y <= 1) healPointer(e, x, y); return; }
     const W = view.width, H = view.height, M = Math.min(W, H);
@@ -873,6 +888,8 @@ export async function openEditor(item, opts = {}) {
       buildPanel();
     }
   });
+  stage.addEventListener("pointermove", (e) => { if (tool === "liquify" && e.pointerType !== "touch") { fxs.liq.hover = norm(e); schedule(); } });
+  stage.addEventListener("pointerleave", () => { if (fxs.liq.hover) { fxs.liq.hover = null; schedule(); } });
   function trackPointer(e, move, done) {
     const mv = (ev) => { const [x, y] = norm(ev); move(clamp(x, 0, 1), clamp(y, 0, 1), ev); };
     const up = () => { stage.removeEventListener("pointermove", mv); stage.removeEventListener("pointerup", up); stage.removeEventListener("pointercancel", up); done(); };
@@ -969,6 +986,9 @@ export async function openEditor(item, opts = {}) {
     else if (k === "q" && !mod) { e.preventDefault(); setTool("heal"); }
     else if (k === "m" && !mod) { e.preventDefault(); setTool("masks"); }
     else if (k === "h" && !mod) { e.preventDefault(); setTool("history"); }
+    else if (k === "l" && !mod) { e.preventDefault(); setTool("liquify"); }
+    else if (k === "g" && !mod) { e.preventDefault(); setTool("fx"); }
+    else if ((k === "[" || k === "]") && tool === "liquify") { e.preventDefault(); fxs.liq.size = clamp(Math.round(fxs.liq.size * (k === "]" ? 1.15 : 1 / 1.15)), 2, 40); store.set("liqSize", fxs.liq.size); buildPanel(); schedule(); }
     else if ((k === "[" || k === "]") && (tool === "heal" || tool === "masks")) { e.preventDefault(); const d = k === "]" ? 1.15 : 1 / 1.15; if (tool === "heal") { heal.size = clamp(heal.size * d, 0.5, 15); store.set("healSize", heal.size); } else { brush.size = clamp(brush.size * d, 1, 40); store.set("maskBrush", brush.size); } buildPanel(); schedule(); }
     else if ((k === "delete" || k === "backspace") && selected) { e.preventDefault(); delSelected(); }
     else if (selected && k.startsWith("arrow") && "x" in selected) {
@@ -988,6 +1008,11 @@ export async function openEditor(item, opts = {}) {
 
   function btnI(ic, label, fn, cls = "") { return h("button.btn.ghost.sm" + (cls ? "." + cls : ""), { type: "button", onclick: fn }, h("span", { html: icon(ic), style: "display:contents" }), label); }
 
+  // context for the round-4 panels (editorfx.js)
+  const E = {
+    get r() { return r; }, set r(v) { r = v; },
+    set, schedule, commit, buildPanel, trackPointer, toFrame, frameScale, view, draftSrc, icon, state: fxs,
+  };
   const api = { close, save, undo, redo, setTool, toggleSplit, recipe: () => r, item, render: () => paint(), gpu: () => useGL };
   modes.editor = api;
   setTool(TOOLS.some((t) => t.id === tool) ? tool : "adjust");

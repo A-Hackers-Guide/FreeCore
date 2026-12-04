@@ -21,6 +21,8 @@ export const CREATE_TOOLS = [
   { id: "year", name: "Year in review", icon: "star", desc: "A collage of a year's best photos (favourites, picks and top rated first).", min: 1, max: 16 },
   { id: "print", name: "Print layouts", icon: "print", desc: "Passport & ID photos at official sizes, sheets of wallet / 4×6 / 5×7 prints, and contact sheets, at 300 dpi.", min: 0, max: 300 },
   { id: "batch", name: "Batch export", icon: "archive", desc: "Convert, resize, rename, watermark and strip location from many photos at once, into one ZIP.", min: 0, max: 2000 },
+  { id: "merge", name: "Merge: HDR & stacks", icon: "hdr", desc: "Blend 2 to 9 shots: HDR from brackets, focus stacking, long exposure, light trails, or remove people walking through. Aligns hand-held shots.", min: 2, max: 9 },
+  { id: "social", name: "Social sizes", icon: "aspect", desc: "Square, portrait, story, banner and more with a smart crop that keeps the subject, plus share cards with a caption.", min: 1, max: 12 },
   { id: "scan", name: "Document scanner", icon: "docScan", desc: "Scan paper with the camera or a photo: finds the edges, flattens and cleans it up, saves an image or PDF.", min: 0, max: 0 },
 ];
 
@@ -137,6 +139,8 @@ export function createPage(id) {
   if (id === "print") return lazyPage(() => import("./print.js").then((m) => m.printPage(items)));
   if (id === "batch") return lazyPage(() => import("./batchexport.js").then((m) => m.batchExportPage(items)));
   if (id === "scan") return lazyPage(() => import("./scan.js").then((m) => m.scanPage()));
+  if (id === "merge") return lazyPage(() => import("./merge.js").then((m) => m.mergePage(items)));
+  if (id === "social") return lazyPage(() => import("./social.js").then((m) => m.socialPage(items)));
   if (id === "year" && !items.length) { const y = libraryYears(); items.push(...(y.length ? yearPicks(new Date().getMonth() < 2 && y.length > 1 && y[0] === new Date().getFullYear() ? y[1] : y[0]) : [])); }
   const def = DEFS[id];
   if (!def) return null;
