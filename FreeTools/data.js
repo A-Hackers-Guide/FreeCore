@@ -7,7 +7,7 @@ import { openDB, makeStore } from "../core/core.js";
 export const db = openDB("freetools", ["favs", "recent", "history", "saved"]);
 export const prefs = makeStore("freetools");
 
-const mem = { favs: [], recent: [] };
+const mem = { favs: [], recent: [], pins: [] };
 const subs = new Set();
 const emit = () => subs.forEach((f) => { try { f(); } catch {} });
 export const onData = (f) => { subs.add(f); return () => subs.delete(f); };
@@ -16,6 +16,7 @@ export async function initData() {
   try {
     mem.favs = (await db.get("favs", "list")) || [];
     mem.recent = (await db.get("recent", "list")) || [];
+    mem.pins = (await db.get("favs", "pins")) || [];
   } catch { /* private mode / blocked: work in memory */ }
 }
 
@@ -34,6 +35,34 @@ export async function moveFav(id, dir) {
   emit();
   try { await db.put("favs", "list", mem.favs); } catch {}
 }
+
+// Tools pinned to the top of the home page (kept in the favs store, key "pins").
+export const pins = () => mem.pins.slice();
+export const isPinned = (id) => mem.pins.includes(id);
+export async function togglePin(id) {
+  mem.pins = isPinned(id) ? mem.pins.filter((x) => x !== id) : [...mem.pins, id];
+  emit();
+  try { await db.put("favs", "pins", mem.pins); } catch {}
+  return isPinned(id);
+}
+export async function movePin(id, dir) {
+  const i = mem.pins.indexOf(id), j = i + dir;
+  if (i < 0 || j < 0 || j >= mem.pins.length) return;
+  [mem.pins[i], mem.pins[j]] = [mem.pins[j], mem.pins[i]];
+  emit();
+  try { await db.put("favs", "pins", mem.pins); } catch {}
+}
+
+// Recent inputs per tool (snapshots of form fields), key "inputs:<tool>" in the history store.
+export const inputHistory = {
+  async list(tool) { try { return (await db.get("history", "inputs:" + tool)) || []; } catch { return []; } },
+  async add(tool, state, max = 10) {
+    const list = await inputHistory.list(tool), key = JSON.stringify(state);
+    const next = [{ at: Date.now(), state }, ...list.filter((x) => JSON.stringify(x.state) !== key)].slice(0, max);
+    try { await db.put("history", "inputs:" + tool, next); } catch {}
+  },
+  async clear(tool) { try { await db.del("history", "inputs:" + tool); } catch {} },
+};
 
 export const recent = () => mem.recent.slice();
 export async function touchRecent(id) {

@@ -1,6 +1,6 @@
 // Time tools: world clock & meeting planner, date calculator, age, countdowns,
 // stopwatch, timers, Pomodoro and alarms.
-import { h, toast, haptic, device, keepAwake, confirmDialog, icon } from "../../core/core.js";
+import { h, toast, haptic, device, keepAwake, confirmDialog, icon, downloadBlob } from "../../core/core.js";
 import * as D from "../lib/datemath.js";
 import * as S from "../services.js";
 import { btn, field, input, num, select, seg, toggle, kv, kvList, fmtN, copyText, shareRow, card, emptyNote, errorBox, playSound, SOUNDS, audio, ic, textarea } from "../ui.js";
@@ -245,7 +245,12 @@ export function stopwatch(ctx) {
     const best = L.length > 2 ? Math.min(...L) : null, worst = L.length > 2 ? Math.max(...L) : null;
     laps.replaceChildren(...L.map((d, i) => h("div.item" + (d === best ? ".best" : d === worst ? ".worst" : ""), h("span.lap-n", `Lap ${i + 1}`), h("span.grow.mono", D.clock(d, { hundredths: true })), h("span.mono.muted", D.clock(st.laps[i], { hundredths: true })))).reverse());
     laps.hidden = !L.length;
+    lapExport.hidden = !L.length;
   }
+  // Lap export (round 4): CSV with lap number, lap time and total, in seconds and as clock text.
+  const lapCSV = () => "lap,lap_seconds,total_seconds,lap,total\n" + st.laps.map((t, i) => { const d = t - (st.laps[i - 1] || 0); return [i + 1, (d / 1000).toFixed(2), (t / 1000).toFixed(2), D.clock(d, { hundredths: true }), D.clock(t, { hundredths: true })].join(","); }).join("\n") + "\n";
+  const lapExport = h("div.row.wrap", btn("download", "Save laps (CSV)", () => downloadBlob(new Blob([lapCSV()], { type: "text/csv" }), `laps-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.csv`), "ghost sm"),
+    btn("check", "Copy laps", () => copyText(lapCSV(), "Laps copied as CSV"), "ghost sm"));
   function sync() {
     startBtn.replaceChildren(ic(st.start ? "pause" : "play"), st.start ? "Stop" : "Start");
     startBtn.classList.toggle("danger", !!st.start); startBtn.classList.toggle("primary", !st.start);
@@ -264,7 +269,7 @@ export function stopwatch(ctx) {
   ctx.key("r", "Reset", () => !st.start && reset());
   sync(); renderLaps();
   return h("div.stack.sw", h("div.sw-face", disp, lapDisp), h("div.row.sw-btns", lapBtn, startBtn),
-    laps, shareRow(() => `Stopwatch ${D.clock(elapsed(), { hundredths: true })}` + (st.laps.length ? "\n" + st.laps.map((t, i) => `Lap ${i + 1}: ${D.clock(t - (st.laps[i - 1] || 0), { hundredths: true })}`).join("\n") : "")));
+    laps, lapExport, shareRow(() => `Stopwatch ${D.clock(elapsed(), { hundredths: true })}` + (st.laps.length ? "\n" + st.laps.map((t, i) => `Lap ${i + 1}: ${D.clock(t - (st.laps[i - 1] || 0), { hundredths: true })}`).join("\n") : "")));
 }
 
 /* ================================================================ timers */

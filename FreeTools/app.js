@@ -2,9 +2,10 @@
 // Entry point: shell, hub (search, favourites, recent, categories), the tool
 // page frame and its lifecycle, command palette entries, OS integrations
 // (share target, file handlers, shortcuts) and device adaptations.
-import { h, shell, makeRouter, boot, shortcut, registerCommand, extraSettings, toast, iconBtn, device, gamepadMap, $, haptic, shareOrCopy, confirmDialog, icon, dialog } from "../core/core.js";
+import { h, shell, makeRouter, boot, shortcut, registerCommand, extraSettings, toast, iconBtn, device, gamepadMap, $, haptic, shareOrCopy, confirmDialog, icon, dialog, closeTopDialog, menu, debounce } from "../core/core.js";
 import { CATS, TOOLS, byId, catOf, searchTools } from "./registry.js";
-import { initData, favs, isFav, toggleFav, moveFav, recent, touchRecent, clearRecent, onData, prefs, history, saved } from "./data.js";
+import { initData, favs, isFav, toggleFav, moveFav, recent, touchRecent, clearRecent, onData, prefs, history, saved, pins, isPinned, togglePin, movePin, inputHistory } from "./data.js";
+import { NO_STATE, captureState, applyState, sameState, summarize, encodeState, decodeState } from "./ux4.js";
 import { initServices, state as svc, addTimer } from "./services.js";
 import { ic, toggle, copyText } from "./ui.js";
 import { parseDuration, splitDuration } from "./lib/datemath.js";
@@ -81,8 +82,10 @@ function hubPage(query = {}, onlyCat = null) {
       results.append(h("div.section", h("h2", "Made for the remote")), tileGrid(TOOLS.filter((t) => t.tv)));
     }
     results.append(h("div.chips.wrap-chips.cat-jump", CATS.map((c) => h("a.chip", { href: "#/cat/" + c.id }, h("span.cat-dot", { style: { background: c.color } }), c.name, h("span.cat-n", String(TOOLS.filter((t) => t.cat === c.id).length))))));
-    const pins = pinnedBox();
-    if (pins) results.append(pins);
+    const pt = pins().map((id) => byId[id]).filter(Boolean);
+    if (pt.length) results.append(h("div.section", h("h2", "Pinned"), h("a.small", { href: "#/favourites" }, "Edit")), h("div.tgrid.r4-pinned", pt.map(tile)));
+    const pinCds = pinnedBox();
+    if (pinCds) results.append(pinCds);
     const f = favs().map((id) => byId[id]).filter(Boolean);
     if (f.length) results.append(h("div.section", h("h2", "Favourites"), h("a.small", { href: "#/favourites" }, "Edit")), tileGrid(f));
     const r = recent().map((x) => byId[x.id]).filter((t) => t && !favs().includes(t.id)).slice(0, 8);
@@ -122,6 +125,16 @@ function startPinTicker() {
 function favouritesPage() {
   const page = h("div.page.hub");
   const body = h("div");
+  const pinBox = h("div");
+  const renderPins = () => {
+    const p = pins().map((id) => byId[id]).filter(Boolean);
+    pinBox.replaceChildren(...(p.length ? [h("div.section", h("h2", "Pinned to home")), h("div.list.fav-list", p.map((t, i) => h("div.item",
+      glyph(t), h("a.meta", { href: "#/" + t.id }, h("div.title", t.name), h("div.sub", t.desc)),
+      iconBtn("chevron", "Move up", async () => { await movePin(t.id, -1); renderPins(); }, i ? "up" : "up hide"),
+      iconBtn("chevron", "Move down", async () => { await movePin(t.id, 1); renderPins(); }, i < p.length - 1 ? "down" : "down hide"),
+      iconBtn("close", "Unpin from home", async () => { await togglePin(t.id); renderPins(); })))), h("div.section", h("h2", "Favourites"))] : []));
+  };
+  renderPins();
   const render = () => {
     const f = favs().map((id) => byId[id]).filter(Boolean);
     body.replaceChildren(f.length ? h("div.list.fav-list", f.map((t, i) => h("div.item",
@@ -132,7 +145,7 @@ function favouritesPage() {
       : h("div.empty", h("span", { html: icon("starOutline"), style: "display:contents" }), h("h3", "No favourites yet"), h("p", "Tap the star on any tool to pin it to the top of FreeTools."), h("a.btn.primary", { href: "#/" }, "Browse tools")));
   };
   render();
-  page.append(h("div.page-head", h("h1", "Favourites")), body);
+  page.append(h("div.page-head", h("h1", "Favourites")), pinBox, body);
   return page;
 }
 
@@ -164,7 +177,39 @@ function makeCtx(t) {
   return ctx;
 }
 
-async function toolPage(id) {
+// Current tool page, for saving recent inputs when leaving it.
+let cur = null;
+const keepInputs = (t) => !NO_STATE.has(t.id) && prefs.get("rememberInputs", true);
+function saveInputs() {
+  const c = cur;
+  if (!c || !keepInputs(c.t) || !document.body.contains(c.body)) return;
+  try { const st = captureState(c.body); if (st.f.length && !sameState(st, c.initial)) inputHistory.add(c.t.id, st); } catch {}
+}
+async function copyStateLink(t, body) {
+  if (NO_STATE.has(t.id)) { shareOrCopy({ title: t.name + " - FreeTools", url: location.origin + location.pathname + "#/" + t.id }); return; }
+  const code = await encodeState(captureState(body));
+  const url = location.origin + location.pathname + "#/" + t.id + "?s=" + code;
+  if (url.length > 16000) toast("Inputs are long: the link may not open everywhere.", { ms: 3000 });
+  await copyText(url, "Link with your inputs copied. They stay in the link only; nothing is uploaded.");
+}
+async function recentInputsDialog(t, body) {
+  const items = await inputHistory.list(t.id);
+  const list = h("div.r4-recent", items.length ? items.map((e) => h("button", { type: "button", onclick: async () => { closeTopDialog(); await applyState(body, e.state); toast("Inputs restored", { ms: 1200 }); } },
+    h("span", summarize(e.state)), h("span.small.muted", new Date(e.at).toLocaleString())))
+    : h("p.muted", "Nothing yet. When you leave this tool after changing its inputs, they're kept here (on this device only) so you can bring them back."));
+  const v = await dialog({ title: t.name + ": recent inputs", body: h("div.stack", h("p.small.muted", "Tap one to fill the tool with it."), list), actions: [{ label: "Clear", value: "clear" }, { label: "Close", value: null, primary: true }] });
+  if (v === "clear") { await inputHistory.clear(t.id); toast("Recent inputs cleared."); }
+}
+function printTool(t, page) {
+  const head = h("div.r4-printhead", `${t.name} · FreeTools · ${new Date().toLocaleString()}`);
+  page.querySelector(".tool-main")?.prepend(head);
+  document.body.classList.add("r4-printing");
+  const done = () => { document.body.classList.remove("r4-printing"); head.remove(); removeEventListener("afterprint", done); };
+  addEventListener("afterprint", done);
+  setTimeout(() => { window.print(); setTimeout(() => { if (!matchMedia("print").matches) done(); }, 500); }, 30);
+}
+
+async function toolPage(id, query = {}) {
   const t = byId[id];
   if (!t) return null;
   touchRecent(id);
@@ -193,7 +238,14 @@ async function toolPage(id) {
         h("div.grow", h("h1", t.name), h("div.muted.small.ellipsis", t.desc)),
         star,
         t.hist ? iconBtn("history", "Saved results", () => historyDialog(t)) : null,
-        iconBtn("share", "Share this tool", () => shareOrCopy({ title: t.name + " - FreeTools", text: t.desc, url: location.origin + location.pathname + "#/" + id }))),
+        iconBtn("share", "Share this tool", () => shareOrCopy({ title: t.name + " - FreeTools", text: t.desc, url: location.origin + location.pathname + "#/" + id })),
+        iconBtn("more", "More", (e) => menu(e, [
+          { icon: "share", label: "Share this tool", onclick: () => shareOrCopy({ title: t.name + " - FreeTools", text: t.desc, url: location.origin + location.pathname + "#/" + id }) },
+          { icon: "pin", label: isPinned(id) ? "Unpin from home" : "Pin to home", onclick: async () => { const on = await togglePin(id); toast(on ? `${t.name} pinned to the home page` : "Unpinned from home", { ms: 1500 }); } },
+          NO_STATE.has(id) ? null : { icon: "link", label: "Copy link with my inputs", onclick: () => copyStateLink(t, body) },
+          keepInputs(t) ? { icon: "history", label: "Recent inputs", onclick: () => recentInputsDialog(t, body) } : null,
+          { icon: "file", label: "Print", onclick: () => printTool(t, page) },
+        ]))),
       how, body));
   try {
     const mod = await import(`./tools/${t.mod}.js`);
@@ -201,6 +253,18 @@ async function toolPage(id) {
     if (!fn) throw new Error("This tool is missing.");
     const node = await fn(makeCtx(t));
     body.replaceChildren(node);
+    const me = (cur = { t, body, initial: null });
+    const startCapture = () => { if (cur !== me) return; try { me.initial = captureState(body); } catch {} };
+    if (query.s && !NO_STATE.has(id)) {
+      // Inputs from a shared link: restore once the page is on screen, then drop them from the address bar.
+      decodeState(query.s).then((st) => setTimeout(async () => {
+        if (cur !== me) return;
+        if (st) { const n = await applyState(body, st); if (n) toast("Filled in from the link", { ms: 1500 }); } else toast("That link's inputs couldn't be read.");
+        window.history.replaceState(null, "", location.pathname + location.search + "#/" + id);
+        setTimeout(startCapture, 50);
+      }, 60));
+    } else setTimeout(startCapture, 400);
+    if (keepInputs(t)) body.addEventListener("input", debounce(() => { if (cur === me && me.initial) saveInputs(); }, 4000));
   } catch (e) {
     console.error(e);
     body.replaceChildren(h("div.empty", h("h3", "This tool couldn't start"), h("p", String(e.message || e)), h("button.btn", { type: "button", onclick: () => location.reload() }, "Reload")));
@@ -227,10 +291,11 @@ router
   .add("/", (p, q) => hubPage(q))
   .add("/favourites", () => favouritesPage())
   .add("/cat/:cat", (p, q) => hubPage(q, p.cat))
-  .add("/:id", async (p) => (await toolPage(p.id)) || h("div.page", h("div.empty", h("h3", "No such tool"), h("p", `There's no tool called "${p.id}".`), h("a.btn.primary", { href: "#/" }, "All tools"))));
+  .add("/:id", async (p, q) => (await toolPage(p.id, q)) || h("div.page", h("div.empty", h("h3", "No such tool"), h("p", `There's no tool called "${p.id}".`), h("a.btn.primary", { href: "#/" }, "All tools"))));
 let inAppNav = 0;
 router.onChange((path) => {
   inAppNav++;
+  saveInputs(); cur = null;
   runCleanups();
   const id = path.split("/")[1] || "home";
   document.documentElement.dataset.route = byId[id] ? "tool" : id;
@@ -298,11 +363,12 @@ extraSettings.tools = () => h("div.stack",
   h("h3.settings-h", "FreeTools"),
   toggle("Keep the screen on while a timer runs", prefs.get("awakeTimers", true), (v) => prefs.set("awakeTimers", v)),
   toggle("Keep the screen on while an alarm is set", prefs.get("awakeAlarm", true), (v) => prefs.set("awakeAlarm", v), "Browsers can only ring while FreeTools is open."),
+  toggle("Remember recent inputs in each tool", prefs.get("rememberInputs", true), (v) => prefs.set("rememberInputs", v), "Kept on this device only (More menu → Recent inputs). Never for password, 2FA, JWT, clipboard or snippet tools."),
   h("div.row.wrap",
     h("button.btn.ghost.sm", { type: "button", onclick: async () => { await clearRecent(); toast("Recent tools cleared."); } }, "Clear recent tools"),
     h("button.btn.ghost.sm", { type: "button", onclick: async () => {
-      if (!(await confirmDialog("Clear tool history?", "Calculator history and other saved results are deleted from this device. Favourites, timers and countdowns stay.", "Clear", true))) return;
-      for (const t of TOOLS) await history.clear(t.id);
+      if (!(await confirmDialog("Clear tool history?", "Calculator history, other saved results and recent inputs are deleted from this device. Favourites, pins, timers and countdowns stay.", "Clear", true))) return;
+      for (const t of TOOLS) { await history.clear(t.id); await inputHistory.clear(t.id); }
       toast("History cleared.");
     } }, "Clear tool history")));
 
