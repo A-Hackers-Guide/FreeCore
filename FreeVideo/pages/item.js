@@ -1,10 +1,26 @@
 import { h, fmt, toast, pickFiles } from "../../core/core.js";
-import { S, archiveItem, nasaItem, shareItem, watchHref, resumeKey } from "../ctx.js";
+import { S, archiveItem, nasaItem, commonsItem, peertubeItem, watchHref, resumeKey } from "../ctx.js";
 import { htmlToText } from "../sources/net.js";
 import { collectionTitle } from "../sources/archive.js";
 import * as local from "../local.js";
 import { errorBox, emptyBox, vi, paragraphs, SOURCES } from "../ui.js";
 import { itemMenu } from "./library.js";
+import { addToCollection, shareDialog, downloadDialog, ratingButtons } from "./collections.js";
+import { resolveMedia } from "./watch.js";
+
+// Rate / Save to collection / Share (with QR) / Download for offline.
+function moreActions(card, { download = true, ep = "" } = {}) {
+  const info = { source: card.source, id: card.id, ep, title: card.title };
+  return [
+    h("button.btn.ghost", { type: "button", onclick: (e) => addToCollection(e, { ...card, ep }) }, vi("playlistAdd"), "Save"),
+    h("button.btn.ghost", { type: "button", onclick: () => shareDialog(info, 0) }, vi("share"), "Share"),
+    download ? h("button.btn.ghost", { type: "button", onclick: async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      try { await downloadDialog(await resolveMedia(card.source, card.id, ep ? { ep } : {})); } catch (err) { toast(err.message || "Can't download this video."); } finally { b.disabled = false; }
+    } }, vi("download"), "Download") : null,
+    ratingButtons(resumeKey(card.source, card.id, ep)),
+  ];
+}
 
 function laterButton(card) {
   const make = () => {
@@ -41,6 +57,8 @@ export function itemPage({ source, id }) {
     try {
       if (source === "archive") root.replaceChildren(...await archiveDetail(id));
       else if (source === "nasa") root.replaceChildren(...await nasaDetail(id));
+      else if (source === "commons") root.replaceChildren(...await commonsDetail(id));
+      else if (source === "peertube") root.replaceChildren(...await peertubeDetail(id));
       else if (source === "local") root.replaceChildren(...await localDetail(id, load));
       else root.replaceChildren(emptyBox("warning", "Unknown source", ""));
     } catch (e) {
@@ -63,8 +81,7 @@ async function archiveDetail(id) {
     const firstEp = episodes.length > 1 ? (episodes.find((e) => S.resume.get(resumeKey("archive", id, e.key))) || episodes[0]).key : "";
     out.push(hero(item, {
       meta,
-      actions: [...playButtons("archive", id, firstEp), laterButton(card),
-        h("button.btn.ghost", { type: "button", onclick: () => shareItem("archive", id, item.title) }, vi("share"), "Share")],
+      actions: [...playButtons("archive", id, firstEp), laterButton(card), ...moreActions(card, { download: episodes.length === 1 })],
       credit: h("div.credit.small", "Internet Archive", item.license ? [" · ", item.licenseUrl ? h("a", { href: item.licenseUrl, target: "_blank", rel: "noopener" }, item.license) : item.license] : " · Public domain / open collection",
         " · ", h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "View on archive.org")),
     }));
@@ -97,7 +114,7 @@ async function nasaDetail(id) {
   const ep = episodes[0];
   const out = [hero(item, {
     meta: [date, item.center ? "NASA " + item.center : ""].filter(Boolean).join(" · "),
-    actions: ep.qualities.length ? [...playButtons("nasa", id, ""), laterButton(card), h("button.btn.ghost", { type: "button", onclick: () => shareItem("nasa", id, item.title) }, vi("share"), "Share")] : [laterButton(card)],
+    actions: ep.qualities.length ? [...playButtons("nasa", id, ""), laterButton(card), ...moreActions(card)] : [laterButton(card)],
     credit: h("div.credit.small", "NASA Image and Video Library", item.credit ? " · Credit: " + item.credit : "", " · ", h("a", { href: item.licenseUrl, target: "_blank", rel: "noopener" }, "Usage guidelines"), " · ",
       h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "View on images.nasa.gov")),
   })];
@@ -106,6 +123,41 @@ async function nasaDetail(id) {
   if (desc) out.push(paragraphs(desc));
   if (ep.subs.length) out.push(h("p.muted.small", "Captions: ", ...ep.subs.map((s, i) => [i ? ", " : "", h("a", { href: s.url, target: "_blank", rel: "noopener", download: s.name }, s.name)])));
   if (item.keywords.length) out.push(h("div.chips.wrap.tags", item.keywords.map((k) => h("a.chip", { href: `#/search?q=${encodeURIComponent(k)}&src=nasa` }, k))));
+  return out;
+}
+
+async function commonsDetail(id) {
+  const { item, episodes } = await commonsItem(id);
+  const ep = episodes[0];
+  const card = { source: "commons", id, title: item.title, poster: item.poster, year: item.year, sub: item.sub, ratio: "16/9", type: "video" };
+  const out = [hero({ ...item, ratio: item.width && item.height ? `${item.width}/${item.height}` : "16/9" }, {
+    meta: [item.year, ep.duration ? fmt.time(ep.duration) : "", item.width ? `${item.width}×${item.height}` : ""].filter(Boolean).join(" · "),
+    actions: ep.qualities.length ? [...playButtons("commons", id, ""), laterButton(card), ...moreActions(card)] : [laterButton(card)],
+    credit: h("div.credit.small", "Wikimedia Commons · ", item.licenseUrl ? h("a", { href: item.licenseUrl, target: "_blank", rel: "noopener" }, item.license) : item.license,
+      item.credit ? " · " + item.credit : "", " · ", h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "View on Commons")),
+  })];
+  if (!ep.qualities.length) out.push(h("div.card.notice", vi("warning"), h("span", "This file has no version your browser can play.")));
+  if (item.description) out.push(paragraphs(item.description));
+  if (item.attribution) out.push(h("p.muted.small", "Attribution: " + item.attribution));
+  if (ep.subs.length) out.push(h("p.muted.small", "Subtitles: " + ep.subs.map((s) => s.label).join(", ")));
+  if (item.categories && item.categories.length) out.push(h("div.chips.wrap.tags", item.categories.slice(0, 8).map((k) => h("a.chip", { href: `#/search?q=${encodeURIComponent(k)}&src=commons` }, k))));
+  return out;
+}
+
+async function peertubeDetail(id) {
+  const { item, episodes } = await peertubeItem(id);
+  const ep = episodes[0];
+  const card = { source: "peertube", id, title: item.title, poster: item.poster, year: item.year, sub: item.sub, ratio: "16/9", type: "video" };
+  const playable = item.freeLicence && !item.live && (ep.qualities.length || ep.hls);
+  const out = [hero(item, {
+    meta: [item.channel, item.year, ep.duration ? fmt.time(ep.duration) : ""].filter(Boolean).join(" · "),
+    actions: playable ? [...playButtons("peertube", id, ""), laterButton(card), ...moreActions(card, { download: ep.qualities.length > 0 })] : [laterButton(card)],
+    credit: h("div.credit.small", "PeerTube · ", item.license, " · ", h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "View on " + item.host)),
+  })];
+  if (!item.freeLicence) out.push(h("div.card.notice", vi("warning"), h("span", `This video isn't under a Creative Commons or public-domain licence, so FreeVideo doesn't play it. You can watch it on ${item.host}.`)));
+  else if (item.live) out.push(h("div.card.notice", vi("warning"), h("span", "Live streams aren't supported yet.")));
+  if (item.description) out.push(paragraphs(item.description));
+  if (item.tags && item.tags.length) out.push(h("div.chips.wrap.tags", item.tags.slice(0, 10).map((k) => h("a.chip", { href: `#/search?q=${encodeURIComponent(k)}&src=peertube` }, k))));
   return out;
 }
 
@@ -118,6 +170,7 @@ async function localDetail(id, reload) {
   const out = [hero({ ...card, ratio: "16/9" }, {
     meta,
     actions: [...(avail ? playButtons("local", id, "") : []),
+      h("button.btn.ghost", { type: "button", onclick: (e) => addToCollection(e, { ...card, poster: "" }) }, vi("playlistAdd"), "Save"),
       h("button.btn.ghost", { type: "button", onclick: (e) => itemMenu(e, r, (gone) => gone ? (location.hash = "/library") : reload()) }, vi("more"), "More")],
     credit: h("div.credit.small", r.folder ? "Folder: " + r.folder + " · " : "", "Added " + fmt.ago(r.added), " · stays on this device"),
   })];

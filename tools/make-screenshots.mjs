@@ -3,7 +3,8 @@
 // desktop browsers show them in a richer install dialog).
 // Needs the dev server: node tools/serve.mjs   then: node tools/make-screenshots.mjs
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,6 +22,9 @@ const shots = [
   ["FreeVideo", "#/", "Free films, NASA and your own videos"],
 ];
 const sizes = [["wide", 1280, 800], ["narrow", 412, 915]];
+// A throwaway profile per capture, so a running Edge/Chrome (or the previous
+// capture still shutting down) doesn't swallow the job.
+const profiles = [];
 
 for (const [dir, route, label] of shots) {
   const outDir = join(root, dir, "screenshots");
@@ -29,13 +33,19 @@ for (const [dir, route, label] of shots) {
   const list = [];
   for (const [form, w, hgt] of sizes) {
     const out = join(outDir, `${form}.png`);
-    execFileSync(browser, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--disable-extensions",
+    if (existsSync(out)) unlinkSync(out);
+    const profile = mkdtempSync(join(tmpdir(), "fcshots-")); profiles.push(profile);
+    execFileSync(browser, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--disable-extensions", `--user-data-dir=${profile}`,
       `--window-size=${w},${hgt}`, "--virtual-time-budget=9000", `--screenshot=${out}`, url], { stdio: "ignore", timeout: 90000 });
+    // Edge's launcher can return before the real browser writes the file: wait for it.
+    for (let i = 0; i < 120 && !existsSync(out); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
     console.log(existsSync(out) ? "wrote" : "FAILED", out);
-    list.push({ src: `screenshots/${form}.png`, sizes: `${w}x${hgt}`, type: "image/png", form_factor: form, label });
+    if (existsSync(out)) list.push({ src: `screenshots/${form}.png`, sizes: `${w}x${hgt}`, type: "image/png", form_factor: form, label });
   }
   const mf = join(root, dir, "manifest.webmanifest");
   const m = JSON.parse(readFileSync(mf, "utf8"));
+  if (!list.length) continue; // never point the manifest at missing files
   m.screenshots = list;
   writeFileSync(mf, JSON.stringify(m, null, 2) + "\n");
 }
+for (const p of profiles) { try { rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch {} } // Edge may still hold one briefly

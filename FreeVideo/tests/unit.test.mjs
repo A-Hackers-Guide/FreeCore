@@ -457,3 +457,6 @@ test("htmlToText strips tags safely", () => {
   assert.equal(htmlToText("<p>One</p><p>Two</p>"), "One\nTwo");
   assert.equal(htmlToText(null), "");
 });
+
+// v2 modules (QR, player logic, recommendations, profiles, Commons, PeerTube).
+import "./v2.test.mjs";

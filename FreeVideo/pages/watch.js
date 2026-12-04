@@ -1,26 +1,65 @@
 // The watch page: player + info + episode list, for every source.
-import { h, fmt, toast, uid } from "../../core/core.js";
-import { S, prefs, jf, jfInfo, archiveItem, nasaItem, shareItem, watchHref, resumeKey, nav } from "../ctx.js";
+import { h, fmt, toast, uid, dialog, device, haptic } from "../../core/core.js";
+import { S, prefs, jf, jfInfo, archiveItem, nasaItem, commonsItem, peertubeItem, shareItem, watchHref, watchPath, resumeKey, nav, appURL, isKids, profiles } from "../ctx.js";
 import { chooseQuality, fallbackQuality, MIN_RESUME } from "../state.js";
 import { getText, htmlToText } from "../sources/net.js";
+import { corsURL } from "../sources/archive.js";
 import * as local from "../local.js";
+import * as dl from "../downloads.js";
+import { termsOf, kidsAllowed } from "../recs.js";
+import { parseTimeParam } from "../logic.js";
 import { Player } from "../player.js";
-import { errorBox, emptyBox, vi, paragraphs } from "../ui.js";
+import { errorBox, emptyBox, vi, vbtn, paragraphs } from "../ui.js";
+import { addToCollection, shareDialog, downloadDialog, ratingButtons } from "./collections.js";
 
-const prefOpts = () => ({ quality: prefs.get("quality"), dataSaver: prefs.get("dataSaver") });
+const prefOpts = () => ({ quality: prefs.get("quality"), dataSaver: prefs.get("dataSaver") || device.lowEnd });
+const notFound = (msg) => { const e = new Error(msg); e.code = "notfound"; return e; };
 
 // -> { media, info, list, next, prev, jfReport }
 async function resolve(source, id, query) {
   if (source === "archive") return resolveArchive(id, query);
   if (source === "nasa") return resolveNasa(id);
+  if (source === "commons") return resolveCommons(id);
+  if (source === "peertube") return resolvePeertube(id);
   if (source === "local") return resolveLocal(id);
   if (source === "jellyfin") return resolveJellyfin(id);
-  const e = new Error("Unknown source."); e.code = "notfound"; throw e;
+  throw notFound("Unknown source.");
+}
+
+// Puts a downloaded copy first (plays offline, CORS-clean for boost/screenshots).
+async function withOffline(r) {
+  const rec = await dl.get(r.media.key).catch(() => null);
+  if (!rec) return r;
+  const url = await dl.blobURL(r.media.key);
+  if (!url) return r;
+  r.media.qualities = [{ label: "Downloaded · " + (rec.label || "offline"), url, kind: "file", rank: -1, height: rec.height || 0, size: rec.size, offline: true }, ...r.media.qualities];
+  r.media.qualityIndex = 0;
+  r.media.cors = true;
+  r.media.local = true; // thumbnails from the file itself
+  const onErr = r.media.onError;
+  r.media.onError = (qi, code, tried) => (onErr ? (() => { const x = onErr(qi - 1, code, new Set([...tried].map((t) => t - 1))); return x >= 0 ? x + 1 : -1; })() : -1);
+  if (rec.subs && rec.subs.length && !(r.media.subs || []).length) r.media.subs = rec.subs.map((s) => ({ label: s.label, lang: s.lang, name: s.name, load: async () => s.text }));
+  r.info.offline = true;
+  return r;
+}
+// No network and no metadata: play straight from the download.
+async function resolveOfflineOnly(source, id, query) {
+  const key = resumeKey(source, id, query.ep || "");
+  const rec = await dl.get(key);
+  if (!rec) return null;
+  const url = await dl.blobURL(key);
+  return {
+    media: { key, title: rec.title, subtitle: rec.sub || "", poster: rec.poster || "", sourceLabel: "Downloaded", cors: true, local: true,
+      qualities: [{ label: "Downloaded · " + (rec.label || ""), url, kind: "file", rank: 0 }], qualityIndex: 0,
+      subs: (rec.subs || []).map((s) => ({ label: s.label, lang: s.lang, name: s.name, load: async () => s.text })), duration: 0, hasNext: false, hasPrev: false },
+    info: { source, id, ep: query.ep || "", title: rec.title, sub: rec.sub || "", poster: rec.poster || "", itemHref: rec.itemHref || "#/downloads",
+      card: { source, id, title: rec.title, poster: rec.poster, sub: rec.sub }, meta: "Downloaded · plays offline", description: "", offline: true, terms: rec.terms || [] },
+  };
 }
 
 async function resolveArchive(id, query) {
   const { item, episodes } = await archiveItem(id);
-  if (!episodes.length) { const e = new Error("This item has no video your browser can play."); e.code = "notfound"; throw e; }
+  if (!episodes.length) throw notFound("This item has no video your browser can play.");
   let i = query.ep ? episodes.findIndex((e) => e.key === query.ep) : 0;
   if (i < 0) i = 0;
   const ep = episodes[i];
@@ -29,13 +68,14 @@ async function resolveArchive(id, query) {
   const media = {
     key, title: multi ? ep.title : item.title, subtitle: multi ? item.title : [item.year, item.creator].filter(Boolean).join(" · "),
     poster: item.poster, sourceLabel: "Internet Archive",
-    qualities: ep.qualities.map((q) => ({ ...q, kind: "file" })),
+    qualities: ep.qualities.map((q) => ({ ...q, kind: "file", downloadUrl: corsURL(id, q.name) })),
     qualityIndex: chooseQuality(ep.qualities, prefOpts()),
-    subs: ep.subs.map((s) => ({ label: s.label, lang: s.lang, auto: s.auto, name: s.name, load: () => getText(s.url) })),
+    subs: ep.subs.map((s) => ({ label: s.label, lang: s.lang, auto: s.auto, name: s.name, url: s.url, load: () => getText(s.url) })),
     duration: ep.duration || (multi ? 0 : item.runtime),
     hasNext: i < episodes.length - 1, hasPrev: i > 0,
     errorHint: "Some uploads use codecs browsers can't play.",
     onError: (qi, code, tried) => fallbackQuality(ep.qualities, tried, code),
+    seriesKey: multi ? "archive:" + id : "", seriesLabel: item.title, downloadable: true,
   };
   const href = (e) => watchHref("archive", id, multi ? e.key : "");
   return {
@@ -43,7 +83,8 @@ async function resolveArchive(id, query) {
     info: { source: "archive", id, ep: multi ? ep.key : "", title: media.title, sub: multi ? item.title : media.subtitle, poster: item.poster, itemHref: `#/item/archive/${encodeURIComponent(id)}`,
       card: { source: "archive", id, title: item.title, poster: item.poster, year: item.year, sub: [item.year, item.creator].filter(Boolean).join(" · "), ratio: "16/9" },
       meta: [item.year, ep.duration ? fmt.time(ep.duration) : "", item.license || "Public domain / open collection"].filter(Boolean).join(" · "),
-      description: htmlToText(item.description), credit: h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "Internet Archive") },
+      description: htmlToText(item.description), credit: h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "Internet Archive"),
+      terms: termsOf({ subjects: item.subjects, collections: item.collections, creator: item.creator }), kidsItem: { source: "archive", title: item.title, subjects: item.subjects, collections: item.collections } },
     list: multi ? episodes.map((e, k) => ({ title: e.title, href: href(e), current: k === i, n: k + 1, sub: e.duration ? fmt.time(e.duration) : "", progress: S.resume.progress(resumeKey("archive", id, e.key)), watched: S.resume.watched(resumeKey("archive", id, e.key)) })) : null,
     listTitle: "Episodes",
     next: i < episodes.length - 1 ? { href: href(episodes[i + 1]), title: episodes[i + 1].title, poster: item.poster } : null,
@@ -54,13 +95,13 @@ async function resolveArchive(id, query) {
 async function resolveNasa(id) {
   const { item, episodes } = await nasaItem(id);
   const ep = episodes[0];
-  if (!ep.qualities.length) { const e = new Error("This NASA item has no MP4 file a browser can play."); e.code = "notfound"; throw e; }
+  if (!ep.qualities.length) throw notFound("This NASA item has no MP4 file a browser can play.");
   const hint = "NASA's caption files can't be read by web pages (their server doesn't allow it). Download the file (link below the player) and use “Load subtitle file…”.";
   const media = {
     key: resumeKey("nasa", id), title: item.title, subtitle: ["NASA", item.center, item.year].filter(Boolean).join(" · "), poster: item.poster, sourceLabel: "NASA",
     qualities: ep.qualities.map((q) => ({ ...q, kind: "file" })), qualityIndex: chooseQuality(ep.qualities, prefOpts()),
     subs: ep.subs.map((s) => ({ label: s.label, lang: s.lang, name: s.name, load: () => getText(s.url), failHint: hint })),
-    subNote: ep.subs.length ? hint : "", duration: 0, hasNext: false, hasPrev: false,
+    subNote: ep.subs.length ? hint : "", duration: 0, hasNext: false, hasPrev: false, cors: true, downloadable: true,
     onError: (qi, code, tried) => fallbackQuality(ep.qualities, tried, code),
   };
   return {
@@ -69,29 +110,79 @@ async function resolveNasa(id) {
       card: { source: "nasa", id, title: item.title, poster: item.poster, year: item.year, sub: item.sub, ratio: "16/9" },
       meta: [item.date ? new Date(item.date).toLocaleDateString() : "", "Public domain (NASA)"].filter(Boolean).join(" · "),
       description: htmlToText(item.description), credit: h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "NASA Image and Video Library"),
-      captions: ep.subs },
+      captions: ep.subs, terms: termsOf({ keywords: item.keywords, creator: item.center }), kidsItem: { source: "nasa" } },
+  };
+}
+
+async function resolveCommons(id) {
+  const { item, episodes } = await commonsItem(id);
+  const ep = episodes[0];
+  if (!ep.qualities.length) throw notFound("This Commons file has no version your browser can play.");
+  const media = {
+    key: resumeKey("commons", id), title: item.title, subtitle: ["Wikimedia Commons", item.year, item.license].filter(Boolean).join(" · "), poster: item.poster, sourceLabel: "Wikimedia Commons",
+    qualities: ep.qualities.map((q) => ({ ...q, kind: "file" })), qualityIndex: chooseQuality(ep.qualities, prefOpts()),
+    subs: ep.subs.map((s) => ({ label: s.label, lang: s.lang, name: s.name, url: s.url, load: () => getText(s.url) })),
+    duration: ep.duration, hasNext: false, hasPrev: false, cors: true, downloadable: true,
+    errorHint: "Commons videos are WebM (VP9); very old Safari versions can't play them.",
+    onError: (qi, code, tried) => fallbackQuality(ep.qualities, tried, code),
+  };
+  return {
+    media,
+    info: { source: "commons", id, ep: "", title: item.title, sub: media.subtitle, poster: item.poster, itemHref: `#/item/commons/${encodeURIComponent(id)}`,
+      card: { source: "commons", id, title: item.title, poster: item.poster, year: item.year, sub: item.sub, ratio: "16/9" },
+      meta: [item.year, ep.duration ? fmt.time(ep.duration) : "", item.license].filter(Boolean).join(" · "),
+      description: item.description, credit: h("span", item.credit ? item.credit + " · " : "", h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, "Wikimedia Commons")),
+      terms: termsOf({ subjects: item.categories }), kidsItem: { source: "commons", title: item.title, categories: item.categories } },
+  };
+}
+
+async function resolvePeertube(id) {
+  const { item, episodes } = await peertubeItem(id);
+  const ep = episodes[0];
+  if (!item.freeLicence) throw notFound(`This video's licence (${item.license}) isn't Creative Commons or public domain, so FreeVideo doesn't play it. You can watch it on ${item.host}.`);
+  if (item.live) throw notFound("Live streams aren't supported yet. Watch it on " + item.host + ".");
+  const nativeHls = !!document.createElement("video").canPlayType("application/vnd.apple.mpegurl");
+  const qualities = ep.qualities.map((q) => ({ ...q, kind: "file" }));
+  if (!qualities.length && ep.hls && nativeHls) qualities.push({ label: "Adaptive (HLS)", url: ep.hls, kind: "file", rank: 0, height: 0, transcode: true });
+  if (!qualities.length) throw notFound(`This video is only available as an adaptive stream your browser can't play directly. Watch it on ${item.host}.`);
+  const media = {
+    key: resumeKey("peertube", id), title: item.title, subtitle: [item.channel, item.host, item.license].filter(Boolean).join(" · "), poster: item.poster, sourceLabel: "PeerTube",
+    qualities, qualityIndex: chooseQuality(qualities, prefOpts()),
+    subs: ep.subs.map((s) => ({ label: s.label, lang: s.lang, name: s.name, url: s.url, load: () => getText(s.url) })),
+    duration: ep.duration, hasNext: false, hasPrev: false, cors: true, downloadable: !qualities[0].transcode,
+    onError: (qi, code, tried) => fallbackQuality(qualities, tried, code),
+  };
+  return {
+    media,
+    info: { source: "peertube", id, ep: "", title: item.title, sub: media.subtitle, poster: item.poster, itemHref: `#/item/peertube/${encodeURIComponent(id)}`,
+      card: { source: "peertube", id, title: item.title, poster: item.poster, year: item.year, sub: item.sub, ratio: "16/9" },
+      meta: [item.year, ep.duration ? fmt.time(ep.duration) : "", item.license].filter(Boolean).join(" · "),
+      description: item.description, credit: h("a", { href: item.pageUrl, target: "_blank", rel: "noopener" }, item.host),
+      terms: termsOf({ tags: item.tags, category: item.category != null ? String(item.category) : "" }), kidsItem: { source: "peertube", title: item.title, tags: item.tags, category: item.category, nsfw: item.nsfw } },
   };
 }
 
 async function resolveLocal(id) {
   const rec = await local.get(id);
-  if (!rec) { const e = new Error("This video isn't in your library any more."); e.code = "notfound"; throw e; }
+  if (!rec) throw notFound("This video isn't in your library any more.");
   const url = await local.urlFor(rec); // may throw { code: "permission" | "missing" }
   const all = await local.list();
   const sib = all.filter((r) => (r.folder || "") === (rec.folder || "")).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   const i = sib.findIndex((r) => r.id === id);
   const href = (r) => watchHref("local", r.id);
   const media = {
-    key: resumeKey("local", id), title: rec.title, subtitle: rec.folder || "My videos", poster: local.thumbURL(rec), sourceLabel: "My videos", local: true,
+    key: resumeKey("local", id), title: rec.title, subtitle: rec.folder || "My videos", poster: local.thumbURL(rec), sourceLabel: "My videos", local: true, cors: true,
     qualities: [{ label: rec.height ? `${rec.height}p · original file` : "Original file", url, kind: "file", mime: rec.type }], qualityIndex: 0,
     subs: (rec.subs || []).map((s) => ({ label: s.label, lang: s.lang, name: s.name, load: async () => s.vtt })),
     duration: rec.duration || 0, hasNext: i >= 0 && i < sib.length - 1, hasPrev: i > 0,
     errorHint: "MP4 (H.264/AAC) and WebM play in every browser; MKV, HEVC, AVI or WMV files may not.",
+    seriesKey: sib.length > 1 ? "local:" + (rec.folder || "") : "", seriesLabel: rec.folder || "this folder",
   };
   return {
     media,
     info: { source: "local", id, ep: "", title: rec.title, sub: rec.folder || "", poster: "", itemHref: `#/item/local/${encodeURIComponent(id)}`, card: { ...local.toCard(rec), poster: "" },
-      meta: [rec.duration ? fmt.time(rec.duration) : "", rec.width ? `${rec.width}×${rec.height}` : "", fmt.bytes(rec.size)].filter(Boolean).join(" · "), description: "", credit: null, noShare: true },
+      meta: [rec.duration ? fmt.time(rec.duration) : "", rec.width ? `${rec.width}×${rec.height}` : "", fmt.bytes(rec.size)].filter(Boolean).join(" · "), description: "", credit: null, noShare: true,
+      terms: termsOf({ subjects: rec.folder ? [rec.folder.split("/").pop()] : [] }), kidsItem: { source: "local" } },
     list: sib.length > 1 ? sib.slice(Math.max(0, i - 20), i + 30).map((r) => ({ title: r.title, href: href(r), current: r.id === id, sub: r.duration ? fmt.time(r.duration) : "", thumb: local.thumbURL(r), progress: S.resume.progress(resumeKey("local", r.id)), watched: S.resume.watched(resumeKey("local", r.id)) })) : null,
     listTitle: "In this folder",
     next: media.hasNext ? { href: href(sib[i + 1]), title: sib[i + 1].title, poster: local.thumbURL(sib[i + 1]) } : null,
@@ -122,12 +213,13 @@ async function resolveJellyfin(id) {
     tq("Converted · 720p (4 Mbps)", 4e6, 720),
     tq("Converted · 480p (1.5 Mbps)", 1.5e6, 480),
   ];
-  const low = prefs.get("dataSaver") || prefs.get("quality") === "low";
+  const low = prefs.get("dataSaver") || prefs.get("quality") === "low" || device.lowEnd;
   const media = {
-    key: resumeKey("jellyfin", id), title: it.type === "Episode" ? it.title : it.title,
+    key: resumeKey("jellyfin", id), title: it.title,
     subtitle: it.type === "Episode" ? `${it.seriesName} · ${it.epLabel}` : [it.year, it.official].filter(Boolean).join(" · "),
     poster: it.backdrop || it.poster, sourceLabel: (jfInfo() || {}).serverName || "My server",
-    qualities, qualityIndex: low ? 4 : 0, duration: it.runtime,
+    qualities, qualityIndex: low ? 4 : 0, duration: it.runtime, cors: true, chapters: it.chapters || [],
+    seriesKey: it.seriesId ? "jellyfin:" + it.seriesId : "", seriesLabel: it.seriesName || "",
     subs: ms.streams.filter((s) => s.type === "Subtitle" && s.isText).map((s) => ({ label: s.title, lang: s.lang, name: s.title + ".vtt", load: () => getText(c.subtitleURL(it.id, ms.id, s.index)) })),
     errorHint: "The server can convert it for your browser; pick a “Converted” quality.",
     // direct play failed -> fall back to the server converting it
@@ -176,9 +268,32 @@ async function resolveJellyfin(id) {
     media, jfReport, serverPos: it.position || 0,
     info: { source: "jellyfin", id, ep: "", title: it.title, sub: media.subtitle, poster: it.poster, itemHref: `#/server/item/${id}`,
       card: { ...it }, meta: [it.year, it.runtime ? fmt.duration(it.runtime) : "", it.official].filter(Boolean).join(" · "), description: it.description,
-      credit: h("span", "Streaming from " + ((jfInfo() || {}).serverName || "your server")), noShare: true },
+      credit: h("span", "Streaming from " + ((jfInfo() || {}).serverName || "your server")), noShare: true,
+      terms: termsOf({ subjects: [...(it.genres || []), ...(it.tags || [])], creator: (it.studios || []).join(", ") }), kidsItem: { source: "jellyfin", official: it.official, title: it.title } },
     list, listTitle: "Episodes", next, prev,
   };
+}
+
+/* ------------------------------------------------------------ playlists */
+
+// Watching from a collection (?list=<id>&i=<n>): next/previous follow it.
+function applyPlaylist(r, query) {
+  const pl = query.list && S.playlists.get(query.list);
+  if (!pl || !pl.items.length) return;
+  const i = Math.min(pl.items.length - 1, Math.max(0, +query.i || 0));
+  const shuffle = !!prefs.get("plShuffle"), loop = !!prefs.get("plLoop");
+  const hrefAt = (k) => { const it = pl.items[k]; return watchHref(it.source, it.id, it.ep, `list=${encodeURIComponent(pl.id)}&i=${k}`); };
+  let n = -1;
+  if (shuffle && pl.items.length > 1) { do n = Math.floor(Math.random() * pl.items.length); while (n === i); }
+  else if (i + 1 < pl.items.length) n = i + 1;
+  else if (loop) n = 0;
+  const p = i > 0 ? i - 1 : loop ? pl.items.length - 1 : -1;
+  r.next = n >= 0 ? { href: hrefAt(n), title: pl.items[n].title, poster: pl.items[n].poster } : null;
+  r.prev = p >= 0 && p !== i ? { href: hrefAt(p) } : null;
+  r.media.hasNext = !!r.next; r.media.hasPrev = !!r.prev;
+  r.list = pl.items.map((it, k) => ({ title: it.title, href: hrefAt(k), current: k === i, n: k + 1, sub: it.sub || "", thumb: it.source === "local" ? "" : it.poster, progress: S.resume.progress(resumeKey(it.source, it.id, it.ep)) }));
+  r.listTitle = pl.name;
+  r.playlist = { pl, i };
 }
 
 /* ---------------------------------------------------------------- page */
@@ -202,19 +317,36 @@ export function watchPage({ source, id }, query, isCurrent) {
       box = emptyBox("link", "File not available", e.message, h("a.btn.primary", { href: `#/item/local/${encodeURIComponent(id)}` }, "Open details"));
     } else if (e.code === "noserver") {
       box = emptyBox("server", "No server connected", e.message, h("a.btn.primary", { href: "#/server" }, "Connect a server"));
+    } else if (e.code === "kids") {
+      box = emptyBox("kids", "Not in the Kids profile", e.message, h("a.btn.primary", { href: "#/" }, "Home"));
     } else if (e.code === "notfound") {
       box = emptyBox("warning", "Can't play this", e.message, h("a.btn.ghost", { href: "#/" }, "Home"));
     } else {
       box = errorBox(e, () => start());
     }
     stage.replaceChildren(h("div.watch-msg", box));
+    document.title = "FreeVideo";
   };
 
   async function start() {
     stage.replaceChildren(h("div.vp.vp-loading", h("div.spinner")));
     let r;
-    try { r = await resolve(source, id, query); }
-    catch (e) { if (isCurrent()) fail(e); return; }
+    try {
+      try { r = await resolve(source, id, query); }
+      catch (e) {
+        // Offline (or the source is down) but we have a download: play that.
+        if (e.code === "notfound" || e.code === "noserver" || e.code === "redirect" || e.code === "permission" || e.code === "missing") throw e;
+        r = await resolveOfflineOnly(source, id, query);
+        if (!r) throw e;
+      }
+      if (["archive", "nasa", "commons", "peertube"].includes(source) && !r.info.offline) r = await withOffline(r);
+      if (isKids()) {
+        const p = profiles.current();
+        const ok = source === "local" ? !!p.allowLocal : source === "jellyfin" ? !!p.allowServer && kidsAllowed(r.info.kidsItem || {}) : kidsAllowed(r.info.kidsItem || {});
+        if (!ok) { const e = new Error("This video isn't available in a Kids profile. Switch profile to watch it."); e.code = "kids"; throw e; }
+      }
+      applyPlaylist(r, query);
+    } catch (e) { if (isCurrent()) fail(e); return; }
     if (!isCurrent()) return;
     mount(r);
   }
@@ -223,32 +355,43 @@ export function watchPage({ source, id }, query, isCurrent) {
     const { media, info } = r;
     let started = false;
     const saveInfo = { source: info.source, id: info.id, title: info.title, sub: info.sub, poster: info.source === "local" ? "" : info.poster, href: watchHref(info.source, info.id, info.ep), itemHref: info.itemHref };
+    media.castUrl = (t) => appURL(watchPath(info.source, info.id, info.ep, t));
     const player = new Player({
-      prefs,
+      prefs, marks: S.marks,
       onProgress: (t, d, force, final) => {
         if (!started) return;
         S.resume.save(media.key, t, d, saveInfo);
         if (r.jfReport) { if (final) r.jfReport.stop(t); else r.jfReport.progress(t, player.v.paused, force); }
       },
       onEnded: () => {
+        const was = S.resume.watched(media.key);
         S.resume.save(media.key, player.duration, player.duration, saveInfo);
+        if (!was) S.stats.addFinished();
         if (r.jfReport) r.jfReport.stop(player.duration);
         if (player.v.loop) return;
         if (r.next) player.showUpNext(r.next, prefs.get("autoplayNext") ? 5 : 0, () => location.replace(r.next.href), () => { player.seekTo(0); player.play(); });
         else player.showEnded(() => { player.seekTo(0); player.play(); });
       },
+      onWatch: (sec) => S.stats.addWatch(info.source, sec),
       onClose: () => { location.hash = nav.lastPage && !nav.lastPage.startsWith("/watch") ? nav.lastPage : info.itemHref.slice(1); },
       onNext: () => r.next && location.replace(r.next.href),
       onPrev: () => r.prev && location.replace(r.prev.href),
       onTheater: (on) => document.documentElement.classList.toggle("theater", on),
       onSubFile: r.onSubFile,
+      onShare: info.noShare ? null : (t) => shareDialog(info, t),
+      onDownload: media.downloadable ? () => downloadDialog(r) : null,
+      onExpand: () => { if (nav.mini) location.hash = nav.mini.href; },
+      onMiniClose: () => { if (nav.closeMini) nav.closeMini(); },
     });
+    player.el.dataset.nav = "capture"; // the player owns the arrow keys (TV / remote)
     nav.player = player;
+    nav.mini = { href: location.hash.slice(1), path: location.hash.slice(1).split("?")[0], ep: query.ep || "", r, info };
     document.title = info.title + " — FreeVideo";
     player.v.addEventListener("playing", () => {
       if (!started) {
         started = true;
-        S.history.add({ key: media.key, ...saveInfo });
+        S.history.add({ key: media.key, ...saveInfo, terms: info.terms || [] });
+        S.stats.addSession();
         if (r.jfReport) r.jfReport.start(player.time);
       }
     });
@@ -257,7 +400,8 @@ export function watchPage({ source, id }, query, isCurrent) {
     // Resume: explicit ?t= wins, then the saved local position, then the server's.
     const entry = S.resume.get(media.key);
     let askResume = 0, startAt = 0;
-    if (query.t != null && query.t !== "") startAt = Math.max(0, +query.t || 0);
+    const qt = parseTimeParam(query.t);
+    if (query.t != null && query.t !== "") startAt = isFinite(qt) ? Math.max(0, qt) : 0;
     else if (entry && entry.pos > MIN_RESUME) askResume = Math.max(entry.pos, r.serverPos || 0);
     else if (r.serverPos > MIN_RESUME) askResume = r.serverPos;
     player.load(media, { startAt, askResume, autoplay: true });
@@ -268,19 +412,40 @@ export function watchPage({ source, id }, query, isCurrent) {
     player.el.focus({ preventScroll: true });
   }
 
+  // Back from the mini-player: adopt the running player instead of reloading.
+  function adopt() {
+    const m = nav.mini, player = nav.player;
+    // Move only once this page is in the document, so the <video> never leaves it (that would pause it).
+    const move = () => {
+      if (!root.isConnected) { requestAnimationFrame(move); return; }
+      stage.replaceChildren(player.el);
+      player.setMini(false);
+      if (nav.onAdopt) nav.onAdopt();
+      player.el.focus({ preventScroll: true });
+    };
+    requestAnimationFrame(move);
+    document.title = m.info.title + " — FreeVideo";
+    drawInfo(m.r);
+    drawSide(m.r);
+  }
+
   function drawInfo(r) {
     const { info } = r;
     const laterOn = () => S.later.has(info.card.source, info.card.id);
-    const laterBtn = h("button.btn.ghost.sm", { type: "button", onclick: () => { const on = S.later.toggle(info.card); laterBtn.replaceChildren(vi(on ? "check" : "watchLater"), on ? "In Watch later" : "Watch later"); toast(on ? "Added to Watch later" : "Removed from Watch later"); } },
+    const laterBtn = h("button.btn.ghost.sm", { type: "button", onclick: () => { const on = S.later.toggle(info.card); laterBtn.replaceChildren(vi(on ? "check" : "watchLater"), on ? "In Watch later" : "Watch later"); toast(on ? "Added to Watch later" : "Removed from Watch later"); haptic("select"); } },
       vi(laterOn() ? "check" : "watchLater"), laterOn() ? "In Watch later" : "Watch later");
     const desc = info.description ? paragraphs(info.description, "desc clamp") : null;
     if (desc) desc.addEventListener("click", () => desc.classList.toggle("clamp"));
+    const card = { ...info.card, ep: info.ep };
     infoBox.replaceChildren(
       h("h1.watch-title", info.title),
-      h("div.watch-meta.muted", [...new Set([info.sub, info.meta].filter(Boolean).join(" · ").split(" · "))].join(" · ")),
+      h("div.watch-meta.muted", [...new Set([info.sub, info.meta].filter(Boolean).join(" · ").split(" · "))].join(" · "), info.offline ? h("span.badge.offline-badge", vi("offline"), "Offline copy") : null),
       h("div.row.wrap.watch-actions",
+        ratingButtons(resumeKey(info.source, info.id)),
         laterBtn,
-        info.noShare ? null : h("button.btn.ghost.sm", { type: "button", onclick: () => shareItem(info.source, info.id, info.title, info.ep) }, vi("share"), "Share"),
+        h("button.btn.ghost.sm", { type: "button", onclick: (e) => addToCollection(e, card) }, vi("playlistAdd"), "Save"),
+        info.noShare ? null : h("button.btn.ghost.sm", { type: "button", onclick: () => shareDialog(info, nav.player ? nav.player.time : 0) }, vi("share"), "Share"),
+        r.media.downloadable && !info.offline ? h("button.btn.ghost.sm", { type: "button", onclick: () => downloadDialog(r) }, vi("download"), "Download") : null,
         h("a.btn.ghost.sm", { href: info.itemHref }, vi("info"), "Details"),
         info.credit ? h("span.muted.small.watch-credit", "Source: ", info.credit) : null),
       info.captions && info.captions.length ? h("p.muted.small", "Caption file" + (info.captions.length > 1 ? "s" : "") + ": ",
@@ -295,14 +460,21 @@ export function watchPage({ source, id }, query, isCurrent) {
       return;
     }
     side.hidden = false;
+    root.classList.remove("no-side");
     const cur = h("div.list.episodes.compact", r.list.map((e) => h("a.item.ep" + (e.current ? ".on" : ""), { href: e.href, "aria-current": e.current ? "true" : null, onclick: (ev) => { ev.preventDefault(); location.replace(e.href); } },
       e.thumb ? h("div.thumb.wide", h("img", { src: e.thumb, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }), e.progress > 0.01 ? h("span.prog", { style: { width: e.progress * 100 + "%" } }) : null) : h("span.ep-n", String(e.n || "")),
       h("div.meta", h("div.title", e.title), h("div.sub", [e.current ? "Now playing" : "", e.sub, e.watched ? "Watched" : e.progress > 0.01 ? Math.round(e.progress * 100) + "%" : ""].filter(Boolean).join(" · "))))));
-    side.replaceChildren(h("div.section", h("h2", r.listTitle || "Up next"), r.next ? h("span.muted.small", prefs.get("autoplayNext") ? "Autoplay on" : "Autoplay off") : null), cur);
+    const plTools = r.playlist ? h("div.row.pl-tools",
+      h("button.chip" + (prefs.get("plShuffle") ? ".on" : ""), { type: "button", onclick: (e) => { prefs.set("plShuffle", !prefs.get("plShuffle")); e.currentTarget.classList.toggle("on"); applyPlaylist(r, query); } }, vi("shuffle"), "Shuffle"),
+      h("button.chip" + (prefs.get("plLoop") ? ".on" : ""), { type: "button", onclick: (e) => { prefs.set("plLoop", !prefs.get("plLoop")); e.currentTarget.classList.toggle("on"); applyPlaylist(r, query); } }, vi("repeat"), "Loop")) : null;
+    side.replaceChildren(h("div.section", h("h2", r.listTitle || "Up next"), r.next ? h("span.muted.small", prefs.get("autoplayNext") ? "Autoplay on" : "Autoplay off") : null), plTools, cur);
     const on = cur.querySelector(".on");
     if (on) requestAnimationFrame(() => { cur.scrollTop = on.offsetTop - cur.offsetTop - 40; });
   }
 
-  start();
+  const here = location.hash.slice(1).split("?")[0];
+  if (nav.player && nav.player.mini && nav.mini && nav.mini.path === here && (nav.mini.ep || "") === (query.ep || "") && query.t == null) adopt();
+  else { if (nav.player && nav.closeMini) nav.closeMini(); start(); }
   return root;
 }
+export { resolve as resolveMedia };

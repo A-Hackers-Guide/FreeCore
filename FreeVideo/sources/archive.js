@@ -20,7 +20,29 @@ export const COLLECTIONS = [
   { id: "computerchronicles", title: "Computer Chronicles", desc: "The classic PBS computing show", color: "#2563eb" },
   { id: "FedFlix", title: "FedFlix", desc: "US government films", color: "#0f766e" },
   { id: "newsandpublicaffairs", title: "News & public affairs", desc: "Newsreels and public affairs", color: "#b91c1c" },
+  { id: "film_scifi", title: "Sci-fi classics", desc: "Rockets, robots and saucers", color: "#0d9488" },
+  { id: "silenthalloffame", title: "Silent Hall of Fame", desc: "Landmarks of the silent era", color: "#78716c" },
+  { id: "vintage_cartoons", title: "Vintage cartoons", desc: "Popeye, Betty Boop, Superman…", color: "#ea580c" },
+  { id: "open-film-trust", title: "Open movies", desc: "Blender films and other open movies", color: "#7c3aed" },
+  { id: "culturalandacademicfilms", title: "Lectures & courses", desc: "University lectures and talks", color: "#1e40af", noSearch: true },
+  { id: "educationalfilms", title: "Educational films", desc: "Classroom films of the 20th century", color: "#9a3412", noSearch: true },
 ];
+
+// Hand-picked rows (Open Culture-style lists), verified on archive.org.
+export const CURATED = [
+  { id: "blender", title: "Blender open movies", desc: "Free (CC BY) animated films from the Blender Studio",
+    ids: ["BigBuckBunny_124", "ElephantsDream", "Sintel", "Tears-of-Steel", "CosmosLaundromatFirstCycle", "agent327operationbarbershop", "Caminandes1LlamaDrama", "Caminandes2GranDillama", "CaminandesLlamigos"] },
+  { id: "essentials", title: "Essential classics", desc: "Public-domain films everyone should see",
+    ids: ["his_girl_friday", "Detour", "night_of_the_living_dead_dvd", "TheGeneral_201312", "MyMovie_20190318", "DasKabinettdesDoktorCaligariTheCabinetofDrCaligari", "Nosferatu_most_complete_version_93_mins.", "BattleshipPotemkin", "ChelovekskinoapparatomManWithAMovieCamera", "ThePhantomOfTheOpera_201612", "CarnivalofSouls", "ScarletStreet"] },
+  { id: "noir", title: "Film noir nights", desc: "Detectives, dames and double-crosses",
+    ids: ["Detour", "ScarletStreet", "Hitch_Hiker", "kansascityconfidencial", "his_girl_friday", "Charade_1953"] },
+  { id: "toons", title: "Saturday-morning cartoons", desc: "Golden-age animation", kids: true,
+    ids: ["POPEYEMeetsSindbadTheSailor1936", "Superman_cartoons", "bb_snow_white", "bb_minnie_the_moocher", "woody_woodpecker_pantry_panic", "felix_the_cat_the_goos_that_laid_the_golden_egg", "Felix_BoldKingCole", "GulliversTravels1939_201509", "BigBuckBunny_124", "Caminandes1LlamaDrama"] },
+  { id: "scifi", title: "Retro sci-fi", desc: "Visions of the future from the past",
+    ids: ["things_to_come_ipod", "teenagers_from_outerspace", "night_of_the_living_dead_dvd", "Tears-of-Steel"] },
+  { id: "docs", title: "Documentaries", desc: "Real life on film", query: "subject:(documentary)", collection: "feature_films" },
+];
+export const curatedById = (id) => CURATED.find((c) => c.id === id);
 export const collectionTitle = (id) => (COLLECTIONS.find((c) => c.id === id) || {}).title || id;
 
 export const SORTS = [
@@ -38,23 +60,32 @@ const FORMATS = {
   "h.264 hd": 0, "h.264": 0, "h.264 ia": 0, "hires mpeg4": 1, "512kb mpeg4": 1, "mpeg4": 2, "webm": 3,
 };
 const PLAYABLE_QUERY = 'format:(MPEG4 OR h.264 OR "512Kb MPEG4" OR "h.264 IA" OR "h.264 HD" OR WebM)';
-const SCOPE = "collection:(" + COLLECTIONS.map((c) => c.id).join(" OR ") + ")";
+const SCOPE = "collection:(" + COLLECTIONS.filter((c) => !c.noSearch).map((c) => c.id).join(" OR ") + ")";
 // Searches skip the news collection: it's full of local-TV uploads that drown out films.
-const SEARCH_SCOPE = "collection:(" + COLLECTIONS.map((c) => c.id).filter((id) => id !== "newsandpublicaffairs").join(" OR ") + ")";
+const SEARCH_SCOPE = "collection:(" + COLLECTIONS.filter((c) => !c.noSearch).map((c) => c.id).filter((id) => id !== "newsandpublicaffairs").join(" OR ") + ")";
+const quoteTerm = (s) => '"' + String(s).replace(/["\\]/g, " ").trim() + '"';
 
 // Escape Lucene specials in user text.
 export const escapeQuery = (s) => String(s).replace(/([+\-!(){}[\]^"~*?:\\/]|&&|\|\|)/g, "\\$1").trim();
 
-export function buildSearchURL({ q = "", collection = "", sort = "downloads desc", rows = 24, page = 1, broad = false } = {}) {
+// opts: q (user text), collection, ids (exact identifiers), subjects / creators (for
+// "Because you watched"), extra (raw Lucene, e.g. the Kids filter), sort, rows, page.
+export function buildSearchURL({ q = "", collection = "", sort = "downloads desc", rows = 24, page = 1, broad = false, ids = null, subjects = null, creators = null, extra = "" } = {}) {
   const parts = [];
   const e = q ? escapeQuery(q) : "";
   // Match titles/subjects/creators first (relevant), full text only as a fallback.
   if (q) parts.push(broad ? `(${e})` : `(title:(${e}) OR subject:(${e}) OR creator:(${e}))`);
-  parts.push(collection ? `collection:(${collection})` : q ? SEARCH_SCOPE : SCOPE);
+  if (ids && ids.length) parts.push(`identifier:(${ids.map(quoteTerm).join(" OR ")})`);
+  const or = [];
+  if (subjects && subjects.length) or.push(`subject:(${subjects.map(quoteTerm).join(" OR ")})`);
+  if (creators && creators.length) or.push(`creator:(${creators.map(quoteTerm).join(" OR ")})`);
+  if (or.length) parts.push("(" + or.join(" OR ") + ")");
+  if (!(ids && ids.length)) parts.push(collection ? `collection:(${collection})` : q ? SEARCH_SCOPE : SCOPE);
+  if (extra) parts.push("(" + extra + ")");
   parts.push("mediatype:(movies)", PLAYABLE_QUERY, "-access-restricted-item:(true)");
   const p = new URLSearchParams();
   p.set("q", parts.join(" AND "));
-  for (const f of ["identifier", "title", "year", "date", "creator", "description", "downloads", "runtime", "collection"]) p.append("fl[]", f);
+  for (const f of ["identifier", "title", "year", "date", "creator", "description", "downloads", "runtime", "collection", "subject"]) p.append("fl[]", f);
   p.set("rows", rows);
   p.set("page", page);
   p.append("sort[]", sort);
@@ -92,7 +123,15 @@ export function toCard(d) {
     sub: [yearOf(d), first(d.creator)].filter(Boolean).join(" · "),
     poster: thumbURL(d.identifier), ratio: "16/9", runtime: parseRuntime(d.runtime),
     description: first(d.description) || "",
+    subjects: [].concat(d.subject || []).flatMap((s) => String(s).split(/;\s*/)).filter(Boolean).slice(0, 8),
+    collections: [].concat(d.collection || []),
+    creator: first(d.creator) || "",
   };
+}
+// Keep a hand-picked order for identifier lists.
+export function orderByIds(items, ids) {
+  const pos = new Map(ids.map((id, i) => [id, i]));
+  return items.slice().sort((a, b) => (pos.get(a.id) ?? 999) - (pos.get(b.id) ?? 999));
 }
 
 export function parseSearch(json) {

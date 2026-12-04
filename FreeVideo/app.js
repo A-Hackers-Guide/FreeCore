@@ -1,17 +1,34 @@
-// FreeVideo — free films, NASA, your own videos and your own media server.
-import { h, shell, boot, makeRouter, shortcut, extraSettings, iconBtn, confirmDialog, toast, closeTopDialog } from "../core/core.js";
-import { S, prefs, nav, jfInfo, jfDisconnect } from "./ctx.js";
+// FreeVideo — free films, open movies, NASA, Wikimedia Commons, PeerTube,
+// your own videos and your own media server.
+import { h, shell, boot, makeRouter, shortcut, shortcutsHelp, extraSettings, iconBtn, menu, confirmDialog, toast, closeTopDialog, device, gamepadMap } from "../core/core.js";
+import { S, prefs, nav, jfInfo, jfDisconnect, profiles, isKids } from "./ctx.js";
 import { emptyBox } from "./ui.js";
+import { shareTargetRoute, fileKind, SUB_SIZES, SUB_COLORS, SUB_BGS, SUB_POS } from "./logic.js";
+import * as local from "./local.js";
 import { homePage } from "./pages/home.js";
-import { browsePage, collectionPage, nasaTopicPage } from "./pages/browse.js";
+import { browsePage, collectionPage, nasaTopicPage, curatedPage, commonsTopicPage, peertubeTopicPage } from "./pages/browse.js";
 import { searchPage } from "./pages/search.js";
 import { libraryPage } from "./pages/library.js";
 import { serverPage, serverLibPage, serverItemPage } from "./pages/server.js";
 import { itemPage } from "./pages/item.js";
 import { watchPage } from "./pages/watch.js";
 import { laterPage, historyPage } from "./pages/lists.js";
+import { collectionsPage, collectionPage as playlistPage } from "./pages/collections.js";
+import { downloadsPage, statsPage, profilesDialog } from "./pages/me.js";
 
-const { main } = shell({
+/* --------------------------------------------------------------- profile */
+
+const avatar = h("button.icon-btn.avatar-btn", { type: "button", onclick: () => profilesDialog() });
+const drawAvatar = () => {
+  const p = profiles.current();
+  avatar.style.setProperty("--c", p.color);
+  avatar.title = avatar.ariaLabel = `Profile: ${p.name} (switch)`;
+  avatar.setAttribute("aria-label", avatar.title);
+  avatar.textContent = p.kids ? "☺" : (p.name[0] || "?").toUpperCase();
+};
+drawAvatar();
+
+const { main, dock } = shell({
   app: "video",
   nav: [
     { href: "#/", label: "Home", icon: "home", tab: true },
@@ -22,14 +39,26 @@ const { main } = shell({
     "-",
     { label: "Your lists" },
     { href: "#/later", label: "Watch later", icon: "watchLater" },
+    { href: "#/collections", label: "Collections", icon: "playlist" },
+    { href: "#/downloads", label: "Downloads", icon: "download" },
     { href: "#/history", label: "History", icon: "history" },
+    { href: "#/stats", label: "Your stats", icon: "timer" },
   ],
   topActions: [
-    iconBtn("watchLater", "Watch later", () => { location.hash = "/later"; }),
-    iconBtn("history", "History", () => { location.hash = "/history"; }),
+    iconBtn("library", "Your lists", (e) => menu(e.currentTarget, [
+      { label: "Watch later", icon: "watchLater", onclick: () => { location.hash = "/later"; } },
+      { label: "Collections", icon: "playlist", onclick: () => { location.hash = "/collections"; } },
+      { label: "Downloads", icon: "download", onclick: () => { location.hash = "/downloads"; } },
+      { label: "History", icon: "history", onclick: () => { location.hash = "/history"; } },
+      { label: "Your stats", icon: "timer", onclick: () => { location.hash = "/stats"; } },
+      "-",
+      { label: "Keyboard shortcuts", icon: "keyboard", onclick: () => shortcutsHelp() },
+    ])),
+    avatar,
   ],
 });
 boot("video");
+document.documentElement.classList.toggle("kids", isKids());
 
 const router = makeRouter(main, {
   notFound: () => h("div.page", emptyBox("warning", "Page not found", "That link doesn't lead anywhere in FreeVideo.", h("a.btn.primary", { href: "#/" }, "Home"))),
@@ -40,6 +69,9 @@ router
   .add("/", homePage)
   .add("/browse", browsePage)
   .add("/browse/nasa/:topic", nasaTopicPage)
+  .add("/browse/curated/:id", curatedPage)
+  .add("/browse/commons/:topic", commonsTopicPage)
+  .add("/browse/peertube/:topic", peertubeTopicPage)
   .add("/browse/:collection", collectionPage)
   .add("/search", searchPage)
   .add("/library", libraryPage)
@@ -48,62 +80,191 @@ router
   .add("/server/item/:id", serverItemPage)
   .add("/later", laterPage)
   .add("/history", historyPage)
+  .add("/collections", collectionsPage)
+  .add("/collection/:id", playlistPage)
+  .add("/downloads", downloadsPage)
+  .add("/stats", statsPage)
   .add("/item/:source/:id", itemPage)
   .add("/watch/:source/:id", watchPage);
 
-// Leaving (or changing) the watch page stops the player and saves progress.
+/* ----------------------------------------------------------- mini-player */
+// Leaving the watch page while a video plays shrinks it into a mini-player
+// (bottom corner) instead of stopping it. The watch page adopts it back.
+
+const playerOn = () => !!nav.player && !nav.player.mini;
+nav.closeMini = () => {
+  if (nav.player) nav.player.destroy();
+  nav.player = null;
+  nav.mini = null;
+  dock.querySelectorAll(".vp").forEach((x) => x.remove());
+  document.documentElement.classList.remove("has-mini");
+};
+nav.onAdopt = () => document.documentElement.classList.remove("has-mini");
+const canMini = (p) => prefs.get("miniPlayer") && !device.tenFoot && p.media && !p.v.ended && !p.destroyed && !!p.v.getAttribute("src") && nav.mini;
+
 router.onChange((path) => {
-  if (nav.player) { nav.player.destroy(); nav.player = null; }
   const watching = path.startsWith("/watch/");
+  const p = nav.player;
+  if (p) {
+    if (watching) {
+      // Same video again (back from the mini-player): the page adopts it.
+      if (!(p.mini && nav.mini && nav.mini.path === path)) nav.closeMini();
+    } else if (!p.mini) {
+      if (canMini(p) && !p.v.paused) {
+        // Synchronous move between two in-document parents: playback continues.
+        p.setMini(true);
+        dock.append(p.el);
+        document.documentElement.classList.add("has-mini");
+      } else nav.closeMini();
+    }
+  }
   document.documentElement.classList.toggle("watching", watching);
   if (!watching) { document.documentElement.classList.remove("theater"); nav.lastPage = path + (location.hash.includes("?") ? "?" + location.hash.split("?")[1] : ""); }
   if (!watching) document.title = "FreeVideo";
 });
 addEventListener("pagehide", () => { if (nav.player) nav.player.destroy(); });
 addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && nav.player && nav.player.o.onProgress) nav.player.o.onProgress(nav.player.time, nav.player.duration, true); });
+
+// Switching profile: everything (lists, history, recommendations) changes.
+addEventListener("fv:profile-leave", () => nav.closeMini());
+addEventListener("fv:profile", () => {
+  nav.closeMini();
+  drawAvatar();
+  document.documentElement.classList.toggle("kids", isKids());
+  if (location.hash.startsWith("#/watch/")) location.hash = "/"; else router.render();
+});
+
+/* ------------------------------------------- open links, files and shares */
+
+// Share target (?url=&text=&title=) and links to archive.org / PeerTube /
+// Commons / NASA pages open the matching video here.
+(() => {
+  const qs = new URLSearchParams(location.search);
+  if (!qs.has("url") && !qs.has("text") && !qs.has("title")) return;
+  const r = shareTargetRoute({ url: qs.get("url") || "", text: qs.get("text") || "", title: qs.get("title") || "" });
+  history.replaceState(null, "", location.pathname + (r.route ? "#" + r.route : r.search ? "#/search?q=" + encodeURIComponent(r.search) : "#/"));
+  if (!r.route && !r.search) toast("Nothing FreeVideo can open was shared.");
+})();
+
+// Videos and subtitle files: dropped on the window, or opened with FreeVideo
+// from the system (file handlers, installed app).
+async function openFiles(files, handles = null) {
+  const subs = files.filter((f) => fileKind(f.name, f.type) === "sub");
+  const vids = files.filter((f) => fileKind(f.name, f.type) === "video");
+  if (!vids.length && subs.length) {
+    if (playerOn()) { await nav.player.loadSubFile(subs[0]); return; }
+    toast("Open a video first, then drop the subtitle file on it.");
+    return;
+  }
+  if (!vids.length) { toast("That isn't a video or subtitle file FreeVideo can open."); return; }
+  try {
+    const res = handles && handles.length ? await local.importHandles(handles) : await local.importFiles(files);
+    const first = res.added[0];
+    if (!first) return;
+    toast(res.added.length > 1 ? `Added ${res.added.length} videos to My videos` : "Added to My videos");
+    location.hash = `/watch/local/${encodeURIComponent(first.id)}`;
+  } catch (e) { toast("Couldn't open the file: " + (e.message || e)); }
+}
+let dragDepth = 0;
+const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; dragDepth++; document.documentElement.classList.add("dropping"); });
+addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.documentElement.classList.remove("dropping"); } });
+addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+addEventListener("drop", async (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0; document.documentElement.classList.remove("dropping");
+  // Prefer file handles (Chromium): big files stay linked without a copy.
+  const items = Array.from(e.dataTransfer.items || []).filter((i) => i.kind === "file");
+  const files = Array.from(e.dataTransfer.files || []);
+  let handles = null;
+  if (items.length && items[0].getAsFileSystemHandle && files.some((f) => fileKind(f.name, f.type) === "video")) {
+    try { handles = (await Promise.all(items.map((i) => i.getAsFileSystemHandle()))).filter((x) => x && x.kind === "file"); } catch { handles = null; }
+  }
+  openFiles(files, handles);
+});
+if ("launchQueue" in window) {
+  window.launchQueue.setConsumer(async (params) => {
+    if (!params.files || !params.files.length) return;
+    const handles = params.files;
+    const files = await Promise.all(handles.map((x) => x.getFile()));
+    openFiles(files, handles);
+  });
+}
+
 router.render();
 
 /* ----------------------------------------------------- keyboard shortcuts */
-// Registered once with core shortcut(); they only act while a player is open.
-// Core shortcuts can't be unregistered and always preventDefault, so a capture
-// listener swallows these keys when no player is open (or a dialog is up) to
-// keep Space/arrows working normally on the rest of the app.
-const PLAYER_KEYS = new Set([" ", "k", "j", "l", "arrowleft", "arrowright", "arrowup", "arrowdown", "f", "m", "c", "p", "t", "n", "<", ">", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+// Registered once with core shortcut(); they only act while a full player is
+// open. Core shortcuts always preventDefault, so a capture listener swallows
+// these keys when no player is open (or a dialog is up) to keep Space/arrows
+// working normally on the rest of the app.
+const PLAYER_KEYS = new Set([" ", "k", "j", "l", "arrowleft", "arrowright", "arrowup", "arrowdown", "f", "m", "c", "p", "t", "n", "<", ">", ",", ".", "b", "s", "g", "h", "i", "q", "home", "end",
+  "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
 addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (!PLAYER_KEYS.has(k) || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target;
   if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-  const blocked = !nav.player || document.querySelector(".backdrop, .menu") ||
+  const blocked = !playerOn() || document.querySelector(".backdrop, .menu") ||
     // let Space/Enter press a focused button inside the player's menus and cards
     (k === " " && t && t.closest && t.closest(".vp-panel, .vp-overlay")) ||
     ((k === "arrowup" || k === "arrowdown") && t && t.closest && t.closest(".vp-panel"));
   if (blocked) e.stopImmediatePropagation();
 }, true);
 
-const P = (fn) => (e) => { if (nav.player) fn(nav.player, e); };
-shortcut(" ", "Play / pause", P((p) => p.toggle()));
-shortcut("k", "Play / pause", P((p) => p.toggle()));
-shortcut("j", "Back 10 seconds", P((p) => p.skip(-10)));
-shortcut("l", "Forward 10 seconds", P((p) => p.skip(10)));
-shortcut("arrowleft", "Back 5 seconds", P((p) => p.skip(-5)));
-shortcut("arrowright", "Forward 5 seconds", P((p) => p.skip(5)));
-shortcut("arrowup", "Volume up", P((p) => p.volumeBy(0.05)));
-shortcut("arrowdown", "Volume down", P((p) => p.volumeBy(-0.05)));
-shortcut("f", "Fullscreen", P((p) => p.toggleFullscreen()));
-shortcut("m", "Mute", P((p) => p.toggleMute()));
-shortcut("c", "Subtitles on / off", P((p) => {
-  if (p.subIndex >= 0) p.selectSub(-1);
-  else if (p.media.subs && p.media.subs.length) { const want = prefs.get("subLang"); const i = p.media.subs.findIndex((s) => s.lang === want); p.selectSub(i >= 0 ? i : 0); }
-  else p.flash("subtitles", "No subtitles — use Subtitles → Load subtitle file…", 2200);
-}));
-shortcut("p", "Picture-in-picture", P((p) => p.togglePiP()));
-shortcut("t", "Theater mode", P((p) => p.toggleTheater()));
-shortcut("n", "Next episode", P((p) => p.media.hasNext && p.o.onNext()));
-shortcut("<", "Slower", P((p) => p.speedStep(-1)));
-shortcut(">", "Faster", P((p) => p.speedStep(1)));
-for (let d = 0; d <= 9; d++) shortcut(String(d), d === 0 ? "Jump to 0–90% (keys 0–9)" : "", P((p) => p.seekPercent(d / 10)));
+const when = playerOn;
+const P = (fn) => (e) => { if (playerOn()) fn(nav.player, e); };
+const S_ = (combo, desc, fn) => shortcut(combo, desc, P(fn), { when });
+const arrow = (dir, fallback) => (p, e) => {
+  // TV remotes: hidden controls seek, visible controls get D-pad focus moves.
+  if (device.tenFoot) { p.tvArrow(dir); return; }
+  fallback(p, e);
+};
+S_(" ", "Play / pause", (p) => p.toggle());
+S_("k", "Play / pause", (p) => p.toggle());
+S_("j", "Back 10 seconds", (p) => p.skip(-10));
+S_("l", "Forward 10 seconds", (p) => p.skip(10));
+S_("arrowleft", "Back 5 seconds", arrow("left", (p) => p.skip(-5)));
+S_("arrowright", "Forward 5 seconds", arrow("right", (p) => p.skip(5)));
+S_("arrowup", "Volume up", arrow("up", (p) => p.volumeBy(0.05)));
+S_("arrowdown", "Volume down", arrow("down", (p) => p.volumeBy(-0.05)));
+S_("shift+arrowleft", "Previous chapter", (p) => p.chapterJump(-1));
+S_("shift+arrowright", "Next chapter", (p) => p.chapterJump(1));
+S_(",", "Previous frame (paused)", (p) => p.frameStep(-1));
+S_(".", "Next frame (paused)", (p) => p.frameStep(1));
+S_("home", "Go to start", (p) => p.seekTo(0));
+S_("end", "Go to end", (p) => p.duration && p.seekTo(p.duration - 1));
+S_("f", "Fullscreen", (p) => p.toggleFullscreen());
+S_("m", "Mute", (p) => p.toggleMute());
+S_("c", "Subtitles on / off", (p) => p.toggleSubs());
+S_("g", "Subtitles earlier (−0.1 s)", (p) => p.setSubDelay(p.subDelay - 0.1));
+S_("h", "Subtitles later (+0.1 s)", (p) => p.setSubDelay(p.subDelay + 0.1));
+S_("b", "A–B loop (set A, set B, clear)", (p) => p.abCycle());
+S_("i", "Skip intro / mark intro", (p) => p.skipIntro());
+S_("s", "Screenshot", (p) => p.screenshot());
+S_("q", "Player settings", (p) => p.openPanel("root"));
+S_("p", "Picture-in-picture", (p) => p.togglePiP());
+S_("t", "Theater mode", (p) => p.toggleTheater());
+S_("n", "Next episode", (p) => p.media.hasNext && p.o.onNext());
+S_("<", "Slower", (p) => p.speedStep(-1));
+S_(">", "Faster", (p) => p.speedStep(1));
+for (let d = 0; d <= 9; d++) shortcut(String(d), d === 0 ? "Jump to 0–90% (keys 0–9)" : "", P((p) => p.seekPercent(d / 10)), { when });
 shortcut("/", "Search", () => { location.hash = "/search"; setTimeout(() => { const i = document.querySelector(".big-search input"); i && i.focus(); }, 60); });
+shortcut("?", "Keyboard shortcuts", () => shortcutsHelp());
+
+// Game controllers (standard mapping): X subtitles, Y play/pause, LB/RB −10/+10 s,
+// LT/RT previous/next, Menu the player menu. A/B/D-pad are core navigation.
+const G = (fn) => () => { if (playerOn()) { fn(nav.player); nav.player.poke(); } };
+Object.assign(gamepadMap, {
+  2: G((p) => p.toggleSubs()),
+  3: G((p) => p.toggle()),
+  4: G((p) => p.skip(-10)),
+  5: G((p) => p.skip(10)),
+  6: G((p) => p.media && p.media.hasPrev && p.o.onPrev()),
+  7: G((p) => p.media && p.media.hasNext && p.o.onNext()),
+  9: G((p) => (p.panel.hidden ? p.openPanel("root") : p.closePanel())),
+});
 
 /* ---------------------------------------------------------------- settings */
 
@@ -118,19 +279,28 @@ extraSettings.video = () => {
     return h("label.field", h("span", label), s);
   };
   const info = jfInfo();
+  const p = profiles.current();
   return h("div.stack.video-settings",
     h("h3", "FreeVideo"),
+    h("div.row.setting", h("div.grow", h("div", "Profile: " + p.name + (p.kids ? " (Kids)" : "")), h("div.muted.small", "Each profile has its own history, lists and recommendations.")),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); profilesDialog(); } }, "Switch / manage")),
     sw("autoplayNext", "Autoplay next episode", "Plays the next episode after a 5-second countdown."),
+    sw("autoSkipIntro", "Skip intros automatically", "When you've marked a series' intro (player menu → Intro)."),
+    sw("miniPlayer", "Mini-player", "Keep watching in a small player while you browse."),
+    sw("seekPreview", "Seek bar previews", "Thumbnails while scrubbing (uses a little extra data)."),
+    sw("gestures", "Touch gestures", "Double-tap to skip, swipe for volume / brightness, pinch to zoom."),
     sel("speed", "Default playback speed", [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => [s, s === 1 ? "Normal" : s + "×"])),
     sel("quality", "Preferred quality", [["auto", "Automatic (best that plays reliably, up to 1080p)"], ["high", "Highest available"], ["low", "Lowest (save data)"]]),
-    sw("dataSaver", "Data saver", "Always start with the smallest version of a video."),
+    sw("dataSaver", "Data saver", "Always start with the smallest version of a video." + (device.lowEnd ? " (On automatically on this device.)" : "")),
     h("div.row.wrap",
-      sel("subSize", "Subtitle size", [["s", "Small"], ["m", "Medium"], ["l", "Large"], ["xl", "Extra large"]]),
-      sel("subBg", "Subtitle background", [["none", "None (outline)"], ["semi", "Semi-transparent"], ["solid", "Solid"]]),
-      sel("subColor", "Subtitle colour", [["white", "White"], ["yellow", "Yellow"]])),
+      sel("subSize", "Subtitle size", Object.entries(SUB_SIZES)),
+      sel("subBg", "Subtitle background", Object.entries(SUB_BGS)),
+      sel("subColor", "Subtitle colour", Object.entries(SUB_COLORS).map(([k, [l]]) => [k, l])),
+      sel("subPos", "Subtitle position", Object.entries(SUB_POS))),
     h("div.row.wrap",
-      h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear watch history?", "Your list of watched videos on this device will be deleted.", "Clear", true)) { S.history.clear(); toast("History cleared"); } } }, "Clear history"),
-      h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear resume positions?", "Continue watching and “watched” marks will be reset on this device.", "Clear", true)) { S.resume.clear(); toast("Resume data cleared"); } } }, "Clear resume data")),
+      h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear watch history?", "This profile's list of watched videos on this device will be deleted. Recommendations start fresh.", "Clear", true)) { S.history.clear(); toast("History cleared"); } } }, "Clear history"),
+      h("button.btn.ghost.sm", { type: "button", onclick: async () => { if (await confirmDialog("Clear resume positions?", "Continue watching and “watched” marks will be reset for this profile.", "Clear", true)) { S.resume.clear(); toast("Resume data cleared"); } } }, "Clear resume data"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); shortcutsHelp(); } }, "Keyboard shortcuts")),
     h("div.row.setting",
       h("div.grow", h("div", "Jellyfin server"), h("div.muted.small", info ? `${info.serverName} · ${info.userName} · ${info.server}` : "Not connected")),
       info ? h("button.btn.ghost.sm", { type: "button", onclick: async () => { await jfDisconnect(); toast("Disconnected"); closeTopDialog(); router.render(); } }, "Disconnect")

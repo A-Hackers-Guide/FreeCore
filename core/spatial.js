@@ -80,6 +80,8 @@ export function back() {
   // Let the app handle Back first (e.g. leave map-pan mode): window.addEventListener("fc:back", e => { ...; e.preventDefault(); })
   if (!dispatchEvent(new Event("fc:back", { cancelable: true }))) return;
   const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  // A view that owns the arrows (a video player) decides what Back means: it gets Escape.
+  if (document.querySelector('[data-nav="capture"]')) { (document.activeElement || document.body).dispatchEvent(esc); return; }
   const layers = document.querySelectorAll(".backdrop, .menu");
   if (layers.length) { (document.activeElement || document.body).dispatchEvent(esc); return; }
   if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return; }
@@ -144,7 +146,7 @@ function poll(t) {
       const el = document.activeElement;
       // Sliders and videos take left/right as adjustments; elements that opted
       // out of spatial nav (data-nav="off", e.g. a map) get raw arrow keys.
-      if (el && el.closest && el.closest('[data-nav="off"]')) key(k);
+      if ((el && el.closest && el.closest('[data-nav="off"]')) || document.querySelector('[data-nav="capture"]')) key(k);
       else if (el && (el.type === "range" || el.tagName === "VIDEO") && (dir === "left" || dir === "right")) key(k); else move(dir);
       repeatAt = t + (dir === heldDir ? 120 : 380);
     }

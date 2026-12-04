@@ -1,21 +1,30 @@
 // The FreeVideo player: one custom player over <video> for every source.
 // Everything it shows (menus, messages, subtitles) lives inside the player
 // element so it keeps working in fullscreen.
-import { h, fmt, clamp, downloadBlob, pickFiles, keepAwake } from "../core/core.js";
+//
+// Features: speeds 0.25-4x, A-B loop, frame step, seek-bar thumbnails,
+// chapters + your own markers, audio boost / night mode, picture adjustments
+// (brightness, contrast, saturation, zoom, rotate, flip, fill), subtitle
+// styling and offset, sleep timer, skip intro, casting, screenshots, touch
+// gestures, TV remote / D-pad handling and a mini-player mode.
+import { h, fmt, clamp, downloadBlob, pickFiles, keepAwake, device, haptic, shortcutsHelp } from "../core/core.js";
 import { vicon, vi } from "./ui.js";
 import { parseSubtitles, cueSegments } from "./subs.js";
+import {
+  SPEEDS, stepSpeed, clampSpeed, abLoopTarget, abNext, introSkipTarget, sortChapters, chapterIndex, chapterJump,
+  ADJ_DEFAULTS, isDefaultAdj, filterCSS, transformCSS, SLEEP_CHOICES, sleepLabel, SUB_SIZES, SUB_SCALE, SUB_COLORS, SUB_BGS, SUB_POS,
+} from "./logic.js";
+import { AudioFX, SeekPreview } from "./fx.js";
 
-const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-const SUB_SIZES = { s: "Small", m: "Medium", l: "Large", xl: "Extra large" };
-const SUB_BGS = { none: "None (outline)", semi: "Semi-transparent", solid: "Solid" };
-const SUB_COLORS = { white: "White", yellow: "Yellow" };
 const IS_TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
+const FOCUSABLE = "button:not([disabled]):not([hidden]), input:not([disabled]), [tabindex='0']";
 
 const btn = (name, label, onclick, cls = "") =>
-  h("button.vp-btn" + (cls ? "." + cls : ""), { type: "button", title: label, "aria-label": label, onclick, html: vicon(name) });
+  h("button.vp-btn" + (cls ? "." + cls.split(" ").join(".") : ""), { type: "button", title: label, "aria-label": label, onclick, html: vicon(name) });
 
 export class Player {
-  // opts: { prefs, onEnded(), onProgress(time, dur), onClose(), onNext(), onPrev(), onTheater(on) }
+  // opts: { prefs, marks, onEnded(), onProgress(time, dur, force, final), onClose(), onNext(), onPrev(),
+  //         onTheater(on), onSubFile(file), onWatch(sec), onDownload(), onShare(t), onExpand() }
   constructor(opts) {
     this.o = opts;
     this.prefs = opts.prefs;
@@ -28,16 +37,17 @@ export class Player {
     this.tried = new Set();
     this.destroyed = false;
     this.showRemaining = false;
+    this.ab = null;            // A-B loop { a, b }
+    this.sleep = null;         // { at } | { endOfVideo: true }
+    this.adj = { ...ADJ_DEFAULTS, ...(this.prefs.get("adj") || {}), zoom: 1, rotate: 0, flipH: false, flipV: false, fill: false };
+    this.boost = 1;
+    this.night = !!this.prefs.get("night");
+    this.mini = false;
     this.build();
   }
 
   /* ------------------------------------------------------------- DOM */
   build() {
-    const v = this.v = h("video.vp-video", { playsInline: true, preload: "metadata", "webkit-playsinline": "", disablePictureInPicture: false });
-    v.setAttribute("playsinline", "");
-    v.volume = clamp(+this.prefs.get("volume") || 1, 0, 1);
-    v.muted = !!this.prefs.get("muted");
-
     this.subsEl = h("div.vp-subs", { "aria-live": "off" });
     this.osd = h("div.vp-osd", { "aria-live": "polite" });
     this.spinner = h("div.vp-spin", h("div.spinner"));
@@ -47,34 +57,42 @@ export class Player {
     this.rippleR = h("div.vp-ripple.right", h("span"));
     this.titleEl = h("div.vp-title.ellipsis");
     this.subtitleEl = h("div.vp-subtitle.ellipsis");
-    this.top = h("div.vp-top", btn("back", "Close player", () => this.o.onClose && this.o.onClose(), "vp-close"), h("div.grow", this.titleEl, this.subtitleEl));
+    this.top = h("div.vp-top", btn("back", "Close player", () => this.o.onClose && this.o.onClose(), "vp-close"), h("div.grow", this.titleEl, this.subtitleEl),
+      btn("help", "Keyboard shortcuts (?)", () => shortcutsHelp(), "vp-keys"));
+    this.top.lastChild.innerHTML = vicon("keyboard");
     this.bigPlay = h("button.vp-bigplay", { type: "button", "aria-label": "Play", html: vicon("play"), onclick: () => this.play() });
     this.surface = h("div.vp-surface");
+    this.skipBtn = h("button.vp-skip", { type: "button", onclick: () => this.skipIntro() }, "Skip intro", vi("next"));
+    this.skipBtn.hidden = true;
+    this.gestureEl = h("div.vp-gesture", h("span.vp-g-ic"), h("div.vp-g-bar", h("i")), h("span.vp-g-val"));
 
     // seek bar
     this.buffered = h("div.vp-buf");
     this.played = h("div.vp-played");
+    this.abEl = h("div.vp-ab");
+    this.ticks = h("div.vp-ticks");
     this.knob = h("div.vp-knob");
     this.hoverCanvas = h("canvas.vp-prev", { width: 160, height: 90 });
     this.hoverTime = h("span");
-    this.tip = h("div.vp-tip", this.hoverCanvas, this.hoverTime);
+    this.hoverChap = h("span.vp-tip-chap");
+    this.tip = h("div.vp-tip", this.hoverCanvas, this.hoverChap, this.hoverTime);
     this.seek = h("div.vp-seek", { tabindex: "0", role: "slider", "aria-label": "Seek", "aria-valuemin": "0", "aria-valuemax": "0", "aria-valuenow": "0" },
-      h("div.vp-track", this.buffered, this.played), this.knob, this.tip);
+      h("div.vp-track", this.buffered, this.abEl, this.played), this.ticks, this.knob, this.tip);
 
     this.playBtn = btn("play", "Play (k)", () => this.toggle(), "vp-play");
-    this.prevBtn = btn("prev", "Previous episode", () => this.o.onPrev && this.o.onPrev());
-    this.nextBtn = btn("next", "Next episode", () => this.o.onNext && this.o.onNext());
+    this.prevBtn = btn("prev", "Previous (shift+p)", () => this.o.onPrev && this.o.onPrev());
+    this.nextBtn = btn("next", "Next (n)", () => this.o.onNext && this.o.onNext());
     this.muteBtn = btn("volume", "Mute (m)", () => this.toggleMute());
-    this.vol = h("input.range.vp-vol", { type: "range", min: "0", max: "1", step: "0.05", "aria-label": "Volume", value: String(v.muted ? 0 : v.volume) });
-    this.vol.addEventListener("input", () => { v.muted = +this.vol.value === 0; v.volume = +this.vol.value || v.volume; this.savedVol(); });
+    this.vol = h("input.range.vp-vol", { type: "range", min: "0", max: "1", step: "0.05", "aria-label": "Volume" });
     this.timeEl = h("button.vp-time", { type: "button", title: "Toggle remaining time", onclick: () => { this.showRemaining = !this.showRemaining; this.updateTime(); } }, "0:00 / 0:00");
+    this.chapEl = h("button.vp-chap.ellipsis", { type: "button", title: "Chapters", onclick: () => this.openPanel("chapters", true) });
+    this.chapEl.hidden = true;
     this.ccBtn = btn("subtitles", "Subtitles (c)", () => this.openPanel("subs", true));
-    this.setBtn = btn("settings", "Settings", () => this.openPanel("root", true));
-    this.shotBtn = btn("camera", "Screenshot", () => this.screenshot(), "vp-hide-sm");
+    this.setBtn = btn("settings", "Settings (q)", () => this.openPanel("root", true));
+    this.castBtn = btn("cast", "Cast to a TV", () => this.cast(), "vp-hide-sm");
     this.pipBtn = btn("pip", "Picture-in-picture (p)", () => this.togglePiP());
     this.theaterBtn = btn("theater", "Theater mode (t)", () => this.toggleTheater(), "vp-desk");
     this.fsBtn = btn("fullscreen", "Fullscreen (f)", () => this.toggleFullscreen());
-    if (!(document.pictureInPictureEnabled || v.webkitSupportsPresentationMode)) this.pipBtn.hidden = true;
 
     this.panel = h("div.vp-panel", { role: "menu" });
     this.panel.hidden = true;
@@ -86,41 +104,84 @@ export class Player {
         btn("replay10", "Back 10 seconds (j)", () => this.skip(-10), "vp-hide-xs"),
         btn("forward10", "Forward 10 seconds (l)", () => this.skip(10), "vp-hide-xs"),
         h("div.vp-volwrap", this.muteBtn, this.vol),
-        this.timeEl,
+        this.timeEl, this.chapEl,
         h("div.grow"),
-        this.ccBtn, this.setBtn, this.shotBtn, this.pipBtn, this.theaterBtn, this.fsBtn));
+        this.ccBtn, this.setBtn, this.castBtn, this.pipBtn, this.theaterBtn, this.fsBtn));
+
+    // Mini-player chrome (shown only in mini mode).
+    this.miniBar = h("div.vp-minibar",
+      btn("fullscreen", "Back to the video", () => this.o.onExpand && this.o.onExpand(), "sm"),
+      h("div.grow"),
+      btn("close", "Close mini-player", () => this.o.onMiniClose && this.o.onMiniClose(), "sm"));
+    this.miniPlay = btn("play", "Play / pause", () => this.toggle(), "vp-miniplay");
 
     this.el = h("div.vp", { tabindex: "-1", role: "region", "aria-label": "Video player" },
-      v, this.surface, this.subsEl, this.spinner, this.rippleL, this.rippleR, this.bigPlay, this.osd, this.top, this.controls, this.overlay, this.panel);
-    this.el.style.setProperty("--sub-scale", "1");
+      this.surface, this.subsEl, this.spinner, this.rippleL, this.rippleR, this.bigPlay, this.osd, this.gestureEl, this.skipBtn,
+      this.top, this.controls, this.overlay, this.panel, this.miniBar, this.miniPlay);
+    this.makeVideo();
     this.applySubStyle();
     // Subtitle style can also be changed from the Settings dialog while playing.
-    for (const k of ["subSize", "subBg", "subColor"]) this.prefs.on(k, () => { if (!this.destroyed) this.applySubStyle(); });
-    this.bind();
+    for (const k of ["subSize", "subBg", "subColor", "subPos"]) this.prefs.on(k, () => { if (!this.destroyed) this.applySubStyle(); });
+    this.bindUI();
     this.updateButtons();
+    const hasCast = ("remote" in HTMLMediaElement.prototype) || typeof window.PresentationRequest === "function" || "webkitShowPlaybackTargetPicker" in HTMLMediaElement.prototype;
+    this.castBtn.hidden = !hasCast;
   }
 
-  bind() {
-    const v = this.v;
+  // The <video> element can be replaced (e.g. to drop a WebAudio graph when a
+  // host turns out not to allow CORS), so its events are bound here.
+  makeVideo() {
+    const old = this.v;
+    const v = this.v = h("video.vp-video", { playsInline: true, preload: "metadata", "webkit-playsinline": "", disablePictureInPicture: false });
+    v.setAttribute("playsinline", "");
+    v.volume = clamp(+this.prefs.get("volume") || 1, 0, 1);
+    v.muted = !!this.prefs.get("muted");
+    if (old) { old.pause(); old.removeAttribute("src"); try { old.load(); } catch {} old.replaceWith(v); }
+    else this.el.prepend(v);
+    this.fx = AudioFX.supported() ? new AudioFX(v) : null;
+    this.track = null;
+    this.bindVideo(v);
+    this.applyAdj();
+  }
+
+  bindVideo(v) {
     // Events queued after destroy() (pause, emptied, error...) must not touch saved progress.
-    const on = (ev, f) => v.addEventListener(ev, (e) => { if (!this.destroyed) f(e); });
-    on("play", () => { this.updateButtons(); this.poke(); keepAwake.want = true; keepAwake(true); this.cueLoop(); });
-    on("pause", () => { this.updateButtons(); this.showControls(); keepAwake.want = false; keepAwake(false); this.o.onProgress && this.o.onProgress(this.time, this.duration, true); });
+    const on = (ev, f) => v.addEventListener(ev, (e) => { if (!this.destroyed && v === this.v) f(e); });
+    on("play", () => { this.updateButtons(); this.poke(); keepAwake(true, "video"); this.cueLoop(); this._wall = performance.now(); if (this.fx) this.fx.resume(); });
+    on("pause", () => { this.updateButtons(); this.showControls(); keepAwake(false, "video"); this.flushWatch(); this.o.onProgress && this.o.onProgress(this.time, this.duration, true); });
     on("waiting", () => this.el.classList.add("buffering"));
     on("playing", () => { this.el.classList.remove("buffering"); this.hideOverlayIf("error"); });
     on("canplay", () => this.el.classList.remove("buffering"));
     on("seeking", () => this.el.classList.add("buffering"));
     on("seeked", () => this.el.classList.remove("buffering"));
-    on("timeupdate", () => { this.updateTime(); this.tickProgress(); });
+    on("timeupdate", () => { this.updateTime(); this.tickProgress(); this.tickExtras(); });
     on("progress", () => this.updateBuffered());
-    on("durationchange", () => { this.updateTime(); this.updateBuffered(); });
-    on("loadedmetadata", () => { this.updateTime(); this.mediaSessionPosition(); this.el.classList.toggle("portrait", v.videoHeight > v.videoWidth); });
-    on("volumechange", () => { this.updateButtons(); this.vol.value = v.muted ? 0 : v.volume; this.vol.dispatchEvent(new Event("change")); this.setVolFill(); });
+    on("durationchange", () => { this.updateTime(); this.updateBuffered(); this.drawTicks(); if (this.preview) this.preview.setDuration(this.duration); });
+    on("loadedmetadata", () => { this.updateTime(); this.mediaSessionPosition(); this.el.classList.toggle("portrait", v.videoHeight > v.videoWidth); this.drawTicks(); this.measureFps(); });
+    on("volumechange", () => { this.updateButtons(); this.vol.value = v.muted ? 0 : v.volume; this.setVolFill(); });
     on("ratechange", () => this.mediaSessionPosition());
-    on("ended", () => { this.updateButtons(); this.showControls(); this.o.onEnded && this.o.onEnded(); });
+    on("ended", () => {
+      this.updateButtons(); this.showControls(); this.flushWatch();
+      if (this.sleep && this.sleep.endOfVideo) { this.sleep = null; this.flash("sleep", "Sleep timer: stopped"); return; }
+      this.o.onEnded && this.o.onEnded();
+    });
     on("error", () => this.onError());
     on("enterpictureinpicture", () => this.syncNativeTrack());
     on("leavepictureinpicture", () => this.syncNativeTrack());
+    if (v.remote) {
+      try {
+        v.remote.onconnect = () => this.flash("cast", "Casting", 2000);
+        v.remote.ondisconnect = () => this.flash("cast", "Stopped casting", 2000);
+      } catch {}
+    }
+  }
+
+  bindUI() {
+    const vol = this.vol;
+    vol.value = String(this.v.muted ? 0 : this.v.volume);
+    vol.addEventListener("input", () => { const v = this.v; v.muted = +vol.value === 0; v.volume = +vol.value || v.volume; this.savedVol(); });
+    rangeFillLocal(vol);
+    this.setVolFill = () => vol.style.setProperty("--pct", (+vol.value * 100) + "%");
 
     // seek bar
     const posFrom = (e) => { const r = this.seek.getBoundingClientRect(); return clamp((e.clientX - r.left) / r.width, 0, 1); };
@@ -129,16 +190,18 @@ export class Player {
       if (!isFinite(this.duration) || !this.duration) return;
       dragging = true; this.seek.setPointerCapture(e.pointerId); this.el.classList.add("scrubbing");
       this.scrubTo(posFrom(e) * this.duration, false);
+      this.showTip(posFrom(e));
     });
     this.seek.addEventListener("pointermove", (e) => {
       const f = posFrom(e);
-      this.showTip(f, e);
+      this.showTip(f);
       if (dragging) this.scrubTo(f * this.duration, false);
     });
     const end = (e) => {
       if (!dragging) return;
       dragging = false; this.el.classList.remove("scrubbing");
       this.scrubTo(posFrom(e) * this.duration, true);
+      if (e.pointerType !== "mouse") this.tip.classList.remove("on");
     };
     this.seek.addEventListener("pointerup", end);
     this.seek.addEventListener("pointercancel", end);
@@ -147,21 +210,21 @@ export class Player {
       if (e.key === "Home") { e.preventDefault(); this.seekTo(0); }
       if (e.key === "End") { e.preventDefault(); this.seekTo(this.duration - 1); }
     });
-    rangeFillLocal(this.vol);
-    this.setVolFill = () => this.vol.style.setProperty("--pct", (+this.vol.value * 100) + "%");
+    this.seek.addEventListener("blur", () => this.tip.classList.remove("on"));
 
     // surface: mouse click = play/pause, double click = fullscreen; touch = tap/double-tap
     let lastTap = 0, tapTimer = null, lastSide = "";
     this.surface.addEventListener("pointerup", (e) => {
-      if (e.pointerType === "mouse") return;
+      if (e.pointerType === "mouse" || this.mini) return;
+      if (this._gesture) { this._gesture = false; return; }
       const r = this.el.getBoundingClientRect();
       const x = (e.clientX - r.left) / r.width;
       const side = x < 0.35 ? "left" : x > 0.65 ? "right" : "center";
       const now = Date.now();
       if (now - lastTap < 300 && side === lastSide) {
         clearTimeout(tapTimer); tapTimer = null;
-        if (side === "left") { this.skip(-10); this.ripple("left"); }
-        else if (side === "right") { this.skip(10); this.ripple("right"); }
+        if (side === "left") { this.skip(-10); this.ripple("left"); haptic("tap"); }
+        else if (side === "right") { this.skip(10); this.ripple("right"); haptic("tap"); }
         else this.toggle();
         lastTap = now; // allow triple-tap to keep seeking
         return;
@@ -175,19 +238,31 @@ export class Player {
       }, 280);
     });
     this.surface.addEventListener("click", (e) => {
+      if (this.mini) { this.o.onExpand && this.o.onExpand(); return; }
       if (e.pointerType && e.pointerType !== "mouse") return;
       if (IS_TOUCH && !e.pointerType) return;
       if (Date.now() - (this._panelClosedAt || 0) < 400) return; // this click only dismissed a menu
       this.toggle();
     });
-    this.surface.addEventListener("dblclick", (e) => { if (!IS_TOUCH) this.toggleFullscreen(); });
+    this.surface.addEventListener("dblclick", () => { if (!IS_TOUCH && !this.mini) this.toggleFullscreen(); });
+    this.bindGestures();
+
+    // Mouse clicks shouldn't leave focus on a toolbar button (Space would press it again).
+    this.controls.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (b && e.detail > 0 && !device.tenFoot) { b.blur(); this.el.focus({ preventScroll: true }); }
+    });
+    // Enter / gamepad A on the player itself toggles playback.
+    this.el.addEventListener("click", (e) => { if (e.target === this.el) this.toggle(); });
+    this.el.addEventListener("keydown", (e) => this.onKey(e));
+    this.panel.addEventListener("keydown", (e) => this.onPanelKey(e));
 
     // autohide
     this.el.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") this.poke(); });
     this.el.addEventListener("focusin", () => this.poke());
     this.controls.addEventListener("pointerenter", () => { this.overControls = true; });
     this.controls.addEventListener("pointerleave", () => { this.overControls = false; });
-    this.el.addEventListener("pointerdown", (e) => { if (!this.panel.contains(e.target) && !this.setBtn.contains(e.target) && !this.ccBtn.contains(e.target)) this.closePanel(); });
+    this.el.addEventListener("pointerdown", (e) => { if (!this.panel.contains(e.target) && !this.setBtn.contains(e.target) && !this.ccBtn.contains(e.target) && !this.chapEl.contains(e.target)) this.closePanel(); });
 
     this.onFs = () => {
       const fs = this.isFullscreen();
@@ -200,26 +275,155 @@ export class Player {
     document.addEventListener("webkitfullscreenchange", this.onFs);
   }
 
+  // Phone gestures in fullscreen: swipe up/down on the right half = volume,
+  // left half = brightness; pinch out = fill the screen, pinch in = fit.
+  bindGestures() {
+    const pts = new Map();
+    let g = null;
+    this.surface.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "touch" || !this.prefs.get("gestures")) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const r = this.el.getBoundingClientRect();
+      if (pts.size === 2) {
+        const [a, b] = [...pts.values()];
+        g = { kind: "pinch", d0: Math.hypot(a.x - b.x, a.y - b.y), done: false };
+      } else if (pts.size === 1) {
+        g = { kind: "maybe", x0: e.clientX, y0: e.clientY, h: r.height, right: e.clientX - r.left > r.width / 2,
+          vol0: this.v.muted ? 0 : this.v.volume, br0: this.adj.brightness };
+      }
+    });
+    this.surface.addEventListener("pointermove", (e) => {
+      if (!pts.has(e.pointerId) || !g) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (g.kind === "pinch" && pts.size === 2) {
+        const [a, b] = [...pts.values()];
+        const ratio = Math.hypot(a.x - b.x, a.y - b.y) / (g.d0 || 1);
+        if (!g.done && ratio > 1.18) { g.done = true; this.setAdj({ fill: true }); this.flash("fullscreen", "Fill screen"); haptic("select"); }
+        if (!g.done && ratio < 0.85) { g.done = true; this.setAdj({ fill: false, zoom: 1 }); this.flash("fullscreenExit", "Fit to screen"); haptic("select"); }
+        this._gesture = true;
+        return;
+      }
+      if (!this.isFullscreen() && !this.el.classList.contains("fs")) return; // inline: let the page scroll
+      const dy = e.clientY - g.y0, dx = e.clientX - g.x0;
+      if (g.kind === "maybe" && Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx) * 1.5) { g.kind = g.right ? "vol" : "bright"; haptic("tap"); }
+      if (g.kind === "vol" || g.kind === "bright") {
+        this._gesture = true;
+        const delta = -dy / (g.h * 0.75);
+        if (g.kind === "vol") { const v = clamp(g.vol0 + delta, 0, 1); this.v.volume = v; this.v.muted = v === 0; this.savedVol(); this.showGesture("volume", v, Math.round(v * 100) + "%"); }
+        else { const b = clamp(g.br0 + delta * 1.2, 0.3, 1.8); this.setAdj({ brightness: Math.round(b * 100) / 100 }, true); this.showGesture("sun", (b - 0.3) / 1.5, Math.round(b * 100) + "%"); }
+      }
+    });
+    const up = (e) => {
+      pts.delete(e.pointerId);
+      if (!pts.size) { if (g && (g.kind === "vol" || g.kind === "bright")) { this.gestureEl.classList.remove("on"); if (g.kind === "bright") this.saveAdj(); } g = null; }
+    };
+    this.surface.addEventListener("pointercancel", up);
+    this.surface.addEventListener("pointerup", up, true);
+  }
+  showGesture(iconName, frac, label) {
+    const [ic, bar, val] = this.gestureEl.children;
+    ic.innerHTML = vicon(iconName);
+    bar.firstChild.style.width = clamp(frac, 0, 1) * 100 + "%";
+    val.textContent = label;
+    this.gestureEl.classList.add("on");
+  }
+
+  /* -------------------------------------------------------- keyboard */
+
+  // Keys pressed while focus is inside the player (TV remotes, keyboards).
+  onKey(e) {
+    if (e.key === "Escape") {
+      if (!this.panel.hidden) { e.preventDefault(); e.stopPropagation(); this.closePanel(); this.el.focus({ preventScroll: true }); return; }
+      if (device.tenFoot && !this.isFullscreen()) { e.preventDefault(); this.o.onClose && this.o.onClose(); }
+    }
+    if (e.key === "Enter" && e.target === this.el) { e.preventDefault(); this.toggle(); }
+    if (/^Arrow|^Enter$|^ $/.test(e.key)) this.poke();
+  }
+  onPanelKey(e) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); e.stopPropagation();
+      this.moveInside(this.panel, e.key === "ArrowDown" ? 1 : -1, true);
+    } else if (e.key === "ArrowLeft" && !(e.target.type === "range")) {
+      e.preventDefault(); e.stopPropagation();
+      if (this.panelPage && this.panelPage !== "root") this.openPanel(this.panelBack || "root"); else this.closePanel();
+    }
+  }
+  // Linear focus move among the focusable things of a container.
+  moveInside(box, dir, wrap = false) {
+    const list = [...box.querySelectorAll(FOCUSABLE)].filter((x) => x.offsetParent !== null);
+    if (!list.length) return false;
+    let i = list.indexOf(document.activeElement);
+    i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : i + dir;
+    if (wrap) i = (i + list.length) % list.length;
+    if (i < 0 || i >= list.length) return false;
+    list[i].focus({ preventScroll: true });
+    return true;
+  }
+  // Spatial move between the visible player controls (TV / D-pad).
+  moveSpatial(dir) {
+    const cur = document.activeElement;
+    const list = [...this.controls.querySelectorAll(FOCUSABLE)].filter((x) => x.offsetParent !== null && x !== cur && !x.classList.contains("vp-vol"));
+    const a = cur.getBoundingClientRect();
+    const ca = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
+    let best = null, bestS = Infinity;
+    for (const el of list) {
+      const b = el.getBoundingClientRect(), cb = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+      const dx = cb.x - ca.x, dy = cb.y - ca.y;
+      const main = dir === "left" ? -dx : dir === "right" ? dx : dir === "up" ? -dy : dy;
+      if (main <= 4) continue;
+      const cross = dir === "left" || dir === "right" ? Math.abs(dy) : Math.abs(dx);
+      const s = main + cross * 2;
+      if (s < bestS) { bestS = s; best = el; }
+    }
+    if (best) best.focus({ preventScroll: true });
+    return !!best;
+  }
+  // Arrow keys from a TV remote. Hidden controls: left/right seek, up/down
+  // reveal the controls. Visible: the D-pad walks between controls.
+  tvArrow(dir) {
+    const a = document.activeElement;
+    const inPanel = this.panel.contains(a);
+    const inControls = this.controls.contains(a);
+    const hidden = this.el.classList.contains("idle") || this.el.classList.contains("hide-ui");
+    if (inPanel) { if (dir === "up" || dir === "down") this.moveInside(this.panel, dir === "down" ? 1 : -1, true); else if (dir === "left") this.openPanel(this.panelBack || "root"); return; }
+    if (a === this.seek && (dir === "left" || dir === "right")) { this.skip(dir === "left" ? -10 : 10); return; }
+    if (inControls && !hidden) {
+      if (!this.moveSpatial(dir) && dir === "down") { this.el.focus({ preventScroll: true }); this.el.classList.add("hide-ui"); }
+      this.poke();
+      return;
+    }
+    if (dir === "left" || dir === "right") { this.skip(dir === "left" ? -10 : 10); return; }
+    this.showControls();
+    (dir === "up" ? this.playBtn : this.seek).focus({ preventScroll: true });
+  }
+
   /* -------------------------------------------------------- loading */
 
   // media: { key, title, subtitle, poster, qualities:[{label,url,mime,kind,restartAt}], qualityIndex,
-  //          subs:[{label,lang,load()}], duration, hasNext, hasPrev, local, audio:[{label,select()}], audioNote }
+  //          subs:[{label,lang,load()}], duration, hasNext, hasPrev, local, cors, chapters, seriesKey,
+  //          audio:[{label,select()}], audioNote, previewUrl, castable }
   load(media, { startAt = 0, autoplay = true, askResume = 0 } = {}) {
     this.media = media;
     this.tried = new Set();
     this.qi = clamp(media.qualityIndex ?? 0, 0, Math.max(0, media.qualities.length - 1));
     this.titleEl.textContent = media.title || "";
     this.subtitleEl.textContent = media.subtitle || "";
-    this.v.poster = media.poster || "";
+    // A poster attribute would be fetched in CORS mode when crossOrigin is set
+    // (and fail for hosts like NASA's image CDN), so it's a CSS background.
+    this.v.removeAttribute("poster");
+    this.v.style.background = media.poster ? `#000 url("${String(media.poster).replace(/["\\\n]/g, encodeURIComponent)}") center / contain no-repeat` : "";
     this.prevBtn.hidden = !media.hasPrev;
     this.nextBtn.hidden = !media.hasNext;
-    this.shotBtn.hidden = false;
     this.v.playbackRate = this.v.defaultPlaybackRate = +this.prefs.get("speed") || 1;
     this.v.loop = false;
-    this.cues = []; this.subIndex = -1; this.subDelay = 0; this.renderCues([]);
+    this.ab = null;
+    this.cues = []; this.subIndex = -1; this.renderCues([]);
+    this.subDelay = (this.o.marks && media.key) ? this.o.marks.subDelay(media.key) || 0 : 0;
+    this._introDone = false;
     this.setupPreview();
     this.mediaSession();
     this.hideOverlay();
+    this.drawTicks();
     if (askResume > 0) {
       this.setSource(this.qi, askResume, false);
       this.askResume(askResume);
@@ -227,6 +431,7 @@ export class Player {
       this.setSource(this.qi, startAt, autoplay);
     }
     this.autoSubs();
+    if (media.cors && (this.night || this.boost > 1)) this.applyAudio();
   }
 
   setSource(i, at = 0, play = true) {
@@ -237,6 +442,9 @@ export class Player {
     const v = this.v;
     this.el.classList.add("buffering");
     this.offset = 0;
+    // CORS-clean sources are fetched with crossOrigin so screenshots and WebAudio work.
+    const wantCors = !!(this.media.cors && !q.noCors);
+    if (wantCors) v.crossOrigin = "anonymous"; else v.removeAttribute("crossorigin");
     if (q.kind === "restart" && q.restartAt) {
       this.offset = at || 0;
       v.src = q.restartAt(this.offset);
@@ -308,18 +516,36 @@ export class Player {
   }
   seekPercent(p) { if (this.duration) this.seekTo(this.duration * p); }
 
+  // Frame-by-frame (pauses first). fps is measured with requestVideoFrameCallback when available.
+  frameStep(dir) {
+    if (!this.media) return;
+    if (!this.v.paused) this.pause();
+    const fps = this.fps || 25;
+    const q = this.media.qualities[this.qi];
+    if (q && q.kind === "restart") { this.flash("warning", "Frame steps need the original file (pick “Original” quality).", 2500); return; }
+    try { this.v.currentTime = clamp(this.v.currentTime + dir / fps, 0, this.duration || 1e9); } catch {}
+    this.flash(dir > 0 ? "next" : "prev", (dir > 0 ? "Next" : "Previous") + " frame");
+  }
+  measureFps() {
+    const v = this.v;
+    if (!v.requestVideoFrameCallback) return;
+    let last = null, n = 0, sum = 0;
+    const cb = (_, meta) => {
+      if (last != null && meta.mediaTime > last) { const d = meta.mediaTime - last; if (d < 0.2) { sum += d; n++; } }
+      last = meta.mediaTime;
+      if (n < 20 && !this.destroyed && v === this.v) v.requestVideoFrameCallback(cb);
+      else if (n) this.fps = Math.round(n / sum);
+    };
+    v.requestVideoFrameCallback(cb);
+  }
+
   setVolume(x) { const v = this.v; v.volume = clamp(x, 0, 1); v.muted = v.volume === 0; this.savedVol(); this.flash(v.muted ? "volumeOff" : "volume", Math.round(v.volume * 100) + "%"); }
   volumeBy(d) { this.setVolume((this.v.muted ? 0 : this.v.volume) + d); }
   toggleMute() { const v = this.v; v.muted = !v.muted; if (!v.muted && v.volume === 0) v.volume = 0.5; this.savedVol(); this.flash(v.muted ? "volumeOff" : "volume", v.muted ? "Muted" : Math.round(v.volume * 100) + "%"); }
   savedVol() { this.prefs.set("volume", this.v.volume); this.prefs.set("muted", this.v.muted); }
 
-  setSpeed(r) { this.v.playbackRate = r; this.flash("speed", r + "×"); }
-  speedStep(dir) {
-    const cur = this.v.playbackRate;
-    let i = SPEEDS.findIndex((s) => Math.abs(s - cur) < 0.01);
-    if (i < 0) i = SPEEDS.indexOf(1);
-    this.setSpeed(SPEEDS[clamp(i + dir, 0, SPEEDS.length - 1)]);
-  }
+  setSpeed(r) { r = clampSpeed(r); this.v.playbackRate = r; this.flash("speed", r + "×"); }
+  speedStep(dir) { this.setSpeed(stepSpeed(this.v.playbackRate, dir)); }
 
   setQuality(i) {
     if (i === this.qi) return;
@@ -327,6 +553,148 @@ export class Player {
     this.hideOverlayIf("error");
     this.setSource(i, t, playing || true);
     this.flash("hd", this.media.qualities[i].label);
+    this.setupPreview();
+  }
+
+  /* ------------------------------------------------- A-B loop & marks */
+
+  abCycle() {
+    this.ab = abNext(this.ab, this.time);
+    if (!this.ab) this.flash("repeat", "A–B loop off");
+    else if (this.ab.b == null) this.flash("repeat", "Loop start (A) " + fmt.time(this.ab.a));
+    else this.flash("repeat", `Looping ${fmt.time(this.ab.a)} – ${fmt.time(this.ab.b)}`, 1600);
+    this.drawTicks();
+    if (this.panelPage === "ab") this.openPanel("ab");
+  }
+
+  get chapters() {
+    const m = this.media;
+    if (!m) return [];
+    const own = this.o.marks && m.key ? this.o.marks.markers(m.key).map((x) => ({ start: x.start, title: x.title || "Marker " + fmt.time(x.start), marker: true })) : [];
+    return sortChapters([...(m.chapters || []), ...own]);
+  }
+  addMarker() {
+    if (!this.o.marks || !this.media) return;
+    this.o.marks.addMarker(this.media.key, this.time, "");
+    this.flash("bookmark", "Marker at " + fmt.time(this.time));
+    this.drawTicks();
+  }
+  chapterJump(dir) {
+    const t = chapterJump(this.chapters, this.time, dir);
+    if (t == null) { this.flash("warning", this.chapters.length ? "No more chapters" : "No chapters — add a marker from the menu", 1500); return; }
+    this.seekTo(t);
+    const ch = this.chapters[chapterIndex(this.chapters, t)];
+    this.flash("bookmark", ch ? ch.title : fmt.time(t));
+  }
+  drawTicks() {
+    const d = this.duration;
+    const ch = this.chapters;
+    this.ticks.replaceChildren(...(d ? ch.filter((c) => c.start > 0.5 && c.start < d).map((c) => h("i" + (c.marker ? ".mk" : ""), { style: { left: (c.start / d) * 100 + "%" }, title: c.title })) : []));
+    const ab = this.ab;
+    if (d && ab && ab.a != null) {
+      const b = ab.b != null ? ab.b : ab.a + d * 0.004;
+      this.abEl.style.left = (ab.a / d) * 100 + "%";
+      this.abEl.style.width = Math.max(0.4, ((b - ab.a) / d) * 100) + "%";
+      this.abEl.hidden = false;
+    } else this.abEl.hidden = true;
+    this.chapEl.hidden = !ch.length;
+  }
+
+  introMarks() { return this.o.marks && this.media && this.media.seriesKey ? this.o.marks.intro(this.media.seriesKey) : null; }
+  setIntro(patch) {
+    if (!this.o.marks || !this.media || !this.media.seriesKey) return;
+    this.o.marks.setIntro(this.media.seriesKey, patch);
+    if (patch && patch.end) this.flash("next", "Intro end saved for " + (this.media.seriesLabel || "this series"), 1800);
+    else if (patch && patch.start != null) this.flash("next", "Intro start saved", 1500);
+    else this.flash("next", "Intro marks cleared", 1500);
+  }
+  skipIntro() {
+    const t = introSkipTarget(this.introMarks(), this.time);
+    if (t != null) { this.seekTo(t); this.flash("next", "Skipped intro"); }
+    this.skipBtn.hidden = true;
+  }
+
+  // Called on every timeupdate: A-B loop, intro, sleep timer, chapter label, watch time.
+  tickExtras() {
+    const t = this.time;
+    const back = abLoopTarget(this.ab, t);
+    if (back != null && !this.v.paused) this.seekTo(back);
+    const intro = introSkipTarget(this.introMarks(), t);
+    if (intro != null && this.prefs.get("autoSkipIntro") && !this._introDone && !this.v.paused) { this._introDone = true; this.seekTo(intro); this.flash("next", "Skipped intro (auto)"); }
+    this.skipBtn.hidden = intro == null || this.mini;
+    if (this.sleep && this.sleep.at) this.tickSleep();
+    const ch = this.chapters;
+    if (ch.length) {
+      const i = chapterIndex(ch, t);
+      const label = i >= 0 ? ch[i].title : "";
+      if (this.chapEl.textContent !== label) this.chapEl.textContent = label ? "• " + label : "Chapters";
+    }
+    // Watch time (wall clock while actually playing).
+    if (!this.v.paused && !this.v.seeking) {
+      const now = performance.now();
+      const dt = (now - (this._wall || now)) / 1000;
+      this._wall = now;
+      if (dt > 0 && dt < 3) { this._watchAcc = (this._watchAcc || 0) + dt; if (this._watchAcc >= 20) this.flushWatch(); }
+    }
+  }
+  flushWatch() {
+    if (this._watchAcc > 0 && this.o.onWatch) this.o.onWatch(this._watchAcc);
+    this._watchAcc = 0;
+    this._wall = performance.now();
+  }
+
+  /* --------------------------------------------------------- sleep */
+
+  setSleep(min) {
+    clearInterval(this._sleepFade);
+    if (this._sleepVol != null) { this.v.volume = this._sleepVol; this._sleepVol = null; }
+    if (min === "end") this.sleep = { endOfVideo: true };
+    else this.sleep = min ? { at: Date.now() + min * 60000 } : null;
+    this.flash("sleep", this.sleep ? "Sleep timer: " + sleepLabel(this.sleep) : "Sleep timer off", 1500);
+  }
+  tickSleep() {
+    const left = this.sleep.at - Date.now();
+    if (left > 8000 || this._sleepFade) return;
+    // Fade out over the last 8 seconds, then pause and restore the volume.
+    this._sleepVol = this.v.volume;
+    const start = this.v.volume;
+    this._sleepFade = setInterval(() => {
+      const l = this.sleep ? this.sleep.at - Date.now() : 0;
+      if (l <= 0) {
+        clearInterval(this._sleepFade); this._sleepFade = null;
+        this.pause(); this.v.volume = this._sleepVol; this._sleepVol = null; this.sleep = null;
+        this.flash("sleep", "Sleep timer: paused", 2500);
+        return;
+      }
+      this.v.volume = start * (l / 8000);
+    }, 200);
+  }
+
+  /* ---------------------------------------------- picture & sound */
+
+  applyAdj() {
+    const a = this.adj, v = this.v;
+    if (!v) return;
+    v.style.filter = filterCSS(a);
+    v.style.transform = transformCSS(a);
+    v.style.objectFit = a.fill ? "cover" : "contain";
+  }
+  setAdj(patch, quiet = false) {
+    this.adj = { ...this.adj, ...patch };
+    this.applyAdj();
+    if (!quiet) this.saveAdj();
+  }
+  saveAdj() { const { brightness, contrast, saturate, hue } = this.adj; this.prefs.set("adj", { brightness, contrast, saturate, hue }); }
+  resetAdj() { this.adj = { ...ADJ_DEFAULTS }; this.applyAdj(); this.saveAdj(); this.flash("tune", "Picture reset"); }
+
+  // Audio boost / night mode need CORS-clean media (see fx.js).
+  canProcessAudio() { return !!(this.fx && this.media && this.media.cors && this.v.crossOrigin === "anonymous"); }
+  setBoost(g) { this.boost = clamp(g, 1, 3); this.applyAudio(true); }
+  setNight(on) { this.night = !!on; this.prefs.set("night", this.night); this.applyAudio(true); }
+  applyAudio(loud = false) {
+    if (!this.canProcessAudio()) { if (loud && (this.boost > 1 || this.night)) this.flash("warning", "This video's host doesn't allow sound processing. Download it (or use your own copy) to boost it.", 4000); return; }
+    try { this.fx.set({ gain: this.boost, night: this.night }); } catch {}
+    if (loud) this.flash("volume", (this.night ? "Night mode · " : "") + "Volume boost " + Math.round(this.boost * 100) + "%");
   }
 
   /* -------------------------------------------------------- subtitles */
@@ -368,11 +736,15 @@ export class Player {
       this.flash("warning", s.failHint || ("Couldn't load subtitles: " + (e.message || e)), 5000);
     }
   }
+  toggleSubs() {
+    if (this.subIndex >= 0) this.selectSub(-1);
+    else if (this.media && this.media.subs && this.media.subs.length) { const want = this.prefs.get("subLang"); const i = this.media.subs.findIndex((s) => s.lang === want); this.selectSub(i >= 0 ? i : 0); }
+    else this.flash("subtitles", "No subtitles — use Subtitles → Load subtitle file…", 2200);
+  }
 
-  async loadSubFile() {
-    const files = await pickFiles({ accept: ".srt,.vtt,.ass,.ssa,text/vtt", multiple: false });
-    if (!files.length) return;
-    const f = files[0];
+  async loadSubFile(file) {
+    let f = file;
+    if (!f) { const files = await pickFiles({ accept: ".srt,.vtt,.ass,.ssa,text/vtt", multiple: false }); if (!files.length) return; f = files[0]; }
     try {
       const text = await f.text();
       const cues = parseSubtitles(text, f.name);
@@ -388,6 +760,7 @@ export class Player {
 
   setSubDelay(d) {
     this.subDelay = Math.round(d * 10) / 10;
+    if (this.o.marks && this.media) this.o.marks.setSubDelay(this.media.key, this.subDelay);
     this.syncNativeTrack();
     this.updateCues();
     this.flash("subtitles", "Subtitle offset " + (this.subDelay > 0 ? "+" : "") + this.subDelay.toFixed(1) + "s");
@@ -450,8 +823,10 @@ export class Player {
     this.subsEl.hidden = pip;
   }
   applySubStyle() {
-    const size = this.prefs.get("subSize"), bg = this.prefs.get("subBg"), color = this.prefs.get("subColor");
-    this.el.dataset.subSize = size; this.el.dataset.subBg = bg; this.el.dataset.subColor = color;
+    const size = this.prefs.get("subSize"), bg = this.prefs.get("subBg"), color = this.prefs.get("subColor"), pos = this.prefs.get("subPos") || "bottom";
+    this.el.dataset.subSize = size; this.el.dataset.subBg = bg; this.el.dataset.subColor = color; this.el.dataset.subPos = pos;
+    this.el.style.setProperty("--sub-scale", String(SUB_SCALE[size] || 1));
+    this.el.style.setProperty("--sub-color", (SUB_COLORS[color] || SUB_COLORS.white)[1]);
   }
 
   /* ------------------------------------------------------ panel menus */
@@ -461,27 +836,52 @@ export class Player {
     if (!this.media) return;
     if (fromButton && !this.panel.hidden && this.panelPage === page) { this.closePanel(); return; }
     const refresh = !this.panel.hidden && this.panelPage === page;
+    const focusedIdx = refresh ? [...this.panel.querySelectorAll(FOCUSABLE)].indexOf(document.activeElement) : -1;
     this.panelPage = page;
+    this.panelBack = "root";
     const P = this.panel;
-    const head = (title, back = "root") => h("div.vp-ph", btn("back", "Back", () => this.openPanel(back), "sm"), h("span", title));
+    const head = (title, back = "root") => { this.panelBack = back; return h("div.vp-ph", btn("back", "Back", () => this.openPanel(back), "sm"), h("span", title)); };
     const row = (label, value, onclick, opts = {}) => h("button.vp-row" + (opts.on ? ".on" : ""), { type: "button", role: opts.radio ? "menuitemradio" : "menuitem", "aria-checked": opts.radio ? String(!!opts.on) : null, onclick },
       opts.radio ? h("span.vp-check", { html: opts.on ? vicon("check") : "" }) : (opts.icon ? vi(opts.icon) : null),
       h("span.grow", label), value != null ? h("span.vp-val", value) : null, opts.more ? vi("chevron") : null);
+    const slider = (label, min, max, step, value, fmtV, oninput) => {
+      const out = h("span.vp-val", fmtV(value));
+      const r = h("input.range.vp-range", { type: "range", min: String(min), max: String(max), step: String(step), value: String(value), "aria-label": label });
+      r.addEventListener("input", () => { out.textContent = fmtV(+r.value); oninput(+r.value); r.style.setProperty("--pct", ((+r.value - min) / (max - min)) * 100 + "%"); });
+      r.style.setProperty("--pct", ((value - min) / (max - min)) * 100 + "%");
+      return h("label.vp-slider", h("span.vp-sl-top", h("span.grow", label), out), r);
+    };
+    const sec = (t) => h("div.vp-sec", t);
     let body = [];
     const m = this.media;
     const v = this.v;
+    const pct = (x) => Math.round(x * 100) + "%";
     if (page === "root") {
+      const intro = this.introMarks();
       body = [
         row("Speed", v.playbackRate === 1 ? "Normal" : v.playbackRate + "×", () => this.openPanel("speed"), { icon: "speed", more: true }),
         m.qualities.length > 1 ? row("Quality", m.qualities[this.qi].label, () => this.openPanel("quality"), { icon: "hd", more: true }) : null,
         row("Subtitles", this.subIndex >= 0 ? m.subs[this.subIndex].label : "Off", () => this.openPanel("subs"), { icon: "subtitles", more: true }),
-        row("Subtitle style", SUB_SIZES[this.prefs.get("subSize")], () => this.openPanel("substyle"), { icon: "tune", more: true }),
+        row("Subtitle style", SUB_SIZES[this.prefs.get("subSize")], () => this.openPanel("substyle"), { icon: "textsize", more: true }),
         row("Audio track", m.audio && m.audio.length > 1 ? (m.audio.find((a) => a.on) || m.audio[0]).label : (this.nativeAudio().length > 1 ? "Choose" : "Default"), () => this.openPanel("audio"), { icon: "audiotrack", more: true }),
-        row("Loop", v.loop ? "On" : "Off", () => { v.loop = !v.loop; this.flash("repeat", v.loop ? "Loop on" : "Loop off"); this.openPanel("root"); }, { icon: "repeat" }),
-        this.shotBtn.offsetParent === null ? row("Screenshot", null, () => { this.closePanel(); this.screenshot(); }, { icon: "camera" }) : null,
+        row("Sound: boost & night mode", (this.night ? "Night · " : "") + pct(this.boost), () => this.openPanel("sound"), { icon: "equalizer", more: true }),
+        row("Picture", isDefaultAdj(this.adj) ? "Normal" : "Adjusted", () => this.openPanel("picture"), { icon: "tune", more: true }),
+        row("Chapters & markers", this.chapters.length ? String(this.chapters.length) : "Add", () => this.openPanel("chapters"), { icon: "bookmark", more: true }),
+        row("A–B loop", this.ab ? (this.ab.b != null ? `${fmt.time(this.ab.a)}–${fmt.time(this.ab.b)}` : "A set") : "Off", () => this.openPanel("ab"), { icon: "repeatOne", more: true }),
+        m.seriesKey ? row("Skip intro", intro && intro.end ? "until " + fmt.time(intro.end) : "Not set", () => this.openPanel("intro"), { icon: "next", more: true }) : null,
+        row("Sleep timer", sleepLabel(this.sleep), () => this.openPanel("sleep"), { icon: "sleep", more: true }),
+        row("Loop video", v.loop ? "On" : "Off", () => { v.loop = !v.loop; this.flash("repeat", v.loop ? "Loop on" : "Loop off"); this.openPanel("root"); }, { icon: "repeat" }),
+        row("Screenshot", null, () => { this.closePanel(); this.screenshot(); }, { icon: "camera" }),
+        this.o.onShare ? row("Share at " + fmt.time(this.time), null, () => { this.closePanel(); this.o.onShare(this.time); }, { icon: "share" }) : null,
+        this.o.onDownload && m.downloadable ? row("Download for offline", null, () => { this.closePanel(); this.o.onDownload(); }, { icon: "download" }) : null,
+        !this.castBtn.hidden ? row("Cast to a TV", null, () => { this.closePanel(); this.cast(); }, { icon: "cast" }) : null,
+        !IS_TOUCH ? row("Keyboard shortcuts", "?", () => { this.closePanel(); shortcutsHelp(); }, { icon: "keyboard" }) : null,
       ];
     } else if (page === "speed") {
-      body = [head("Playback speed"), ...SPEEDS.map((s) => row(s === 1 ? "Normal" : s + "×", null, () => { this.setSpeed(s); this.openPanel("speed"); }, { radio: true, on: Math.abs(v.playbackRate - s) < 0.01 }))];
+      body = [head("Playback speed"),
+        slider("Custom speed", 0.25, 4, 0.05, v.playbackRate, (x) => x.toFixed(2) + "×", (x) => { v.playbackRate = clampSpeed(x); }),
+        ...SPEEDS.map((s) => row(s === 1 ? "Normal" : s + "×", null, () => { this.setSpeed(s); this.openPanel("speed"); }, { radio: true, on: Math.abs(v.playbackRate - s) < 0.01 })),
+        row("Use this speed by default", null, () => { this.prefs.set("speed", v.playbackRate); this.flash("speed", "Default speed " + v.playbackRate + "×"); }, { icon: "check" })];
     } else if (page === "quality") {
       body = [head("Quality"), ...m.qualities.map((q, i) => row(q.label, q.size ? fmt.bytes(q.size) : null, () => { this.closePanel(); this.setQuality(i); }, { radio: true, on: i === this.qi }))];
     } else if (page === "subs") {
@@ -490,18 +890,22 @@ export class Player {
         head("Subtitles"),
         row("Off", null, () => { this.selectSub(-1); this.openPanel("subs"); }, { radio: true, on: this.subIndex < 0 }),
         ...subs.map((s, i) => row(s.label, null, () => { this.selectSub(i); this.openPanel("subs"); }, { radio: true, on: i === this.subIndex })),
-        row("Load subtitle file…", null, () => { this.closePanel(); this.loadSubFile(); }, { icon: "upload" }),
+        row("Load subtitle file…", ".srt .vtt .ass", () => { this.closePanel(); this.loadSubFile(); }, { icon: "upload" }),
         h("div.vp-offset", h("span.grow", "Offset"),
-          h("button.btn.sm.ghost", { type: "button", onclick: () => this.setSubDelay(this.subDelay - 0.5), "aria-label": "Subtitles earlier" }, "−0.5s"),
+          h("button.btn.sm.ghost", { type: "button", onclick: () => this.setSubDelay(this.subDelay - 0.5), "aria-label": "Subtitles 0.5 s earlier" }, "−0.5"),
+          h("button.btn.sm.ghost", { type: "button", onclick: () => this.setSubDelay(this.subDelay - 0.1), "aria-label": "Subtitles 0.1 s earlier" }, "−0.1"),
           h("span.vp-val", (this.subDelay > 0 ? "+" : "") + this.subDelay.toFixed(1) + "s"),
-          h("button.btn.sm.ghost", { type: "button", onclick: () => this.setSubDelay(this.subDelay + 0.5), "aria-label": "Subtitles later" }, "+0.5s"),
+          h("button.btn.sm.ghost", { type: "button", onclick: () => this.setSubDelay(this.subDelay + 0.1), "aria-label": "Subtitles 0.1 s later" }, "+0.1"),
+          h("button.btn.sm.ghost", { type: "button", onclick: () => this.setSubDelay(this.subDelay + 0.5), "aria-label": "Subtitles 0.5 s later" }, "+0.5"),
           this.subDelay ? h("button.btn.sm.ghost", { type: "button", onclick: () => this.setSubDelay(0) }, "Reset") : null),
-        row("Subtitle style", null, () => this.openPanel("substyle"), { icon: "tune", more: true }),
+        row("Subtitle style", null, () => this.openPanel("substyle"), { icon: "textsize", more: true }),
         ...(m.subNote ? [h("p.vp-note", m.subNote)] : []),
       ];
     } else if (page === "substyle") {
-      const pick = (key, map, title) => [h("div.vp-sec", title), ...Object.entries(map).map(([k, l]) => row(l, null, () => { this.prefs.set(key, k); this.applySubStyle(); this.openPanel("substyle"); }, { radio: true, on: this.prefs.get(key) === k }))];
-      body = [head("Subtitle style"), ...pick("subSize", SUB_SIZES, "Size"), ...pick("subBg", SUB_BGS, "Background"), ...pick("subColor", SUB_COLORS, "Colour")];
+      const pick = (key, map, title, label = (x) => x) => [sec(title), ...Object.entries(map).map(([k, l]) => row(label(l), null, () => { this.prefs.set(key, k); this.applySubStyle(); this.openPanel("substyle"); }, { radio: true, on: (this.prefs.get(key) || "bottom") === k }))];
+      body = [head("Subtitle style"),
+        h("div.vp-subpreview", h("span.vp-cue", "The quick brown fox")),
+        ...pick("subSize", SUB_SIZES, "Size"), ...pick("subColor", SUB_COLORS, "Colour", (l) => l[0]), ...pick("subBg", SUB_BGS, "Background"), ...pick("subPos", SUB_POS, "Position")];
     } else if (page === "audio") {
       const native = this.nativeAudio();
       if (m.audio && m.audio.length > 1) {
@@ -511,11 +915,64 @@ export class Player {
       } else {
         body = [head("Audio track"), h("p.vp-note", m.audioNote || "This video has a single audio track, or your browser doesn't let web pages switch audio tracks (only Safari does). Videos from your Jellyfin server can switch tracks through the server.")];
       }
+    } else if (page === "sound") {
+      const ok = this.canProcessAudio();
+      body = [head("Sound"),
+        ok ? null : h("p.vp-note", "This video's host doesn't allow web pages to process its sound, so boost and night mode can't work here. They work for your own videos, downloads, Wikimedia Commons, NASA, PeerTube and Jellyfin."),
+        slider("Volume boost", 1, 3, 0.05, this.boost, pct, (x) => { this.boost = x; this.applyAudio(); }),
+        row("Night mode", this.night ? "On" : "Off", () => { this.setNight(!this.night); this.openPanel("sound"); }, { icon: "moon" }),
+        h("p.vp-note", "Night mode evens out the volume: quiet dialogue gets louder, explosions quieter."),
+        row("Reset", null, () => { this.boost = 1; this.setNight(false); this.openPanel("sound"); }, { icon: "refresh" })].filter(Boolean);
+    } else if (page === "picture") {
+      const a = this.adj;
+      body = [head("Picture"),
+        slider("Brightness", 0.3, 1.8, 0.05, a.brightness, pct, (x) => this.setAdj({ brightness: x })),
+        slider("Contrast", 0.5, 2, 0.05, a.contrast, pct, (x) => this.setAdj({ contrast: x })),
+        slider("Saturation", 0, 2.5, 0.05, a.saturate, pct, (x) => this.setAdj({ saturate: x })),
+        slider("Hue", -180, 180, 5, a.hue, (x) => Math.round(x) + "°", (x) => this.setAdj({ hue: x })),
+        slider("Zoom", 1, 3, 0.05, a.zoom, pct, (x) => this.setAdj({ zoom: x }, true)),
+        row("Fill the screen (crop)", a.fill ? "On" : "Off", () => { this.setAdj({ fill: !a.fill }, true); this.openPanel("picture"); }, { icon: "fullscreen" }),
+        row("Rotate 90°", a.rotate ? a.rotate + "°" : "0°", () => { this.setAdj({ rotate: (a.rotate + 90) % 360 }, true); this.openPanel("picture"); }, { icon: "refresh" }),
+        row("Flip horizontally", a.flipH ? "On" : "Off", () => { this.setAdj({ flipH: !a.flipH }, true); this.openPanel("picture"); }, { icon: "flip" }),
+        row("Flip vertically", a.flipV ? "On" : "Off", () => { this.setAdj({ flipV: !a.flipV }, true); this.openPanel("picture"); }, { icon: "flip" }),
+        row("Reset picture", null, () => { this.resetAdj(); this.openPanel("picture"); }, { icon: "refresh" })];
+    } else if (page === "chapters") {
+      const ch = this.chapters;
+      const cur = chapterIndex(ch, this.time);
+      body = [head("Chapters & markers"),
+        ...ch.map((c, i) => h("div.vp-chrow" + (i === cur ? ".on" : ""),
+          h("button.vp-row", { type: "button", onclick: () => { this.seekTo(c.start); this.closePanel(); } }, vi(c.marker ? "bookmark" : "movie"), h("span.grow", c.title), h("span.vp-val", fmt.time(c.start))),
+          c.marker ? btn("close", "Delete marker", () => { this.o.marks.removeMarker(m.key, c.start); this.drawTicks(); this.openPanel("chapters"); }, "sm") : null)),
+        ch.length ? null : h("p.vp-note", "No chapters for this video. Add your own markers to jump back to favourite moments."),
+        this.o.marks ? row("Add marker at " + fmt.time(this.time), null, () => { this.addMarker(); this.openPanel("chapters"); }, { icon: "add" }) : null].filter(Boolean);
+    } else if (page === "ab") {
+      const ab = this.ab;
+      body = [head("A–B loop"),
+        h("p.vp-note", "Repeat a section: set the start (A) and the end (B). Key: b."),
+        row("Set A (start) here", ab && ab.a != null ? fmt.time(ab.a) : null, () => { this.ab = { a: this.time, b: ab && ab.b > this.time ? ab.b : null }; this.drawTicks(); this.openPanel("ab"); }, { icon: "flag" }),
+        row("Set B (end) here", ab && ab.b != null ? fmt.time(ab.b) : null, () => { if (!ab || ab.a == null || this.time <= ab.a) { this.flash("warning", "Set A first, then B later in the video.", 2000); return; } this.ab = { a: ab.a, b: this.time }; this.drawTicks(); this.openPanel("ab"); }, { icon: "flag" }),
+        ab ? row("Clear loop", null, () => { this.ab = null; this.drawTicks(); this.openPanel("ab"); }, { icon: "close" }) : null].filter(Boolean);
+    } else if (page === "intro") {
+      const im = this.introMarks() || {};
+      body = [head("Skip intro"),
+        h("p.vp-note", `Mark where the opening titles end once; every episode of ${m.seriesLabel || "this series"} then shows a “Skip intro” button.`),
+        row("Intro starts here", im.start ? fmt.time(im.start) : "0:00", () => { this.setIntro({ start: this.time }); this.openPanel("intro"); }, { icon: "flag" }),
+        row("Intro ends here", im.end ? fmt.time(im.end) : "Not set", () => { this.setIntro({ end: this.time }); this.openPanel("intro"); }, { icon: "flag" }),
+        row("Skip automatically", this.prefs.get("autoSkipIntro") ? "On" : "Off", () => { this.prefs.set("autoSkipIntro", !this.prefs.get("autoSkipIntro")); this.openPanel("intro"); }, { icon: "next" }),
+        im.end || im.start ? row("Clear intro marks", null, () => { this.setIntro(null); this.openPanel("intro"); }, { icon: "close" }) : null].filter(Boolean);
+    } else if (page === "sleep") {
+      body = [head("Sleep timer"),
+        row("Off", null, () => { this.setSleep(0); this.openPanel("sleep"); }, { radio: true, on: !this.sleep }),
+        ...SLEEP_CHOICES.map((n) => row(n + " minutes", null, () => { this.setSleep(n); this.openPanel("sleep"); }, { radio: true, on: false })),
+        row("End of this video", null, () => { this.setSleep("end"); this.openPanel("sleep"); }, { radio: true, on: !!(this.sleep && this.sleep.endOfVideo) }),
+        this.sleep ? h("p.vp-note", "Now: " + sleepLabel(this.sleep) + ". The sound fades out before pausing.") : null].filter(Boolean);
     }
     P.replaceChildren(...body.filter(Boolean));
     P.hidden = false;
     this.el.classList.add("panel-open");
-    if (!refresh) { const f = P.querySelector(".vp-row.on, .vp-row, button"); f && f.focus({ preventScroll: true }); }
+    const list = [...P.querySelectorAll(FOCUSABLE)];
+    if (refresh && focusedIdx >= 0 && list[focusedIdx]) list[focusedIdx].focus({ preventScroll: true });
+    else if (!refresh) { const f = P.querySelector(".vp-row.on, .vp-row, button"); f && f.focus({ preventScroll: true }); }
   }
   closePanel() { if (this.panel.hidden) return; this._panelClosedAt = Date.now(); this.panel.hidden = true; this.panelPage = ""; this.el.classList.remove("panel-open"); this.poke(); }
   nativeAudio() { const a = this.v.audioTracks; return a ? Array.from(a) : []; }
@@ -526,6 +983,7 @@ export class Player {
     const v = this.v;
     const playing = !v.paused && !v.ended;
     this.playBtn.innerHTML = vicon(v.ended ? "repeat" : playing ? "pause" : "play");
+    this.miniPlay.innerHTML = vicon(playing ? "pause" : "play");
     this.playBtn.title = playing ? "Pause (k)" : "Play (k)";
     this.playBtn.setAttribute("aria-label", playing ? "Pause" : "Play");
     this.muteBtn.innerHTML = vicon(v.muted || v.volume === 0 ? "volumeOff" : "volume");
@@ -564,37 +1022,34 @@ export class Player {
     this.mediaSessionPosition();
   }
 
-  showTip(f, e) {
+  showTip(f) {
     const d = this.duration;
     if (!d) return;
     const t = f * d;
     this.hoverTime.textContent = fmt.time(t);
+    const ch = this.chapters;
+    const ci = chapterIndex(ch, t);
+    this.hoverChap.textContent = ci >= 0 ? ch[ci].title : "";
+    this.hoverChap.hidden = ci < 0;
     const r = this.seek.getBoundingClientRect();
     const w = this.tip.offsetWidth || 60;
     this.tip.style.left = clamp(f * r.width, w / 2, r.width - w / 2) + "px";
     this.tip.classList.add("on");
-    if (this.preview) this.previewSeek(t);
+    if (this.preview) this.preview.show(t, this.hoverCanvas);
   }
+  // Seek-bar thumbnails from a hidden low-quality copy (not for transcoded streams).
   setupPreview() {
-    if (this.preview) { this.preview.removeAttribute("src"); this.preview.load(); this.preview = null; }
-    this.tip.classList.toggle("has-prev", !!(this.media && this.media.local));
-    if (!this.media || !this.media.local) return;
-    const pv = this.preview = h("video", { muted: true, preload: "auto", playsInline: true });
-    pv.src = this.media.qualities[0].url;
-    const ctx = this.hoverCanvas.getContext("2d");
-    pv.addEventListener("seeked", () => {
-      try {
-        const c = this.hoverCanvas, ar = pv.videoWidth / pv.videoHeight || 16 / 9;
-        c.height = Math.round(c.width / ar);
-        ctx.drawImage(pv, 0, 0, c.width, c.height);
-      } catch {}
-      if (this._pendingPrev != null) { const t = this._pendingPrev; this._pendingPrev = null; pv.currentTime = t; } else this._prevBusy = false;
-    });
-    this.previewSeek = (t) => {
-      if (this._prevBusy) { this._pendingPrev = t; return; }
-      this._prevBusy = true;
-      try { pv.currentTime = t; } catch { this._prevBusy = false; }
-    };
+    if (this.preview) { this.preview.destroy(); this.preview = null; }
+    const m = this.media;
+    const ok = m && this.prefs.get("seekPreview") && !device.lowEnd && !(device.tenFoot && !m.local);
+    const q = m && m.qualities[this.qi];
+    const usable = (x) => x && x.kind !== "restart" && !x.transcode && x.url && !/\.m3u8/i.test(x.url);
+    let url = m && m.previewUrl;
+    if (!url && m) { const low = m.qualities.filter(usable).sort((a, b) => (a.height || 9999) - (b.height || 9999))[0]; url = low && low.url; }
+    const can = ok && url && usable(q);
+    this.tip.classList.toggle("has-prev", !!can);
+    if (!can) return;
+    this.preview = new SeekPreview(url, this.duration || m.duration, { crossOrigin: !!m.cors });
   }
 
   flash(iconName, text = "", ms = 900) {
@@ -612,11 +1067,26 @@ export class Player {
   poke() {
     this.el.classList.remove("idle", "hide-ui");
     clearTimeout(this._idleT);
+    // TV: controls hide sooner and come back on any D-pad press.
+    const wait = device.tenFoot ? 4000 : 2600;
     this._idleT = setTimeout(() => {
-      if (!this.v.paused && this.panel.hidden && !this.overControls && this.overlay.hidden) this.el.classList.add("idle");
-    }, 2600);
+      const focusIn = device.tenFoot && this.controls.contains(document.activeElement);
+      if (!this.v.paused && this.panel.hidden && !this.overControls && this.overlay.hidden && !focusIn) this.el.classList.add("idle");
+      if (focusIn && !this.v.paused && this.panel.hidden) { this.el.focus({ preventScroll: true }); this.el.classList.add("idle"); }
+    }, wait);
   }
   showControls() { this.el.classList.remove("idle", "hide-ui"); this.poke(); }
+
+  /* -------------------------------------------------------- mini mode */
+
+  setMini(on) {
+    this.mini = !!on;
+    this.el.classList.toggle("mini", this.mini);
+    this.closePanel();
+    if (this.mini) { this.el.removeAttribute("data-nav"); this.skipBtn.hidden = true; if (this.isFullscreen()) document.exitFullscreen().catch(() => {}); }
+    else this.el.dataset.nav = "capture";
+    this.updateButtons();
+  }
 
   /* ------------------------------------------------------- overlays */
 
@@ -673,6 +1143,16 @@ export class Player {
     if (!this.media || !v.error || !v.getAttribute("src")) return;
     const code = v.error.code;
     const at = this._pendingAt || this.time; // keep the position across a failed load
+    // A host that doesn't actually send CORS headers: retry without crossOrigin
+    // (sound processing and screenshots are then unavailable for this video).
+    if (v.crossOrigin && (code === 2 || code === 4) && !this._corsRetry) {
+      this._corsRetry = true;
+      this.media.cors = false;
+      if (this.fx && this.fx.active) { this.fx.close(); this.makeVideo(); this.updateButtons(); }
+      this.tried.delete(this.qi);
+      this.setSource(this.qi, at, true);
+      return;
+    }
     if (this.media.onError) {
       const alt = this.media.onError(this.qi, code, this.tried);
       if (alt != null && alt >= 0 && !this.tried.has(alt)) { this.flash("hd", "Trying " + this.media.qualities[alt].label + "…", 2500); this.setSource(alt, at, true); return; }
@@ -731,19 +1211,48 @@ export class Player {
     this.o.onTheater && this.o.onTheater(on);
     this.updateButtons();
   }
+  // Cast: Remote Playback API (Chromecast on Android Chrome, AirPlay on Safari),
+  // else the Presentation API with this video's link (opens it on the screen).
+  async cast() {
+    const v = this.v;
+    const q = this.media && this.media.qualities[this.qi];
+    const local = q && /^blob:/.test(v.currentSrc || q.url || "");
+    try {
+      if (v.webkitShowPlaybackTargetPicker && !v.remote) { v.webkitShowPlaybackTargetPicker(); return; }
+      if (v.remote && v.remote.prompt && !local) {
+        if (v.disableRemotePlayback) v.disableRemotePlayback = false;
+        await v.remote.prompt();
+        return;
+      }
+      if (typeof window.PresentationRequest === "function" && this.media.castUrl) {
+        const req = new PresentationRequest([this.media.castUrl(this.time)]);
+        await req.start();
+        this.pause();
+        this.flash("cast", "Opened on the other screen", 2500);
+        return;
+      }
+      this.flash("warning", local ? "Your own files can't be cast from the browser. Use your browser's “Cast tab” instead." : "Casting isn't supported by this browser. Try Chrome or Safari, or your browser's own “Cast…” menu.", 4000);
+    } catch (e) {
+      if (e && e.name === "NotAllowedError") return; // user closed the picker
+      this.flash("warning", e && e.name === "NotFoundError" ? "No cast devices found on your network." : "Couldn't start casting: " + (e.message || e), 3500);
+    }
+  }
   async screenshot() {
     const v = this.v;
     if (!v.videoWidth) { this.flash("warning", "Nothing to capture yet.", 1500); return; }
     try {
       const c = document.createElement("canvas");
       c.width = v.videoWidth; c.height = v.videoHeight;
-      c.getContext("2d").drawImage(v, 0, 0);
+      const ctx = c.getContext("2d");
+      const f = filterCSS(this.adj);
+      if (f !== "none" && "filter" in ctx) ctx.filter = f;
+      ctx.drawImage(v, 0, 0);
       const blob = await new Promise((res, rej) => { try { c.toBlob((b) => b ? res(b) : rej(new Error("empty")), "image/png"); } catch (e) { rej(e); } });
       const name = (this.media.title || "video").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) + " " + fmt.time(this.time).replace(/:/g, "-") + ".png";
       downloadBlob(blob, name);
       this.flash("camera", "Screenshot saved");
     } catch (e) {
-      this.flash("warning", "This video's host doesn't allow screenshots from web pages (no CORS). Screenshots work for your own videos.", 4500);
+      this.flash("warning", "This video's host doesn't allow screenshots from web pages (no CORS). Screenshots work for your own videos, downloads, Commons, NASA and PeerTube.", 4500);
     }
   }
 
@@ -777,9 +1286,10 @@ export class Player {
 
   destroy() {
     if (this.destroyed) return;
+    this.flushWatch();
     this.destroyed = true;
     if (this.media && this.v.getAttribute("src")) this.o.onProgress && this.o.onProgress(this.time, this.duration, true, true);
-    clearInterval(this._countT); clearTimeout(this._idleT); clearTimeout(this._osdT); cancelAnimationFrame(this._raf);
+    clearInterval(this._countT); clearTimeout(this._idleT); clearTimeout(this._osdT); cancelAnimationFrame(this._raf); clearInterval(this._sleepFade);
     document.removeEventListener("fullscreenchange", this.onFs);
     document.removeEventListener("webkitfullscreenchange", this.onFs);
     if (this.isFullscreen()) { try { document.exitFullscreen(); } catch {} }
@@ -787,8 +1297,9 @@ export class Player {
     this.v.pause();
     this.v.removeAttribute("src");
     try { this.v.load(); } catch {}
-    if (this.preview) { this.preview.removeAttribute("src"); try { this.preview.load(); } catch {} }
-    keepAwake.want = false; keepAwake(false);
+    if (this.preview) this.preview.destroy();
+    if (this.fx) this.fx.close();
+    keepAwake(false, "video");
     if ("mediaSession" in navigator) {
       try { navigator.mediaSession.metadata = null; } catch {}
       for (const a of ["play", "pause", "stop", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) { try { navigator.mediaSession.setActionHandler(a, null); } catch {} }

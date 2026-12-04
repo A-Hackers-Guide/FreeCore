@@ -184,6 +184,9 @@ export class Jellyfin {
       playable: type !== "Series" && type !== "Season" && type !== "BoxSet" && type !== "Folder" && type !== "CollectionFolder",
     };
     if (full) {
+      c.chapters = (it.Chapters || []).map((ch, i) => ({ start: fromTicks(ch.StartPositionTicks), title: ch.Name || `Chapter ${i + 1}` }));
+      c.tags = it.Tags || [];
+      c.studios = (it.Studios || []).map((s) => s.Name).filter(Boolean);
       c.mediaSources = (it.MediaSources || []).map((ms) => ({
         id: ms.Id, container: ms.Container || "", name: ms.Name || "", size: ms.Size || 0, bitrate: ms.Bitrate || 0,
         streams: (ms.MediaStreams || []).map((s) => ({ index: s.Index, type: s.Type, codec: s.Codec || "", lang: s.Language || "", title: s.DisplayTitle || s.Title || s.Language || ("Track " + s.Index), isDefault: !!s.IsDefault, isText: s.IsTextSubtitleStream !== false && s.Type === "Subtitle" && !/pgs|dvd|dvb|vobsub/i.test(s.Codec || ""), external: !!s.IsExternal, height: s.Height || 0, width: s.Width || 0 })),

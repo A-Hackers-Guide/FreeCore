@@ -14,6 +14,12 @@ export const PREF_DEFAULTS = {
   muted: false,
   theater: false,
   subLang: "",         // last chosen subtitle language ("" = off)
+  subPos: "bottom",    // bottom | raised | top
+  autoSkipIntro: false,
+  miniPlayer: true,    // keep playing in a small player while browsing
+  seekPreview: true,   // thumbnails over the seek bar
+  gestures: true,      // phone swipes for volume / brightness, pinch to zoom
+  castFromStart: false,
 };
 
 const RESUME_MAX = 300, HISTORY_MAX = 300;
@@ -85,7 +91,119 @@ export function makeState(store, now = () => Date.now()) {
     toggle(item) { if (later.has(item.source, item.id)) { later.remove(item.source, item.id); return false; } later.add(item); return true; },
   };
 
-  return { prefs, resume, history, later };
+  // Thumbs up / down per item (key "source:id").
+  const ratings = {
+    all: () => store.get("ratings", {}),
+    get: (key) => ratings.all()[key] || 0,
+    set(key, v) { const all = ratings.all(); if (v) all[key] = v > 0 ? 1 : -1; else delete all[key]; store.set("ratings", all); return all[key] || 0; },
+    toggle(key, v) { return ratings.set(key, ratings.get(key) === v ? 0 : v); },
+  };
+
+  // Collections / playlists of item cards. Items: { source, id, ep?, title, poster, sub }
+  const itemKey = (it) => `${it.source}:${it.id}${it.ep ? "#" + it.ep : ""}`;
+  const playlists = {
+    list: () => store.get("playlists", []),
+    get: (id) => playlists.list().find((p) => p.id === id) || null,
+    save(l) { store.set("playlists", l); },
+    create(name, items = []) {
+      const p = { id: "pl" + now().toString(36) + Math.random().toString(36).slice(2, 6), name: String(name || "My collection").slice(0, 80), items, at: now(), updated: now() };
+      playlists.save([p, ...playlists.list()]);
+      return p;
+    },
+    update(id, fn) { const l = playlists.list(); const p = l.find((x) => x.id === id); if (!p) return null; fn(p); p.updated = now(); playlists.save(l); return p; },
+    rename(id, name) { return playlists.update(id, (p) => { p.name = String(name).slice(0, 80); }); },
+    remove(id) { playlists.save(playlists.list().filter((p) => p.id !== id)); },
+    itemKey,
+    has(id, it) { const p = playlists.get(id); return !!p && p.items.some((x) => itemKey(x) === itemKey(it)); },
+    add(id, it) { return playlists.update(id, (p) => { if (!p.items.some((x) => itemKey(x) === itemKey(it))) p.items.push({ source: it.source, id: it.id, ep: it.ep || "", title: it.title || "", poster: it.poster || "", sub: it.sub || "" }); }); },
+    removeAt(id, i) { return playlists.update(id, (p) => { p.items.splice(i, 1); }); },
+    move(id, from, to) { return playlists.update(id, (p) => { if (to < 0 || to >= p.items.length) return; const [x] = p.items.splice(from, 1); p.items.splice(to, 0, x); }); },
+  };
+
+  // Watch-time statistics: seconds per day and per source, finished count.
+  const dayKey = (t) => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+  const emptyStats = () => ({ days: {}, sources: {}, finished: 0, sessions: 0 });
+  const stats = {
+    raw: () => store.get("stats", null) || emptyStats(),
+    addWatch(source, sec) {
+      if (!(sec > 0) || sec > 600) return; // ignore jumps (seeks, clock changes)
+      const s = stats.raw();
+      const k = dayKey(now());
+      s.days[k] = Math.round(((s.days[k] || 0) + sec) * 10) / 10;
+      s.sources[source] = Math.round(((s.sources[source] || 0) + sec) * 10) / 10;
+      const ks = Object.keys(s.days).sort();
+      if (ks.length > 400) for (const d of ks.slice(0, ks.length - 400)) delete s.days[d];
+      store.set("stats", s);
+    },
+    addFinished() { const s = stats.raw(); s.finished = (s.finished || 0) + 1; store.set("stats", s); },
+    addSession() { const s = stats.raw(); s.sessions = (s.sessions || 0) + 1; store.set("stats", s); },
+    clear() { store.set("stats", emptyStats()); },
+    summary() {
+      const s = stats.raw();
+      const total = Object.values(s.days).reduce((a, b) => a + b, 0);
+      // streak: consecutive days up to today (or yesterday) with any watching
+      let streak = 0;
+      const d = new Date(now());
+      if (!s.days[dayKey(d.getTime())]) d.setDate(d.getDate() - 1);
+      while (s.days[dayKey(d.getTime())] > 0) { streak++; d.setDate(d.getDate() - 1); }
+      const last7 = [];
+      for (let i = 6; i >= 0; i--) { const x = new Date(now()); x.setDate(x.getDate() - i); const k = dayKey(x.getTime()); last7.push({ day: k, sec: s.days[k] || 0 }); }
+      return { total, sources: { ...s.sources }, finished: s.finished || 0, sessions: s.sessions || 0, streak, last7, days: Object.keys(s.days).length };
+    },
+  };
+
+  // Per-video and per-series marks: intro range, chapter markers, subtitle offset.
+  const marks = {
+    intro: (series) => (store.get("intro", {})[series] || null),
+    setIntro(series, patch) {
+      const all = store.get("intro", {});
+      const v = patch === null ? null : { ...(all[series] || {}), ...patch };
+      if (!v || (!(v.end > 0) && !(v.start > 0))) delete all[series]; else all[series] = v;
+      store.set("intro", all);
+      return all[series] || null;
+    },
+    markers: (key) => (store.get("markers", {})[key] || []),
+    addMarker(key, start, title) {
+      const all = store.get("markers", {});
+      const l = (all[key] || []).filter((m) => Math.abs(m.start - start) > 1);
+      l.push({ start: Math.round(start * 10) / 10, title: String(title || "").slice(0, 80) });
+      l.sort((a, b) => a.start - b.start);
+      all[key] = l;
+      store.set("markers", all);
+      return l;
+    },
+    removeMarker(key, start) {
+      const all = store.get("markers", {});
+      all[key] = (all[key] || []).filter((m) => m.start !== start);
+      if (!all[key].length) delete all[key];
+      store.set("markers", all);
+      return all[key] || [];
+    },
+    subDelay: (key) => (store.get("subDelay", {})[key] || 0),
+    setSubDelay(key, d) { const all = store.get("subDelay", {}); if (d) all[key] = d; else delete all[key]; store.set("subDelay", all); },
+  };
+
+  const finishedMap = () => store.get("watched", {});
+  return { prefs, resume, history, later, ratings, playlists, stats, marks, finishedMap };
+}
+
+// Profiles: each profile keeps its own lists/history/ratings under a key
+// prefix; the first ("main") profile uses the original keys so existing data
+// stays where it was. Preferences stay shared per device.
+export const MAIN_PROFILE = "main";
+export function scopedStore(store, profileId) {
+  if (!profileId || profileId === MAIN_PROFILE) return store;
+  const p = "p." + profileId + ".";
+  return {
+    get: (k, d) => store.get(k.startsWith("pref.") ? k : p + k, d),
+    set: (k, v) => store.set(k.startsWith("pref.") ? k : p + k, v),
+    remove: (k) => store.remove && store.remove(k.startsWith("pref.") ? k : p + k),
+    on: (k, f) => store.on && store.on(k.startsWith("pref.") ? k : p + k, f),
+  };
+}
+export function profileKeys(allKeys, profileId) {
+  const p = "p." + profileId + ".";
+  return allKeys.filter((k) => k.startsWith(p));
 }
 
 // Picks a quality index from [{ height, size, rank }] (best first) for a preference.

@@ -1,13 +1,51 @@
-// Shared app state for FreeVideo pages: stores, the Jellyfin connection, helpers.
+// Shared app state for FreeVideo pages: stores, profiles, the Jellyfin
+// connection, cached source calls and helpers.
 import { makeStore, uid, cached, shareOrCopy } from "../core/core.js";
-import { makeState } from "./state.js";
+import { makeState, scopedStore, MAIN_PROFILE } from "./state.js";
 import { Jellyfin } from "./sources/jellyfin.js";
 import * as archive from "./sources/archive.js";
 import * as nasa from "./sources/nasa.js";
+import * as commons from "./sources/commons.js";
+import * as peertube from "./sources/peertube.js";
+import { kidsAllowed, kidsArchiveQuery, KIDS_PEERTUBE_CATEGORIES } from "./recs.js";
 
 export const store = makeStore("freevideo");
-export const S = makeState(store);
+
+/* ------------------------------------------------------------- profiles */
+
+// { id, name, color, kids, pin?, allowLocal? } — "main" uses the original keys.
+const COLORS = ["#7a4dff", "#e0405e", "#0ea5e9", "#16a34a", "#f29d38", "#eab308", "#64748b"];
+export const profiles = {
+  list() { const l = store.get("profiles", null); return l && l.length ? l : [{ id: MAIN_PROFILE, name: "Me", color: COLORS[0], kids: false }]; },
+  save(l) { store.set("profiles", l); },
+  current() { const id = store.get("profile", MAIN_PROFILE); const l = profiles.list(); return l.find((p) => p.id === id) || l[0]; },
+  add({ name, kids = false }) {
+    const l = profiles.list();
+    const p = { id: "u" + uid(), name: String(name || "Viewer").slice(0, 30), color: COLORS[l.length % COLORS.length], kids: !!kids };
+    profiles.save([...l, p]);
+    return p;
+  },
+  update(id, patch) { profiles.save(profiles.list().map((p) => (p.id === id ? { ...p, ...patch } : p))); if (id === profiles.current().id) bindProfile(); },
+  remove(id) {
+    if (id === MAIN_PROFILE) return;
+    profiles.save(profiles.list().filter((p) => p.id !== id));
+    try { Object.keys(localStorage).filter((k) => k.startsWith(`freevideo.p.${id}.`)).forEach((k) => localStorage.removeItem(k)); } catch {}
+    if (store.get("profile", MAIN_PROFILE) === id) profiles.switchTo(MAIN_PROFILE);
+  },
+  // "fv:profile-leave" lets the app stop the player while the old profile is
+  // still bound (so its progress is saved to the right profile).
+  switchTo(id) { dispatchEvent(new CustomEvent("fv:profile-leave")); store.set("profile", id); bindProfile(); dispatchEvent(new CustomEvent("fv:profile", { detail: profiles.current() })); },
+};
+// A soft lock for leaving a Kids profile (not security: it keeps little hands out).
+export const pinHash = (pin) => { let h = 5381; for (const c of String(pin)) h = ((h << 5) + h + c.charCodeAt(0)) | 0; return "h" + (h >>> 0).toString(36); };
+
+// S: the current profile's state. Mutated in place on profile switch so every
+// module that imported it sees the new profile.
+export const S = {};
+function bindProfile() { Object.assign(S, makeState(scopedStore(store, profiles.current().id))); }
+bindProfile();
 export const prefs = S.prefs;
+export const isKids = () => !!profiles.current().kids;
 
 export const deviceId = store.get("deviceId") || (() => { const id = "fv-" + uid() + uid(); store.set("deviceId", id); return id; })();
 
@@ -29,31 +67,48 @@ export async function jfDisconnect() {
   jfClient = null;
   try { Object.keys(sessionStorage).filter((k) => k.startsWith("fc.cache.jf.")).forEach((k) => sessionStorage.removeItem(k)); } catch {}
 }
+// Kids profiles only see the server when the parent allowed it.
+export const jfVisible = () => !!jf() && (!isKids() || !!profiles.current().allowServer);
 
 /* -------------------------------------------------------- cached calls */
 
 const MIN = 60 * 1000;
-export const archiveSearch = (opts) => cached("fv.ia." + JSON.stringify(opts), 30 * MIN, () => archive.search(opts));
+const kidsFilter = (res) => (isKids() && res && res.items ? { ...res, items: res.items.filter((c) => kidsAllowed(c)) } : res);
+export const archiveSearch = (opts) => {
+  const o = isKids() ? { ...opts, extra: [opts.extra, kidsArchiveQuery()].filter(Boolean).join(" AND ") } : opts;
+  return cached("fv.ia." + JSON.stringify(o), 30 * MIN, () => archive.search(o)).then(kidsFilter);
+};
 export const nasaSearch = (opts) => cached("fv.nasa." + JSON.stringify(opts), 30 * MIN, () => nasa.search(opts));
+export const commonsSearch = (opts) => cached("fv.wc." + JSON.stringify(opts), 30 * MIN, () => commons.search(opts)).then(kidsFilter);
+export const peertubeSearch = (opts) => {
+  const o = isKids() ? { ...opts, categories: KIDS_PEERTUBE_CATEGORIES } : opts;
+  return cached("fv.pt." + JSON.stringify(o), 20 * MIN, () => peertube.search(o)).then(kidsFilter);
+};
+// Curated Archive rows keep their hand-picked order.
+export const archiveCurated = (row, rows = 24) => (row.ids
+  ? archiveSearch({ ids: row.ids, rows: row.ids.length }).then((r) => ({ ...r, items: archive.orderByIds(r.items, row.ids) }))
+  : archiveSearch({ extra: row.query, collection: row.collection, rows }));
+
 const itemCache = new Map();
-export function archiveItem(id) {
-  if (!itemCache.has("a:" + id)) itemCache.set("a:" + id, archive.getItem(id).catch((e) => { itemCache.delete("a:" + id); throw e; }));
-  return itemCache.get("a:" + id);
-}
-export function nasaItem(id) {
-  if (!itemCache.has("n:" + id)) itemCache.set("n:" + id, nasa.getItem(id).catch((e) => { itemCache.delete("n:" + id); throw e; }));
-  return itemCache.get("n:" + id);
-}
+const once = (k, fn) => {
+  if (!itemCache.has(k)) itemCache.set(k, fn().catch((e) => { itemCache.delete(k); throw e; }));
+  return itemCache.get(k);
+};
+export const archiveItem = (id) => once("a:" + id, () => archive.getItem(id));
+export const nasaItem = (id) => once("n:" + id, () => nasa.getItem(id));
+export const commonsItem = (id) => once("c:" + id, () => commons.getItem(id));
+export const peertubeItem = (id) => once("p:" + id, () => peertube.getItem(id));
 
 /* ------------------------------------------------------------- helpers */
 
 export const appURL = (hashPath) => location.origin + location.pathname + "#" + hashPath;
-export function shareItem(source, id, title, ep) {
-  const path = `/watch/${source}/${encodeURIComponent(id)}` + (ep ? "?ep=" + encodeURIComponent(ep) : "");
-  return shareOrCopy({ title: title + " — FreeVideo", text: title, url: appURL(path) });
+export const watchPath = (source, id, ep, t) => `/watch/${source}/${encodeURIComponent(id)}` + ((ep || t) ? "?" + [ep ? "ep=" + encodeURIComponent(ep) : "", t ? "t=" + Math.floor(t) : ""].filter(Boolean).join("&") : "");
+export function shareItem(source, id, title, ep, t) {
+  return shareOrCopy({ title: title + " — FreeVideo", text: title + (t ? ` (from ${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")})` : ""), url: appURL(watchPath(source, id, ep, t)) });
 }
 export const watchHref = (source, id, ep, extra = "") => `#/watch/${source}/${encodeURIComponent(id)}` + (ep || extra ? "?" + [ep ? "ep=" + encodeURIComponent(ep) : "", extra].filter(Boolean).join("&") : "");
 export const resumeKey = (source, id, ep) => `${source}:${id}` + (ep ? "#" + ep : "");
 
-// The page that was open before the player (for its Close button).
-export const nav = { lastPage: "/", player: null, router: null };
+// The page that was open before the player (for its Close button), the
+// current player, and the mini-player state.
+export const nav = { lastPage: "/", player: null, router: null, mini: null };
