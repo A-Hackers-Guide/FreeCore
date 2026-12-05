@@ -62,7 +62,7 @@ export async function reviewMistakesPage(root) {
       },
       reportTitle: "Review done!",
       reportExtra: () => finished && h("p.muted", `${plural(finished.cleared, "problem type")} cleared. ${plural(finished.again, "type")} will come back on the schedule.`),
-      again: () => reviewMistakesPage(root), backHref: "#/spaced",
+      again: () => reviewMistakesPage(root), backHref: "#/",
     });
   }
   let finished = null;
@@ -112,7 +112,7 @@ export async function warmupPage(root) {
       onFinish: (r) => { res = store.recordWarmup({ correct: r.correct, total: r.results.length }); store.logEvent("warmups"); return false; },
       reportTitle: "Warm-up done!",
       reportExtra: () => res && h("p.warm-result", "🔥 ", h("b", String(res.streak)), res.streak === 1 ? " day streak" : " day streak", h("span.muted", ` · best ${res.best}`)),
-      again: () => warmupPage(root), backHref: "#/warmup",
+      again: () => warmupPage(root), backHref: "#/",
     });
   }
   return () => { if (sess) sess.stop(); };

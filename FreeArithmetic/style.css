@@ -259,7 +259,8 @@ pre.code { background: #0f172a; color: #e2e8f0; padding: 12px 14px; border-radiu
 .report-stars { font-size: 48px; letter-spacing: 6px; color: var(--line); }
 .report-stars .on { color: #facc15; text-shadow: 0 2px 0 #ca8a04; }
 .report-score { font-size: 1.15rem; }
-.review-list { text-align: left; display: grid; gap: 6px; }
+.review-list { text-align: left; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.review-list > * { min-width: 0; }
 .review { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .review summary { display: flex; gap: 8px; align-items: center; padding: 10px 12px; cursor: pointer; list-style: none; min-width: 0; }
 .review-mark { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: #fff; font-weight: 900; font-size: .8rem; flex: none; }

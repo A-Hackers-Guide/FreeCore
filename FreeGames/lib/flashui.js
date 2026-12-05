@@ -120,7 +120,7 @@ export function flashScreen(meta, q = {}, { onExit } = {}) {
     body.replaceChildren(h("section.card.gf-result", { "data-state": "result" },
       h("h2", title), h("div.g-statgrid", lines),
       res.newBest || best?.isNew ? h("p.gf-newbest", "New best!") : null,
-      h("div.row.wrap", btn(".btn.primary", { "data-act": "again", onclick: again }, "Play again"), btn(".btn", { onclick: setup }, "Change deck"), btn(".btn.ghost", { onclick: back }, "Back to games"))));
+      h("div.row.wrap", btn(".btn.primary", { "data-act": "again", onclick: again }, "Play again"), btn(".btn", { onclick: setup }, "Change deck"), btn(".btn.ghost", { onclick: () => { stop(); location.hash = "#/cat/study"; } }, "Back to games"))));
     say(title + ". " + rows.map(([k, v]) => `${k} ${v}`).join(", "));
   }
   const saveBest = (game, value) => {

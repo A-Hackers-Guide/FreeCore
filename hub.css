@@ -52,6 +52,8 @@
 .today-card header { display: flex; align-items: center; gap: 10px; }
 .today-card header h3 { flex: 1; font-size: calc(16px * var(--text-scale)); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .today-card header .app-icon { border-radius: 8px !important; flex: none; }
+.study-card header .app-icon { width: 26px; height: 26px; display: grid; place-items: center; background: var(--accent, #3d7be0); }
+.study-card header .app-icon svg { fill: #fff; }
 .today-card header .app-icon svg { width: 15px; height: 15px; }
 .today-card header a { color: var(--c, var(--accent)); font-weight: 700; text-decoration: none; }
 .today-list { display: grid; gap: 6px; }
