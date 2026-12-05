@@ -23,7 +23,8 @@ function freecoreSW({ name, version = 1, shell = [], core = true, runtime = [], 
   const VENDOR = "freecore-vendor";
   const CORE = core ? ["../core/core.js", "../core/core.css", "../core/icons.js", "../core/apps.js", "../core/device.js", "../core/install.js", "../core/spatial.js", "../core/suite.js", "../core/extras.js", "../core/links.js", "../core/pure.js", "../core/qr.js", "../core/messenger.js", "../core/intents.js", "../core/ocr.js", "../core/books-api.js", "../core/voice.js", "../core/voice-text.js", "../core/voice-worker.js", "../core/voice-picker.js", "../core/clean.js", "../core/study.js"] : [];
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const OLD = new RegExp("^" + esc(name) + "-v\\d+$");
+  // Versions are numbers locally and an 8-hex commit stamp on the deployed site ("-v53aa1f05").
+  const OLD = new RegExp("^" + esc(name) + "-v(?:\\d+|[0-9a-f]{8})$");
   // This app's own folder ("/FreeCore/FreeMusic/"), from where sw.js lives.
   const HOME = new URL("./", self.location.href).pathname;
   const isHomePage = (url) => url.origin === self.location.origin && (url.pathname === HOME || url.pathname === HOME + "index.html");
