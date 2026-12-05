@@ -851,6 +851,8 @@ body > .ab-bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + e
 .scan-hero { display: flex; gap: 16px; align-items: flex-start; }
 .scan-hero-ic { flex: none; width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
 .scan-hero-ic svg { width: 30px; height: 30px; }
+.scan-inline-ic { display: inline-flex; vertical-align: -0.2em; }
+.scan-inline-ic svg { width: 1.1em; height: 1.1em; fill: currentColor; }
 .scan-lang-row { gap: 8px; }
 .scan-sthumb img { width: 100%; height: 100%; object-fit: cover; }
 .scan-tips ul { margin: 8px 0 0; padding-left: 20px; line-height: 1.6; }

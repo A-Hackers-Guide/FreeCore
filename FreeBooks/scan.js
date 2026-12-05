@@ -551,7 +551,7 @@ async function startView() {
       h("div.scan-hero-ic", { html: icon("photo"), "aria-hidden": "true" }),
       h("div.grow.stack",
         h("p", "Photograph the pages of a printed book, or choose photos or a scanned PDF. FreeBooks finds each page, straightens it, reads the text and saves it as a book you can read, search, highlight and listen to."),
-        h("p.small.muted", h("span", { html: icon("shield"), style: "display:contents" }), " Everything happens on this device. Nothing is uploaded."),
+        h("p.small.muted", h("span.scan-inline-ic", { html: icon("shield") }), " Everything happens on this device. Nothing is uploaded."),
         h("div.row.wrap",
           btn("primary.scan-camera-btn", "photo", "Take photos", () => startNew({ camera: true, lang: lang.value })),
           btn("scan-files-btn", "upload", "Choose photos or PDF", () => startNew({ camera: false, lang: lang.value })),
