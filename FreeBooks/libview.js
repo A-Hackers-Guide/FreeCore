@@ -14,6 +14,7 @@ import { extractTags, highlightsHtml, bookHaystack, filterBooks, libraryCounts, 
 import { virtualGrid, VIRTUAL_MIN } from "./virtual.js";
 import { debounce } from "../core/core.js";
 import { editBookDialog, bulkMenu, libraryToolsMenu, coverDialog } from "./tools.js";
+import { cleanIf } from "../core/clean.js";
 
 // Library select mode (bulk actions); kept while you filter and sort.
 let selecting = false;
@@ -169,7 +170,7 @@ export async function libraryPage(q = {}) {
     const p = prog[b.id];
     return h("div.item.lib-row" + (selected.has(b.id) ? ".sel" : ""), { dataset: { bid: b.id } },
       h("a.thumb.cv", { href: b.downloaded ? readHref(b.id) : bookHref(b.id), "aria-label": b.title }, cover(b, { size: "mini" })),
-      h("a.meta", { href: b.downloaded ? readHref(b.id) : bookHref(b.id) }, h("span.title", b.title), h("span.sub", [b.author, b.status ? STATUS[b.status] : null, b.rating ? starsText(b.rating) : null, b.series ? `${b.series.name}${b.series.n ? " #" + b.series.n : ""}` : null, p ? Math.floor(p.pct * 100) + "%" : null, !b.downloaded ? "Not downloaded" : null].filter(Boolean).join(" · "))),
+      h("a.meta", { href: b.downloaded ? readHref(b.id) : bookHref(b.id) }, h("span.title", cleanIf(b.title)), h("span.sub", [cleanIf(b.author || ""), b.status ? STATUS[b.status] : null, b.rating ? starsText(b.rating) : null, b.series ? `${b.series.name}${b.series.n ? " #" + b.series.n : ""}` : null, p ? Math.floor(p.pct * 100) + "%" : null, !b.downloaded ? "Not downloaded" : null].filter(Boolean).join(" · "))),
       iconBtn("more", "Options", (e) => bookMenu(e, b, refresh)));
   };
   // A whole series as one tile: the next book to read, linking to the series page.

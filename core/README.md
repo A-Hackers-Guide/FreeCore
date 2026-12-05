@@ -616,6 +616,7 @@ normalizeForSpeech(text, { citations, heading }) -> string           // what the
 setVoiceOptions({ device: "auto"|"wasm"|"webgpu", workers: 0|1..4, onlineSystemVoices, autoFallback }), voiceOptions()
 voiceEngineInfo() -> { device, dtype, workers, threads, rtf, effectiveRtf, loadMs } | null
 voiceStorage() -> { bytes, files };  deleteDownloadedVoices()
+resolveVoice(id?) -> Promise<id|null>                                  // a voice that can speak now: id if ready, else the best device voice
 openVoicePicker({ value, title }) -> Promise<id>                       // dialog; or voicePicker() from core/voice-picker.js
 ```
 
@@ -697,6 +698,34 @@ Tests: `node --test tools/test-voice.test.mjs` (segmenting and normalisation edg
 voice list shape with a fake `speechSynthesis`, the reader state machine with a fake engine
 and AudioContext: order, gapless scheduling, pause/resume, seek, speed, cache hits, errors,
 system voices).
+
+## Clean mode (core/clean.js)
+
+ON by default, one switch for the whole suite: Settings → "Clean mode" (shared settings dialog, so every app and the
+hub have it; `localStorage["freecore.clean"]`, absent = on). Pure module, no imports, nothing leaves the device.
+
+```js
+import { cleanText, cleanIf, hasProfanity, bleepSegments, isAdult, hideAdult, cleanMode, bleepPcm } from "../core/clean.js";
+cleanText("what the fuck")      // "what the f***"  same length, so text offsets stay valid
+cleanIf(title)                  // cleanText when Clean mode is on, unchanged when off (use this for displays)
+isAdult({ nsfw: true })         // nsfw / adult / explicit flags (PeerTube nsfw, iTunes *Explicitness), Archive.org
+                                // collection ids starting adult/nsfw/xxx..., subjects/tags such as "adult", "explicit", "erotica"
+hideAdult(items, metaOf?)       // drops adult-flagged results while Clean mode is on (search results)
+bleepSegments("oh shit, no")    // [{text:"oh "},{bleep:true,word:"shit"},{text:", no"}]
+```
+
+Whole words only (Unicode-aware boundaries): Scunthorpe, class, assess, Dickens, cocktail, Essex stay. Words that are
+also ordinary words (dick as a name, ass, cock, hell, damn, retard, dyke, chink, coon) are not masked, except lower-case "dick".
+
+**Read aloud.** `createReader({ clean })` (default: the shared setting, checked live). A swear word is never given to the
+engine: the sentence is split around it, a `BLEEP` part (70 ms pause, 280 ms 1 kHz tone, 70 ms pause) is scheduled in its place,
+so it plays through `reader.output` like the speech (and is ducked/mixed with it). System voices have no output node, so
+they speak the clean parts and a beep is played on the shared AudioContext. Apps show `cleanIf(text)` but pass the original text to
+the reader (FreeBooks keeps the original of each masked text node in a WeakMap for this).
+
+Where it is applied: FreeMusic (titles, artists, lyrics, karaoke, search results, podcasts), FreeBooks (book text, titles,
+search results, read-aloud), FreeVideo (titles, subtitles, Internet Archive results; PeerTube nsfw was already excluded),
+FreeMusic Study Mix. Tests: `node --test tools/test-clean.test.mjs`.
 
 ## Security
 

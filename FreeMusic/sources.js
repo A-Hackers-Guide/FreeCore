@@ -2,6 +2,7 @@
 // legal music) and LRCLIB (lyrics). All three are free, keyless and CORS-enabled.
 import { fetchJSON, cached, shuffleArray } from "../core/core.js";
 import { prefs, db, pageIsHttps, norm, collator, store } from "./store.js";
+import { hideAdult } from "../core/clean.js";
 
 /* ============================================================ Radio Browser */
 // Used when the server list itself can't be fetched (de1 / de2 answered with CORS in December 2026).
@@ -117,7 +118,7 @@ export const GENRES = ["pop", "rock", "jazz", "classical", "news", "talk", "danc
   "ambient", "lounge", "oldies", "80s", "90s", "metal", "blues", "soul", "reggae", "latin", "folk", "house", "techno", "christmas", "sports"];
 
 /* ========================================================= Internet Archive */
-const AFL = ["identifier", "title", "creator", "downloads", "year", "date", "venue", "coverage", "source", "avg_rating"];
+const AFL = ["identifier", "title", "creator", "downloads", "year", "date", "venue", "coverage", "source", "avg_rating", "collection"];
 export const SHELVES = [
   { id: "etree", title: "Live concerts", sub: "Live Music Archive: soundboard and audience recordings", q: "collection:(etree) AND mediatype:(etree)" },
   { id: "georgeblood", title: "78 rpm records", sub: "The Great 78 Project: early 20th-century recordings", q: "collection:(georgeblood) AND mediatype:(audio)" },
@@ -152,7 +153,7 @@ export async function archiveSearch(q, { rows = 24, page = 1, sort = "downloads 
   const r = j.response || { docs: [], numFound: 0 };
   return {
     total: r.numFound || 0,
-    items: r.docs.map((d) => ({
+    items: hideAdult(r.docs, (d) => d).map((d) => ({
       id: d.identifier, title: one(d.title) || d.identifier, creator: one(d.creator, ", "),
       year: one(d.year) || String(one(d.date) || "").slice(0, 4), downloads: d.downloads || 0,
       art: archiveArt(d.identifier),

@@ -6,6 +6,7 @@
 //   Wikipedia / Wiktionary REST      author summaries, word definitions
 // Only public-domain / openly licensed books are listed.
 import { fetchJSON, cached } from "../core/core.js";
+import { hideAdult } from "../core/clean.js";
 
 /* ------------------------------------------------------------ helpers */
 
@@ -130,7 +131,7 @@ export async function searchGutenberg({ q = "", topic = "", lang = "", page = 1,
     if (topic) p.topic = topic;
     if (lang) p.languages = lang;
     const r = await gutendex(p);
-    return { items: (r.results || []).filter((b) => b.media_type === "Text" || !b.media_type).map(gdItem), next: !!r.next, total: r.count || 0, via: "gutendex" };
+    return { items: hideAdult((r.results || []).filter((b) => b.media_type === "Text" || !b.media_type).map(gdItem), (b) => ({ subjects: b.subjects })), next: !!r.next, total: r.count || 0, via: "gutendex" };
   } catch {
     return searchArchiveGutenberg({ q, topic, lang, page, author });
   }
@@ -145,11 +146,11 @@ export async function searchArchiveGutenberg({ q = "", topic = "", lang = "", pa
   if (topic) parts.push(`subject:(${iaq(topic)})`);
   if (lang && LANG_IA[lang]) parts.push(`language:(${LANG_IA[lang]})`);
   const qs = new URLSearchParams({ q: parts.join(" AND "), rows: String(rows), page: String(page), output: "json" });
-  for (const f of ["identifier", "title", "creator", "subject", "language", "downloads"]) qs.append("fl[]", f);
+  for (const f of ["identifier", "title", "creator", "subject", "language", "downloads", "collection"]) qs.append("fl[]", f);
   qs.append("sort[]", "downloads desc");
   const r = await cached("ia:" + qs, 60 * 60e3, () => fetchJSON(`${IA}/advancedsearch.php?${qs}`, { timeout: 15000 }));
   const docs = (r.response || {}).docs || [];
-  return { items: docs.map(iaItem), next: page * rows < ((r.response || {}).numFound || 0), total: (r.response || {}).numFound || 0, via: "archive" };
+  return { items: hideAdult(docs, (d) => d).map(iaItem), next: page * rows < ((r.response || {}).numFound || 0), total: (r.response || {}).numFound || 0, via: "archive" };
 }
 
 // Everything at once: Standard Ebooks first (beautiful editions), then Gutenberg.

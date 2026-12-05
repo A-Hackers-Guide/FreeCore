@@ -45,6 +45,7 @@ const MORE = [
   { href: "#/radio/map", label: "Radio map", icon: "map" },
   { href: "#/concerts", label: "Live concerts", icon: "record" },
   { href: "#/classical", label: "Classical", icon: "album" },
+  { href: "#/studymix", label: "Study Mix", icon: "book" },
   { href: "#/sounds", label: "Sleep & focus sounds", icon: "sleep" },
   { href: "#/dj", label: "Party mode", icon: "equalizer" },
   { href: "#/tools", label: "Musician tools", icon: "mic" },
@@ -81,6 +82,7 @@ const { main, dock } = shell({
     { href: "#/radio/map", label: "Radio map", icon: "map" },
     { href: "#/concerts", label: "Live concerts", icon: "record" },
     { href: "#/classical", label: "Classical", icon: "album" },
+    { href: "#/studymix", label: "Study Mix", icon: "book" },
     { href: "#/sounds", label: "Sleep & focus", icon: "sleep" },
     { href: "#/dj", label: "Party mode", icon: "equalizer" },
     { href: "#/tools", label: "Musician tools", icon: "mic" },
@@ -145,6 +147,7 @@ router
   .add("/classical", (p, q) => lazy("./classical.js", "classicalPage")(q))
   .add("/composer/:id", lazy("./classical.js", "composerPage"))
   .add("/sounds", (p, q) => lazy("./ambience.js", "soundsPage")(q))
+  .add("/studymix", lazy("./studymix.js", "studyMixPage"))
   .add("/tools", (p, q) => lazy("./tools.js", "toolsPage")(q))
   .add("/dj", lazy("./dj.js", "djPage"))
   .add("/listenbrainz", (p, q) => lazy("./listenbrainz.js", "listenBrainzPage")(q))

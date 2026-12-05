@@ -5,6 +5,7 @@
 // Archive path that sends CORS headers for item files.
 import { getJSON } from "./net.js";
 import { webURL } from "../safe.js";
+import { hideAdult } from "../../core/clean.js";
 
 export const ARCHIVE = "https://archive.org";
 
@@ -137,7 +138,7 @@ export function orderByIds(items, ids) {
 
 export function parseSearch(json) {
   const r = (json && json.response) || {};
-  return { total: r.numFound || 0, items: (r.docs || []).filter((d) => d.identifier).map(toCard) };
+  return { total: r.numFound || 0, items: hideAdult((r.docs || []).filter((d) => d.identifier), (d) => d).map(toCard) };
 }
 
 export function licenseName(url) {

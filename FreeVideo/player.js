@@ -16,6 +16,7 @@
 import { h, fmt, clamp, downloadBlob, pickFiles, keepAwake, device, haptic, shortcutsHelp } from "../core/core.js";
 import { vicon, vi } from "./ui.js";
 import { parseSubtitles, cueSegments, activeCues, readSubtitleFile } from "./subs.js";
+import { cleanIf } from "../core/clean.js";
 import { upNextHeld } from "./robust.js";
 import {
   SPEEDS, stepSpeed, clampSpeed, abLoopTarget, abNext, introSkipTarget, sortChapters, chapterIndex, chapterJump,
@@ -1118,7 +1119,7 @@ export class Player {
     const all = [...second.map((c) => ({ c, sec2: true })), ...active.map((c) => ({ c, sec2: false }))];
     const line = ({ c, sec2 }) => {
       const box = h("div.vp-cue");
-      for (const seg of cueSegments(c.text)) {
+      for (const seg of cueSegments(cleanIf(c.text))) {
         seg.text.split("\n").forEach((part, k) => {
           if (k) box.append(h("br"));
           if (!part) return;
@@ -1145,7 +1146,7 @@ export class Player {
         const base = this.offset;
         for (const c of this.cues) {
           const s = c.start + this.subDelay - base, e = c.end + this.subDelay - base;
-          if (e > 0) tr.addCue(new VTTCue(Math.max(0, s), e, c.text));
+          if (e > 0) tr.addCue(new VTTCue(Math.max(0, s), e, cleanIf(c.text)));
         }
         tr.mode = "showing";
       } else tr.mode = "hidden";

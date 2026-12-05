@@ -11,6 +11,7 @@ import { startRadio } from "./radiofrom.js";
 import { rateItems, rating, starText } from "./ratings.js";
 import { visibleRange } from "./libindex.js";
 import { hasNote, editNote, resetPlayCount } from "./notes.js";
+import { cleanIf } from "../core/clean.js";
 
 export const go = (hash) => { location.hash = hash; };
 
@@ -149,7 +150,7 @@ export function trackRow(t, opts = {}) {
   const { onPlay = () => P.setQueue([t], 0), num, art = true, ctx, drag, idx } = opts;
   const sub = opts.sub != null ? opts.sub : trackSub(t);
   const row = h("div.item.track.clickable", {
-    role: "button", tabindex: "0", "aria-label": `${t.title}${t.artist ? ", " + t.artist : ""}`,
+    role: "button", tabindex: "0", "aria-label": cleanIf(`${t.title}${t.artist ? ", " + t.artist : ""}`),
     dataset: { tid: t.id, idx: idx != null ? String(idx) : undefined },
     onclick: (e) => { if (e.target.closest("button, a, .drag")) return; onPlay(); },
     onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === row) { e.preventDefault(); onPlay(); } },
@@ -158,7 +159,7 @@ export function trackRow(t, opts = {}) {
   drag ? h("button.drag", { type: "button", "aria-label": `Reorder ${t.title}: drag, or use the up and down arrow keys`, title: "Drag to reorder", html: icon("drag") }) : null,
   num != null ? h("span.num", h("span.n", String(num)), h("span.eq-anim", { "aria-hidden": "true" }, h("i"), h("i"), h("i"))) : null,
   art ? artBox(t) : null,
-  h("div.meta", h("div.title", t.title), sub ? h("div.sub", sub) : null),
+  h("div.meta", h("div.title", cleanIf(t.title)), sub ? h("div.sub", cleanIf(sub)) : null),
   opts.noLike ? null : likeButton(t, "hide-sm"),
   h("span.dur", t.kind === "radio" ? "" : t.duration ? fmt.time(t.duration) : ""),
   opts.actions || iconBtn("more", "More options for " + t.title, (e) => { e.stopPropagation(); trackMenu(e, t, ctx); }));
@@ -354,7 +355,7 @@ export function tile(o) {
   artEl.prepend(h("a.cover", { href: o.href, tabindex: "-1", "aria-hidden": "true" }));
   if (o.onPlay) artEl.append(h("button.icon-btn.fill.over", { type: "button", "aria-label": "Play " + o.title, title: "Play", html: icon("play"),
     onclick: (e) => { e.preventDefault(); e.stopPropagation(); o.onPlay(); } }));
-  return h("div.tile" + (o.cls ? "." + o.cls : ""), artEl, h("a.title", { href: o.href }, o.title), o.sub ? h("div.sub", o.sub) : null);
+  return h("div.tile" + (o.cls ? "." + o.cls : ""), artEl, h("a.title", { href: o.href }, cleanIf(o.title)), o.sub ? h("div.sub", cleanIf(o.sub)) : null);
 }
 
 /* --------------------------------------------------------------- stations */

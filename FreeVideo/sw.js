@@ -5,7 +5,7 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freevideo",
-  version: 13,
+  version: 14,
   shell: [
     "./", "index.html", "style.css", "manifest.webmanifest", "icon.svg",
     "icons/continue.svg", "icons/search.svg", "icons/download.svg", "icons/library.svg",

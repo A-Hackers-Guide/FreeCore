@@ -19,6 +19,8 @@ import { quoteCardDialog, highlightsCsv } from "./review.js";
 import { quoteCard, sendCard, sendLabel, picking, saveQuoteToNotes } from "./cards.js";
 import { starPicker } from "./journal.js";
 import * as AB from "./audio.js";
+import { createReader, resolveVoice, previewVoice, openVoicePicker } from "../core/voice.js";
+import { cleanText, cleanMode, cleanIf } from "../core/clean.js";
 import { openRsvp, closeRsvp, rsvpOpen } from "./rsvp.js";
 import { saveWord, vocabOn, setVocabDef } from "./vocab.js";
 import { tapAction, TAP_LAYOUTS, warmActive, contextSentence, highlightsHtml, scopeCss, reanchor, stripReadQuery, pageAnnouncement, flipForRtl, highlightsMarkdown,
@@ -626,6 +628,7 @@ function startX(rect, fr = S.flow.getBoundingClientRect()) {
 
 /* ======================================================= chapters, text */
 
+const ORIG = new WeakMap(); // text node -> original text, for nodes Clean mode masked
 function buildIndex() {
   const st = S;
   const root = st.flow.querySelector(".ch-root");
@@ -633,7 +636,14 @@ function buildIndex() {
   let n = 0;
   if (root) {
     const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    while (tw.nextNode()) { nodes.push(tw.currentNode); starts.push(n); n += tw.currentNode.data.length; }
+    const clean = cleanMode();
+    while (tw.nextNode()) {
+      const nd = tw.currentNode, was = ORIG.get(nd);
+      // Clean mode: swear words show masked (f***, same length, so every offset stays valid); read-aloud still gets the original.
+      if (clean) { const base = was != null ? was : nd.data, c = cleanText(base); if (c !== base) { ORIG.set(nd, base); nd.data = c; } }
+      else if (was != null) { nd.data = was; ORIG.delete(nd); }
+      nodes.push(nd); starts.push(n); n += nd.data.length;
+    }
   }
   st.index = { root, nodes, starts, length: n, vis: nodes.map((t, i) => i).filter((i) => /\S/.test(nodes[i].data)) };
 }
@@ -723,7 +733,13 @@ async function renderChapter(ch, { at = 0, frag = "", flash = null, dir = 0 } = 
   if (flash) flashRange(flash[0], flash[1]);
   st.rendering = false;
   if (dir) turnFx(dir);
-  if (changed && st.tts && st.tts.on) buildSentences();
+  if (changed && st.tts && st.tts.on) {
+    // A new chapter while reading aloud: read it from where it opened.
+    buildSentences();
+    const from = +at || 0;
+    st.tts.idx = Math.max(0, st.tts.sentences.findIndex((x) => x.end > from));
+    if (!st.tts.paused) speak();
+  }
   update();
   if (changed) { renderSidebar(); syncParallel(true); announce(true); }
 }
@@ -1878,7 +1894,7 @@ function buildSentences() {
     // Footnote markers, page numbers and footnote blocks are skipped (blanked so offsets still line up).
     const pe = n.parentElement;
     const skip = pe && (pe.closest(".pagenum, [epub\\:type~='pagebreak']") || (skipNotes && (pe.closest("a.noteref, [epub\\:type~='noteref'], [epub\\:type~='footnote'], [epub\\:type~='endnote'], [epub\\:type~='footnotes'], aside.footnotes, .footnote, .footnotes") || (pe.closest("sup") && pe.closest("a[data-href]")))));
-    buf += skip ? " ".repeat(n.data.length) : n.data;
+    buf += skip ? " ".repeat(n.data.length) : (ORIG.get(n) ?? n.data);
   }
   flush();
   st.tts.sentences = out.filter((x) => /[\p{L}\p{N}]/u.test(x.text));
@@ -1891,9 +1907,18 @@ function splitRegex(t) {
   return out;
 }
 
+// Read-aloud runs on core/voice.js: natural on-device voices (Kokoro) with the system voices as the
+// fallback, one Reader per read-aloud session, sentence by sentence. Clean mode (core/clean.js): the
+// page shows masked words (f***) but the reader gets the original text and bleeps them.
+const ttsVid = (v) => (!v ? "" : /^(kokoro|system|piper):/.test(v) ? v : "system:" + v);
+async function ttsVoiceId() {
+  const want = ttsVid(ttsCfg().voice);
+  const id = await resolveVoice(want || undefined);
+  if (want && id && id !== want && /^kokoro:/.test(want) && !(S && S.tts && S.tts.warned)) { toast("That natural voice isn't downloaded yet, so a device voice is reading. Tap Voice to download it."); S && S.tts && (S.tts.warned = true); }
+  return id;
+}
 function startTTS(fromOff) {
   const st = S;
-  if (!("speechSynthesis" in window)) { toast("Read-aloud isn't supported in this browser."); return; }
   AB.pause();
   stopAuto(st);
   st.tts = st.tts || { on: false, paused: false, idx: 0, sentences: [], rate: ttsCfg().rate, token: 0, sleepAt: 0, sleepChapter: false };
@@ -1903,11 +1928,44 @@ function startTTS(fromOff) {
   st.tts.idx = Math.max(0, st.tts.sentences.findIndex((s) => s.end > from));
   st.ttsBtn.classList.add("on");
   st.root.classList.add("speaking");
-  setupMediaSession();
   speak();
   ttsPanel();
 }
-function speak() {
+function ttsReaderFor(st, t, voice) {
+  if (t.reader) return t.reader;
+  const r = createReader({ voice, speed: t.rate });
+  t.reader = r;
+  r.on("segment", (i) => {
+    if (S !== st || t.reader !== r || !t.on) return;
+    t.idx = i;
+    const s = t.sentences[i];
+    if (s) markSentence(s);
+    if (t.sleepAt && Date.now() >= t.sleepAt) { stopTTS(st); toast("Sleep timer: read-aloud stopped."); return; }
+    updateTtsPanel();
+  });
+  r.on("word", ({ segment, charIndex, length }) => {
+    if (S !== st || t.reader !== r || !t.on || st.prefs.ttsWords === false || !hasHL()) return;
+    const s = t.sentences[segment], sp = t.spoken && t.spoken[segment];
+    if (!s || !sp) return;
+    const src = sp.map(charIndex);
+    const rest = s.text.slice(src);
+    const len = length && !sp.changed ? length : (rest.match(/^[\p{L}\p{N}’'\-]+/u) || [""])[0].length || 1;
+    const rg = rangeFor(s.start + src, s.start + src + len);
+    if (rg) CSS.highlights.set("fb-word", new Highlight(rg));
+  });
+  r.on("state", (state) => {
+    if (S !== st || t.reader !== r || !t.on) return;
+    if (state === "ended") { if (!t.paused) { t.idx = t.sentences.length; speak(); } return; }
+    // Lock-screen / headset buttons act on the reader directly: keep our flags in step.
+    if (state === "paused" && !t.paused) { t.paused = true; updateTtsPanel(); }
+    else if ((state === "playing" || state === "loading") && t.paused) { t.paused = false; updateTtsPanel(); }
+    if ("mediaSession" in navigator && state === "playing") navigator.mediaSession.playbackState = "playing";
+  });
+  r.on("error", (e) => { if (S === st && t.reader === r && t.on) { toast("Read-aloud stopped: " + (e && e.message || "the voice failed") + "."); stopTTS(st); } });
+  r.on("notice", (n) => toast(n.message, { ms: 7000 }));
+  return r;
+}
+async function speak() {
   const st = S;
   const t = st && st.tts;
   if (!t || !t.on || t.paused) return;
@@ -1920,31 +1978,22 @@ function speak() {
     return;
   }
   const token = ++t.token;
-  try { if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel(); } catch {}
-  const spoken = pronounce(s.text);
-  const u = new SpeechSynthesisUtterance(spoken.text);
-  const v = pickVoice(st.flow.lang);
-  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = st.flow.lang || "en";
-  u.rate = t.rate;
-  if (st.prefs.ttsWords !== false && hasHL()) {
-    u.onboundary = (e) => {
-      if (token !== t.token || e.name && e.name !== "word") return;
-      const src = spoken.map(e.charIndex);
-      const rest = s.text.slice(src);
-      const len = e.charLength && !spoken.changed ? e.charLength : (rest.match(/^[\p{L}\p{N}’'\-]+/u) || [""])[0].length || 1;
-      const r = rangeFor(s.start + src, s.start + src + len);
-      if (r) CSS.highlights.set("fb-word", new Highlight(r));
-    };
-  }
-  let done = false;
-  const advance = () => { if (done || token !== t.token || !t.on || t.paused) return; done = true; t.idx++; speak(); };
-  u.onend = advance;
-  u.onerror = (e) => { if (e.error === "interrupted" || e.error === "canceled") return; advance(); };
-  // Watchdog for engines that never fire `end` (no voices installed, muted panes).
-  const est = (s.text.split(/\s+/).length / (2.6 * t.rate)) * 1000 + 2500;
-  setTimeout(() => { if (!done && token === t.token && !speechSynthesis.speaking) advance(); }, est);
+  const voice = await ttsVoiceId();
+  if (token !== t.token || S !== st || !t.on || t.paused) return;
+  if (!voice) { toast("No read-aloud voices are available on this device."); stopTTS(st); return; }
+  const r = ttsReaderFor(st, t, voice);
+  if (r.voice !== voice) r.setVoice(voice);
+  r.setSpeed(t.rate);
+  if (t.loaded !== t.sentences || r.state === "ended") {
+    // Pronunciations are applied to what the voice gets; offsets map back for the word highlight.
+    t.spoken = t.sentences.map((x) => pronounce(x.text));
+    r.load(t.spoken.map((x) => x.text), { startAt: t.idx });
+    t.loaded = t.sentences;
+    r.play();
+  } else if (r.state === "playing" || r.state === "loading") { if (r.index !== t.idx) r.seek(t.idx); }
+  else { if (r.index !== t.idx) r.seek(t.idx); r.play(); }
+  setupMediaSession();
   markSentence(s);
-  speechSynthesis.speak(u);
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
   updateTtsPanel();
 }
@@ -1967,7 +2016,7 @@ function ttsToggle() {
   const t = st.tts;
   if (!t || !t.on) return startTTS();
   t.paused = !t.paused;
-  if (t.paused) { t.token++; try { speechSynthesis.cancel(); } catch {} if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused"; }
+  if (t.paused) { t.token++; if (t.reader) t.reader.pause(); if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused"; }
   else speak();
   updateTtsPanel();
 }
@@ -1981,7 +2030,7 @@ function ttsSkip(d) {
 function stopTTS(st) {
   if (!st || !st.tts) return;
   st.tts.on = false; st.tts.token++;
-  try { speechSynthesis.cancel(); } catch {}
+  if (st.tts.reader) { try { st.tts.reader.destroy(); } catch {} st.tts.reader = null; st.tts.loaded = null; }
   if (hasHL()) { CSS.highlights.delete("fb-tts"); CSS.highlights.delete("fb-word"); }
   st.ttsBtn.classList.remove("on");
   st.root.classList.remove("speaking");
@@ -1989,20 +2038,10 @@ function stopTTS(st) {
   updateTtsPanel();
 }
 function setupMediaSession() {
-  const st = S;
-  if (!("mediaSession" in navigator)) return;
-  try {
-    navigator.mediaSession.metadata = new MediaMetadata({ title: st.record.title, artist: st.record.author || "FreeBooks", album: chapterTitle(st.ch), artwork: st.record.cover ? [{ src: st.record.cover, sizes: "300x450" }] : [{ src: "icon-512.png", sizes: "512x512", type: "image/png" }] });
-    const ms = navigator.mediaSession;
-    const set = (a, f) => { try { ms.setActionHandler(a, f); } catch {} };
-    set("play", () => { if (S && S.tts && S.tts.paused) ttsToggle(); });
-    set("pause", () => { if (S && S.tts && !S.tts.paused) ttsToggle(); });
-    set("stop", () => S && stopTTS(S));
-    set("nexttrack", () => ttsSkip(1));
-    set("previoustrack", () => ttsSkip(-1));
-    set("seekforward", () => ttsSkip(3));
-    set("seekbackward", () => ttsSkip(-3));
-  } catch {}
+  const st = S, t = st && st.tts;
+  if (!t || !t.reader) return;
+  // Lock-screen / headset play, pause, previous and next sentence come from the Reader itself.
+  t.reader.mediaSession({ title: st.record.title, artist: st.record.author || "FreeBooks", album: chapterTitle(st.ch), artwork: st.record.cover ? [{ src: st.record.cover, sizes: "300x450" }] : [{ src: "icon-512.png", sizes: "512x512", type: "image/png" }] });
 }
 
 let ttsPanelEls = null;
@@ -2015,9 +2054,14 @@ function ttsPanel() {
   const lang = (st.flow.lang || "en").slice(0, 2);
   const mine = vs.filter((v) => v.lang.toLowerCase().startsWith(lang));
   const others = vs.filter((v) => !v.lang.toLowerCase().startsWith(lang));
-  const cur = pickVoice(st.flow.lang);
+  const curId = ttsVid(ttsCfg().voice), natural = /^kokoro:/.test(curId) ? curId : "";
+  const cur = natural ? null : pickVoice(st.flow.lang);
   const voiceSel = h("select.input", { "aria-label": "Voice", onchange: () => { setTtsCfg("voice", voiceSel.value); if (t.on && !t.paused) speak(); } },
-    vs.length ? [...mine, ...others].map((v) => h("option", { value: v.voiceURI, selected: cur && v.voiceURI === cur.voiceURI }, `${v.name} (${v.lang})${v.localService ? "" : " · online"}`)) : h("option", { value: "" }, "Default voice"));
+    vs.length || natural ? [natural ? h("option", { value: natural, selected: true }, "Natural voice: " + natural.split(/[_:]/).pop().replace(/^./, (c) => c.toUpperCase())) : null, ...[...mine, ...others].map((v) => h("option", { value: v.voiceURI, selected: cur && v.voiceURI === cur.voiceURI }, `${v.name} (${v.lang})${v.localService ? "" : " · online"}`))] : h("option", { value: "" }, "Default voice"));
+  const voiceBtn = h("button.btn.ghost.sm.tts-voice", { type: "button", onclick: async () => {
+    const id = await openVoicePicker({ value: ttsVid(ttsCfg().voice) || undefined, title: "Read-aloud voice" });
+    if (id) { setTtsCfg("voice", id); if (t.on) t.warned = false; ttsPanel(); if (t.on && !t.paused) speak(); }
+  } }, "Voice");
   const rateOut = h("span.small.muted", t.rate.toFixed(2) + "×");
   const rate = h("input.range", { type: "range", min: "0.5", max: "2.5", step: "0.05", value: String(t.rate), "aria-label": "Speed",
     oninput: () => { rangeFill(rate); rateOut.textContent = (+rate.value).toFixed(2) + "×"; },
@@ -2036,6 +2080,7 @@ function ttsPanel() {
     now,
     h("div.row.center.tts-ctrl", iconBtn("prev", "Previous sentence", () => ttsSkip(-1)), playBtn, iconBtn("next", "Next sentence", () => ttsSkip(1)), iconBtn("stop", "Stop", () => stopTTS(st))),
     h("label.field", h("span", "Voice"), voiceSel),
+    h("div.row.wrap", voiceBtn, h("span.small.muted", "Natural voices read on this device; nothing is uploaded.")),
     h("label.field", h("span", "Speed ", rateOut), rate),
     h("label.row.tg", h("span.grow", "Only for this book", h("span.small.muted.block", "Keep this voice and speed for this book; others use your usual ones")),
       h("span.switch", h("input", { type: "checkbox", checked: ttsCfg().own, onchange: (e) => {
@@ -2060,7 +2105,7 @@ function updateTtsPanel() {
   const t = S.tts;
   ttsPanelEls.playBtn.innerHTML = icon(t.on && !t.paused ? "pause" : "play");
   const s = t.sentences[t.idx];
-  ttsPanelEls.now.textContent = t.on ? (t.paused ? "Paused" : "Reading") + (s ? `: "${s.text.slice(0, 90)}${s.text.length > 90 ? "…" : ""}"` : "") + (t.sleepAt ? ` · stops in ${Math.max(1, Math.round((t.sleepAt - Date.now()) / 60000))} min` : t.sleepChapter ? " · stops at chapter end" : "") : "Starts from the top of this page.";
+  ttsPanelEls.now.textContent = t.on ? (t.paused ? "Paused" : "Reading") + (s ? `: "${cleanText(s.text).slice(0, 90)}${s.text.length > 90 ? "…" : ""}"` : "") + (t.sleepAt ? ` · stops in ${Math.max(1, Math.round((t.sleepAt - Date.now()) / 60000))} min` : t.sleepChapter ? " · stops at chapter end" : "") : "Starts from the top of this page.";
 }
 
 /* ========================================================= auto-scroll */
@@ -2345,7 +2390,7 @@ function pronDialog() {
     body.replaceChildren(
       h("p.small.muted", "Teach read-aloud how to say names and words. Spell them the way they sound."),
       list.length ? h("div.list", list.map((p, i) => h("div.item", h("span.meta", h("span.title", p.from), h("span.sub", "→ " + p.to)),
-        iconBtn("volume", "Try it", () => { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(p.to); const v = pickVoice(S && S.flow.lang); if (v) u.voice = v; speechSynthesis.speak(u); } catch {} }),
+        iconBtn("volume", "Try it", async () => { try { const id = await resolveVoice(ttsVid(ttsCfg().voice) || undefined); if (id) await previewVoice(id, p.to); } catch {} }),
         iconBtn("delete", "Remove", () => { store.set("pron", list.filter((_, j) => j !== i)); render(); })))) : null,
       h("form.row.wrap", { onsubmit: (e) => { e.preventDefault(); if (!from.value.trim() || !to.value.trim()) return; store.set("pron", [...list.filter((p) => p.from.toLowerCase() !== from.value.trim().toLowerCase()), { from: from.value.trim(), to: to.value.trim() }]); render(); } },
         h("div.grow", from), h("div.grow", to), h("button.btn.primary", { type: "submit" }, "Add")));

@@ -23,6 +23,7 @@ const chaptersSheet = later("./chapters.js", "chaptersSheet");
 const openLyricsEditor = later("./lrcsync.js", "openLyricsEditor");
 import { noteFor, editNote } from "./notes.js";
 import { queueTimeLeft } from "./playmath.js";
+import { cleanIf } from "../core/clean.js";
 
 const RATES = [0.5, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const SLEEP = [5, 10, 15, 30, 45, 60, 90, 120];
@@ -171,8 +172,8 @@ export function buildDock(dock) {
     el.hidden = !t;
     if (!t) return;
     clear(art).append(artBox(t, "thumb"));
-    title.textContent = t.title;
-    sub.textContent = t.kind === "radio" ? "Live radio · " + (t.artist || "") : t.artist || "";
+    title.textContent = cleanIf(t.title);
+    sub.textContent = cleanIf(t.kind === "radio" ? "Live radio · " + (t.artist || "") : t.artist || "");
     clear(likeSlot).append(likeOrMark(t));
     el.classList.toggle("radio", t.kind === "radio");
   };
@@ -279,7 +280,7 @@ export function nowPage(query) {
     clear(stage).append(a, canvas);
     const img = () => { const i = a.querySelector("img"); if (i && (i.currentSrc || i.src)) bg.style.setProperty("--np-art", `url("${i.currentSrc || i.src}")`); };
     setTimeout(img, 400); setTimeout(img, 1500);
-    titleEl.textContent = t.title;
+    titleEl.textContent = cleanIf(t.title);
     const ah = albumHref(t);
     clear(subEl).append(
       (t.kind === "local" || t.kind === "archive") && t.artist ? h("a", { href: "#/artist/" + encodeURIComponent(t.artist) }, t.artist)
@@ -478,13 +479,13 @@ function lyricsPanel() {
     if (v.synced && v.synced.length) {
       lines = v.synced;
       const wrap = h("div.lrc", { role: "list" });
-      els = lines.map((l) => h("button.lrc-line" + (l.text ? "" : ".gap"), { type: "button", role: "listitem", onclick: () => { P.seek(l.t); userScroll = 0; }, title: "Jump to " + fmt.time(l.t) }, l.text || "♪"));
+      els = lines.map((l) => h("button.lrc-line" + (l.text ? "" : ".gap"), { type: "button", role: "listitem", onclick: () => { P.seek(l.t); userScroll = 0; }, title: "Jump to " + fmt.time(l.t) }, cleanIf(l.text) || "♪"));
       wrap.append(...els);
       clear(box).append(h("p.lyrics-badge.small.muted", h("span", { html: icon("lyrics"), style: "display:contents" }), h("span.grow", "Synced lyrics: tap a line to jump there"),
         h("button.btn.ghost.sm", { type: "button", onclick: () => openKaraoke() }, h("span", { html: icon("fullscreen"), style: "display:contents" }), "Full screen")), wrap, foot);
       sync(P.times().time);
     } else if (v.plain) {
-      clear(box).append(h("p.lyrics-badge.small.muted", "Lyrics (not time-synced)"), h("div.plain-lyrics", v.plain), foot);
+      clear(box).append(h("p.lyrics-badge.small.muted", "Lyrics (not time-synced)"), h("div.plain-lyrics", cleanIf(v.plain)), foot);
     } else {
       clear(box).append(emptyState("music", "Instrumental", "This track has no lyrics."), foot);
     }

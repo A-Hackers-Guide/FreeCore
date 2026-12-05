@@ -6,6 +6,7 @@ import * as P from "./player.js";
 import { on, store, isStream } from "./store.js";
 import { getLyrics, asksBeforeLookup } from "./sources.js";
 import { artBox } from "./ui.js";
+import { cleanIf } from "../core/clean.js";
 
 let open = null; // the overlay currently shown (one at a time)
 
@@ -81,7 +82,7 @@ export function openKaraoke() {
   const draw = () => {
     const t = P.player.current;
     if (!t) return close();
-    title.textContent = t.title; sub.textContent = t.artist || "";
+    title.textContent = cleanIf(t.title); sub.textContent = cleanIf(t.artist || "");
     lines = null; els = []; cur = -1;
     clear(body).append(h("div.loading", h("div.spinner")));
     const my = t.id;
@@ -89,10 +90,10 @@ export function openKaraoke() {
       if (!P.player.current || P.player.current.id !== my) return;
       if (r.lines) {
         lines = r.lines;
-        els = lines.map((l) => h("button.k-line" + (l.text ? "" : ".gap"), { type: "button", onclick: () => { P.seek(l.t); userScroll = 0; } }, l.text || "♪"));
+        els = lines.map((l) => h("button.k-line" + (l.text ? "" : ".gap"), { type: "button", onclick: () => { P.seek(l.t); userScroll = 0; } }, cleanIf(l.text) || "♪"));
         clear(body).append(h("div.k-pad"), ...els, h("div.k-pad"));
         sync(P.times().time);
-      } else if (r.plain) clear(body).append(h("div.k-plain", r.plain));
+      } else if (r.plain) clear(body).append(h("div.k-plain", cleanIf(r.plain)));
       else clear(body).append(h("p.k-empty", r.text));
     });
   };

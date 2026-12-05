@@ -1,6 +1,7 @@
 // Shared UI pieces for FreeVideo pages: tiles, shelves, skeletons, states.
 import { h, icon, lazyImg, hashColor, fmt, menu } from "../core/core.js";
 import { routeHref, safeRatio, objectURL } from "./safe.js";
+import { cleanIf } from "../core/clean.js";
 
 // Right-click / long-press menu for every tile (set by app.js: queue actions).
 // tileHooks.menu(card, opts) -> core menu() items or null.
@@ -67,8 +68,8 @@ export function tile(c, opts = {}) {
   if (p > 0.005) art.append(h("span.prog", { style: { width: Math.min(100, p * 100) + "%" } }));
   if (c.played && !(p > 0.005)) art.append(h("span.seen", { title: "Watched", html: vicon("check") }));
   // Saved hrefs (history, downloads, lists) may come from an imported backup: app routes only.
-  const el = h("a.tile", { href: routeHref(opts.href || itemHref(c)), title: c.title },
-    art, h("div.title", c.title), (opts.sub ?? c.sub) ? h("div.sub", opts.sub ?? c.sub) : null);
+  const el = h("a.tile", { href: routeHref(opts.href || itemHref(c)), title: cleanIf(c.title) },
+    art, h("div.title", cleanIf(c.title)), (opts.sub ?? c.sub) ? h("div.sub", cleanIf(opts.sub ?? c.sub)) : null);
   if (tileHooks.menu && !opts.noMenu) el.addEventListener("contextmenu", (e) => { const items = tileHooks.menu(c, opts); if (items && items.length) { e.preventDefault(); menu(e, items); } });
   return el;
 }

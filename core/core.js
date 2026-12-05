@@ -281,7 +281,7 @@ export function makeStore(ns) {
 }
 export const shared = makeStore("freecore");
 
-const DEFAULTS = { theme: "auto", units: guessUnits(), reduceData: false, autoplay: true, font: "system", accent: "" };
+const DEFAULTS = { theme: "auto", units: guessUnits(), reduceData: false, autoplay: true, font: "system", accent: "", clean: true };
 function guessUnits() {
   const r = (navigator.language || "en-US").split("-")[1];
   return ["US", "LR", "MM", "GB"].includes(r) ? "imperial" : "metric";
@@ -752,6 +752,12 @@ export function shell({ app, nav, footer = [], topActions = [] }) {
   return { root, main, dock, topbar, sideNav };
 }
 
+// "Clean mode" switch (core/clean.js): swear words masked (f***) and bleeped when read aloud, adult-flagged results hidden. On by default.
+function cleanToggle() {
+  const input = h("input", { type: "checkbox", id: "clean-mode", checked: settings.get("clean") !== false, onchange: () => settings.set("clean", input.checked) });
+  return h("label.row", h("span.grow", "Clean mode", h("span.small.muted.block", "Masks swear words (f***), bleeps them when reading aloud, hides adult and explicit results. All Free apps.")), h("span.switch", input, h("i")));
+}
+
 // Shared settings dialog. Apps can add their own rows via extraSettings[app].
 export const extraSettings = {};
 export function openSettings(app) {
@@ -765,6 +771,7 @@ export function openSettings(app) {
     h("div.row.wrap",
       h("label.field.grow", h("span", "Colour"), sel("accent", [["", "Each app's own"], ["#2f6fed", "Blue"], ["#7a4dff", "Purple"], ["#e0405e", "Pink"], ["#1f9d6b", "Green"], ["#e67e22", "Orange"], ["#d63031", "Red"], ["#00a3a3", "Teal"], ["#6c7a89", "Slate"]])),
       h("label.field.grow", h("span", "Font"), sel("font", [["system", "Standard"], ["readable", "Extra readable"], ["mono", "Monospace"]]))),
+    cleanToggle(),
     h("label.field", h("span", "Units"), sel("units", [["metric", "Metric (km, °C)"], ["imperial", "Imperial (mi, °F)"]])),
     extraSettings[app] ? extraSettings[app]() : null,
     deviceSettings(),

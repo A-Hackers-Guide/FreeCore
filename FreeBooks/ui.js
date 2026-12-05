@@ -3,6 +3,7 @@ import { h, icon, hashColor, escapeHtml } from "../core/core.js";
 import { coverUrl } from "./store.js";
 import { netMessage } from "./logic.js";
 import { webUrl } from "./safe.js";
+import { cleanIf } from "../core/clean.js";
 
 export const go = (hash) => { location.hash = hash; };
 export const bookHref = (key) => "#/book/" + encodeURIComponent(key);
@@ -23,8 +24,8 @@ export const STATUS = { want: "Want to read", reading: "Reading", finished: "Fin
 // A book cover: a typeset placeholder (always there, works offline) with the
 // real cover image on top once it loads.
 export function cover(book, { size = "", src } = {}) {
-  const title = book.title || "Untitled";
-  const author = (book.author || (book.authors || []).map((a) => a.name).join(", ") || "").slice(0, 60);
+  const title = cleanIf(book.title || "Untitled");
+  const author = cleanIf(book.author || (book.authors || []).map((a) => a.name).join(", ") || "").slice(0, 60);
   const bg = hashColor(title + author);
   const el = h("div.cover" + (size ? "." + size : ""), { style: { "--c": bg } },
     h("div.ph", h("span.ph-title", title.length > 70 ? title.slice(0, 68) + "…" : title), author ? h("span.ph-author", author) : null));
@@ -49,12 +50,12 @@ export function cover(book, { size = "", src } = {}) {
 
 export function tile(item, { href, sub, progress, badge, onmenu } = {}) {
   const author = item.author || (item.authors || []).map((a) => a.name).join(", ");
-  const t = h("a.tile.book-tile", { href: href || bookHref(item.key || item.id), title: item.title + (author ? " — " + author : "") },
+  const t = h("a.tile.book-tile", { href: href || bookHref(item.key || item.id), title: cleanIf(item.title + (author ? " — " + author : "")) },
     h("div.art", cover(item),
       progress != null ? h("div.prog", { style: { width: Math.round(progress * 100) + "%" } }) : null,
       badge ? h("span.tbadge", badge) : null),
-    h("div.title", item.title),
-    h("div.sub", sub != null ? sub : author || "Unknown author"));
+    h("div.title", cleanIf(item.title)),
+    h("div.sub", cleanIf(sub != null ? sub : author || "Unknown author")));
   if (onmenu) t.addEventListener("contextmenu", (e) => { e.preventDefault(); onmenu(e); });
   return t;
 }

@@ -366,3 +366,75 @@ test("trimSilence keeps speech, trims ends, pauseAfter is longer for headings", 
   assert.equal(trimSilence(new Float32Array(100), 24000).length, 0);
   assert.ok(pauseAfter("Chapter One") > pauseAfter("A sentence."));
 });
+
+/* ------------------------------------------------------------ Clean mode: swear words become a bleep */
+
+test("clean reader: a swear word is never sent to the engine; a 1 kHz bleep plays through the output instead", async () => {
+  voice._internal.audioCache.clear();
+  const eng = fakeEngine();
+  const ctx = fakeAudioContext();
+  const made = [];
+  const cb = ctx.createBuffer;
+  ctx.createBuffer = (ch, len, sr) => { const b = cb(ch, len, sr); made.push({ len, sr, data: b.getChannelData(0) }); return b; };
+  const connected = [];
+  ctx.createGain = () => ({ gain: { value: 1 }, connect(d) { connected.push(d); }, disconnect() {} });
+  const dest = { kind: "mix-bus" };
+  const r = voice.createReader({ voice: "kokoro:af_heart", engine: eng, audioContext: ctx, destination: dest, tickMs: 10, clean: true });
+  assert.equal(r.clean, true);
+  r.load(["Well, this is some bullshit, my friend.", "A clean sentence."]);
+  r.play();
+  await until(() => r.state === "ended");
+  const said = eng.calls.map((c) => c.text).join(" | ");
+  assert.ok(!/bullshit/i.test(said), said);
+  assert.ok(eng.calls.some((c) => /^Well, this is some/.test(c.text)) && eng.calls.some((c) => /, my friend\.$/.test(c.text)), said);
+  assert.ok(eng.calls.every((c) => !c.text.includes("\u0007")), "the marker never reaches the engine");
+  const bleep = made.find((m) => (m.sr === 24000 && m.data.some((x) => x !== 0) && Math.abs(m.len / m.sr - 0.42) < 0.005));
+  assert.ok(bleep, "a bleep buffer was scheduled");
+  let up = 0;
+  for (let i = 1; i < bleep.data.length; i++) if (bleep.data[i - 1] < 0 && bleep.data[i] >= 0) up++;
+  assert.ok(Math.abs(up / (0.28) - 1000) < 40, "about 1 kHz");
+  assert.ok(connected.includes(dest), "the reader's output is connected to the destination (the bleep goes through it)");
+  assert.ok(ctx.started.length >= 4, "speech, bleep, speech, next sentence");
+  r.destroy();
+});
+
+test("clean reader: Clean mode off speaks the word; the setting is read live", async () => {
+  voice._internal.audioCache.clear();
+  const eng = fakeEngine();
+  const r = voice.createReader({ voice: "kokoro:af_heart", engine: eng, audioContext: fakeAudioContext(), tickMs: 10, clean: false });
+  r.load(["This is bullshit."]);
+  r.play();
+  await until(() => r.state === "ended");
+  assert.ok(eng.calls.some((c) => /bullshit/.test(c.text)));
+  r.destroy();
+  // no explicit option: follows localStorage "freecore.clean" (default on)
+  globalThis.localStorage = { getItem: (k) => (k === "freecore.clean" ? "true" : null) };
+  voice._internal.audioCache.clear();
+  const eng2 = fakeEngine();
+  const r2 = voice.createReader({ voice: "kokoro:af_heart", engine: eng2, audioContext: fakeAudioContext(), tickMs: 10 });
+  r2.load(["This is bullshit."]).play();
+  await until(() => r2.state === "ended");
+  assert.ok(eng2.calls.every((c) => !/bullshit/.test(c.text)));
+  r2.destroy();
+  delete globalThis.localStorage;
+});
+
+test("clean reader with a system voice: clean parts are spoken, the swear word is replaced by a beep, the segment still advances", async () => {
+  sp.spoken.length = 0;
+  const r = voice.createReader({ voice: "system:Microsoft David - English (United States)", clean: true });
+  const log = record(r);
+  r.load(["You are a fucking genius.", "Next one."]).play();
+  await until(() => r.state === "ended", 12000);
+  assert.deepEqual(log.segments, [0, 1]);
+  const texts = sp.spoken.map((u) => u.text);
+  assert.ok(texts.every((t) => !/fuck/i.test(t)), texts.join("|"));
+  assert.ok(texts.includes("You are a ") && texts.includes(" genius.") && texts.includes("Next one."), texts.join("|"));
+  r.destroy();
+});
+
+test("resolveVoice: a ready voice is kept, an undownloaded natural voice falls back to a device voice", async () => {
+  assert.equal(await voice.resolveVoice("system:Microsoft Hazel - English (United Kingdom)"), "system:Microsoft Hazel - English (United Kingdom)");
+  assert.equal(await voice.resolveVoice("Microsoft Hazel - English (United Kingdom)"), "system:Microsoft Hazel - English (United Kingdom)");
+  assert.equal(await voice.resolveVoice("kokoro:af_heart"), "system:Microsoft David - English (United States)");
+  assert.equal(await voice.resolveVoice(), "system:Microsoft David - English (United States)");
+});

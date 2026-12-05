@@ -12,8 +12,12 @@
 // The text never leaves the device: only model files are downloaded, and the worker gets
 // the text by postMessage. See core/README.md "Voice" for the API.
 import { splitIntoSegments, normalizeForSpeech, chunkForSynthesis, estimateWordTimes } from "./voice-text.js";
+import { bleepSegments, bleepPcm, cleanMode } from "./clean.js";
 
 export { splitIntoSegments, normalizeForSpeech };
+
+// Marker part for a bleeped word (never sent to an engine).
+const BLEEP = "\u0007bleep";
 
 /* ------------------------------------------------------------------ catalogue */
 
@@ -535,6 +539,9 @@ export function createReader(opts = {}) {
   let state = "idle";
   let gen = 0; // bumps on every seek/stop/voice change; stale async results check it
   const fakeEngine = opts.engine || null;
+  // Clean mode (swear words -> bleep): opts.clean, or the suite-wide setting (core/clean.js), checked live.
+  const cleanOpt = typeof opts.clean === "boolean" ? opts.clean : null;
+  const cleanNow = () => (cleanOpt == null ? cleanMode() : cleanOpt);
 
   // ---- neural output graph
   let ctx = null, out = null, keepAliveEl = null;
@@ -562,6 +569,15 @@ export function createReader(opts = {}) {
   const partsOf = (i) => {
     const raw = segments[i] || "";
     const norm = normalizeForSpeech(raw, { citations, heading: !/[.!?]$/.test(raw.trim()) });
+    // Clean mode: each swear word becomes a BLEEP part (a short pause + 1 kHz tone, played through `output`).
+    if (cleanNow() && bleepSegments(norm).some((p) => p.bleep)) {
+      const out = [];
+      for (const p of bleepSegments(norm)) {
+        if (p.bleep) out.push(BLEEP);
+        else if (/[\p{L}\p{N}]/u.test(p.text)) out.push(...chunkForSynthesis(p.text, chunkMax));
+      }
+      return out;
+    }
     // First audio fast: a long first sentence starts with a short clause.
     return chunkForSynthesis(norm, chunkMax);
   };
@@ -581,6 +597,7 @@ export function createReader(opts = {}) {
   function cachedStart(i) { const p = segParts(i, false); return !!p.length && !!audioCache.peek(`${voice}|${speed}|${p[0]}`); }
 
   function synth(text, prio) {
+    if (text === BLEEP) return Promise.resolve({ pcm: bleepPcm(24000), sr: 24000 });
     const vkey = keyOf(voice);
     const ck = `${voice}|${speed}|${text}`;
     const hit = audioCache.get(ck);
@@ -772,6 +789,20 @@ export function createReader(opts = {}) {
 
   // ---- system voices (speechSynthesis)
   let utter = null;
+  // 1 kHz bleep for system voices (no `output` node there): a short oscillator on the shared context.
+  function playBeep(done) {
+    const c = getContext();
+    if (!c || !c.createOscillator) { setTimeout(done, 280 / speed); return; }
+    try {
+      if (c.state === "suspended") c.resume().catch(() => {});
+      const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + 0.05;
+      o.frequency.value = 1000;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.28, t + 0.01); g.gain.setValueAtTime(0.28, t + 0.27); g.gain.linearRampToValueAtTime(0, t + 0.28);
+      o.connect(g); g.connect(c.destination);
+      o.onended = () => { try { g.disconnect(); } catch {} setTimeout(done, 60); };
+      o.start(t); o.stop(t + 0.3);
+    } catch { setTimeout(done, 280); }
+  }
   async function systemSpeak(i) {
     const myGen = ++gen;
     const ss = typeof speechSynthesis !== "undefined" ? speechSynthesis : null;
@@ -783,8 +814,31 @@ export function createReader(opts = {}) {
     if (myGen !== gen) return;
     const raw = segments[i];
     const text = normalizeForSpeech(raw, { citations, heading: !/[.!?]$/.test(raw.trim()) });
-    const u = new SpeechSynthesisUtterance(text || " ");
     const sv = vs.find((v) => v.voiceURI === keyOf(voice));
+    const pieces = cleanNow() ? bleepSegments(text) : [];
+    if (pieces.some((p) => p.bleep)) {
+      // Clean mode: speak the clean parts, play a 1 kHz bleep where a swear word was.
+      const steps = pieces.filter((p) => p.bleep || /[\p{L}\p{N}]/u.test(p.text));
+      const next = () => { if (myGen === gen && (state === "playing" || state === "loading")) systemSpeak(i + 1); };
+      const run = (k) => {
+        if (myGen !== gen) return;
+        if (k >= steps.length) { next(); return; }
+        if (steps[k].bleep) { if (k === 0) announce(); playBeep(() => run(k + 1)); return; }
+        const u = new SpeechSynthesisUtterance(steps[k].text);
+        if (sv) { u.voice = sv; u.lang = sv.lang; }
+        u.rate = speed;
+        if (k === 0) u.onstart = announce;
+        u.onend = () => run(k + 1);
+        u.onerror = (e) => { if (myGen !== gen || e.error === "interrupted" || e.error === "canceled") return; fail(new Error("Speech failed: " + e.error)); };
+        utter = u;
+        ss.speak(u);
+      };
+      const announce = () => { if (myGen !== gen) return; setState("playing"); ev.emit("segment", i); ev.emit("progress", segments.length ? i / segments.length : 0); };
+      if (state !== "playing") setState("loading");
+      run(0);
+      return;
+    }
+    const u = new SpeechSynthesisUtterance(text || " ");
     if (sv) { u.voice = sv; u.lang = sv.lang; }
     u.rate = speed;
     const exact = text === raw;
@@ -819,6 +873,7 @@ export function createReader(opts = {}) {
     get output() { return isNeural() ? ensureGraph() : null; },
     get audioContext() { return isNeural() ? (ensureGraph(), ctx) : null; },
     on: ev.on,
+    get clean() { return cleanNow(); },
     load(segs, { startAt = 0 } = {}) {
       api.stop(true);
       segments = (Array.isArray(segs) ? segs : splitIntoSegments(String(segs || ""))).map((s) => String(s ?? "")).filter((s) => s.trim());
@@ -952,6 +1007,22 @@ export async function previewVoice(id, text) {
 }
 export function stopPreview() { if (previewReader) { previewReader.destroy(); previewReader = null; } }
 
+/**
+ * A voice that can speak right now. `id` (or the last voice picked) when it's a system voice or a Kokoro voice already
+ * downloaded; otherwise the best offline system voice (English default first). null when the device has no voices at all.
+ */
+export async function resolveVoice(id) {
+  const want = id || voiceOptions().lastVoice || null;
+  let vs = [];
+  try { vs = await listVoices(); } catch {}
+  const hit = want && vs.find((v) => v.id === want || v.id === "system:" + want);
+  if (hit && hit.ready) return hit.id;
+  const sys = vs.filter((v) => v.engine === "system");
+  const en = sys.filter((v) => /^en/i.test(v.lang));
+  const pick = en.find((v) => v.default) || en[0] || sys.find((v) => v.default) || sys[0];
+  return pick ? pick.id : null;
+}
+
 /** Opens the voice picker in a dialog (lazy-loads core/voice-picker.js). Resolves with the chosen voice id or undefined. */
 export async function openVoicePicker(opts = {}) {
   const m = await import("./voice-picker.js");
@@ -959,4 +1030,4 @@ export async function openVoicePicker(opts = {}) {
 }
 
 /** For tests / diagnostics. */
-export const _internal = { KOKORO, MODEL_FILES, REPO, audioCache, trimSilence, pauseAfter, kokoro };
+export const _internal = { BLEEP, KOKORO, MODEL_FILES, REPO, audioCache, trimSilence, pauseAfter, kokoro };

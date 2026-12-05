@@ -18,7 +18,7 @@ const at6 = (v) => (+v).toFixed(6);
 const cardZoom = (z) => Math.round(zoomLevel(z, 17));
 
 // "#/@lat,lon,zz?q=<name>[&osm=<ref>]" or null for unusable coordinates.
-// A name that can't travel in a route as it is ("Data: Centre" reads like a
+// A name that can't travel in a route as it is ("Data: Center" reads like a
 // data: address to the route check, a very long name doesn't fit) is
 // simplified (":" and "\" become spaces) and then shortened; the card's title
 // keeps the full name either way.

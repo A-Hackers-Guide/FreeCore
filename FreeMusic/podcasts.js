@@ -9,6 +9,7 @@ import * as P from "./player.js";
 import { store, emit, onWhile, hashStr, plural, positions, podPrefs, history as hist } from "./store.js";
 import { chaptersFromNotes, findTimestamps } from "./chapterparse.js";
 import { nearCountry } from "./sources.js";
+import { hideAdult } from "../core/clean.js";
 import { tile, emptyState, errorState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, friendly, go, trackMenu } from "./ui.js";
 import { download, isDownloaded, isQueued, downloadProgress, removeDownloads } from "./offline.js";
 import { cleanSubs, httpUrl, autoDlKey, autoDlKeys, planAutoDownloads, subsFromOutlines, readTextCapped, MAX_FEED_BYTES, MAX_FEED_ITEMS, MAX_OPML_BYTES } from "./safety.js";
@@ -26,7 +27,7 @@ const fromItunes = (r) => ({
 export async function searchPodcasts(term) {
   const p = new URLSearchParams({ media: "podcast", entity: "podcast", term, limit: 40, country: country() });
   const j = await cached("pod.s." + p, 30 * 60e3, () => fetchJSON("https://itunes.apple.com/search?" + p, { timeout: 15000 }));
-  return (j.results || []).filter((r) => r.collectionId).map(fromItunes);
+  return hideAdult((j.results || []).filter((r) => r.collectionId)).map(fromItunes);
 }
 // Apple's top-podcast chart (genre ids from Apple's podcast categories).
 export const GENRES = [["", "All"], ["1489", "News"], ["1303", "Comedy"], ["1488", "True crime"], ["1324", "Society"], ["1321", "Business"], ["1545", "Sports"],
