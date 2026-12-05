@@ -32,6 +32,8 @@ export function createEngine({ capNow = () => 1, onSongEnded = () => {} } = {}) 
     viaStream = true;
   } catch { cap.connect(ctx.destination); }
 
+  // Direct mode (streams without CORS): the element's own volume does what bedGain, duck, master, hold and cap do.
+  let directEl = null, directIv = 0, musicTarget = 1, capTarget = capNow(), duckCur = 1;
   const ducker = makeDucker();
   let duckAmt = "medium", voiceActive = () => false, hasVoiceNode = true, tick = null, duckedNow = false;
   const block = new Float32Array(analyser.fftSize);
@@ -42,6 +44,18 @@ export function createEngine({ capNow = () => 1, onSongEnded = () => {} } = {}) 
     const d = ducker.update(level, performance.now());
     if (d !== duckedNow || d) { duckedNow = d; const t = d ? duckGain(duckAmt) : 1; duck.gain.setTargetAtTime(t, ctx.currentTime, d ? 0.12 : 0.6); }
   }
+
+  const applyDirect = () => {
+    if (!directEl) return;
+    const t = duckedNow ? duckGain(duckAmt) : 1;
+    duckCur += (t - duckCur) * (t < duckCur ? 0.4 : 0.12);
+    if (Math.abs(t - duckCur) < 0.003) duckCur = t;
+    try { directEl.volume = clamp01(musicTarget * duckCur * capTarget * master.gain.value * bedHold.gain.value); } catch {}
+  };
+  const setDirect = (el) => {
+    directEl = el; clearInterval(directIv); directIv = 0;
+    if (el) { duckCur = duckedNow ? duckGain(duckAmt) : 1; applyDirect(); directIv = setInterval(applyDirect, 60); }
+  };
 
   /* -------- beds */
   let bed = null; // { kind, stop(), songs? }
@@ -94,6 +108,64 @@ export function createEngine({ capNow = () => 1, onSongEnded = () => {} } = {}) 
     return api;
   };
 
+  // A live station or a queue of tracks from the network, through the same bed gain as songs (MediaElementSource,
+  // crossOrigin "anonymous"). A server without CORS headers either fails to load that way or, worse, would play into
+  // WebAudio as silence: both are detected and the stream then plays on a plain element whose volume we set
+  // ourselves ("direct" mode: music volume, ducking, sleep fade, volume cap and song-break hold all applied there).
+  // `nextItem(failedPrev)` -> Promise<{ url, title, live }|null>; `onItem(item, mode)` when audio actually starts.
+  const directHosts = new Set();
+  const streamBed = (nextItem, onItem) => {
+    let a = null, node = null, tap = null, mode = null, stopped = false, gen = 0, stall = 0, probe = 0, cur = null;
+    const hostOf = (u) => { try { return new URL(u).host; } catch { return ""; } };
+    const teardown = () => {
+      clearTimeout(stall); clearInterval(probe);
+      if (a) { a.onplaying = a.onerror = a.onended = null; try { a.pause(); a.removeAttribute("src"); a.load(); } catch {} }
+      try { node && node.disconnect(); } catch {} try { tap && tap.disconnect(); } catch {}
+      a = node = tap = null; mode = null; setDirect(null);
+    };
+    const advance = async (failedPrev) => { const n = await nextItem(failedPrev); if (n && !stopped) open(n, directHosts.has(hostOf(n.url)) ? "direct" : "wa"); else if (!stopped) teardown(); };
+    const open = (item, how, fromCors = false) => {
+      teardown(); if (stopped) return;
+      cur = item; const my = ++gen, el = new Audio();
+      a = el; el.preload = "auto";
+      if (how === "wa") {
+        el.crossOrigin = "anonymous";
+        try { node = ctx.createMediaElementSource(el); node.connect(bedGain); tap = ctx.createAnalyser(); tap.fftSize = 512; node.connect(tap); }
+        catch { how = "direct"; el.removeAttribute("crossorigin"); node = null; tap = null; }
+      }
+      mode = how; if (how === "direct") setDirect(el);
+      const broken = () => { if (my !== gen) return; if (how === "wa") open(item, "direct", true); else advance(true); };
+      el.onerror = broken;
+      el.onended = () => { if (my === gen) advance(item.live); };
+      el.onplaying = () => {
+        if (my !== gen) return;
+        clearTimeout(stall);
+        if (how === "direct" && fromCors) directHosts.add(hostOf(item.url));
+        onItem && onItem(item, mode);
+        if (how === "wa" && tap && !probe) { // silent although it plays: CORS-less audio through WebAudio
+          const buf = new Float32Array(tap.fftSize); let quiet = 0, n = 0;
+          probe = setInterval(() => {
+            if (my !== gen || !a) { clearInterval(probe); probe = 0; return; }
+            if (a.paused || ctx.state !== "running" || a.currentTime < 0.5) return;
+            tap.getFloatTimeDomainData(buf); let m = 0; for (let i = 0; i < buf.length; i++) m = Math.max(m, Math.abs(buf[i]));
+            quiet = m === 0 ? quiet + 1 : 0; n++;
+            if (quiet >= 6) { clearInterval(probe); probe = 0; open(item, "direct", true); } else if (n > 40 || quiet === 0 && n > 6) { clearInterval(probe); probe = 0; }
+          }, 400);
+        }
+      };
+      stall = setTimeout(broken, 15000);
+      el.src = item.url;
+      el.play().catch((e) => { if (e && e.name === "NotAllowedError") clearTimeout(stall); });
+    };
+    return {
+      start() { advance(false); },
+      pause() { clearTimeout(stall); if (a) try { a.pause(); } catch {} },
+      resume() { if (!a || !a.paused) return; if (cur && cur.live) open(cur, mode === "direct" ? "direct" : "wa"); else a.play().catch(() => {}); },
+      stop() { stopped = true; teardown(); },
+      get mode() { return mode; }, get time() { return a ? a.currentTime : 0; }, get item() { return cur; },
+    };
+  };
+
   // A song break: one of your songs at full volume (not the bed's volume, never ducked), resolves when it ends.
   let brk = null;
   const breakSong = (file) => new Promise((resolve) => {
@@ -115,18 +187,19 @@ export function createEngine({ capNow = () => 1, onSongEnded = () => {} } = {}) 
   });
 
   const api = {
-    ctx, voiceGain, get voiceVol() { return voiceGain.gain.value; }, get musicVol() { return bedGain.gain.value; }, get duckGain() { return duck.gain.value; }, get ducked() { return duckedNow; }, get viaStream() { return viaStream; },
+    ctx, voiceGain, get voiceVol() { return voiceGain.gain.value; }, get musicVol() { return bedGain.gain.value; }, get duckGain() { return duck.gain.value; },
+    get bedLevel() { return directEl ? directEl.volume : bedGain.gain.value * duck.gain.value; }, get bedMode() { return bed && bed.stream ? bed.stream.mode : null; }, get bedTime() { return bed && bed.stream ? bed.stream.time : 0; }, get ducked() { return duckedNow; }, get viaStream() { return viaStream; },
     get bedKind() { return bed ? bed.kind : "none"; }, get bedSongs() { return bed && bed.songs ? bed.songs : null; },
     async resume() { if (ctx.state === "suspended") await ctx.resume().catch(() => {}); if (el && el.paused) { try { await el.play(); } catch { try { cap.disconnect(); cap.connect(ctx.destination); viaStream = false; } catch {} } } },
     setVoiceVolume(v) { voiceGain.gain.setTargetAtTime(clamp01(v), ctx.currentTime, 0.03); },
-    setMusicVolume(v) { bedGain.gain.setTargetAtTime(clamp01(v), ctx.currentTime, 0.03); },
+    setMusicVolume(v) { musicTarget = clamp01(v); bedGain.gain.setTargetAtTime(musicTarget, ctx.currentTime, 0.03); applyDirect(); },
     setDuck(id) { duckAmt = id; },
-    setCap(v) { cap.gain.setTargetAtTime(v, ctx.currentTime, 0.03); },
+    setCap(v) { capTarget = v; cap.gain.setTargetAtTime(v, ctx.currentTime, 0.03); applyDirect(); },
     /** Voice routing for the ducker: neural voices have an audio node; system voices follow `active()`. */
     watchVoice({ hasNode, active }) { hasVoiceNode = !!hasNode; voiceActive = active || (() => false); if (!tick) tick = setInterval(update, 60); },
     stopBed() { if (bed) { try { bed.stop(); } catch {} bed = null; } },
     /** kind: rain | brown | pad | songs. For songs, `pickSong()` -> Promise<File|null> is called for each next song. */
-    setBed(kind, { pickSong } = {}) {
+    setBed(kind, { pickSong, nextItem, onItem } = {}) {
       api.stopBed();
       if (kind === "rain") bed = { kind, ...noiseBed((d, sr) => fillRain(d, sr)) };
       else if (kind === "brown") bed = { kind, ...noiseBed((d) => fillBrown(d)) };
@@ -136,6 +209,9 @@ export function createEngine({ capNow = () => 1, onSongEnded = () => {} } = {}) 
         const sb = songBed(async () => { const f = await pickSong(); if (f) { await sb.play(f); onSongEnded(f); } });
         bed = { kind, ...sb, songs: true };
         pickSong().then((f) => f && sb.play(f));
+      } else if ((kind === "radio" || kind === "audius") && nextItem) {
+        const sb = streamBed(nextItem, onItem);
+        bed = { kind, stream: sb, stop: sb.stop, pause: sb.pause, resume: sb.resume }; sb.start();
       }
     },
     /** Silence the bed (a song break is playing) or bring it back. */

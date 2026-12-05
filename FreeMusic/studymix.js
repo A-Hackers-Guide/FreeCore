@@ -17,14 +17,16 @@ import { store, liked } from "./store.js";
 import { libraryTracks, localFile, playlists } from "./library.js";
 import { pageHead, emptyState, btn } from "./ui.js";
 import { createEngine } from "./studymix-audio.js";
+import { rb, audiusSearch } from "./sources.js";
+import { loadStations, startStation, nextAfter, savedStation, radioItem, audiusItem, audiusQueue, AUDIUS_QUERIES } from "./studymix-radio.js";
 import { DUCK_LEVELS, SLEEP_OPTIONS, REVIEW_OPTIONS, BED_KINDS, fadeMs, pickKeySentence, pickRecap, paragraphStarts, RECAP_INTRO, nextReviewAt, getPosition, savePosition, loadPrefs, savePref } from "./studymix-logic.js";
 import { orderItems, addItems, moveItem, removeItem, itemKey, ORDER_MODES, POMO_DEFAULT, POMO_READ_OPTIONS, POMO_BREAK_OPTIONS, pomoNew, pomoTick, pomoToBreak, pomoToRead, pomoLeft, pomoBreakOver, pomoBreakCut, fmtClock, MODES, effective, makeRepeater,
   loadSessions, saveSession, deleteSession, newSessionId, describeSession } from "./studymix-plan.js";
 
 // Tests may put a fake speech engine here ({ synth(text, voiceKey, speed) -> Promise<{ pcm, sr }> }).
-export const _test = { engine: null, repeat: null }; // repeat: { every, delay } for the spaced-repetition scheduler
+export const _test = { engine: null, repeat: null, stations: null, audius: null }; // repeat: { every, delay } for the spaced-repetition scheduler
 
-const DEFAULT_PREFS = { bed: "rain", voiceVol: 1, musicVol: 0.5, duck: "medium", speed: 1, sleep: 0, review: 0, recap: true, voice: "",
+const DEFAULT_PREFS = { radioStation: null, bed: "rain", voiceVol: 1, musicVol: 0.5, duck: "medium", speed: 1, sleep: 0, review: 0, recap: true, voice: "",
   mode: "focus", driftBed: "drift", driftVol: 0.8, chapterSong: false, breakSource: "all", pomo: { ...POMO_DEFAULT } };
 const prefs = () => ({ ...DEFAULT_PREFS, ...loadPrefs(store) });
 const setPref = (k, v) => savePref(store, k, v);
@@ -32,11 +34,11 @@ const eff = () => { const p = prefs(); return effective(p.mode === "drift" ? "dr
 const pomoCfg = () => ({ ...POMO_DEFAULT, ...(prefs().pomo || {}) });
 
 // One session for the whole app: it keeps playing while you browse FreeMusic.
-const S = { engine: null, reader: null, review: null, book: null, chapters: [], ch: 0, segs: [], seg: 0, active: false, sleepAt: 0, cancelSleep: null, sleepTimer: 0,
+const S = { bedTok: 0, radio: null, radioNow: "", prev: null, engine: null, reader: null, review: null, book: null, chapters: [], ch: 0, segs: [], seg: 0, active: false, sleepAt: 0, cancelSleep: null, sleepTimer: 0,
   reviewAt: null, reviewFrom: 0, reviewing: false, text: "", starts: null, recapCont: null, lastSaved: 0, ui: null, status: "",
   sess: null, pomo: null, pomoDueAt: 0, breaking: false, breakAbort: false, breakPaused: false, breakSong: null, tick: 0, lastTick: 0, repeater: null, sentCount: 0, lastCounted: "", repeatCount: 0, repeated: [], gap: 0, reviewLabel: "" };
 
-const emitUI = () => { if (S.ui && S.ui.root.isConnected) S.ui.refresh(); };
+const emitUI = () => { if (S.ui && S.ui.root.isConnected) { S.ui.refresh(); S.drawRadio && S.drawRadio(); } };
 const syncControls = () => { if (S.ui && S.ui.root.isConnected) S.ui.sync(); };
 
 /* -------------------------------------------------------------- engine */
@@ -77,9 +79,82 @@ async function songPicker(onlyLiked) {
     return null;
   };
 }
+/** Preview of a station: a short taste on a plain element (no mixing), the bed rests meanwhile. */
+function stopPreview() {
+  const p = S.prev; if (!p) return;
+  S.prev = null; clearTimeout(p.t);
+  try { p.a.onerror = null; p.a.pause(); p.a.removeAttribute("src"); p.a.load(); } catch {}
+  if (p.rested && S.engine && S.active) S.engine.resumeBed();
+}
+function previewStation(s) {
+  const same = S.prev && S.prev.id === s.uuid;
+  stopPreview();
+  if (same) return;
+  const a = new Audio();
+  a.volume = Math.max(0.3, Math.min(1, +eff().musicVol || 0.5));
+  const p = S.prev = { id: s.uuid, a, t: setTimeout(() => { stopPreview(); emitUI(); }, 12000), rested: false };
+  if (S.engine && S.active) { S.engine.pauseBed(); p.rested = true; }
+  a.onerror = () => { if (S.prev === p) { stopPreview(); toast(`Couldn't play ${s.name}.`); emitUI(); } };
+  a.src = s.url;
+  a.play().catch(() => { if (S.prev === p) { stopPreview(); toast(`Couldn't play ${s.name}.`); emitUI(); } });
+}
+
+/* Network beds: live radio (Radio Browser) and Audius. The engine plays them through the bed gain (or, for streams
+   without CORS, straight on the element with the same volume and ducking) and asks for the next item when one fails. */
+const friendlyErr = (e) => (e && e.message) || "no connection";
+export function radioList() {
+  const r = S.radio || (S.radio = { list: null, loading: null, error: "" });
+  if (r.list) return Promise.resolve(r.list);
+  if (!r.loading) r.loading = (_test.stations ? Promise.resolve(_test.stations) : loadStations(rb)).then((l) => { r.list = l; r.error = ""; return l; }, (e) => { r.error = friendlyErr(e); throw e; }).finally(() => { r.loading = null; });
+  return r.loading;
+}
+async function startRadioBed(eng, tok) {
+  S.nowSong = { title: "Finding stations…" }; emitUI();
+  let list;
+  try { list = await radioList(); } catch (e) { if (tok === S.bedTok) { S.nowSong = null; toast("Couldn't load radio stations (" + friendlyErr(e) + ")."); emitUI(); } return; }
+  if (tok !== S.bedTok) return;
+  const first = startStation(list, prefs().radioStation);
+  if (!first) { S.nowSong = null; toast("No live station is available right now."); emitUI(); return; }
+  const failed = new Set(); let curId = first.uuid, started = false;
+  eng.setBed("radio", {
+    nextItem: async (failedPrev) => {
+      if (!started) { started = true; return radioItem(first); }
+      if (failedPrev) failed.add(curId);
+      const cur = list.find((x) => x.uuid === curId) || first;
+      const n = nextAfter(list, curId, failed);
+      if (failedPrev) toast(n ? `${cleanIf(cur.name)} didn't play, trying ${n.name}.` : "None of the radio stations would play right now.");
+      if (!n) { S.nowSong = null; S.radioNow = ""; emitUI(); return null; }
+      curId = n.uuid; return radioItem(n);
+    },
+    onItem: (it, mode) => { S.radioNow = it.id; S.nowSong = { title: `${it.title} (live radio)` }; S.bedStreamMode = mode; emitUI(); },
+  });
+}
+async function startAudiusBed(eng, tok) {
+  S.nowSong = { title: "Finding Audius tracks…" }; emitUI();
+  let queue;
+  try {
+    const res = await Promise.allSettled(AUDIUS_QUERIES.map((q) => (_test.audius ? _test.audius(q) : audiusSearch(q, { limit: 12 }))));
+    if (!res.some((r) => r.status === "fulfilled")) throw res[0].reason;
+    queue = audiusQueue(res.map((r) => (r.status === "fulfilled" ? r.value : [])), { n: 9 });
+  } catch (e) { if (tok === S.bedTok) { S.nowSong = null; toast("Couldn't reach Audius (" + friendlyErr(e) + ")."); emitUI(); } return; }
+  if (tok !== S.bedTok) return;
+  if (!queue.length) { S.nowSong = null; toast("Audius has no calm tracks to play right now."); emitUI(); return; }
+  S.audiusQueue = queue.map((t) => ({ title: t.title, artist: t.artist }));
+  const failed = new Set(); let curId = null;
+  eng.setBed("audius", {
+    nextItem: async (failedPrev) => {
+      if (failedPrev && curId) failed.add(curId);
+      const n = nextAfter(queue, curId, failed, (t) => t.id);
+      if (!n) { S.nowSong = null; toast("None of the Audius tracks would play right now."); emitUI(); return null; }
+      curId = n.id; return audiusItem(n);
+    },
+    onItem: (it, mode) => { S.nowSong = { title: `${it.title} (Audius)` }; S.bedStreamMode = mode; emitUI(); },
+  });
+}
 async function applyBed() {
-  const eng = ensureEngine(), kind = eff().bed;
-  S.nowSong = null;
+  const eng = ensureEngine(), kind = eff().bed, tok = ++S.bedTok;
+  S.nowSong = null; S.radioNow = "";
+  if (kind === "radio" || kind === "audius") { eng.stopBed(); stopPreview(); await (kind === "radio" ? startRadioBed(eng, tok) : startAudiusBed(eng, tok)); return; }
   if (kind === "songs" || kind === "liked") {
     const pick = await songPicker(kind === "liked");
     if (!pick) { toast(kind === "liked" ? "No liked songs from your own files yet." : "Your library has no songs yet. Add some in Your library."); eng.stopBed(); return; }
@@ -528,8 +603,42 @@ export async function studyMixPage(params, query) {
   const voiceVolS = slider("Voice volume", () => "voiceVol", "sm-voicevol");
   const musicVolS = slider("Music volume", () => (driftOn() ? "driftVol" : "musicVol"), "sm-musicvol");
   const voiceVol = voiceVolS.el, musicVol = musicVolS.el;
-  const bedSel = h("select.input", { id: "sm-bed", "aria-label": "Background", onchange: async () => { setPref(driftOn() ? "driftBed" : "bed", bedSel.value); if (S.active || S.engine) { await applyBed(); } emitUI(); } },
+  const bedSel = h("select.input", { id: "sm-bed", "aria-label": "Background", onchange: async () => { setPref(driftOn() ? "driftBed" : "bed", bedSel.value); stopPreview(); drawRadio(); if (S.active || S.engine) { await applyBed(); } drawRadio(); emitUI(); } },
     BED_KINDS.map(([v, l]) => h("option", { value: v, selected: p0.bed === v }, l)));
+  const radioBox = h("div.sm-radio", { hidden: true });
+  let radioKey = "";
+  function drawRadio() {
+    const kind = eff().bed;
+    radioBox.hidden = !(kind === "radio" || kind === "audius");
+    if (radioBox.hidden) { radioKey = ""; return; }
+    const r0 = S.radio || {}, key = [kind, r0.list && r0.list.length, r0.error, !!r0.loading, S.radioNow, (prefs().radioStation || {}).uuid, S.prev && S.prev.id, S.audiusQueue && S.audiusQueue.length].join("|");
+    if (key === radioKey) return;
+    radioKey = key;
+    clear(radioBox);
+    if (kind === "audius") {
+      radioBox.append(h("p.small.muted.sm-audius", "Audius: free tracks by independent artists. A few calm ones (lofi study, ambient, piano) play as the background, with the same volume and ducking."));
+      if (S.audiusQueue) radioBox.append(h("ul.small.muted.sm-aulist", { style: "margin:0;padding-left:1.1em" }, S.audiusQueue.map((t) => h("li", cleanIf(t.title) + " · " + cleanIf(t.artist)))));
+      return;
+    }
+    const r = S.radio || (S.radio = { list: null, loading: null, error: "" });
+    if (!r.list) {
+      radioBox.append(h("p.small.muted.sm-radio-status", { role: "status" }, r.error ? "Couldn't load stations (" + r.error + "). " : "Finding live stations…"), r.error ? h("button.btn.ghost.sm", { type: "button", onclick: () => { r.error = ""; radioKey = ""; drawRadio(); } }, "Try again") : null);
+      if (!r.loading && !r.error) radioList().then(() => drawRadio(), () => drawRadio());
+      return;
+    }
+    const chosen = (prefs().radioStation || {}).uuid, playing = S.radioNow || chosen;
+    radioBox.append(h("div.small.muted", "Live stations, most voted first. Play picks one (remembered); if it fails, the next one plays."),
+      h("div.sm-stations", { style: "max-height:260px;overflow-y:auto;display:grid;gap:4px" }, r.list.map((s) => h("div.row.sm-station" + (s.uuid === playing ? ".on" : ""), { "data-uuid": s.uuid, style: s.uuid === playing ? "font-weight:600" : "" },
+        h("span.grow", s.name, h("span.small.muted.block", [s.tags.join(", "), s.votes ? s.votes + " votes" : ""].filter(Boolean).join(" · "))),
+        h("button.btn.ghost.sm.sm-st-prev", { type: "button", "aria-label": "Preview " + s.name, onclick: () => { previewStation(s); drawRadio(); } }, S.prev && S.prev.id === s.uuid ? "Stop preview" : "Preview"),
+        h("button.btn.sm.sm-st-play", { type: "button", "aria-label": "Play " + s.name, "aria-pressed": String(s.uuid === chosen), onclick: () => chooseStation(s) }, s.uuid === chosen ? "Chosen" : "Play")))));
+  }
+  async function chooseStation(s) {
+    setPref("radioStation", savedStation(s)); stopPreview();
+    if (S.active || S.engine) await applyBed(); else toast("Saved. It plays when you press play.");
+    drawRadio(); emitUI();
+  }
+  S.drawRadio = drawRadio;
   const duckSel = h("select.input", { id: "sm-duck", "aria-label": "Auto-duck", onchange: () => { setPref("duck", duckSel.value); applyEffective(); } },
     DUCK_LEVELS.map(([v, l]) => h("option", { value: v, selected: p0.duck === v }, l)));
   const sleepSel = h("select.input", { id: "sm-sleep", "aria-label": "Sleep timer", onchange: () => setSleep(+sleepSel.value) },
@@ -555,7 +664,7 @@ export async function studyMixPage(params, query) {
     h("div.sm-progwrap", prog, progText),
     h("div.sm-grid",
       h("div.stack", voiceBtn, h("label.field", h("span", "Speed ", speedOut), speed), voiceVol),
-      h("div.stack", h("label.field", h("span", "Background"), bedSel), musicVol, h("label.field", h("span", "Auto-duck (music dips while the voice speaks)"), duckSel)),
+      h("div.stack", h("label.field", h("span", "Background"), bedSel), radioBox, musicVol, h("label.field", h("span", "Auto-duck (music dips while the voice speaks)"), duckSel)),
       h("div.stack", h("label.field", h("span", "Sleep timer (fades out) ", sleepNote), sleepSel), h("label.field", h("span", "Gentle review (replays a key sentence)"), revSel), recapRow)),
     note, statusEl);
 
@@ -721,6 +830,7 @@ export async function studyMixPage(params, query) {
     setR(musicVolS, d ? e.musicVol : p.musicVol, false); setR(voiceVolS, d ? e.voiceVol : p.voiceVol, d);
     duckSel.value = d ? "off" : p.duck; duckSel.disabled = d;
     bedSel.value = d ? (p.driftBed || "drift") : p.bed;
+    drawRadio();
     speed.value = String(p.speed); rangeFill(speed); speedOut.textContent = p.speed.toFixed(2) + "×" + (d ? " (reads slower in this mode)" : "");
     chSongBox.checked = !!p.chapterSong; sourceSel.value = [...sourceSel.options].some((o) => o.value === p.breakSource) ? p.breakSource : "all";
     const pc = pomoCfg();
@@ -741,5 +851,6 @@ export async function studyMixPage(params, query) {
 /** For tests and diagnostics. */
 export const debug = () => ({ active: S.active, state: S.reader && S.reader.state, seg: S.seg, ch: S.ch, book: S.book && S.book.id, ducked: S.engine ? S.engine.ducked : null,
   duckGain: S.engine ? S.engine.duckGain : null, master: S.engine ? S.engine.masterGain : null, bed: S.engine ? S.engine.bedKind : null, sleepAt: S.sleepAt, reviewing: S.reviewing, recapText: S.reviewIsRecap ? S.reviewText : "", recapPicks: S.recapPicks || [], recapCount: S.recapCount || 0, recap: prefs().recap, viaStream: S.engine ? S.engine.viaStream : null,
-  mode: prefs().mode, gap: S.gap, effective: eff(), breaking: S.breaking, breakVol: S.engine ? S.engine.breakVol : null, bedHeld: S.engine ? S.engine.bedHeld : null, breakPlaying: S.engine ? S.engine.breakPlaying : null, breakSong: S.breakSong && S.breakSong.title, pomo: S.pomo && { ...S.pomo }, repeatCount: S.repeatCount, repeated: S.repeated.slice(), sentCount: S.sentCount, session: sessionInfo(), voice: S.reader ? S.reader.voice : null, hasOutput: S.reader ? !!S.reader.output : null, reviewAt: S.reviewAt, speed: S.reader ? S.reader.speed : null, voiceVol: S.engine ? S.engine.voiceVol : null, musicVol: S.engine ? S.engine.musicVol : null });
+  mode: prefs().mode, gap: S.gap, effective: eff(), breaking: S.breaking, breakVol: S.engine ? S.engine.breakVol : null, bedHeld: S.engine ? S.engine.bedHeld : null, breakPlaying: S.engine ? S.engine.breakPlaying : null, breakSong: S.breakSong && S.breakSong.title, pomo: S.pomo && { ...S.pomo }, repeatCount: S.repeatCount, repeated: S.repeated.slice(), sentCount: S.sentCount, session: sessionInfo(), voice: S.reader ? S.reader.voice : null, hasOutput: S.reader ? !!S.reader.output : null, reviewAt: S.reviewAt, speed: S.reader ? S.reader.speed : null, voiceVol: S.engine ? S.engine.voiceVol : null, musicVol: S.engine ? S.engine.musicVol : null,
+  bedLevel: S.engine ? S.engine.bedLevel : null, bedMode: S.engine ? S.engine.bedMode : null, bedTime: S.engine ? S.engine.bedTime : null, nowSong: S.nowSong ? S.nowSong.title : null, radioNow: S.radioNow });
 export const _S = S;

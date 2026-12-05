@@ -2,7 +2,7 @@
 // (a second podcast directory). Pure parsers and mappers only: no network, no
 // DOM, so node tests can run them on fixture JSON. The fetching lives in
 // sources.js (Audius) and podcasts.js (fyyd).
-import { cleanIf, hideAdult } from "../core/clean.js";
+import { cleanIf, hideAdult, isAdult } from "../core/clean.js";
 
 /* ================================================================== Audius */
 export const AUDIUS_DISCOVERY = "https://api.audius.co"; // answers {data:[host,...]}; the host itself also serves /v1
@@ -30,7 +30,7 @@ export function audiusTrack(r, host = AUDIUS_DISCOVERY) {
     id: "au:" + r.id, kind: "audius", audiusId: r.id,
     title: cleanIf(String(r.title || "Untitled")), artist: cleanIf(String(user.name || user.handle || "Unknown artist")), album: "Audius",
     duration: Math.max(0, +r.duration || 0), art: httpsUrl(art["480x480"] || art["150x150"] || art["1000x1000"]),
-    src: audiusStreamUrl(host, r.id), genre: r.genre || "", plays: +r.play_count || 0, source: "Audius",
+    adult: isAdult(audiusMeta(r)), src: audiusStreamUrl(host, r.id), genre: r.genre || "", plays: +r.play_count || 0, source: "Audius",
     link: r.permalink && /^\/(?!\/)[\w./-]+$/.test(r.permalink) ? "https://audius.co" + r.permalink : "",
   };
 }
