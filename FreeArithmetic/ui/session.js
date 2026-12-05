@@ -14,6 +14,7 @@ import * as store from "./store.js";
 import { sfx, confetti, praise, stopSpeaking, buddyLine, reducedMotion, toggleSound } from "./fx.js";
 import { playerLevel } from "../engine/mastery.js";
 import { band, BAND_LABEL, questionsToMaster } from "../engine/mastery.js";
+import { readAloudButton, stopReading, questionSpeech } from "./voiceread.js";
 import { medal, scoreBar, openToolsDrawer, badgeToast, fmtMs } from "./common.js";
 
 export function runSession(root, cfg) {
@@ -79,6 +80,7 @@ export function runSession(root, cfg) {
   function next() {
     if (st.done) return;
     clearTimeout(perQTimer);
+    if (cfg.readBtn) stopReading();
     if (cfg.count != null && st.i >= cfg.count) return finish();
     let spec = null;
     try { spec = cfg.next(st.i, st); } catch (e) { console.error(e); }
@@ -109,7 +111,8 @@ export function runSession(root, cfg) {
       h("span.small.muted", cfg.count ? `Question ${st.i + 1} of ${cfg.count}` : `Question ${st.i + 1}`),
       sk && cfg.showSkill ? h("span.chip.sm", sk.name) : null,
       cfg.perQuestion ? h("span.sess-qtimer", h("i", { style: { animationDuration: cfg.perQuestion + "ms" } })) : null);
-    card.replaceChildren(progress, qhead, qv.el, hintBox, msg, h("div.sess-buttons", hintBtn, showBtn, h("span.grow"), submitBtn));
+    const readBtn = cfg.readBtn ? readAloudButton(() => questionSpeech(p)) : null;
+    card.replaceChildren(progress, qhead, qv.el, hintBox, msg, h("div.sess-buttons", hintBtn, showBtn, readBtn, h("span.grow"), submitBtn));
     card._msg = msg; card._submit = submitBtn;
     card.scrollTop = 0;
   }
@@ -224,7 +227,7 @@ export function runSession(root, cfg) {
   function finish(why) {
     if (st.done) return;
     st.done = true;
-    stopSpeaking();
+    stopSpeaking(); if (cfg.readBtn) stopReading();
     clearTimeout(perQTimer);
     store.addTime(0);
     const results = { ...st, elapsed: Date.now() - st.start, why };
@@ -251,7 +254,7 @@ export function runSession(root, cfg) {
   function cleanup() { for (const f of cleanups.splice(0)) { try { f(); } catch {} } }
   updateRail();
   next();
-  return { stop: () => { if (!st.done) { st.done = true; cleanup(); stopSpeaking(); } }, state: st, finish };
+  return { stop: () => { if (!st.done) { st.done = true; cleanup(); stopSpeaking(); if (cfg.readBtn) stopReading(); } }, state: st, finish };
 }
 // Mute / unmute sound effects for this learner (kept in their settings).
 function muteBtn() {

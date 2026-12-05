@@ -10,7 +10,7 @@ import { importDialog, exportDialog, exportNoteMd } from "./io.js";
 import { todayYmd } from "./dates.js";
 import { parseQuery, hasOperators } from "./search.js";
 import { queryMatcher, saveSmartFolder, editSmartFolder, bulkTag, duplicatesDialog, searchHelp } from "./organize.js";
-import { plainOf, tasksOf, searchScore as cachedScore, searchNotes } from "./notecache.js";
+import { previewOf, plainOf, tasksOf, searchScore as cachedScore, searchNotes } from "./notecache.js";
 import { sampleNotes, sampleNotebook, removeSampleNotes, emptyTips } from "./onboard.js";
 
 let V = null; // the mounted view
@@ -196,7 +196,7 @@ function build(filter, openId) {
   });
 
   const noteItem = (n) => {
-    const plain = n.locked ? "" : plainOf(n);
+    const plain = n.locked ? "" : previewOf(n);
     const ts = n.locked ? { total: 0 } : tasksOf(n);
     const cards = prefs.get("cards", false);
     const el = h("a.note-item", { href: "#/note/" + n.id, role: "listitem", "aria-current": n.id === curId ? "page" : null, class: n.id === curId ? "on" : "", dataset: { id: n.id, color: n.color || "" }, draggable: "true" },

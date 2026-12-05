@@ -36,6 +36,8 @@ export async function modesPage(root) {
       h("a.mode-card", { href: "#/diagnostic" }, h("span.mode-emoji", "🧭"), h("b", "Placement / diagnostic"), h("span.small.muted", "Find your level in any subject.")),
       h("a.mode-card", { href: "#/daily" }, h("span.mode-emoji", "☀️"), h("b", "Daily challenge"), h("span.small.muted", "Same 10 questions for everyone in your grade today.")),
       h("a.mode-card", { href: "#/mix" }, h("span.mode-emoji", "🎛️"), h("b", "Custom mix"), h("span.small.muted", "Choose exactly which skills to mix.")),
+      h("a.mode-card", { href: "#/warmup" }, h("span.mode-emoji", "☀️"), h("b", "Warm-up"), h("span.small.muted", `5 quick questions${store.warmInfo(p).streak ? " · 🔥 " + store.warmInfo(p).streak : ""}`)),
+      h("a.mode-card", { href: "#/spaced" }, h("span.mode-emoji", "🛠️"), h("b", "Review mistakes"), h("span.small.muted", `Spaced: 1, 3, 7, 14 days · ${store.spacedInfo(p).due} due`)),
       h("a.mode-card", { href: "#/mistakes" }, h("span.mode-emoji", "🛠️"), h("b", "Mistakes review"), h("span.small.muted", `${p.mistakes.length} to fix`)),
       h("a.mode-card", { href: "#/flash" }, h("span.mode-emoji", "🃏"), h("b", "Flashcards"), h("span.small.muted", "Spaced repetition that remembers what you forget."))),
     p.tests.length ? h("section", h("h2.section-h", "Recent results"), h("div.table-wrap", h("table.data", h("thead", h("tr", h("th", "When"), h("th", "Mode"), h("th", "What"), h("th", "Score"))),

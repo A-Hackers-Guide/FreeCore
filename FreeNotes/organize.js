@@ -3,7 +3,7 @@
 // Kanban board of notes for any tag or folder.
 import { h, toast, dialog, confirmDialog, promptDialog, menu, uid, debounce, device } from "../core/core.js";
 import { state, on, saveNote, saveMeta, noteTitle, liveNotes, allTags, allFolders, trashNote } from "./store.js";
-import { stripMarkdown } from "./md.js";
+import { stripMarkdown, previewText } from "./md.js";
 import { parseQuery, matchQuery, findDuplicates } from "./search.js";
 import { ico, ibtn, btn, go, emptyState, plural, snippet } from "./ui.js";
 import { plainOf, tasksOf } from "./notecache.js";
@@ -143,7 +143,7 @@ export async function duplicatesDialog() {
   const draw = () => body.replaceChildren(...(groups.length ? groups.map((g) => h("section.card.dupe-group",
     g.map((id) => state.notes.get(id)).filter((n) => n && !n.trashed).map((n) => h("div.row.dupe-row",
       h("a.grow", { href: "#/note/" + n.id, onclick: () => document.querySelector(".backdrop .btn.ghost")?.click() },
-        h("b", noteTitle(n)), h("div.small.muted", `${fmtShort(n.updated)} · ${snippet(stripMarkdown(n.body || ""), "", 90)}`)),
+        h("b", noteTitle(n)), h("div.small.muted", `${fmtShort(n.updated)} · ${snippet(previewText(n.body || ""), "", 90)}`)),
       btn("delete", "Trash", async (e) => { await trashNote(n); e.currentTarget.closest(".dupe-row").remove(); toast("Moved to trash."); }, "ghost sm"))))) :
     [emptyState("done", "No duplicates found", "No notes share a title or have nearly the same text.")]));
   draw();
@@ -186,7 +186,7 @@ export function kanbanPage(query) {
         h("div.kb-cards", mine.map((n) => {
           const card = h("article.kb-card", { draggable: device.touch ? null : "true", tabindex: "0", dataset: { id: n.id, color: n.color || "" } },
             h("a.kb-title", { href: "#/note/" + n.id }, noteTitle(n)),
-            n.locked ? null : h("p.small.muted.kb-snip", snippet(stripMarkdown(n.body || "").replace(noteTitle(n), ""), "", 90)),
+            n.locked ? null : h("p.small.muted.kb-snip", snippet(previewText(n.body || "").replace(noteTitle(n), ""), "", 90)),
             h("div.kb-move", ci > 0 ? h("button.btn.ghost.sm", { type: "button", "aria-label": "Move to " + cs[ci - 1], onclick: () => setCol(n, cs[ci - 1]).then(draw) }, "←") : null,
               ci < cs.length - 1 ? h("button.btn.ghost.sm", { type: "button", "aria-label": "Move to " + cs[ci + 1], onclick: () => setCol(n, cs[ci + 1]).then(draw) }, "→") : null));
           card.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/x-fn-kb", n.id); e.dataTransfer.effectAllowed = "move"; });

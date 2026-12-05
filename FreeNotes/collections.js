@@ -5,7 +5,7 @@
 // all just work. Stored on this device only.
 import { h, toast, dialog, confirmDialog, promptDialog, menu, uid, debounce, device, downloadBlob, pickFiles } from "../core/core.js";
 import { state, prefs, on, saveMeta, newNote, saveNote, noteTitle, trashNote } from "./store.js";
-import { stripMarkdown } from "./md.js";
+import { stripMarkdown, previewText } from "./md.js";
 import { IMPORT_MAX } from "./notesafe.js";
 import { PROP_TYPES, VIEW_TYPES, OPS, coerce, formatValue, applyFilters, sortRows, groupRows, aggregate, toCSV, parseCSV, guessType, isEmpty } from "./dbcore.js";
 import { todayYmd, addDays, addMonths, startOfMonth, startOfWeek, parseYmd, monthTitle, fmtDate } from "./dates.js";
@@ -319,7 +319,7 @@ export function databasePage(params, query) {
       noDate.length ? h("details.small", h("summary", `${plural(noDate.length, "row")} without a ${p.name.toLowerCase()}`), h("div.row.wrap", noDate.map((r) => h("a.chip", { href: "#/note/" + r.id }, titleOf(r))))) : null);
   };
   const galleryView = (rows) => h("div.db-gallery", rows.map((r) => h("a.card.db-gcard", { href: "#/note/" + r.id, dataset: { color: r.color || "" } },
-    h("b.ellipsis", titleOf(r)), h("p.small.muted", r.locked ? "Locked" : snippet(stripMarkdown(r.body || ""), "", 140) || "Empty page"), h("div.db-chips", chips(r, 6)))),
+    h("b.ellipsis", titleOf(r)), h("p.small.muted", r.locked ? "Locked" : snippet(previewText(r.body || ""), "", 140) || "Empty page"), h("div.db-chips", chips(r, 6)))),
     h("button.card.db-gcard.db-gnew", { type: "button", onclick: () => addRow({}, true) }, h("span", { html: ico("add"), style: "display:contents" }), "New"));
   const listView = (rows) => h("div.list.db-listview", rows.map((r) => h("a.item", { href: "#/note/" + r.id }, h("div.meta", h("div.title", titleOf(r)), h("div.db-chips", chips(r, 6))))),
     rows.length ? null : h("p.small.muted", "No rows."));

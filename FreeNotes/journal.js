@@ -10,7 +10,7 @@
 import { h, toast, dialog, fetchJSON, settings, pickFiles, haptic, debounce } from "../core/core.js";
 import { cleanIf } from "../core/clean.js";
 import { state, prefs, saveNote, saveMeta, liveNotes, putFile, fileURL } from "./store.js";
-import { stripMarkdown } from "./md.js";
+import { stripMarkdown, previewText } from "./md.js";
 import { todayYmd, addDays, addMonths, startOfMonth, startOfWeek, parseYmd, monthTitle, fmtDate, relDay } from "./dates.js";
 import { ibtn, btn, go, emptyState, snippet, plural } from "./ui.js";
 import { openDaily, ensureDaily } from "./views.js";
@@ -92,7 +92,7 @@ function entryRow(n) {
   return h("a.item.jentry", { href: "#/note/" + n.id },
     h("div.jdate", h("b", String(parseYmd(n.daily).getDate())), h("span.small", parseYmd(n.daily).toLocaleDateString(undefined, { month: "short" }))),
     h("div.meta", h("div.title", relDay(n.daily) === fmtDate(n.daily, { month: "short", day: "numeric" }) ? fmtDate(n.daily, { weekday: "long", month: "long", day: "numeric", year: n.daily.slice(0, 4) === todayYmd().slice(0, 4) ? undefined : "numeric" }) : relDay(n.daily)),
-      h("div.sub", n.locked ? "Locked" : snippet(stripMarkdown(n.body), "", 110)),
+      h("div.sub", n.locked ? "Locked" : snippet(previewText(n.body), "", 110)),
       chips.length ? h("div.jchips", chips) : null),
     first ? thumb : null);
 }
@@ -284,7 +284,7 @@ function mapView() {
   const showGroup = (g) => {
     const sorted = g.list.slice().sort((a, b) => b.daily.localeCompare(a.daily));
     if (sorted.length === 1) { go("#/note/" + sorted[0].id); return; }
-    dialog({ title: g.name || "Entries here", body: h("div.list", sorted.map((n) => h("a.item", { href: "#/note/" + n.id, onclick: () => document.querySelector(".backdrop .btn")?.click() }, h("div.meta", h("div.title", fmtDate(n.daily, { weekday: "short", year: "numeric", month: "short", day: "numeric" })), h("div.sub", n.locked ? "Locked" : snippet(stripMarkdown(n.body), "", 80)))))), actions: [{ label: "Close", value: null }] });
+    dialog({ title: g.name || "Entries here", body: h("div.list", sorted.map((n) => h("a.item", { href: "#/note/" + n.id, onclick: () => document.querySelector(".backdrop .btn")?.click() }, h("div.meta", h("div.title", fmtDate(n.daily, { weekday: "short", year: "numeric", month: "short", day: "numeric" })), h("div.sub", n.locked ? "Locked" : snippet(previewText(n.body), "", 80)))))), actions: [{ label: "Close", value: null }] });
   };
   const zoom = (dz, px, py) => {
     const w = box.clientWidth, hh = box.clientHeight;

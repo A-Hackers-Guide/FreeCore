@@ -13,7 +13,8 @@ import { haversine, sampleLine } from "./geo.js";
 import { unpavedFromEdges } from "./routeflags.js";
 import { normalizeRoute } from "./routemodel.js";
 import { nameFromTags, kindKey } from "./placename.js";
-import { placeFromOpenMeteo, inViewbox, fallbackChain, routeIsFinal, OPEN_METEO_GEOCODE, OSRM_DEMO } from "./geochain.js";
+import { placeFromOpenMeteo, inViewbox, fallbackChain, routeIsFinal, OPEN_METEO_GEOCODE, OSRM_DEMO, isAreaPlace, areaCityQuery, pickMainCity, pickLandPoint, probeRing, areaHint } from "./geochain.js";
+export { isAreaPlace };
 
 export const PHOTON = "https://photon.komoot.io/api/";
 const PHOTON_REVERSE = "https://photon.komoot.io/reverse";
@@ -83,7 +84,8 @@ const joinAddr = (parts) => parts.filter((x, i, a) => x && a.indexOf(x) === i).j
 // Answers from the geocoders and Overpass are data anyone can edit: names and
 // addresses become plain strings, tags string → string, osm a checked "N123".
 const finish = (o) => ({ ...o, name: str(o.name, 300) || "Unnamed place", address: str(o.address, 500), type: str(o.type, 120), osm: osmRef(o.osm),
-  tags: cleanTags(o.tags), display: o.display == null ? undefined : str(o.display, 1000) });
+  tags: cleanTags(o.tags), display: o.display == null ? undefined : str(o.display, 1000),
+  ...(o.osmKey ? { osmKey: str(o.osmKey, 40), osmValue: str(o.osmValue, 40), addrType: str(o.addrType, 40) } : {}) });
 // A normalised place: { id, name, lat, lon, address, type, icon, osm: "N123"|null, bbox, tags, source }
 export function placeFromPhoton(f) {
   const p = f.properties || {}, [lon, lat] = f.geometry.coordinates;
@@ -95,7 +97,7 @@ export function placeFromPhoton(f) {
   let bbox = null;
   if (p.extent) bbox = [Math.min(p.extent[0], p.extent[2]), Math.min(p.extent[1], p.extent[3]), Math.max(p.extent[0], p.extent[2]), Math.max(p.extent[1], p.extent[3])];
   return finish({ id: osm ? "osm:" + osm : `pt:${lat.toFixed(6)},${lon.toFixed(6)}`, name, lat, lon, address, type: typeName(p.osm_key, p.osm_value),
-    icon: placeIcon(p.osm_key, p.osm_value), osm, bbox, tags: {}, source: "photon" });
+    icon: placeIcon(p.osm_key, p.osm_value), osm, bbox, tags: {}, source: "photon", osmKey: p.osm_key, osmValue: p.osm_value, addrType: p.type });
 }
 
 const OSM_T = { node: "N", way: "W", relation: "R", N: "N", W: "W", R: "R" };
@@ -113,7 +115,7 @@ export function placeFromNominatim(j) {
   const bb = j.boundingbox ? j.boundingbox.map(Number) : null;
   return finish({ id: osm ? "osm:" + osm : `pt:${lat.toFixed(6)},${lon.toFixed(6)}`, name, lat, lon, address,
     type: typeName(j.category || j.class, j.type), icon: placeIcon(j.category || j.class, j.type), osm,
-    bbox: bb && bb.length === 4 && bb.every(isFinite) ? [bb[2], bb[0], bb[3], bb[1]] : null, tags: j.extratags || {}, source: "nominatim", display: j.display_name });
+    bbox: bb && bb.length === 4 && bb.every(isFinite) ? [bb[2], bb[0], bb[3], bb[1]] : null, tags: j.extratags || {}, source: "nominatim", display: j.display_name, osmKey: j.category || j.class, osmValue: j.type, addrType: j.addresstype });
 }
 
 export function placeFromOverpass(el) {
@@ -517,6 +519,32 @@ export async function unpavedAlong(route, { signal } = {}) {
   if (!Array.isArray(j.edges)) throw new ApiError(j.error || "Couldn't check the road surfaces on this route.", { retryable: false });
   route.unpaved = unpavedFromEdges(j.edges);
   return route.unpaved;
+}
+
+/* ------------------------------------------------ area results as route points */
+
+// The router's own snapping (Valhalla /locate), ignoring ferry edges: the nearest road to a point that may be in a lake.
+export async function snapToLand(mode, lat, lon, { signal } = {}) {
+  const M = MODES[mode] || MODES.car;
+  const req = { locations: probeRing(lat, lon), costing: M.valhalla || "auto", verbose: true, minimum_reachability: 50 };
+  try {
+    const { j } = await routerJSON(VALHALLA + "/locate", { method: "POST", body: JSON.stringify(req), headers: { "content-type": "application/json" } }, signal);
+    return pickLandPoint(j, { lat: +lat, lon: +lon });
+  } catch (e) { if (e && e.name === "AbortError") throw e; return null; }
+}
+// A county, state or region picked as a route start/end → { lat, lon, hint } for routing (or null for an ordinary place).
+// Prefers the area's main city (looked up by its name); else snaps to the nearest non-ferry road.
+export async function areaRoutePoint(p, mode = "car", { signal } = {}) {
+  if (!isAreaPlace(p)) return null;
+  const q = areaCityQuery(p);
+  if (q) {
+    try {
+      const city = pickMainCity(p, await search(q, { signal }));
+      if (city) return { lat: city.lat, lon: city.lon, hint: areaHint(p, city), city: city.name };
+    } catch (e) { if (e && e.name === "AbortError") throw e; }
+  }
+  const snap = await snapToLand(mode, p.lat, p.lon, { signal });
+  return { lat: snap ? snap.lat : +p.lat, lon: snap ? snap.lon : +p.lon, hint: areaHint(p, null), snapped: !!snap };
 }
 
 /* ------------------------------------------------ isochrones + heights (Valhalla) */

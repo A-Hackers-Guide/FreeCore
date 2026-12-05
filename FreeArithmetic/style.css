@@ -749,3 +749,13 @@ pre.code { background: #0f172a; color: #e2e8f0; padding: 12px 14px; border-radiu
 /* FreeMessenger "Beat my score" challenge (ui/cards.js) */
 .beat-banner { margin: 8px 0; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--ac, var(--line)); background: var(--panel); font-weight: 600; }
 .report-beat { font-weight: 700; }
+
+/* Spaced practice: review mistakes + warm-up */
+.sp-stats { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.warm-card { display: grid; gap: 10px; justify-items: start; max-width: 520px; }
+.warm-streak { display: flex; align-items: baseline; gap: 8px; }
+.warm-fire { font-size: 28px; }
+.warm-n { font-size: 40px; line-height: 1; }
+.warm-result { font-size: 1.1rem; }
+.fa-readq { white-space: nowrap; }
+.fa-readq[aria-pressed="true"] { border-color: var(--accent, currentColor); }

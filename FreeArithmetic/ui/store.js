@@ -9,6 +9,7 @@ import { nextScore, levelFor, xpFor, playerLevel, sm2, band } from "../engine/ma
 import { activeDays, streakFrom, applyShield, shieldsEarned, MAX_SHIELDS, newUnlocks, reviewQueue, afterReview } from "../engine/motivate.js";
 import { cleanProfile, cleanApp, cleanIds, cleanAssigned, MAX_IMPORT_BYTES } from "../engine/sanitize.js";
 import { GRADES } from "../engine/contract.js";
+import { applyResult, dueEntries, completeWarm, warmStreak, warmDone, blankWarm, waitingCount, nextDue } from "../engine/spaced.js";
 
 const db = openDB("freearithmetic", ["meta", "profiles"]);
 const subs = new Set();
@@ -25,7 +26,7 @@ const store = new Map(); // id -> profile
 function blank(name = "Learner", extra = {}) {
   return {
     id: uid(), name, avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)], color: COLORS[Math.floor(Math.random() * COLORS.length)],
-    grade: "3", created: Date.now(), xp: 0, skills: {}, mistakes: [], cards: {}, days: {}, daily: {}, badges: {}, tests: [],
+    grade: "3", created: Date.now(), xp: 0, skills: {}, mistakes: [], missed: {}, warm: blankWarm(), cards: {}, days: {}, daily: {}, badges: {}, tests: [],
     placement: {}, assigned: [], sims: {}, games: {}, qlog: {}, quests: {},
     collection: {}, shields: 0, frozen: [], shieldAward: 0, bestStreak: 0, challenge: {}, settings: { ...DEFAULT_SETTINGS }, lastArea: "math", ...extra,
   };
@@ -144,6 +145,8 @@ export function recordAnswer({ skill, area, correct, level = 1, ms = 0, hinted =
     p.mistakes.unshift({ skill, seed, level, at: Date.now(), given: String(given ?? "").slice(0, 80), mode });
     if (p.mistakes.length > 300) p.mistakes.length = 300;
   }
+  p.missed ||= {};
+  applyResult(p.missed, skill, correct, todayKey(), { level });
   const newBadges = evaluateBadges(p, { correct, streak, mode, mastered });
   const newItems = mastered ? unlockItems(p) : [];
   const streakInfo = maintainStreak(p);
@@ -206,6 +209,18 @@ export function claimQuest(key, id, xp) {
   p.xp += xp; today(p).xp += xp;
   save(p); changed("progress");
   return evaluateBadges(p, { quest: id });
+}
+
+/* ------------------------------------------------- spaced review + warm-up */
+// Missed problem types come back after 1, 3, 7, 14 days (engine/spaced.js). The day is today's local date.
+export const spacedDue = (p = me()) => (p ? dueEntries(p.missed, todayKey()) : []);
+export const spacedInfo = (p = me()) => { const day = todayKey(); return p ? { due: dueEntries(p.missed, day).length, waiting: waitingCount(p.missed, day), next: nextDue(p.missed, day) } : { due: 0, waiting: 0, next: null }; };
+export const warmInfo = (p = me()) => { const day = todayKey(); return { done: !!p && warmDone(p.warm, day), streak: p ? warmStreak(p.warm, day) : 0, best: (p && p.warm && p.warm.best) || 0 }; };
+export function recordWarmup(result, p = me()) {
+  if (!p) return null;
+  p.warm = completeWarm(p.warm, todayKey(), result);
+  save(p); changed("progress");
+  return { streak: p.warm.streak, best: p.warm.best };
 }
 
 /* ----------------------------------------------------------- flashcards */

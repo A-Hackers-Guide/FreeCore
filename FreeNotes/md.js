@@ -522,6 +522,14 @@ export function stripMarkdown(src) {
     .replace(/\s\^[a-z0-9][a-z0-9-]{3,31}[ \t]*$/gim, "")
     .replace(/^ {0,3}@\[([^\]]*)\]\(([^)]*)\)/gm, (_, t, u) => t || u);
 }
+// One-line plain preview for note lists: no list bullets, table pipes, leftover emphasis.
+export function previewText(src) {
+  return stripMarkdown(src)
+    .split(/\n/)
+    .map((l) => l.replace(/^[ \t]*•\s+/, "").replace(/^\s*\|\s*/, "").replace(/\s*\|\s*$/, "").replace(/\s*\|\s*/g, " · ").trim())
+    .filter((l) => /[\p{L}\p{N}]/u.test(l)).join(" ")
+    .replace(/\s+/g, " ").trim();
+}
 export function countWords(src) {
   const text = stripMarkdown(src).trim();
   if (!text) return 0;

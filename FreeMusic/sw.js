@@ -4,7 +4,7 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freemusic",
-  version: 21,
+  version: 22,
   shell: ["./", "index.html", "style.css", "msgcard.js", "listenalong.js", "app.js", "player.js", "store.js", "sources.js", "library.js", "tags.js", "ui.js",
     "views.js", "radio.js", "libview.js", "nowplaying.js", "offline.js", "downloads.js", "stats.js", "smart.js", "podcasts.js",
     "books.js", "radiofrom.js", "karaoke.js", "pip.js", "car.js", "alarm.js", "commands.js", "concerts.js", "classical.js", "info.js",

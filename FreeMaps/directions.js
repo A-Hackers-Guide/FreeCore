@@ -30,7 +30,16 @@ import { knownBox } from "./viewlogic.js";
 const MAX_STOPS = 8;
 const me = () => ({ me: true, label: "Your location" });
 const empty = () => ({ label: "" });
-const fromPlace = (p) => ({ label: p.name || formatLatLon(p.lat, p.lon), lon: +p.lon, lat: +p.lat, id: p.id });
+const fromPlace = (p) => ({ label: p.name || formatLatLon(p.lat, p.lon), lon: +p.lon, lat: +p.lat, id: p.id, ...(p.hint ? { hint: p.hint } : {}) });
+// A county/state/region result: swap its (maybe in-a-lake) centroid for its main city or a snapped road point, with a hint.
+const areaPoint = async (p, signal) => {
+  const pt = fromPlace(p);
+  try {
+    const r = await api.areaRoutePoint(p, D.mode || "car", { signal });
+    if (r) { pt.lat = r.lat; pt.lon = r.lon; pt.hint = r.hint; }
+  } catch (e) { if (e && e.name === "AbortError") throw e; }
+  return pt;
+};
 const isSet = (pt) => pt && (pt.me || (isFinite(pt.lat) && isFinite(pt.lon)));
 const isMobile = () => matchMedia("(max-width: 760px)").matches;
 
@@ -77,6 +86,13 @@ function fromQuery(q) {
 
 // Entry point used by place sheets and the map menu.
 export function setDirections({ to, from, addStop, mode } = {}) {
+  // Area results (county, state, region) are swapped for a routable point first.
+  const areas = [to, from, addStop].filter((p) => p && !p.areaDone && api.isAreaPlace(p));
+  if (areas.length) {
+    const fix = async (p) => (p && !p.areaDone && api.isAreaPlace(p) ? { ...p, areaDone: true, ...(await api.areaRoutePoint(p, mode || D.mode || "car").catch(() => null) || {}) } : p);
+    Promise.all([fix(to), fix(from), fix(addStop)]).then(([t, f, a]) => setDirections({ to: t, from: f, addStop: a, mode }));
+    return;
+  }
   if (!D.mode) D.mode = app.store.get("mode", "car");
   if (mode && api.MODES[mode]) D.mode = mode;
   if (to) { D.points = [D.points[0] && isSet(D.points[0]) && D.active ? D.points[0] : me(), fromPlace(to)]; D.exclude = []; }
@@ -308,7 +324,7 @@ export function directionsView(params, query, isCurrent) {
       const row = h("div.fm-wp", { dataset: { role, i: String(i) } },
         grip,
         h("span.fm-wpdot", { dataset: { role } }, role === "stop" ? String(i) : ""),
-        h("div.fm-wpin", inp, drop),
+        h("div.fm-wpin", inp, drop, pt.hint ? h("div.fm-wphint.small.muted", { role: "note" }, pt.hint) : null),
         n > 2 ? h("div.fm-wpbtns",
           ibtn("arrowUp", "Move up", () => move(i, -1), "sm"),
           ibtn("arrowDown", "Move down", () => move(i, 1), "sm"),
@@ -373,7 +389,7 @@ export function directionsView(params, query, isCurrent) {
       if (home) drop.append(option("home", "Home", home.address || home.name, () => choose(i, { ...fromPlace(home), label: "Home" })));
       if (work) drop.append(option("work", "Work", work.address || work.name, () => choose(i, { ...fromPlace(work), label: "Work" })));
       if (car) drop.append(option("parking", "Your parked car", fmt.ago(car.t), () => choose(i, { lat: car.lat, lon: car.lon, label: "Parked car" })));
-      data.getRecent().slice(0, 5).forEach((r) => drop.append(option("history", r.name, r.address, () => choose(i, fromPlace(r)))));
+      data.getRecent().slice(0, 5).forEach((r) => drop.append(option("history", r.name, r.address, async () => choose(i, await areaPoint(r)))));
       drop.hidden = false;
     };
     const search = debounce(async () => {
@@ -390,7 +406,7 @@ export function directionsView(params, query, isCurrent) {
         if (inp.value.trim() !== q) return;
         clear(drop);
         if (!res.length) drop.append(h("div.fm-sugnote", "No matches"));
-        res.forEach((p) => drop.append(option(p.icon, p.name, p.address, () => { data.addRecent(p); choose(i, fromPlace(p)); })));
+        res.forEach((p) => drop.append(option(p.icon, p.name, p.address, async () => { data.addRecent(p); choose(i, await areaPoint(p)); })));
       } catch (e) { if (e.name !== "AbortError") clear(drop).append(h("div.fm-sugnote", e.message)); }
     }, 300);
     inp.addEventListener("focus", () => { inp.select(); inp.value.trim() && !D.points[i].label ? search() : base(); });

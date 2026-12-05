@@ -972,9 +972,10 @@ button.folder-row { width: 100%; text-align: left; background: none; border: 0; 
 .sm-sessions h2, .sm-builder h2 { margin: 6px 0 10px; }
 .sm-sess { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sm-sess .meta { flex: 1 1 200px; min-width: 0; }
-.sm-rowwrap { display: flex; align-items: stretch; gap: 8px; }
+.sm-rowwrap { display: flex; align-items: center; gap: 14px; padding-right: 14px; }
 .sm-rowwrap .sm-book-row { flex: 1 1 auto; min-width: 0; }
-.sm-rowwrap .sm-add { align-self: center; flex: none; }
+.sm-rowwrap .sm-add { align-self: center; flex: none; padding: 8px 14px; white-space: nowrap; }
+@media (max-width: 520px) { .sm-rowwrap { flex-wrap: wrap; gap: 4px 14px; padding: 0 14px 10px 0; } .sm-rowwrap .sm-add { margin-left: 14px; } }
 .sm-chooser { margin: 4px 0 12px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: grid; gap: 6px; }
 .sm-chapter { gap: 10px; }
 .sm-items { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }

@@ -173,6 +173,7 @@ html, body { overflow: hidden; overscroll-behavior: none; }
 .fm-modes .chip { display: inline-flex; align-items: center; gap: 6px; }
 .fm-wps { position: relative; display: grid; gap: 6px; padding: 0 12px 6px 14px; }
 .fm-wps.two .fm-wp { padding-right: 42px; }
+.fm-wphint { margin: 3px 2px 0; line-height: 1.3; }
 .fm-wp { position: relative; display: flex; align-items: center; gap: 10px; }
 .fm-wpdot { width: 20px; height: 20px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff; }
 .fm-wpdot[data-role="start"] { background: #fff; border: 5px solid var(--accent); }

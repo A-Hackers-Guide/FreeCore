@@ -81,3 +81,75 @@ export const routeStepIds = (M) => ["valhalla", ...(M && M.osrm ? ["osrm"] : [])
 export const routeIsFinal = (e, stepId) => !!(e && e.final) || (stepId !== "valhalla" && !!e && e.retryable === false);
 // Geocoding order: what suggestions (typing) and explicit searches may use. Nominatim never autocompletes.
 export const GEOCODE_ORDER = { suggest: ["photon", "openmeteo"], search: ["nominatim", "photon", "openmeteo"], reverse: ["nominatim", "photon"] };
+
+/* ------------------------------------------------ area results used as route points
+   A county, state or region is geocoded to a centroid that can sit in a lake, and
+   the router then drives onto a ferry. Pure helpers (tests/areapoint.test.mjs); the
+   network parts (city lookup, Valhalla /locate) live in api.js. */
+const SETTLEMENT_RE = /^(city|town|village|hamlet|suburb|neighbou?rhood|quarter|borough|locality|isolated_dwelling|house|building|road|street)$/i;
+const AREA_ADDR_RE = /^(county|state|region|province|state_district|district|country|territory|municipality|prefecture|department|canton|island)$/i;
+const AREA_TYPE_RE = /^(county|region|country|territory|district|state|province|administrative|boundary)$/i;
+const AREA_SUFFIX = /\s+(county|parish|borough|region|district|province|prefecture|municipality|department|canton)$/i;
+
+export const bboxSpan = (bbox, lat = 0) => {
+  if (!Array.isArray(bbox) || bbox.length !== 4 || bbox.some((v) => !isFinite(+v))) return 0;
+  const [w, s, e, n] = bbox.map(Number);
+  return Math.max(Math.abs(n - s), Math.abs(e - w) * Math.cos((lat * Math.PI) / 180));
+};
+// An area (not a point you can stand on): administrative / boundary types, or a big bbox on something that isn't a city or address.
+export function isAreaPlace(p) {
+  if (!p || typeof p !== "object") return false;
+  const addr = String(p.addrType || ""), key = String(p.osmKey || ""), val = String(p.osmValue || ""), type = String(p.type || "");
+  if (SETTLEMENT_RE.test(addr)) return false;
+  if (AREA_ADDR_RE.test(addr)) return true;
+  if (key === "boundary" || (key === "place" && AREA_ADDR_RE.test(val))) return true;
+  if (AREA_TYPE_RE.test(type)) return true;
+  if (key === "place" || SETTLEMENT_RE.test(val) || SETTLEMENT_RE.test(type) || /^(capital|city|town|village|neighborhood)$/i.test(type)) return false;
+  return bboxSpan(p.bbox, +p.lat) >= 0.5;
+}
+// "Milwaukee County" → "Milwaukee" (the usual county seat); null when the name has no such root.
+export function areaRootName(p) {
+  const name = String((p && p.name) || "").trim();
+  const root = name.replace(/^(county|region|district) of\s+/i, "").replace(AREA_SUFFIX, "").trim();
+  return root && root !== name ? root : null;
+}
+export function areaCityQuery(p) {
+  const root = areaRootName(p);
+  return root ? [root, p.address].filter(Boolean).join(", ") : null;
+}
+const inBox = (b, lat, lon, m = 0.02) => !b || (lon >= b[0] - m && lon <= b[2] + m && lat >= b[1] - m && lat <= b[3] + m);
+// The area's main city/town among geocoder results: a settlement named like the area, inside its bbox.
+export function pickMainCity(p, list) {
+  const root = areaRootName(p);
+  if (!root || !Array.isArray(list)) return null;
+  const want = root.toLowerCase();
+  return list.find((c) => c && isFinite(c.lat) && isFinite(c.lon) && String(c.name || "").toLowerCase() === want
+    && (/^(city|town|village)$/i.test(c.addrType || "") || (c.osmKey === "place" && /^(city|town|village)$/i.test(c.osmValue || "")) || /^(city|town|capital|village)$/i.test(c.type || ""))
+    && inBox(p.bbox, c.lat, c.lon)) || null;
+}
+// Probe points for snapping: the centre plus a ring of points around it (a point in a lake only has ferry edges
+// nearby, so the nearest real road is found from the probes that landed on shore). [{ lat, lon }, ...] (17 points).
+export function probeRing(lat, lon, radiiKm = [5, 15], bearings = 8) {
+  const out = [{ lat: +lat, lon: +lon }];
+  for (const r of radiiKm) for (let k = 0; k < bearings; k++) {
+    const a = (k / bearings) * 2 * Math.PI;
+    out.push({ lat: +(+lat + (r / 111.32) * Math.cos(a)).toFixed(6), lon: +(+lon + (r / (111.32 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)))) * Math.sin(a)).toFixed(6) });
+  }
+  return out;
+}
+const km = (a, b) => { const dy = (a.lat - b.lat) * 111.32, dx = (a.lon - b.lon) * 111.32 * Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180); return Math.hypot(dx, dy); };
+// The road point (from a Valhalla /locate answer for the probes, verbose) closest to `from` that is not a ferry → { lat, lon } or null.
+export function pickLandPoint(j, from) {
+  let best = null, bd = Infinity;
+  for (const loc of Array.isArray(j) ? j : []) for (const e of (loc && loc.edges) || []) {
+    const use = e && e.edge && e.edge.classification && e.edge.classification.use;
+    if (use === "ferry" || /ferry/i.test(String((e && e.edge_info && e.edge_info.names) || ""))) continue;
+    if (!e || !isFinite(e.correlated_lat) || !isFinite(e.correlated_lon)) continue;
+    const pt = { lat: +e.correlated_lat, lon: +e.correlated_lon }, d = km(pt, from);
+    if (d < bd) { bd = d; best = pt; }
+  }
+  return best;
+}
+export const areaHint = (p, city) => city
+  ? `Using ${city.name}, the main city of ${p.name}. Pick a street address for a better route.`
+  : `Using the center of ${p.name}. Pick a street address for a better route.`;

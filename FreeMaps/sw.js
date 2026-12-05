@@ -17,7 +17,7 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freemaps",
-  version: 17,
+  version: 18,
   shell: ["./", "index.html", "msgcard.js", "liveloc.js", "app.js", "style.css", "map.js", "geo.js", "api.js", "services.js", "data.js", "location.js", "nav.js", "navui.js",
     "ui.js", "icons.js", "directions.js", "saved.js", "tracks.js", "measure.js", "weather.js", "reach.js", "placeinfo.js",
     "radar.js", "events.js", "bikes.js", "hike.js", "sky.js", "iss.js", "draw.js", "qr.js", "share.js", "travel.js", "access.js", "quiz.js", "commute.js", "countries.js",

@@ -158,14 +158,22 @@ export function highlight(text, q) {
   return frag;
 }
 // "…words around the first match…"
+// Cut at a word boundary (never mid-word) and add an ellipsis when text was dropped.
+const cutWords = (t, len) => {
+  if (t.length <= len) return t;
+  let c = t.slice(0, len);
+  if (!/\s/.test(t[len])) { const i = c.search(/\s\S*$/); if (i > len * 0.4) c = c.slice(0, i); }
+  return c.replace(/[\s,;:\-–—(\[]+$/, "") + "…";
+};
 export function snippet(text, q, len = 140) {
   const t = String(text || "").replace(/\s+/g, " ").trim();
-  if (!q) return t.slice(0, len);
+  if (!q) return cutWords(t, len);
   const w = q.toLowerCase().split(/\s+/).filter(Boolean)[0];
   const i = w ? t.toLowerCase().indexOf(w) : -1;
-  if (i < 0) return t.slice(0, len);
-  const s = Math.max(0, i - 40);
-  return (s ? "…" : "") + t.slice(s, s + len) + (s + len < t.length ? "…" : "");
+  if (i < 0) return cutWords(t, len);
+  let s = Math.max(0, i - 40);
+  if (s) { const j = t.indexOf(" ", s); if (j >= 0 && j < i) s = j + 1; }
+  return (s ? "…" : "") + cutWords(t.slice(s), len);
 }
 export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 

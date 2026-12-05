@@ -575,7 +575,7 @@ function applyWarm() {
 
 /* =============================================================== layout */
 
-function layout() {
+function layout(oneColumn = false) {
   const st = S;
   if (!st) return;
   const { flow, prefs } = st;
@@ -587,7 +587,7 @@ function layout() {
   let cols = 1;
   if (prefs.mode === "paged") {
     const wide = W >= 900 && W > H * 1.1;
-    cols = prefs.spread === "double" ? (W >= 560 ? 2 : 1) : prefs.spread === "single" ? 1 : wide ? 2 : 1;
+    cols = oneColumn ? 1 : prefs.spread === "double" ? (W >= 560 ? 2 : 1) : prefs.spread === "single" ? 1 : wide ? 2 : 1;
     const maxCol = fontPx * (prefs.width || 36);
     const colW = (W - 2 * M - (cols - 1) * 2 * M) / cols;
     if (colW > maxCol) M = (W - cols * maxCol) / (2 * cols);
@@ -607,6 +607,12 @@ function layout() {
   st.root.style.setProperty("--rd-h", H + "px");
   st.root.classList.toggle("spread", cols === 2);
   measure();
+  // A chapter that fits in the first page of a two-page spread (a title page, a dedication) would sit in the
+  // left half with an empty right page: lay it out as one centred column instead.
+  if (cols === 2 && !oneColumn && st.pages === 1) {
+    const end = st.flow.querySelector(".rd-end");
+    if (end && startX(end.getBoundingClientRect()) < W / 2) layout(true);
+  }
 }
 
 function measure() {

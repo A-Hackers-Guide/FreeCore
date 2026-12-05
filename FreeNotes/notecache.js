@@ -4,7 +4,7 @@
 // that was most of the typing and searching lag. Entries are keyed by the note
 // object and checked against its body/title, so an edit (here or synced from
 // another tab) refreshes them. Pure (tested in Node).
-import { stripMarkdown, taskStats, guessTitle } from "./md.js";
+import { stripMarkdown, previewText, taskStats, guessTitle } from "./md.js";
 
 const cache = new WeakMap();
 const NO_TASKS = Object.freeze({ total: 0, done: 0 });
@@ -23,6 +23,7 @@ function entry(n) {
 const lazy = (c, k, fn) => (c[k] !== undefined ? c[k] : (c[k] = fn()));
 
 export const plainOf = (n) => { const c = entry(n); return lazy(c, "plain", () => stripMarkdown(c.body)); };
+export const previewOf = (n) => { const c = entry(n); return lazy(c, "preview", () => previewText(c.body)); };
 export const tasksOf = (n) => { const c = entry(n); return lazy(c, "tasks", () => (c.body ? taskStats(c.body) : NO_TASKS)); };
 export const lowerBodyOf = (n) => { const c = entry(n); return lazy(c, "lower", () => c.body.toLowerCase()); };
 export const lowerTitleOf = (n) => { const c = entry(n); return lazy(c, "ltitle", () => titleOf(n).toLowerCase()); };

@@ -50,6 +50,7 @@ export async function homePage(root, params, q) {
   store.maintainStreak(p);
   store.syncCollection(p);
   const dueN = store.dueReviews(99).length;
+  const sp = store.spacedInfo(p), wu = store.warmInfo(p);
   const ar = areaById(areaId);
   const cats = categoriesFor(areaId, grade);
   const all = cats.flatMap((c) => c.skills);
@@ -78,6 +79,8 @@ export async function homePage(root, params, q) {
         h("a.qtile", { href: "#/diagnostic?area=" + areaId }, h("span.qt-emoji", "🧭"), h("b", "Find my level"), h("span.small", "Quick diagnostic")),
       h("a.qtile", { href: "#/daily" }, h("span.qt-emoji", daily ? "🌟" : "☀️"), h("b", "Daily challenge"), h("span.small", daily ? `Done: ${daily.score}/${daily.total}` : "10 questions")),
       h("a.qtile" + (dueN ? ".due" : ""), { href: "#/queue" }, h("span.qt-emoji", "🔁"), h("b", "Review queue"), h("span.small", dueN ? `${dueN} skill${dueN === 1 ? "" : "s"} to refresh` : "All fresh")),
+      h("a.qtile" + (wu.done ? "" : ".due"), { href: "#/warmup", dataset: { tile: "warmup" } }, h("span.qt-emoji", wu.done ? "✅" : "☀️"), h("b", "Warm-up"), h("span.small", wu.done ? `Done · 🔥 ${wu.streak}` : wu.streak ? `5 questions · 🔥 ${wu.streak}` : "5 quick questions")),
+      h("a.qtile" + (sp.due ? ".due" : ""), { href: "#/spaced", dataset: { tile: "spaced" } }, h("span.qt-emoji", "🛠️"), h("b", "Review mistakes"), h("span.small", sp.due ? `${sp.due} due` : sp.waiting ? `None due · ${sp.waiting} waiting` : "Nothing missed")),
       h("a.qtile", { href: `#/run/challenge?area=${areaId}&grade=${grade}` }, h("span.qt-emoji", "🏆"), h("b", "Challenge"), h("span.small", "90-second round")),
       h("a.qtile", { href: "#/recommend" }, h("span.qt-emoji", "💡"), h("b", "Recommended"), h("span.small", "Picked for you")),
       h("a.qtile", { href: "#/games" }, h("span.qt-emoji", "🎮"), h("b", "Games"), h("span.small", "Learn by playing")),

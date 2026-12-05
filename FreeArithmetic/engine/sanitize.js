@@ -107,6 +107,14 @@ function cleanSettings(s, defaults) {
   return out;
 }
 
+function cleanWarm(w) {
+  const out = { last: null, streak: 0, best: 0, log: {} };
+  if (!isObj(w)) return out;
+  out.last = dayKey(w.last); out.streak = int(w.streak, 0, 1e5); out.best = int(w.best, 0, 1e5);
+  out.log = map(w.log, 60, (d) => (isObj(d) ? { c: int(d.c, 0, 100), n: int(d.n, 0, 100) } : undefined), dayKey);
+  return out;
+}
+
 // raw → a clean profile. opts: { defaults (settings), colors, avatars, grades, newId () → id, blank () → profile }
 export function cleanProfile(raw, { defaults = {}, colors = ["#0284c7"], avatars = [], grades = [], newId = () => "p" + Date.now().toString(36), blank = () => ({}) } = {}) {
   if (!isObj(raw)) return null;
@@ -141,6 +149,9 @@ export function cleanProfile(raw, { defaults = {}, colors = ["#0284c7"], avatars
     shieldAward: int(raw.shieldAward, 0, 1e5),
     bestStreak: int(raw.bestStreak, 0, 1e5),
     challenge: map(raw.challenge, 500, (c) => (isObj(c) ? { best: num(c.best, 0, 1e9), plays: int(c.plays, 0, 1e7), at: num(c.at, 0, TS_MAX) } : undefined), (k) => id(k, 160)),
+    missed: map(raw.missed, 200, (e) => (isObj(e) && dayKey(e.due) && dayKey(e.last)
+      ? { box: int(e.box, 0, 3), due: e.due, streak: int(e.streak, 0, 1), last: e.last, lastRight: dayKey(e.lastRight), misses: int(e.misses, 1, 1e5, 1), level: int(e.level, 1, 5, 1) } : undefined), (k) => id(k, 160)),
+    warm: cleanWarm(raw.warm),
     settings: cleanSettings(raw.settings, defaults),
     lastArea: id(raw.lastArea, 40) || base.lastArea || "math",
   };

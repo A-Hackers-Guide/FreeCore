@@ -72,7 +72,7 @@ const page = (loader, fn) => async (params, query, alive) => {
   return holder;
 };
 const home = () => import("./ui/home.js"), learn = () => import("./ui/learn.js"), modes = () => import("./ui/modes.js"),
-  play = () => import("./ui/play.js"), sheet = () => import("./ui/worksheet.js"), parent = () => import("./ui/parent.js"), prof = () => import("./ui/profiles.js"), explore = () => import("./ui/explore.js"), assess = () => import("./ui/assess.js"), motivate = () => import("./ui/motivate.js");
+  play = () => import("./ui/play.js"), sheet = () => import("./ui/worksheet.js"), parent = () => import("./ui/parent.js"), prof = () => import("./ui/profiles.js"), explore = () => import("./ui/explore.js"), assess = () => import("./ui/assess.js"), motivate = () => import("./ui/motivate.js"), spaced = () => import("./ui/spaced.js");
 router
   .add("/", page(home, "homePage"))
   .add("/search", page(home, "searchPage"))
@@ -106,6 +106,8 @@ router
   .add("/glossary", page(explore, "glossaryPage"))
   .add("/quests", page(explore, "questsPage"))
   .add("/queue", page(motivate, "queuePage"))
+  .add("/spaced", page(spaced, "reviewMistakesPage"))
+  .add("/warmup", page(spaced, "warmupPage"))
   .add("/unit", page(motivate, "unitPage"));
 
 function gate() {
