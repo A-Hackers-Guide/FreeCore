@@ -3,6 +3,7 @@
 import { fetchJSON, cached, shuffleArray } from "../core/core.js";
 import { prefs, db, pageIsHttps, norm, collator, store } from "./store.js";
 import { hideAdult } from "../core/clean.js";
+import { audiusHosts, audiusSearchUrl, parseAudius, mergeTracks, AUDIUS_DISCOVERY } from "./extsources.js";
 
 /* ============================================================ Radio Browser */
 // Used when the server list itself can't be fetched (de1 / de2 answered with CORS in December 2026).
@@ -228,6 +229,30 @@ export async function archiveItem(id) {
     venue: one(m.venue) || "", coverage: one(m.coverage) || "", source: one(m.source, " ") || "", lineage: String(one(m.lineage, " ") || "").slice(0, 400),
     taper: one(m.taper) || "", notes: String(one(m.notes, "\n") || "").slice(0, 3000),
   };
+}
+
+/* ================================================================== Audius */
+// Hosts come from api.audius.co (checked December 2026: the list is just that host); a failed lookup
+// falls back to it. One dead host never breaks a search: the next is tried, and the caller treats a
+// total failure as an empty Audius section.
+let auHosts = null;
+async function audiusServers() {
+  if (auHosts) return auHosts;
+  let list = null;
+  try { list = audiusHosts(await fetchJSON(AUDIUS_DISCOVERY, { timeout: 5000, retries: 0 })); } catch { list = audiusHosts(null); }
+  return (auHosts = list);
+}
+export async function audiusSearch(q, { limit = 24 } = {}) {
+  q = String(q || "").trim();
+  if (q.length < 2) return [];
+  let err;
+  for (const host of (await audiusServers()).slice(0, 3)) {
+    try {
+      const j = await cached("au.s." + host + q + limit, 15 * 60e3, () => fetchJSON(audiusSearchUrl(host, q, limit), { timeout: 9000, retries: 0 }));
+      return mergeTracks(parseAudius(j, host));
+    } catch (e) { err = e; }
+  }
+  throw err || new Error("Audius isn't reachable");
 }
 
 /* ================================================================== LRCLIB */

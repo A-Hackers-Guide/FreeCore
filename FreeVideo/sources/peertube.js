@@ -1,13 +1,19 @@
 // PeerTube: the federated, ad-free video network. Search goes through
 // SepiaSearch (Framasoft's public index, CORS-enabled, no key); video details
 // and files come straight from each instance's public API (CORS-enabled).
+// If SepiaSearch is down (or finds nothing), the biggest instances from the public
+// index (instances.joinpeertube.org) are searched directly, a few at once, and the
+// answers are merged and de-duplicated. Every request is time-limited and one dead
+// instance never breaks a search.
 //
 // Only Creative Commons / public-domain-licensed, non-NSFW videos are listed,
 // and FreeVideo refuses to play anything whose licence isn't one of those.
 import { getJSON, htmlToText } from "./net.js";
 import { webURL } from "../safe.js";
+import { cleanIf, hideAdult } from "../../core/clean.js";
 
 export const SEPIA = "https://sepiasearch.org/api/v1/search/videos";
+export const INSTANCE_INDEX = "https://instances.joinpeertube.org/api/v1/instances";
 // PeerTube licence ids: 1 CC BY, 2 CC BY-SA, 3 CC BY-ND, 4 CC BY-NC, 5 CC BY-NC-SA, 6 CC BY-NC-ND, 7 Public domain.
 export const FREE_LICENCES = [1, 2, 3, 4, 5, 6, 7];
 const LICENCE_NAMES = { 1: "CC BY", 2: "CC BY-SA", 3: "CC BY-ND", 4: "CC BY-NC", 5: "CC BY-NC-SA", 6: "CC BY-NC-ND", 7: "Public domain" };
@@ -52,7 +58,7 @@ export function toCard(v) {
   const host = (v.account && v.account.host) || (v.channel && v.channel.host) || "";
   const year = String(v.originallyPublishedAt || v.publishedAt || "").slice(0, 4);
   return {
-    source: "peertube", id: `${host}:${v.uuid || v.shortUUID}`, title: v.name || "Untitled", year,
+    source: "peertube", id: `${host}:${v.uuid || v.shortUUID}`, title: cleanIf(v.name || "Untitled"), year,
     poster: v.thumbnailUrl || (v.previewPath && host ? `https://${host}${v.previewPath}` : ""), ratio: "16/9", runtime: v.duration || 0,
     sub: [(v.channel && v.channel.displayName) || (v.account && v.account.displayName), host].filter(Boolean).join(" · "),
     description: v.truncatedDescription || v.description || "",
@@ -62,7 +68,75 @@ export function toCard(v) {
 
 export function parseSearch(json) {
   const data = (json && json.data) || [];
-  return { total: (json && json.total) || 0, items: data.filter((v) => !v.nsfw && isFreeLicence(v.licence) && !v.isLive).map(toCard) };
+  return { total: (json && json.total) || 0, items: hideAdult(data.filter((v) => !v.nsfw && isFreeLicence(v.licence) && !v.isLive), (v) => ({ nsfw: v.nsfw, tags: v.tags })).map(toCard) };
+}
+
+/* ---------------------------------------------------- instances (fallback) */
+export function buildInstancesURL({ count = 12 } = {}) {
+  return INSTANCE_INDEX + "?" + new URLSearchParams({ count: String(count), sort: "-totalLocalVideos" });
+}
+// The index answer -> the hosts worth asking: healthy, not adult-only, with real content. Biggest first.
+export function parseInstances(json, { max = 6 } = {}) {
+  const data = (json && Array.isArray(json.data) ? json.data : []);
+  return data
+    .filter((i) => i && HOST_RE.test(String(i.host || "")) && !i.isNSFW && i.defaultNSFWPolicy !== "display" && (i.health == null || i.health >= 50) && (i.totalLocalVideos || 0) > 0)
+    .sort((a, b) => (b.totalLocalVideos || 0) - (a.totalLocalVideos || 0))
+    .map((i) => String(i.host).toLowerCase()).slice(0, max);
+}
+// One instance's own search endpoint (local videos only).
+export function buildInstanceSearchURL(host, { q = "", start = 0, count = 24, sort = "-match", categories = null, durationMin } = {}) {
+  const p = new URLSearchParams();
+  if (q) p.set("search", q);
+  p.set("start", String(start)); p.set("count", String(count));
+  p.set("nsfw", "false"); p.set("isLive", "false"); p.set("searchTarget", "local");
+  p.set("sort", q ? sort : "-publishedAt");
+  for (const l of FREE_LICENCES) p.append("licenceOneOf", String(l));
+  for (const c of categories || []) p.append("categoryOneOf", String(c));
+  if (durationMin) p.set("durationMin", String(durationMin));
+  return `https://${host}/api/v1/search/videos?` + p.toString();
+}
+// An instance's videos know their own host even when the JSON leaves it out.
+export function parseInstanceSearch(json, host) {
+  const data = ((json && json.data) || []).map((v) => ({ ...v, account: { ...(v.account || {}), host: (v.account && v.account.host) || host } }));
+  return parseSearch({ total: (json && json.total) || 0, data });
+}
+// Several answers -> one list: same video (id) or same title and year only once, instances interleaved.
+export function mergeResults(results) {
+  const seen = new Set(), items = [];
+  const lists = results.map((r) => r.items);
+  for (let i = 0; lists.some((l) => i < l.length); i++) {
+    for (const l of lists) {
+      const c = l[i];
+      if (!c) continue;
+      const k = c.title.toLowerCase().replace(/W+/g, "") + "|" + c.year;
+      if (seen.has(c.id) || seen.has(k)) continue;
+      seen.add(c.id); seen.add(k); items.push(c);
+    }
+  }
+  return { total: results.reduce((n, r) => n + (r.total || 0), 0), items };
+}
+const GRACE_MS = 2000;
+let instCache = null;
+async function topInstances(signal) {
+  if (instCache && Date.now() - instCache.at < 6 * 3600e3) return instCache.hosts;
+  const hosts = parseInstances(await getJSON(buildInstancesURL(), { signal, timeout: 8000, retries: 0 }));
+  if (hosts.length) instCache = { at: Date.now(), hosts };
+  return hosts;
+}
+export async function searchInstances(opts = {}, signal) {
+  const hosts = await topInstances(signal);
+  // Instances answer at different speeds: once one has, the rest get a short grace period, then the search ends with what arrived.
+  const ok = [];
+  await new Promise((done) => {
+    let left = hosts.length, timer = 0;
+    if (!left) return done();
+    const fin = () => { clearTimeout(timer); done(); };
+    for (const h of hosts) {
+      getJSON(buildInstanceSearchURL(h, opts), { signal, timeout: 7000, retries: 0 }).then((j) => { ok.push(parseInstanceSearch(j, h)); if (!timer) timer = setTimeout(fin, GRACE_MS); }, () => {}).finally(() => { if (--left === 0) fin(); });
+    }
+  });
+  if (!ok.length) throw new Error("No PeerTube instance answered.");
+  return mergeResults(ok);
 }
 
 // /api/v1/videos/<id> -> { item, episodes }
@@ -102,7 +176,12 @@ export function parseCaptions(json, host) {
 }
 
 export async function search(opts = {}, signal) {
-  return parseSearch(await getJSON(buildSearchURL(opts), { signal }));
+  let res, err;
+  try { res = parseSearch(await getJSON(buildSearchURL(opts), { signal, timeout: 12000 })); } catch (e) { if (signal && signal.aborted) throw e; err = e; }
+  if (res && (res.items.length || (opts.start || 0) > 0)) return res;
+  // SepiaSearch is down or found nothing: ask the biggest instances directly.
+  try { const alt = await searchInstances(opts, signal); if (alt.items.length || !res) return alt; } catch (e) { if (signal && signal.aborted) throw e; if (!res) throw err || e; }
+  return res;
 }
 export async function getItem(id, signal) {
   const { host, vid } = splitId(id);

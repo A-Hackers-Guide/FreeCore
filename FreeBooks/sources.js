@@ -2,11 +2,14 @@
 //   Project Gutenberg via Gutendex   gutendex.com/books          (catalogue, covers, EPUB links)
 //   Standard Ebooks                  standardebooks.org          (search pages + EPUB downloads send CORS headers)
 //   Internet Archive                 archive.org advancedsearch / metadata / .txt downloads (Gutenberg mirror)
-//   Open Library                     openlibrary.org search/works (first published year, subjects, descriptions, covers)
+//   Open Library                     openlibrary.org search/works (search results with free-to-read scans, first published year, subjects, descriptions, covers)
+//   (checked December 2026, dropped: Standard Ebooks OPDS answers 401 without auth; the LibriVox API sends no CORS headers,
+//    so audiobooks stay on the Internet Archive route in audio.js)
 //   Wikipedia / Wiktionary REST      author summaries, word definitions
 // Only public-domain / openly licensed books are listed.
 import { fetchJSON, cached } from "../core/core.js";
 import { hideAdult } from "../core/clean.js";
+import { olSearchUrl, parseOlSearch, freeScansUrl, freeScanSet, olItems, dedupeBooks } from "./olsource.js";
 
 /* ------------------------------------------------------------ helpers */
 
@@ -153,18 +156,37 @@ export async function searchArchiveGutenberg({ q = "", topic = "", lang = "", pa
   return { items: hideAdult(docs, (d) => d).map(iaItem), next: page * rows < ((r.response || {}).numFound || 0), total: (r.response || {}).numFound || 0, via: "archive" };
 }
 
-// Everything at once: Standard Ebooks first (beautiful editions), then Gutenberg.
+// Open Library: books it lists as freely readable, checked against the Archive's access flags.
+// Fails soft: any error gives an empty list (the other sources carry on).
+export async function searchOpenLibrary({ q = "", lang = "", page = 1, limit = 18 } = {}) {
+  if (!q.trim()) return { items: [], next: false };
+  try {
+    const j = await cached("ol.s:" + q + lang + page, 30 * 60e3, () => fetchJSON(olSearchUrl({ q, lang, page, limit }), { timeout: 10000, retries: 0 }));
+    const rows = parseOlSearch(j);
+    if (!rows.length) return { items: [], next: false };
+    let free = null;
+    try { free = freeScanSet(await cached("ol.f:" + rows.map((r) => r.olKey).join(), 30 * 60e3, () => fetchJSON(freeScansUrl(rows), { timeout: 10000, retries: 0 }))); } catch {}
+    return { items: olItems(rows, free), next: (j.docs || []).length >= limit };
+  } catch { return { items: [], next: false, failed: true }; }
+}
+
+// Everything at once: Standard Ebooks first (beautiful editions), then Gutenberg, then
+// Open Library's free scans (without books already listed above).
 export async function searchAll(q, { lang = "", page = 1 } = {}) {
-  const [se, pg] = await Promise.allSettled([
+  const [se, pg, ol] = await Promise.allSettled([
     lang && lang !== "en" ? Promise.resolve({ items: [] }) : searchStandard({ q, page, sort: "relevance", per: 12 }),
     searchGutenberg({ q, lang, page }),
+    searchOpenLibrary({ q, lang, page }),
   ]);
+  const seItems = se.status === "fulfilled" ? se.value.items : [], pgItems = pg.status === "fulfilled" ? pg.value.items : [];
+  const olAll = ol.status === "fulfilled" ? ol.value.items : [];
   return {
-    se: se.status === "fulfilled" ? se.value.items : [],
-    pg: pg.status === "fulfilled" ? pg.value.items : [],
+    se: seItems,
+    pg: pgItems,
+    ol: dedupeBooks(olAll, seItems, pgItems),
     pgNext: pg.status === "fulfilled" && pg.value.next,
     via: pg.status === "fulfilled" ? pg.value.via : "",
-    failed: se.status === "rejected" && pg.status === "rejected",
+    failed: se.status === "rejected" && pg.status === "rejected" && !olAll.length,
   };
 }
 
@@ -309,6 +331,11 @@ function pickTxt(files, gid) {
   return names.sort((a, b) => (files.find((f) => f.name === b).size || 0) - (files.find((f) => f.name === a).size || 0))[0] || null;
 }
 
+// Scanned books only have the Archive's OCR text (…_djvu.txt): the biggest one is the whole book.
+function pickOcr(files) {
+  return files.filter((f) => /_djvu\.txt$/i.test(f.name)).sort((a, b) => (+b.size || 0) - (+a.size || 0))[0]?.name || null;
+}
+
 // Downloads a catalogue item. Returns { blob, format, note }.
 // Gutenberg: EPUB (with or without images) -> plain text on gutenberg.org -> plain text from the IA mirror.
 export async function downloadItem(item, { images = true, onProgress, onStep } = {}) {
@@ -364,10 +391,12 @@ export async function downloadItem(item, { images = true, onProgress, onStep } =
   }
   if (item.source === "ia") {
     const meta = await fetchJSON(`${IA}/metadata/${item.ia}`, { timeout: 20000 });
+    if ((meta.metadata || {})["access-restricted-item"] === "true") throw new Error("This copy can only be borrowed, not downloaded. Try another search result.");
     const name = pickTxt(meta.files || [], "");
-    if (!name) throw new Error("This Internet Archive item has no plain-text edition that can be downloaded here.");
-    const blob = await fetchBlob(`${IA}/download/${item.ia}/${name.split("/").map(encodeURIComponent).join("/")}`, { onProgress });
-    return { blob, format: "txt", note: "Plain-text edition from the Internet Archive." };
+    const ocr = name ? null : pickOcr(meta.files || []);
+    if (!name && !ocr) throw new Error("This Internet Archive item has no plain-text edition that can be downloaded here.");
+    const blob = await fetchBlob(`${IA}/download/${item.ia}/${(name || ocr).split("/").map(encodeURIComponent).join("/")}`, { onProgress });
+    return { blob, format: "txt", note: ocr ? "Scanned book: text recognised by the Internet Archive, so it may contain mistakes." : "Plain-text edition from the Internet Archive." };
   }
   throw new Error("This book can't be downloaded.");
 }

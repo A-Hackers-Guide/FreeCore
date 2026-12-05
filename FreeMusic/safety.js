@@ -50,7 +50,7 @@ function cleanEpisodeTrack(t) {
 export function cleanSub(s) {
   if (!s || typeof s !== "object" || Array.isArray(s)) return null;
   const id = text(s.id, 200);
-  if (!id || !/^(\d{1,20}|f:[a-z0-9]{1,40})$/.test(id)) return null;
+  if (!id || !/^(\d{1,20}|f:[a-z0-9]{1,40}|y:\d{1,12})$/.test(id)) return null;
   const feed = httpUrl(s.feed);
   // Feed-only shows ("f:...") have nothing else to load from.
   if (id.startsWith("f:") && !feed) return null;
@@ -61,6 +61,7 @@ export function cleanSub(s) {
   if (autoDl) o.autoDl = autoDl;
   if (s.genre) o.genre = text(s.genre, 80);
   if (s.desc) o.desc = text(s.desc, 1500);
+  if (s.via === "fyyd") o.via = "fyyd";
   return o;
 }
 export function cleanSubs(list) {

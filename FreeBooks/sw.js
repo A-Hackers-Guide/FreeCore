@@ -25,8 +25,8 @@ self.addEventListener("fetch", (e) => {
 
 freecoreSW({
   name: "freebooks",
-  version: 15,
-  shell: ["./", "index.html", "style.css", "app.js", "reader.js", "views.js", "libview.js", "books.js", "store.js", "sources.js", "formats.js", "formats-more.js", "zip.js", "ui.js",
+  version: 16,
+  shell: ["./", "index.html", "style.css", "app.js", "reader.js", "views.js", "libview.js", "books.js", "store.js", "sources.js", "olsource.js", "formats.js", "formats-more.js", "zip.js", "ui.js",
     "pages.js", "profiles.js", "journal.js", "review.js", "discover.js", "opds.js", "audio.js", "translate.js", "fonts.js", "xray.js",
     "logic.js", "rsvp.js", "vocab.js", "clippings.js", "insights.js", "wikisource.js",
     "docx.js", "cite.js", "tools.js", "study.js", "club.js", "virtual.js", "streak.js", "safe.js", "cards.js",

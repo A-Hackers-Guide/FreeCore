@@ -14,6 +14,7 @@ import { tile, emptyState, errorState, skeletonRows, skeletonTiles, loadInto, se
 import { download, isDownloaded, isQueued, downloadProgress, removeDownloads } from "./offline.js";
 import { cleanSubs, httpUrl, autoDlKey, autoDlKeys, planAutoDownloads, subsFromOutlines, readTextCapped, MAX_FEED_BYTES, MAX_FEED_ITEMS, MAX_OPML_BYTES } from "./safety.js";
 import { acks } from "./deviceacks.js";
+import { fyydSearchUrl, fyydShowUrl, fyydEpisodesUrl, parseFyydSearch, parseFyydEpisodes, fyydShow, isFyydId, mergePodcasts } from "./extsources.js";
 
 /* =============================================================== sources */
 const country = () => (store.get("country", "") || nearCountry() || "us").toLowerCase();
@@ -24,10 +25,18 @@ const fromItunes = (r) => ({
   art: r.artworkUrl600 || big(r.artworkUrl100) || "", feed: r.feedUrl || "", genre: r.primaryGenreName || "",
   count: r.trackCount || 0, latest: Date.parse(r.releaseDate) || 0,
 });
-export async function searchPodcasts(term) {
+async function itunesSearch(term) {
   const p = new URLSearchParams({ media: "podcast", entity: "podcast", term, limit: 40, country: country() });
   const j = await cached("pod.s." + p, 30 * 60e3, () => fetchJSON("https://itunes.apple.com/search?" + p, { timeout: 15000 }));
   return hideAdult((j.results || []).filter((r) => r.collectionId)).map(fromItunes);
+}
+// fyyd: a second free directory (no key, CORS). Its shows get ids "y:<id>" and are labelled "fyyd".
+const fyydSearch = (term) => cached("pod.y." + term, 30 * 60e3, () => fetchJSON(fyydSearchUrl(term), { timeout: 9000, retries: 0 })).then(parseFyydSearch);
+// Apple's directory first, then fyyd's extra shows; either one failing just leaves the other.
+export async function searchPodcasts(term) {
+  const [a, y] = await Promise.allSettled([itunesSearch(term), fyydSearch(term)]);
+  if (a.status === "rejected" && y.status === "rejected") throw a.reason;
+  return mergePodcasts(a.status === "fulfilled" ? a.value : [], y.status === "fulfilled" ? y.value : []);
 }
 // Apple's top-podcast chart (genre ids from Apple's podcast categories).
 export const GENRES = [["", "All"], ["1489", "News"], ["1303", "Comedy"], ["1488", "True crime"], ["1324", "Society"], ["1321", "Business"], ["1545", "Sports"],
@@ -44,6 +53,10 @@ export async function topPodcasts(genre = "", cc = country()) {
 }
 export async function lookupPodcast(id) {
   if (String(id).startsWith("f:")) return subs.get(id) || null;
+  if (isFyydId(id)) {
+    const j = await cached("pod.yl." + id, 6 * 3600e3, () => fetchJSON(fyydShowUrl(String(id).slice(2)), { timeout: 12000, retries: 0 }));
+    return fyydShow(j && j.data) || subs.get(id) || null;
+  }
   const j = await cached("pod.l." + id, 6 * 3600e3, () => fetchJSON("https://itunes.apple.com/lookup?id=" + encodeURIComponent(id), { timeout: 15000 }));
   const r = (j.results || [])[0];
   return r ? fromItunes(r) : null;
@@ -56,7 +69,8 @@ export async function episodes(pod, { force } = {}) {
   if (hit && !force && Date.now() - hit.at < 20 * 60e3) return hit.eps;
   let eps = null, err;
   if (pod.feed) { try { eps = await feedEpisodes(pod); } catch (e) { err = e; } }
-  if (!eps && !String(pod.id).startsWith("f:")) { try { eps = await itunesEpisodes(pod); } catch (e) { err = e; } }
+  if (!eps && isFyydId(pod.id)) { try { eps = parseFyydEpisodes(await fetchJSON(fyydEpisodesUrl(String(pod.id).slice(2)), { timeout: 15000, retries: 0 })); if (!eps.length) eps = null; } catch (e) { err = e; } }
+  if (!eps && !String(pod.id).startsWith("f:") && !isFyydId(pod.id)) { try { eps = await itunesEpisodes(pod); } catch (e) { err = e; } }
   if (!eps) throw err || new Error("Couldn't load episodes.");
   eps.sort((a, b) => b.pubDate - a.pubDate);
   epCache.set(pod.id, { at: Date.now(), eps });
@@ -255,7 +269,7 @@ async function addByURL() {
 
 /* ================================================================= pages */
 const shareURL = (hash) => location.origin + location.pathname + hash;
-const podTile = (p) => tile({ href: "#/podcast/" + encodeURIComponent(p.id), title: p.title, sub: p.newCount ? `${p.newCount} new` : p.author, art: p.art, cls: p.newCount ? "has-new" : "" });
+const podTile = (p) => tile({ href: "#/podcast/" + encodeURIComponent(p.id), title: p.title, sub: p.newCount ? `${p.newCount} new` : [p.author, p.via].filter(Boolean).join(" · "), art: p.art, cls: p.newCount ? "has-new" : "" });
 
 export function podcastsPage(query) {
   const input = h("input.input", { type: "search", value: query.q || "", placeholder: "Search podcasts", "aria-label": "Search podcasts", autocomplete: "off", enterkeyhint: "search" });

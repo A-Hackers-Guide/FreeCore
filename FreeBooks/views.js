@@ -150,7 +150,7 @@ export async function searchPage(q = {}) {
   try {
     const r = await searchAll(query, { lang });
     if (r.failed) throw new Error("Couldn't reach the book catalogues. Check your connection and try again.");
-    if (isKid()) { r.se = r.se.filter(kidFriendly); r.pg = r.pg.filter(kidFriendly); r.pgNext = false; }
+    if (isKid()) { r.se = r.se.filter(kidFriendly); r.pg = r.pg.filter(kidFriendly); r.ol = r.ol.filter(kidFriendly); r.pgNext = false; }
     const parts = [];
     if (r.se.length) parts.push(h("div.section", h("h2", "Standard Ebooks"), h("span.small.muted", "beautiful editions")), h("div.grid.books", r.se.map((it) => tile(it))));
     let pgPage = 1;
@@ -163,6 +163,7 @@ export async function searchPage(q = {}) {
       if (!nx.next) more.remove();
     }) : null;
     if (r.pg.length) parts.push(h("div.section", h("h2", "Project Gutenberg"), r.via === "archive" ? h("span.small.muted", "via the Internet Archive mirror") : null), pgGrid, more);
+    if (r.ol.length) parts.push(h("div.section", h("h2", "Open Library"), h("span.small.muted", "free to read online, scans from the Internet Archive")), h("div.grid.books", r.ol.map((it) => tile(it))));
     if (!parts.length && isKid()) parts.push(emptyState("heart", "No children's books found", "Kids' profiles only show books for young readers. Try the Kids' corner."), h("a.btn.primary", { href: "#/kids" }, "Kids' corner"));
     if (!parts.length) parts.push(emptyState("search", "No books found", "Try a different spelling, an author's last name, or a subject like \"pirates\"."));
     body.replaceChildren(...parts);

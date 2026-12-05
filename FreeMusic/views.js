@@ -4,7 +4,7 @@ import * as P from "./player.js";
 import { store, history as hist, favStations, liked, onWhile, stationTrack, norm, plural, isStream, hrefFor as hrefOf, positions } from "./store.js";
 import { libraryTracks, albumsOf, albumKey, playlists, exportPlaylist, importPlaylistFile } from "./library.js";
 import { searchTracks } from "./libindex.js";
-import { trendingStations, searchStations, archiveSearch, archiveText, archiveItem, archiveDetails, SHELVES, ARCHIVE_SORTS, GENRES } from "./sources.js";
+import { trendingStations, searchStations, audiusSearch, archiveSearch, archiveText, archiveItem, archiveDetails, SHELVES, ARCHIVE_SORTS, GENRES } from "./sources.js";
 import { trackList, tile, stationTile, stationList, emptyState, skeletonRows, skeletonTiles, loadInto, section, btn, artBox, addToPlaylist, playlistArt, totalTime, sortable, refocus, errorState, friendly, go, sendCard, sendLabel, sendPlaylist } from "./ui.js";
 import { albumCard } from "./msgcard.js";
 import { registerCommand, isPicking } from "../core/core.js";
@@ -124,7 +124,7 @@ async function playArchive(id, shuffle = false) {
 }
 
 /* ----------------------------------------------------------------- search */
-const SCOPES = [["all", "All"], ["library", "Your library"], ["radio", "Stations"], ["archive", "Free music"], ["podcasts", "Podcasts"], ["books", "Audiobooks"]];
+const SCOPES = [["all", "All"], ["library", "Your library"], ["radio", "Stations"], ["archive", "Free music"], ["audius", "Audius"], ["podcasts", "Podcasts"], ["books", "Audiobooks"]];
 export function searchPage(query) {
   let q = query.q || "";
   let scope = SCOPES.some(([k]) => k === query.in) ? query.in : "all";
@@ -174,13 +174,23 @@ export function searchPage(query) {
       results.append(section("Free music from the Internet Archive", null, box));
       archiveGrid(box, archiveText(q), { rows: all ? 12 : 36, more: !all, emptyText: `Nothing on the Internet Archive matches "${q}".` });
     }
+    if (scope === "all" || scope === "audius") {
+      const box = h("div");
+      results.append(section("Audius: independent artists", all ? h("button.btn.ghost.sm", { type: "button", onclick: () => { scope = "audius"; drawChips(); sync(); run(); } }, "More from Audius") : null, box));
+      loadInto(box, skeletonRows(4), async () => {
+        const items = await audiusSearch(q, { limit: all ? 8 : 40 }).catch(() => null);
+        if (my !== token) return null;
+        if (!items) return h("p.muted.small", "Audius isn't reachable right now. The other results are unaffected.");
+        return items.length ? trackList(items) : emptyState("album", "Nothing on Audius", `No Audius tracks match "${q}".`);
+      }, "Audius");
+    }
     if (scope === "all" || scope === "podcasts") {
       const box = h("div");
       results.append(section("Podcasts", all ? h("button.btn.ghost.sm", { type: "button", onclick: () => { scope = "podcasts"; drawChips(); sync(); run(); } }, "More podcasts") : null, box));
       loadInto(box, skeletonTiles(6, all), async () => {
         const list = await (await import("./podcasts.js")).searchPodcasts(q);
         if (my !== token) return null;
-        const tiles = (all ? list.slice(0, 12) : list).map((p) => tile({ href: "#/podcast/" + encodeURIComponent(p.id), title: p.title, sub: p.author, art: p.art }));
+        const tiles = (all ? list.slice(0, 12) : list).map((p) => tile({ href: "#/podcast/" + encodeURIComponent(p.id), title: p.title, sub: [p.author, p.via].filter(Boolean).join(" · "), art: p.art }));
         return list.length ? h(all ? "div.shelf" : "div.grid", tiles) : emptyState("podcast", "No podcasts found", `No podcasts match "${q}".`);
       }, "podcasts");
     }
