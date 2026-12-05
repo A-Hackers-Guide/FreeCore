@@ -51,6 +51,7 @@ const MORE = [
   { href: "#/kids", label: "Kids' corner", icon: "heart" },
   { href: "#/series", label: "Series", icon: "library" },
   { href: "#/opds", label: "Catalogs (OPDS)", icon: "cloud" },
+  { href: "#/study", label: "Flashcards & quiz (study decks)", icon: "history" },
   { href: "#/vocab", label: "Vocabulary & flashcards", icon: "textsize" },
   { href: "#/wikisource", label: "Wikisource & Wikipedia", icon: "globe" },
   { href: "#/club", label: "Book clubs", icon: "chat" },
@@ -74,6 +75,7 @@ const { main, dock } = shell({
     { href: "#/kids", label: "Kids' corner", icon: "heart" },
     { href: "#/series", label: "Series", icon: "library" },
     { href: "#/opds", label: "Catalogs (OPDS)", icon: "cloud" },
+    { href: "#/study", label: "Flashcards", icon: "history" },
     { href: "#/vocab", label: "Vocabulary", icon: "textsize" },
     { href: "#/wikisource", label: "Wikisource", icon: "globe" },
     { href: "#/club", label: "Book clubs", icon: "chat" },
@@ -110,6 +112,9 @@ router
   .add("/wikisource", (p, q) => wikisourcePage(q))
   .add("/club", (p, q) => clubPage(q))
   .add("/streak", (p, q) => streakPage(q))
+  // Study: flashcards made from a book, spaced-repetition review, quiz, export (loaded on first use).
+  .add("/study", async () => (await import("./flash.js")).studyListPage())
+  .add("/study/:id", async (p, q) => (await import("./flash.js")).deckPage(p, q))
   // Textbook scanning (camera / photos / scanned PDF → on-device OCR → a book), loaded on first use.
   .add("/scan", async (p, q) => (await import("./scan.js")).scanView({}, q))
   .add("/scan/:id", async (p, q) => (await import("./scan.js")).scanView(p, q))
@@ -202,6 +207,7 @@ cmd("randompage", "Open one of my books at a random page", "book", () => randomP
 cmd("profiles", "Profiles (family & kids)", "person", () => profilesDialog(), ["family", "child", "user", "account"]);
 cmd("fonts", "Add a reading font from this device", "textsize", () => importFonts(), ["font", "ttf", "otf", "woff"]);
 cmd("audio", "Audiobook: play / pause", "podcast", () => audioToggle(), ["librivox", "listen"]);
+registerCommand({ id: "books:study", label: "Flashcards: all study decks", icon: "history", keywords: ["books", "study", "review", "spaced repetition", "quiz", "cards", "anki"], run: () => go("#/study") });
 registerCommand(cardCommand()); // "Send this book in FreeMessenger" / "…to chat" on a book page
 for (const c of authorCommands()) registerCommand(c); // the author in FreeMusic / FreeVideo (core/intents.js)
 registerCommand({ id: "books:audiostop", label: "Stop the audiobook", icon: "stop", run: () => stopAudio(), when: () => !!audioCurrent(), keywords: ["books", "librivox"] });

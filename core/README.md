@@ -583,6 +583,23 @@ while an app is locked (FreeNotes clears its summary when its app lock is on).
 
 Note: `core.js` imports `intents.js`, so `core/sw-lib.js`'s `CORE` list and the
 hub's `sw.js` need `core/intents.js` for offline use.
+
+## Study (core/study.js, FreeBooks flashcards)
+
+`core/study.js` holds the pure key-sentence logic shared by FreeMusic's Study Mix and FreeBooks' flashcards:
+`pickKeySentence(sentences, from, to)`, `pickRecap(sentences, { starts, from, to, max, min })`, `paragraphStarts(text, segs)`,
+`DEFINITION`, `hasNumber` (`FreeMusic/studymix-logic.js` re-exports them). It is in the `core/sw-lib.js` CORE list.
+
+FreeBooks **Study** (`FreeBooks/flash.js`, pure parts in `FreeBooks/flash-logic.js`): routes `#/study` (decks, due counts) and
+`#/study/<bookId>` (`?mode=review|quiz|make`). One deck per book in IndexedDB `freebooks` -> `decks` (database version 2; included in
+Backup & move). Cards come from the book's text through `core/books-api.js` (scanned books too): definition cards ("What is X?"),
+cloze cards (a key sentence with a term blanked) and key-number cards; the user edits, removes and saves them. A highlight becomes a card
+from the highlight menu in the reader ("Make a flashcard"). Review uses an SM-2 style schedule (Again / Hard / Good / Easy, keys 1-4,
+Space to flip then Good); "Listen" reads the card with `core/voice.js` and the answer after a pause ("Hands-free" keeps going without
+changing the schedule). The quick quiz makes 5-10 multiple-choice questions with other cards' answers as distractors and puts missed
+cards back to due. Export: Anki CSV (front, back), "Send to FreeNotes" (`routes.notesImport`, as many whole cards as fit), and the
+Study Mix link. Displayed card text goes through `cleanIf`. The home screen shows a "Study" box with the due count.
+Tests: `node --test FreeBooks/tests/flashcards.test.mjs`; in a real browser: `node FreeBooks/tests/flash-browser.mjs` (needs the dev server).
 
 ## Voice (core/voice.js)
 

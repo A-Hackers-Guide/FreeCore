@@ -1,6 +1,6 @@
 // FreeBooks storage. Everything stays on this device.
 //   localStorage  "freebooks.*"      reader settings, goals, reading speed, recent searches
-//   IndexedDB     "freebooks"        books (metadata), progress, highlights, bookmarks, shelves, stats
+//   IndexedDB     "freebooks"        books (metadata), progress, highlights, bookmarks, shelves, stats, decks (flashcards)
 //   IndexedDB     "freebooks-files"  downloaded books, imported files + extracted covers (big; on this device only; not in suite backup)
 import { makeStore, openDB, uid, toast } from "../core/core.js";
 import { isQuotaError, mergeBookPrefs, pickBookPrefs, BOOK_PREF_KEYS } from "./logic.js";
@@ -16,7 +16,8 @@ export const store = {
   update(k, def, fn) { const v = fn(store.get(k, def)); rawStore.set(k, v); return v; },
   on: (k, f) => rawStore.on(k, (v) => f(checked(k, v, undefined))),
 };
-export const db = openDB("freebooks", ["books", "progress", "highlights", "bookmarks", "shelves", "stats"]);
+// Version 2 added "decks" (flashcards, one record per book id). Older databases get the store on upgrade; nothing else opens this one with a version.
+export const db = openDB("freebooks", ["books", "progress", "highlights", "bookmarks", "shelves", "stats", "decks"], 2);
 export const files = openDB("freebooks-files", ["files"]);
 
 /* ------------------------------------------------------------ events */

@@ -55,6 +55,7 @@ export function bookMenu(e, b, refresh) {
     { label: "Details", icon: "info", onclick: () => go(bookHref(b.id)) },
     { label: "Edit details…", icon: "edit", onclick: () => editBookDialog(b.id).then((ok) => ok && refresh()) },
     { label: "Make a cover…", icon: "photo", onclick: () => coverDialog(b.id).then(refresh) },
+    b.downloaded ? { label: "Study: flashcards & quiz…", icon: "history", onclick: () => go("#/study/" + encodeURIComponent(b.id)) } : null,
     { label: "Cite / study guide…", icon: "note", onclick: () => import("./study.js").then((m) => m.studyDialog(b.id)) },
     b.scanned && b.scanId ? { label: "Add scanned pages / fix the text…", icon: "photo", onclick: () => go("#/scan/" + encodeURIComponent(b.scanId)) } : null,
     { label: "Add to shelf…", icon: "library", onclick: () => shelfMenu(e, b.id) },

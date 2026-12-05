@@ -59,6 +59,9 @@ export async function homePage() {
       h("li", h("strong", "Or bring your own. "), "Import EPUB, PDF, comics, Word, text or Markdown files; they stay on this device."),
       h("li", h("strong", "Read your way. "), "Highlights, notes, read-aloud, night shift and free audiobooks are built in.")),
     h("div.row.wrap", h("a.btn.primary", { href: "#/shelf/" + CURATED[0].id }, "Browse " + CURATED[0].label.toLowerCase()), h("a.btn", { href: "#/library?import=1" }, "Import files"))));
+  // Flashcards due today (decks made in Study), right above "Continue reading".
+  const dueBox = await import("./flash.js").then((m) => m.dueSection()).catch(() => null);
+  if (dueBox) page.append(dueBox);
   if (reading.length) {
     page.append(h("section",
       h("div.section", h("h2", "Continue reading"), h("a.small", { href: "#/library" }, "Library")),
@@ -292,6 +295,7 @@ export async function bookPage({ key }) {
       }),
       btn("ghost", "podcast", audioPos(key) ? "Keep listening" : "Listen free", () => listen()),
       r && r.downloaded && ["epub", "txt", "html", "md", "fb2", "fb2z", "docx"].includes(r.format) ? studyMixLink(key) : null,
+      r && r.downloaded && ["epub", "txt", "html", "md", "fb2", "fb2z", "docx"].includes(r.format) ? h("a.btn.ghost.study-link", { href: "#/study/" + encodeURIComponent(key) }, h("span", { html: icon("history"), style: "display:contents" }), "Study") : null,
       // While FreeMessenger is choosing, "Send to chat" is right here (otherwise it's in More).
       picking() && cardOf() ? btn("primary", "chat", "Send to chat", () => sendCard(cardOf()), { dataset: { card: "book" } }) : null,
       h("button.icon-btn", { type: "button", title: "More", "aria-label": "More options", html: icon("more"), onclick: (e) => moreMenu(e) }));

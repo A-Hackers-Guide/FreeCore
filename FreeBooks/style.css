@@ -947,3 +947,46 @@ html.scan-cam-on, html.scan-ed-on { overflow: hidden; }
   .scan-editor.tab-img .scan-ed-text { display: none; }
   .scan-cam-bottom { grid-template-columns: minmax(0, 1fr) auto auto; }
 }
+
+/* Study: flashcards, review, quiz */
+.sd { max-width: 760px; }
+.sd-head { display: grid; gap: 2px; margin-bottom: 8px; }
+.sd-head h1 { margin: 4px 0 0; font-size: 24px; }
+.sd-actions { gap: 8px; margin: 12px 0 6px; align-items: center; }
+.sd-stats { gap: 14px; margin: 4px 0 12px; }
+.sd-list .item { align-items: flex-start; }
+.sd-front { font-family: Georgia, "Iowan Old Style", serif; line-height: 1.45; overflow-wrap: anywhere; }
+.sd-back { overflow-wrap: anywhere; }
+.sd-blank { display: inline-block; min-width: 4.5em; border-bottom: 2px solid var(--accent); margin: 0 2px; }
+.sd-due { background: var(--accent); color: #fff; }
+.sd-deck { text-decoration: none; color: inherit; }
+.sd-gen { gap: 12px; margin: 10px 0; align-items: end; }
+.sd-gen label { display: grid; gap: 4px; }
+.sd-cands { display: grid; gap: 10px; margin: 10px 0; }
+.sd-cand { padding: 10px 12px; display: grid; gap: 8px; }
+.sd-ta { width: 100%; resize: vertical; font: 15px/1.45 Georgia, serif; }
+.sd-foot { gap: 8px; position: sticky; bottom: 0; background: var(--bg, var(--panel)); padding: 10px 0; border-top: 1px solid var(--line); }
+.sd-stage { display: grid; gap: 14px; margin: 10px 0; }
+.sd-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sd-card { border: 1px solid var(--line); border-radius: 16px; padding: 22px 18px; background: var(--panel); display: grid; gap: 14px; min-height: 160px; align-content: center; text-align: center; }
+.sd-q { font: 600 22px/1.4 Georgia, "Iowan Old Style", serif; overflow-wrap: anywhere; }
+.sd-a { border-top: 1px dashed var(--line); padding-top: 12px; display: grid; gap: 6px; }
+.sd-ans { font: 20px/1.45 Georgia, serif; color: var(--accent); overflow-wrap: anywhere; }
+.sd-extra { font-style: italic; }
+.sd-hint { margin-left: 8px; }
+.sd-grades { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.sd-grades .btn { display: grid; gap: 2px; justify-items: center; padding: 10px 4px; }
+.sd-grades small { color: var(--muted); font-size: 12px; }
+.sd-grades kbd { font-size: 11px; }
+.sd-opts { display: grid; gap: 8px; }
+.sd-opt { justify-content: flex-start; text-align: left; gap: 10px; white-space: normal; height: auto; min-height: 44px; }
+.sd-opt.right { border-color: #2e9d5b; background: color-mix(in srgb, #2e9d5b 18%, transparent); }
+.sd-opt.wrong { border-color: #c64545; background: color-mix(in srgb, #c64545 16%, transparent); }
+.sd-done { text-align: center; display: grid; justify-items: center; gap: 8px; padding: 20px 0; }
+.sd-done svg { width: 40px; height: 40px; fill: var(--accent); }
+.sd-score { font: 700 44px/1 Georgia, serif; }
+.sd-missed { width: 100%; text-align: left; }
+.sd-chips { gap: 8px; }
+.sd-chips .btn { max-width: 100%; }
+.sd-chips .ellipsis { max-width: 200px; }
+@media (max-width: 520px) { .sd-grades { grid-template-columns: repeat(2, 1fr); } .sd-q { font-size: 19px; } }

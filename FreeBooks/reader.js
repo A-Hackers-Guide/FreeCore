@@ -429,6 +429,7 @@ function wire(st) {
   cmd("vocab", "Vocabulary: words you looked up", "textsize", () => go("#/vocab"), ["words", "flashcards", "dictionary"]);
   cmd("summary", "Write a summary of this chapter", "edit", () => import("./study.js").then((m) => m.summaryDialog(st.id, st.ch, chapterTitle(st.ch))), ["study", "recap", "notes", "chapter summary"]);
   cmd("cite", "Cite this book (APA, MLA, Chicago, BibTeX)", "note", () => import("./study.js").then((m) => m.studyDialog(st.id, "cite")), ["citation", "bibliography", "reference", "apa", "mla", "chicago"]);
+  cmd("flashcards", "Study: flashcards, review and quiz for this book", "history", () => go("#/study/" + encodeURIComponent(st.id)), ["study", "anki", "spaced repetition", "cards", "quiz", "revision"]);
   cmd("guide", "Study guide: summaries, highlights & vocabulary", "download", () => import("./study.js").then((m) => m.studyDialog(st.id, "guide")), ["study", "export", "revision", "notes"]);
   cmd("tour", "Reader tour: how the reader works", "info", () => readerTour(st, true), ["help", "onboarding", "how to", "tips"]);
   // Round 6
@@ -1121,6 +1122,7 @@ function moreMenu(e) {
     st.jumps.back.length ? { label: "Back to where I was", icon: "back", onclick: ACTIONS.jumpBack } : null,
     "-",
     { label: "Summary of this chapter…", icon: "edit", onclick: () => import("./study.js").then((m) => m.summaryDialog(st.id, st.ch, chapterTitle(st.ch))) },
+    { label: "Study: flashcards & quiz…", icon: "history", onclick: () => go("#/study/" + encodeURIComponent(st.id)) },
     { label: "Cite & study guide…", icon: "note", onclick: () => import("./study.js").then((m) => m.studyDialog(st.id)) },
     { label: "Export highlights (Markdown)", icon: "download", onclick: () => exportHighlights("file") },
     { label: "Export highlights (printable page)", icon: "file", onclick: () => exportHighlights("html") },
@@ -1558,6 +1560,7 @@ function highlightMenu(id, el) {
     { label: "Share quote", icon: "share", onclick: () => shareQuote(hl.text, hl.note) },
     { label: sendLabel(), icon: "chat", onclick: () => sendQuote(hl.text, hl.note) },
     { label: "Quote image card", icon: "photo", onclick: () => quoteCardDialog(hl.text, st.record, hl.note) },
+    { label: "Make a flashcard", icon: "history", onclick: () => import("./flash.js").then((m) => m.cardFromReaderHighlight(st.id, hl)) },
     { label: "Save to FreeNotes", icon: "note", onclick: () => saveQuoteToNotes(hl.text, st.record) },
     { label: "Translate", icon: "globe", onclick: () => translateDialog(hl.text, st.flow.lang) },
     { label: "Read aloud from here", icon: "volume", onclick: () => startTTS(hl.start) },
@@ -1664,6 +1667,7 @@ function notesDialog() {
           h("span.small.muted", x.chTitle || chapterTitle(x.ch)), h("span.qt", x.text.length > 240 ? x.text.slice(0, 240) + "…" : x.text), x.note ? h("span.nt", x.note) : null),
         iconBtn("more", "Options", (e) => menu(e, [
           { label: x.note ? "Edit note" : "Add note", icon: "note", onclick: async () => { const v = await noteDialog(x.note, x.text); if (v == null) return; x.note = v; await saveHighlight(x); if (x.ch === st.ch) repaint(); render(); } },
+          { label: "Make a flashcard", icon: "history", onclick: () => import("./flash.js").then((m) => m.cardFromReaderHighlight(st.id, x)) },
           { label: "Share", icon: "share", onclick: () => shareQuote(x.text, x.note) },
           { label: sendLabel(), icon: "chat", onclick: () => sendQuote(x.text, x.note) },
           { label: "Delete", icon: "delete", danger: true, onclick: async () => { await deleteHighlight(x.id); st.hl = st.hl.filter((y) => y.id !== x.id); if (x.ch === st.ch) repaint(); render(); } },

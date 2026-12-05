@@ -89,6 +89,7 @@ export const LINKS = [
   ["weather", "#/year", "This year so far", "climate rain record"],
   ["weather", "#/rules", "My weather alerts", "custom rules frost"],
   ["books", "#/streak", "Reading streak", "calendar days in a row habit"],
+  ["books", "#/study", "Flashcards & quiz", "study anki spaced repetition review cards"],
   ["books", "#/library", "Your books", "library epub reading"],
   ["books", "#/search", "Search free ebooks", "gutenberg"],
   ["books", "#/notes", "Highlights & notes"],
