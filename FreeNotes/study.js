@@ -204,6 +204,8 @@ export function studyBar({ note, getBody, preview, getMode, setMode, rerender })
     const m = getMode();
     if (m === "edit") setMode("split"); else if (m === "outline") setMode("read");
     segs = speakableSegments(getBody());
+    // A note written only as a title (quick capture) is still worth hearing.
+    if (!segs.length && note.title) segs = speakableSegments(note.title);
     if (!segs.length) { toast("There is nothing to read yet."); return; }
     status = "loading"; paint();
     try {
