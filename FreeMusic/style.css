@@ -87,7 +87,8 @@
 /* ---------- pages ---------- */
 .page-head .search-pill { color: var(--muted); }
 .search.big .input { min-height: 50px; font-size: 17px; }
-.search.big { margin-bottom: 14px; }
+.search.big { margin-bottom: 14px; display: flex; align-items: center; gap: 4px; }
+.search.big .input { flex: 1; min-width: 0; }
 .tabs-wrap { margin: 26px 0 14px; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
 .chips.tabs { margin: 0 0 16px; }
 .tabs-wrap .chips.tabs { margin: 0; }

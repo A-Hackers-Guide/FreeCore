@@ -466,6 +466,8 @@ export function menu(at, items) {
   }
   x = clamp(x, 8, innerWidth - m.offsetWidth - 8);
   if (y + m.offsetHeight > innerHeight - 8) y = Math.max(8, y - m.offsetHeight - 8);
+  // Still too tall for the space (long menus, short screens): pin it inside the viewport; it scrolls (core.css).
+  if (y + m.offsetHeight > innerHeight - 8) y = Math.max(8, innerHeight - m.offsetHeight - 8);
   m.style.left = x + "px"; m.style.top = y + "px";
   const away = (e) => { if (!m.contains(e.target)) { m.remove(); off(); } };
   const esc = (e) => { if (e.key === "Escape") { m.remove(); off(); } };

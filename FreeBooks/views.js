@@ -150,7 +150,8 @@ export async function searchPage(q = {}) {
   const langSel = h("select.input.sm-select", { "aria-label": "Language", onchange: () => go(`#/search?q=${encodeURIComponent(query)}&lang=${langSel.value}`) }, LANGS.map(([v, l]) => h("option", { value: v, selected: v === lang }, l)));
   const body = h("div", h("div.loading", h("div.spinner")));
   page.append(h("div.page-head.pt", h("h1", `Results for "${query}"`), langSel), body);
-  try {
+  // Show the page (with its spinner) right away; results fill in when the catalogues answer.
+  (async () => { try {
     const r = await searchAll(query, { lang });
     if (r.failed) throw new Error("Couldn't reach the book catalogues. Check your connection and try again.");
     if (isKid()) { r.se = r.se.filter(kidFriendly); r.pg = r.pg.filter(kidFriendly); r.ol = r.ol.filter(kidFriendly); r.pgNext = false; }
@@ -170,7 +171,7 @@ export async function searchPage(q = {}) {
     if (!parts.length && isKid()) parts.push(emptyState("heart", "No children's books found", "Kids' profiles only show books for young readers. Try the Kids' corner."), h("a.btn.primary", { href: "#/kids" }, "Kids' corner"));
     if (!parts.length) parts.push(emptyState("search", "No books found", "Try a different spelling, an author's last name, or a subject like \"pirates\"."));
     body.replaceChildren(...parts);
-  } catch (e) { body.replaceChildren(errorBox(e, () => go("#/search?q=" + encodeURIComponent(query) + "&t=" + Date.now()))); }
+  } catch (e) { body.replaceChildren(errorBox(e, () => go("#/search?q=" + encodeURIComponent(query) + "&t=" + Date.now()))); } })();
   return page;
 }
 

@@ -93,6 +93,7 @@ h1 { font-size: 26px; } h2 { font-size: 20px; } h3 { font-size: 16px; }
 .btn.danger { background: var(--danger); color: #fff; }
 .btn.sm { min-height: 32px; padding: 0 12px; font-size: 14px; }
 .btn.block { width: 100%; }
+span.block, small.block, .small.block { display: block; }
 .btn svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
 .icon-btn { width: 40px; height: 40px; border-radius: 50%; display: inline-grid; place-items: center; color: var(--text); flex: none; }
 .icon-btn:hover:not(:disabled) { background: var(--panel-2); }
@@ -223,7 +224,7 @@ a.item { text-decoration: none; }
   .backdrop.sheet { place-items: end stretch; padding: 0; }
   .backdrop.sheet .dialog { max-width: none; border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding-bottom: calc(22px + var(--safe-b)); animation: up .2s; }
 }
-.menu { position: fixed; z-index: 950; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 6px; min-width: 200px; animation: pop .12s; }
+.menu { position: fixed; z-index: 950; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 6px; min-width: 200px; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; animation: pop .12s; }
 .menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border-radius: 8px; text-align: left; }
 .menu button:hover { background: var(--panel-2); }
 .menu button svg { width: 18px; height: 18px; fill: currentColor; opacity: .75; }

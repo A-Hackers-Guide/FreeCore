@@ -43,7 +43,7 @@ async function gutendex(params) {
   const qs = new URLSearchParams({ copyright: "false", ...params });
   const url = `${GD}?${qs}`;
   try {
-    return await cached("gd:" + qs, 30 * 60e3, () => fetchJSON(url, { timeout: 10000, retries: 0 }));
+    return await cached("gd:" + qs, 30 * 60e3, () => fetchJSON(url, { timeout: 6000, retries: 0 }));
   } catch (e) { gdDownUntil = Date.now() + 5 * 60e3; throw e; }
 }
 
@@ -165,7 +165,11 @@ export async function searchOpenLibrary({ q = "", lang = "", page = 1, limit = 1
     const rows = parseOlSearch(j);
     if (!rows.length) return { items: [], next: false };
     let free = null;
-    try { free = freeScanSet(await cached("ol.f:" + rows.map((r) => r.olKey).join(), 30 * 60e3, () => fetchJSON(freeScansUrl(rows), { timeout: 10000, retries: 0 }))); } catch {}
+    // The Archive rejects very long identifier lists (no CORS headers on that error), so ask in chunks of 30.
+    const ids = [...new Set(rows.flatMap((r) => r.ia || []))].slice(0, 120), chunks = [];
+    for (let i = 0; i < ids.length; i += 30) chunks.push(ids.slice(i, i + 30));
+    const got = await Promise.allSettled(chunks.map((c) => cached("ol.f:" + c.join(), 30 * 60e3, () => fetchJSON(freeScansUrl([{ ia: c }]), { timeout: 10000, retries: 0 }))));
+    if (got.some((g) => g.status === "fulfilled")) { free = new Set(); for (const g of got) if (g.status === "fulfilled") for (const id of freeScanSet(g.value)) free.add(id); }
     return { items: olItems(rows, free), next: (j.docs || []).length >= limit };
   } catch { return { items: [], next: false, failed: true }; }
 }
