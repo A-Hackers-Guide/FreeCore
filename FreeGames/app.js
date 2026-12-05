@@ -124,7 +124,7 @@ function hubPage(filter = "all", query = {}) {
     top.push(h("div.section", h("h2", "All games"), h("span.muted.small", GAMES.length + " games")));
   } else {
     if (filter === "study" && !q) top.push(flashIntro());
-    top.push(h("div.section", h("h2", filter === "all" ? "Search" : filter === "versus" ? "2-player games" : filter === "favourites" ? "Favourites" : filter === "tv" ? "Remote-friendly games" : filter === "words" ? "Word games" : filter === "new" ? "New games" : filter === "kids" ? "Games for kids" : filter === "pass" ? "Pass-and-play games" : catLabel(filter) + " games")));
+    top.push(h("div.section", h("h2", filter === "all" ? "Search" : filter === "versus" ? "2-player games" : filter === "favourites" ? "Favourites" : filter === "tv" ? "Remote-friendly games" : filter === "words" ? "Word games" : filter === "new" ? "New games" : filter === "kids" ? "Games for kids" : filter === "pass" ? "Pass-and-play games" : /games$/i.test(catLabel(filter)) ? catLabel(filter) : catLabel(filter) + " games")));
   }
   page.append(h("div.page-head", h("h1", "FreeGames"), search), chips, ...top, grid,
     h("p.muted.small.g-foot", "Every game here is original, free and works offline. No ads, no accounts, no tracking. Scores stay on this device."));
