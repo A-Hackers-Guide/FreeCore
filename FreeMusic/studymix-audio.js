@@ -17,10 +17,10 @@ const clamp01 = (x) => Math.min(1, Math.max(0, Number.isFinite(+x) ? +x : 0));
 export function createEngine({ capNow = () => 1, onSongEnded = () => {} } = {}) {
   const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
   const ctx = new AC({ latencyHint: "playback" });
-  const master = ctx.createGain(), cap = ctx.createGain(), voiceGain = ctx.createGain(), bedGain = ctx.createGain(), duck = ctx.createGain(), analyser = ctx.createAnalyser();
+  const master = ctx.createGain(), bedHold = ctx.createGain(), breakGain = ctx.createGain(), cap = ctx.createGain(), voiceGain = ctx.createGain(), bedGain = ctx.createGain(), duck = ctx.createGain(), analyser = ctx.createAnalyser();
   analyser.fftSize = 1024;
   voiceGain.connect(master); voiceGain.connect(analyser);
-  bedGain.connect(duck); duck.connect(master);
+  bedGain.connect(duck); duck.connect(bedHold); bedHold.connect(master); breakGain.connect(master); // song breaks skip the bed's volume and the ducking
   master.connect(cap);
   cap.gain.value = capNow();
   let el = null, viaStream = false;
@@ -45,17 +45,17 @@ export function createEngine({ capNow = () => 1, onSongEnded = () => {} } = {}) 
 
   /* -------- beds */
   let bed = null; // { kind, stop(), songs? }
-  const noiseBed = (fill) => {
+  const noiseBed = (fill, level = 1) => {
     const sr = ctx.sampleRate, len = Math.floor(sr * 8), buf = ctx.createBuffer(2, len, sr);
     for (let c = 0; c < 2; c++) fill(buf.getChannelData(c), sr);
     const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
-    const g = ctx.createGain(); g.gain.value = 1;
+    const g = ctx.createGain(); g.gain.value = level;
     src.connect(g); g.connect(bedGain); src.start();
     return { stop() { try { src.stop(); } catch {} try { g.disconnect(); } catch {} } };
   };
-  const padBed = () => {
+  const padBed = ({ slow = false } = {}) => {
     const out = ctx.createGain(), lp = ctx.createBiquadFilter();
-    lp.type = "lowpass"; lp.frequency.value = 900; lp.Q.value = 0.4;
+    lp.type = "lowpass"; lp.frequency.value = slow ? 650 : 900; lp.Q.value = 0.4;
     out.gain.value = 0.22; lp.connect(out); out.connect(bedGain);
     const oscs = [];
     PAD_CHORDS[0].forEach((f, i) => {
@@ -63,13 +63,13 @@ export function createEngine({ capNow = () => 1, onSongEnded = () => {} } = {}) 
         const o = ctx.createOscillator(), g = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain();
         o.type = i < 2 ? "sine" : "triangle"; o.frequency.value = f; o.detune.value = det;
         g.gain.value = 0.12;
-        lfo.frequency.value = 0.05 + Math.random() * 0.12; lg.gain.value = 0.06; lfo.connect(lg); lg.connect(g.gain);
+        lfo.frequency.value = (slow ? 0.025 : 0.05) + Math.random() * (slow ? 0.07 : 0.12); lg.gain.value = 0.06; lfo.connect(lg); lg.connect(g.gain);
         o.connect(g); g.connect(lp); o.start(); lfo.start();
         oscs.push({ o, lfo, i });
       }
     });
     let k = 0;
-    const iv = setInterval(() => { k = (k + 1) % PAD_CHORDS.length; for (const x of oscs) x.o.frequency.setTargetAtTime(PAD_CHORDS[k][x.i], ctx.currentTime, 4); }, 22000);
+    const iv = setInterval(() => { k = (k + 1) % PAD_CHORDS.length; for (const x of oscs) x.o.frequency.setTargetAtTime(PAD_CHORDS[k][x.i], ctx.currentTime, slow ? 7 : 4); }, slow ? 34000 : 22000);
     return { stop() { clearInterval(iv); for (const x of oscs) { try { x.o.stop(); x.lfo.stop(); } catch {} } try { out.disconnect(); } catch {} } };
   };
   // Songs: one hidden <audio> through the bed gain, next song when one ends.
@@ -94,6 +94,26 @@ export function createEngine({ capNow = () => 1, onSongEnded = () => {} } = {}) 
     return api;
   };
 
+  // A song break: one of your songs at full volume (not the bed's volume, never ducked), resolves when it ends.
+  let brk = null;
+  const breakSong = (file) => new Promise((resolve) => {
+    if (!brk) {
+      const a = new Audio(); a.crossOrigin = "anonymous"; a.preload = "auto";
+      let node = null; try { node = ctx.createMediaElementSource(a); node.connect(breakGain); } catch {}
+      brk = { a, url: null, done: null };
+    }
+    const b = brk;
+    if (b.done) b.done("stopped");
+    if (b.url) URL.revokeObjectURL(b.url);
+    b.url = URL.createObjectURL(file);
+    const fin = (why) => { if (b.done !== fin) return; b.done = null; b.a.removeEventListener("ended", onEnd); b.a.removeEventListener("error", onErr); try { b.a.pause(); } catch {} resolve(why); };
+    const onEnd = () => fin("ended"), onErr = () => fin("error");
+    b.done = fin;
+    b.a.addEventListener("ended", onEnd); b.a.addEventListener("error", onErr);
+    b.a.src = b.url;
+    b.a.play().catch(() => fin("error"));
+  });
+
   const api = {
     ctx, voiceGain, get voiceVol() { return voiceGain.gain.value; }, get musicVol() { return bedGain.gain.value; }, get duckGain() { return duck.gain.value; }, get ducked() { return duckedNow; }, get viaStream() { return viaStream; },
     get bedKind() { return bed ? bed.kind : "none"; }, get bedSongs() { return bed && bed.songs ? bed.songs : null; },
@@ -111,12 +131,21 @@ export function createEngine({ capNow = () => 1, onSongEnded = () => {} } = {}) 
       if (kind === "rain") bed = { kind, ...noiseBed((d, sr) => fillRain(d, sr)) };
       else if (kind === "brown") bed = { kind, ...noiseBed((d) => fillBrown(d)) };
       else if (kind === "pad") bed = { kind, ...padBed() };
+      else if (kind === "drift") { const pad = padBed({ slow: true }), rain = noiseBed((d, sr) => fillRain(d, sr), 0.3); bed = { kind, stop() { pad.stop(); rain.stop(); } }; }
       else if (kind === "songs" && pickSong) {
         const sb = songBed(async () => { const f = await pickSong(); if (f) { await sb.play(f); onSongEnded(f); } });
         bed = { kind, ...sb, songs: true };
         pickSong().then((f) => f && sb.play(f));
       }
     },
+    /** Silence the bed (a song break is playing) or bring it back. */
+    holdBed(on) { bedHold.gain.setTargetAtTime(on ? 0 : 1, ctx.currentTime, 0.15); },
+    playBreakSong: breakSong,
+    stopBreakSong() { if (brk && brk.done) brk.done("stopped"); },
+    pauseBreakSong() { if (brk) try { brk.a.pause(); } catch {} },
+    resumeBreakSong() { if (brk && brk.done) brk.a.play().catch(() => {}); },
+    get bedHeld() { return bedHold.gain.value < 0.5; }, get breakVol() { return breakGain.gain.value; },
+    get breakPlaying() { return !!(brk && brk.done && !brk.a.paused); },
     pauseBed() { if (bed && bed.pause) bed.pause(); },
     resumeBed() { if (bed && bed.resume) bed.resume(); },
     /** Sleep timer: fade the master to silence over the last `fade` ms before `deadlineMs`. Returns a cancel function. */
@@ -134,7 +163,7 @@ export function createEngine({ capNow = () => 1, onSongEnded = () => {} } = {}) 
     },
     get masterGain() { return master.gain.value; },
     restoreMaster() { master.gain.cancelScheduledValues(ctx.currentTime); master.gain.setValueAtTime(1, ctx.currentTime); },
-    async close() { if (tick) clearInterval(tick); tick = null; api.stopBed(); if (el) { el.pause(); el.srcObject = null; } try { await ctx.close(); } catch {} },
+    async close() { if (tick) clearInterval(tick); tick = null; api.stopBed(); api.stopBreakSong(); if (el) { el.pause(); el.srcObject = null; } try { await ctx.close(); } catch {} },
   };
   return api;
 }

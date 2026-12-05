@@ -154,7 +154,7 @@ function fadeEnds(out, n) {
 }
 // Soft pad: two chords of detuned partials (Hz). The audio module cross-fades between them.
 export const PAD_CHORDS = [[110, 164.81, 220, 261.63, 329.63], [87.31, 130.81, 174.61, 220, 261.63], [98, 146.83, 196, 246.94, 293.66], [110, 146.83, 220, 277.18, 329.63]];
-export const BED_KINDS = [["rain", "Rain"], ["brown", "Brown noise"], ["pad", "Soft pad"], ["songs", "My songs"], ["liked", "My liked songs"], ["none", "None (voice only)"]];
+export const BED_KINDS = [["drift", "Drift (slow pad and gentle rain)"], ["rain", "Rain"], ["brown", "Brown noise"], ["pad", "Soft pad"], ["songs", "My songs"], ["liked", "My liked songs"], ["none", "None (voice only)"]];
 
 /* -------------------------------------------------------- positions */
 // Per-book reading position: { [bookId]: { ch, seg, at } }, kept under one key of a store-like object { get, set }.

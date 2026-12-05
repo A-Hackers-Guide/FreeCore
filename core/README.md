@@ -610,7 +610,7 @@ listVoices({ online? }) -> Promise<[{ id, name, engine: "kokoro"|"piper"|"system
   // id "kokoro:af_heart" | "system:<voiceURI>"; sizeMB = MB still to download (0 when ready)
 ensureVoice(id, { onProgress(fraction), signal }) -> Promise<void>   // download (resumable) + start the engine
 previewVoice(id, text?) -> Promise<void>                              // short sample; stops any other preview (stopPreview())
-createReader({ voice, speed = 1, audioContext?, destination?, citations: "skip"|"keep" }) -> Reader
+createReader({ voice, speed = 1, gap = 0, audioContext?, destination?, citations: "skip"|"keep" }) -> Reader  // gap: minimum seconds of silence after each sentence (r.setGap(s))
 splitIntoSegments(text) -> string[]
 normalizeForSpeech(text, { citations, heading }) -> string           // what the engine is given
 setVoiceOptions({ device: "auto"|"wasm"|"webgpu", workers: 0|1..4, onlineSystemVoices, autoFallback }), voiceOptions()

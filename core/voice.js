@@ -533,6 +533,7 @@ export function createReader(opts = {}) {
   const ev = emitter();
   let voice = String(opts.voice || voiceOptions().lastVoice || DEFAULT_VOICE);
   let speed = clampSpeed(opts.speed || 1);
+  let gap = Math.max(0, +opts.gap || 0); // minimum seconds of silence after each sentence (not divided by speed); setGap()
   const citations = opts.citations || "skip";
   let segments = [];
   let index = 0;
@@ -677,7 +678,7 @@ export function createReader(opts = {}) {
       src.buffer = buf;
       src.connect(out);
       const last = items[items.length - 1];
-      const gapAfterPrev = last ? (last.part === last.nparts - 1 ? pauseAfter(segments[last.seg]) : 0.09) / speed : 0;
+      const gapAfterPrev = last ? (last.part === last.nparts - 1 ? Math.max(pauseAfter(segments[last.seg]) / speed, gap) : 0.09 / speed) : 0;
       const startAt = Math.max(ctx.currentTime + 0.03, last ? last.end + gapAfterPrev : 0);
       const off = Math.min(offset || 0, buf.duration - 0.01);
       src.start(startAt, Math.max(0, off));
@@ -849,7 +850,7 @@ export function createReader(opts = {}) {
       ev.emit("word", { segment: i, charIndex: ci, length: e.charLength || 0, estimated: !exact });
       ev.emit("progress", segments.length ? (i + Math.min(1, e.charIndex / Math.max(1, text.length))) / segments.length : 0);
     };
-    u.onend = () => { if (myGen !== gen) return; if (state === "playing" || state === "loading") systemSpeak(i + 1); };
+    u.onend = () => { if (myGen !== gen) return; if (state === "playing" || state === "loading") { if (gap > 0) setTimeout(() => { if (myGen === gen && (state === "playing" || state === "loading")) systemSpeak(i + 1); }, gap * 1000); else systemSpeak(i + 1); } };
     u.onerror = (e) => { if (myGen !== gen || e.error === "interrupted" || e.error === "canceled") return; fail(new Error("Speech failed: " + e.error)); };
     utter = u;
     if (state !== "playing") setState("loading");
@@ -927,6 +928,7 @@ export function createReader(opts = {}) {
       else if (state === "ended") setState("paused");
       return api;
     },
+    setGap(g) { gap = Math.max(0, +g || 0); return api; },
     setSpeed(x) {
       const s = clampSpeed(x);
       if (s === speed) return api;

@@ -961,3 +961,27 @@ button.folder-row { width: 100%; text-align: left; background: none; border: 0; 
 .sm-ready { margin: 0 0 4px; text-align: center; color: var(--muted); }
 .sm-recapnow { margin-left: 6px; }
 .sm-recap { margin-top: 4px; }
+/* Study Mix: sessions, options, modes */
+.sm-modes { margin: 0 0 8px; }
+.sm-driftnote { margin: 0 0 10px; max-width: 60ch; }
+.sm-opts { margin: 0 0 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
+.sm-opts summary { cursor: pointer; font-weight: 600; }
+.sm-opts[open] summary { margin-bottom: 10px; }
+.sm-sessions, .sm-builder { margin: 0 0 18px; }
+.sm-sessions h2, .sm-builder h2 { margin: 6px 0 10px; }
+.sm-sess { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sm-sess .meta { flex: 1 1 200px; min-width: 0; }
+.sm-rowwrap { display: flex; align-items: stretch; gap: 8px; }
+.sm-rowwrap .sm-book-row { flex: 1 1 auto; min-width: 0; }
+.sm-rowwrap .sm-add { align-self: center; flex: none; }
+.sm-chooser { margin: 4px 0 12px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: grid; gap: 6px; }
+.sm-chapter { gap: 10px; }
+.sm-items { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
+.sm-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); cursor: grab; }
+.sm-itemtext { min-width: 0; overflow-wrap: anywhere; }
+.sm-grip { display: inline-flex; color: var(--muted); }
+.sm-grip svg { width: 18px; height: 18px; fill: currentColor; }
+.sm-order { margin: 0 0 6px; }
+.sm-sessname { flex: 1 1 180px; min-width: 0; }
+.sm-sessline { margin: 0 0 4px; }
+.sm-phase { margin: 0 0 4px; font-weight: 600; color: var(--accent); }
