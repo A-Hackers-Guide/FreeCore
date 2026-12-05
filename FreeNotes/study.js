@@ -12,7 +12,7 @@ let hintShown = false; // the "natural voices are optional" hint, once per visit
 
 /* ------------------------------------------------------------ hide answers */
 const BLOCKS = new Set(["UL", "OL", "DIV", "TABLE", "PRE", "BLOCKQUOTE", "P", "LI", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "DL", "DETAILS", "FIGURE", "SECTION"]);
-const hideSpan = () => h("span.qz-hide", { tabindex: "0", role: "button", title: "Hidden answer. Click to show or hide." });
+const hideSpan = () => h("span.qz-hide", { tabindex: "0", role: "button", "aria-expanded": "false", title: "Hidden answer. Click to show or hide." });
 const txt = (s) => document.createTextNode(s);
 
 /** Blur the answer part of every `term :: definition` and `A:` line inside `root` (a rendered note). Returns how many were hidden. */
@@ -47,7 +47,7 @@ export function applyQuiz(root) {
   return count;
 }
 function wireQuiz(preview) {
-  const toggle = (sp) => { sp.classList.toggle("shown"); };
+  const toggle = (sp) => { sp.setAttribute("aria-expanded", String(sp.classList.toggle("shown"))); };
   preview.addEventListener("click", (e) => {
     const sp = e.target.closest && e.target.closest(".qz-hide");
     if (!sp || !preview.contains(sp)) return;
@@ -124,11 +124,11 @@ export function cardsDialog(title, body) {
     const cs = shown();
     const ex = cs.filter((c) => c.explicit).length;
     count.textContent = cs.length ? `${plural(cs.length, "card")}: ${ex} from your Q/A and :: lines, ${cs.length - ex} made from the text.` : "No cards yet.";
-    list.replaceChildren(...cs.map((c) => h("div.sc-card", { dataset: { id: c.id } },
+    list.replaceChildren(...cs.map((c, n) => h("div.sc-card", { dataset: { id: c.id } },
       h("div.row.small.muted", h("span.badge", TYPE_LABEL[c.type] || c.type), h("span.grow"),
-        ibtn("close", "Remove this card", () => { all.splice(all.indexOf(c), 1); draw(); }, "sc-del")),
-      h("textarea.input.sc-front", { rows: "2", "aria-label": "Front", value: c.front, oninput: (e) => { c.front = e.target.value; } }),
-      h("textarea.input.sc-back", { rows: "2", "aria-label": "Back", value: c.back, oninput: (e) => { c.back = e.target.value; } }),
+        ibtn("close", `Remove card ${n + 1}`, () => { all.splice(all.indexOf(c), 1); draw(); const dels = list.querySelectorAll(".sc-del"); const d = dels[Math.min(n, dels.length - 1)]; if (d) d.focus(); else autoBox.focus(); }, "sc-del")),
+      h("textarea.input.sc-front", { rows: "2", "aria-label": `Card ${n + 1} front`, value: c.front, oninput: (e) => { c.front = e.target.value; } }),
+      h("textarea.input.sc-back", { rows: "2", "aria-label": `Card ${n + 1} back`, value: c.back, oninput: (e) => { c.back = e.target.value; } }),
       c.extra ? h("div.small.muted", "Context: " + c.extra) : null)));
     if (!cs.length) list.append(h("p.muted", "Write cards as “Q: question” then “A: answer”, “term :: definition”, or “- term - definition”, or switch on cards made from the text."));
   };
@@ -162,8 +162,11 @@ export function studyBar({ note, getBody, preview, getMode, setMode, rerender })
   let reader = null, status = "idle", ranges = [], segs = [], lastBlock = null, hideOn = false, seq = 0;
   wireQuiz(preview);
 
-  const listenBtn = h("button.btn.sm.study-listen", { type: "button", "aria-pressed": "false", onclick: () => toggleListen() });
-  const stopBtn = ibtn("stop", "Stop reading", () => stop(), "sm study-stop");
+  const listenBtn = h("button.btn.sm.study-listen", { type: "button", onclick: () => toggleListen() });
+  const stopBtn = ibtn("stop", "Stop reading", () => { const had = document.activeElement === stopBtn; stop(); if (had) listenBtn.focus(); }, "sm study-stop"); // it hides itself, so hand focus on
+  const live = h("span.sr-only", { role: "status", "aria-live": "polite" }); // one short message per state change, never one per sentence
+  const SAY = { playing: "Reading", paused: "Paused", idle: "Stopped reading" };
+  let said = "idle";
   const voiceBtn = ibtn("volume", "Choose a reading voice", () => pickVoice(), "sm study-voice");
   const speedSel = h("select.input.sm.study-speed", { "aria-label": "Reading speed", onchange: () => { const v = +speedSel.value; prefs.set("listenSpeed", v); if (reader) reader.setSpeed(v); } },
     SPEEDS.map((v) => h("option", { value: String(v) }, v + "×")));
@@ -173,16 +176,16 @@ export function studyBar({ note, getBody, preview, getMode, setMode, rerender })
   const hideBtn = h("button.btn.sm.study-hide", { type: "button", "aria-pressed": "false", title: "Blur the answers in term :: definition and A: lines; tap one to reveal it", onclick: () => {
     hideOn = !hideOn; syncHide(); if (getMode() === "edit") setMode("read"); else rerender();
   } }, "Hide answers");
-  const el = h("div.study-bar.row.wrap", { role: "group", "aria-label": "Study tools" }, listenBtn, stopBtn, voiceBtn, speedSel, h("span.grow"), cardsBtn, hideBtn);
+  const el = h("div.study-bar.row.wrap", { role: "group", "aria-label": "Study tools" }, listenBtn, stopBtn, voiceBtn, speedSel, h("span.grow"), cardsBtn, hideBtn, live);
 
-  const syncHide = () => { hideBtn.setAttribute("aria-pressed", String(hideOn)); hideBtn.classList.toggle("on", hideOn); hideBtn.textContent = hideOn ? "Show answers" : "Hide answers"; };
+  const syncHide = () => { hideBtn.setAttribute("aria-pressed", String(hideOn)); hideBtn.classList.toggle("on", hideOn); hideBtn.title = hideOn ? "Answers are hidden. Press to show them again." : "Blur the answers in term :: definition and A: lines; tap one to reveal it"; }; // the label stays "Hide answers"; aria-pressed carries the state
   const paint = () => {
-    const on = status === "playing" || status === "loading";
-    listenBtn.setAttribute("aria-pressed", String(on));
+
     listenBtn.textContent = status === "idle" ? "Listen" : status === "paused" ? "Resume" : status === "loading" ? "Loading…" : "Pause";
     listenBtn.classList.toggle("primary", status !== "idle");
     stopBtn.hidden = status === "idle";
     el.dataset.listen = status;
+    if (status !== said && SAY[status]) { said = status; live.textContent = ""; setTimeout(() => { live.textContent = SAY[status]; }, 30); } else if (status === "loading") said = "loading";
   };
   paint(); syncHide();
 

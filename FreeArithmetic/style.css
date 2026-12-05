@@ -760,3 +760,13 @@ pre.code { background: #0f172a; color: #e2e8f0; padding: 12px 14px; border-radiu
 .warm-result { font-size: 1.1rem; }
 .fa-readq { white-space: nowrap; }
 .fa-readq[aria-pressed="true"] { border-color: var(--accent, currentColor); }
+/* White text on the lime accent is only 3.1:1 (Start warm-up, Review, chips). Dark text on it is 7:1. */
+:root[data-app="math"] { --accent-text: #0f1f05; }
+/* Session score boxes and header chips: white text needs a darker fill (was 2.8:1 on orange, 3.1:1 on lime). */
+.ss-box { background: #c2410c; }
+.ss-box[data-band="excellent"], .ss-box[data-band="challenge"] { background: #4d7c0f; }
+.ss-box[data-band="mastered"] { background: linear-gradient(135deg, #b45309, #a16207); }
+.hchip { background: rgba(0,0,0,.32); }
+.hchip.dark { background: var(--panel-2, var(--panel)); }
+.rail-stat:nth-child(1) { background: #15803d; }
+.rail-stat:nth-child(2) { background: #0369a1; }

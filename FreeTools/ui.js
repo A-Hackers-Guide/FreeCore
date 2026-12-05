@@ -33,10 +33,17 @@ export function seg(options, value, onchange, label = "") {
   const wrap = h("div.chips.seg", { role: "radiogroup", "aria-label": label });
   const set = (v, fire) => {
     value = v;
-    for (const b of wrap.children) { const on = b.dataset.v === String(v); b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); }
+    for (const b of wrap.children) { const on = b.dataset.v === String(v); b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; }
     if (fire && onchange) onchange(v);
   };
   for (const [v, l] of options) wrap.append(h("button.chip", { type: "button", role: "radio", dataset: { v: String(v) }, onclick: () => { haptic("select"); set(v, true); } }, l));
+  // A radio group is one Tab stop; the arrow keys (and Home / End) move and select.
+  wrap.addEventListener("keydown", (e) => {
+    const bs = [...wrap.children], i = bs.indexOf(document.activeElement);
+    const j = i < 0 ? -1 : e.key === "ArrowRight" || e.key === "ArrowDown" ? (i + 1) % bs.length : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (i + bs.length - 1) % bs.length : e.key === "Home" ? 0 : e.key === "End" ? bs.length - 1 : -1;
+    if (j < 0) return;
+    e.preventDefault(); bs[j].focus(); haptic("select"); set(bs[j].dataset.v, true);
+  });
   set(value, false);
   Object.defineProperty(wrap, "value", { get: () => value, set: (v) => set(v, false) });
   return wrap;

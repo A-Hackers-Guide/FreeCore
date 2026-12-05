@@ -1084,3 +1084,5 @@ ol.dlq-list, ol.tonight-list, ol.grp-list { padding-left: 0; margin-left: 0; lis
 .study-summary, .study-cards { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 4px; }
 .study-cards li { padding: 6px 8px; border-radius: 8px; background: var(--bg); overflow-wrap: anywhere; }
 .shadowing .vp-cue { outline: 2px dashed var(--accent); outline-offset: 2px; }
+/* the playing transcript line: accent text on the accent tint was 4.45:1 */
+.tline.on .ts { color: color-mix(in srgb, var(--accent) 55%, var(--text)); }

@@ -360,6 +360,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .gf-clock { font-variant-numeric: tabular-nums; font-size: 1.4rem; }
 .gf-match { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 @media (max-width: 560px) { .gf-match { grid-template-columns: repeat(2, 1fr); } }
+.gf-tile:focus-visible, .gf-opt:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
 .gf-tile { min-height: 76px; padding: 8px; border: 2px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); font: inherit; font-size: .88rem; line-height: 1.25; cursor: pointer; overflow: hidden; text-align: center; }
 .gf-tile.term { font-weight: 700; font-size: 1rem; }
 .gf-tile.sel { border-color: var(--accent); background: var(--accent-soft); }
@@ -382,4 +383,4 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .gf-answer .input.bad { border-color: #d6453d; }
 .gf-options.small .gf-opt { min-height: 38px; }
 .gf-msg { min-height: 1.4em; margin: 0; font-weight: 600; }
-.gf-newbest { color: var(--accent); font-weight: 700; }
+.gf-newbest { color: color-mix(in srgb, var(--accent) 60%, var(--text)); font-weight: 700; }

@@ -22,6 +22,8 @@ const ls = {
 const readBests = () => { try { return L.cleanBests(JSON.parse(ls.get(BEST_KEY) || "{}")); } catch { return {}; } };
 const fmtMs = (ms) => { const s = Math.max(0, ms) / 1000, m = Math.floor(s / 60); return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`; };
 const sound = (n) => { try { sfx(n); } catch {} };
+const reducedMotion = () => { try { return document.documentElement.hasAttribute("data-reducemotion") || matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; } };
+const focusEl = (el) => { try { if (el) { if (!el.matches("button,input,select,a[href]")) el.tabIndex = -1; el.focus({ preventScroll: true }); } } catch {} };
 const btn = (cls, attrs, ...kids) => h("button" + cls, { type: "button", ...attrs }, ...kids);
 
 /** Decks to offer: the user's FreeBooks decks, then the built-in sample. Never throws. */
@@ -122,6 +124,7 @@ export function flashScreen(meta, q = {}, { onExit } = {}) {
       res.newBest || best?.isNew ? h("p.gf-newbest", "New best!") : null,
       h("div.row.wrap", btn(".btn.primary", { "data-act": "again", onclick: again }, "Play again"), btn(".btn", { onclick: setup }, "Change deck"), btn(".btn.ghost", { onclick: () => { stop(); location.hash = "#/cat/study"; } }, "Back to games"))));
     say(title + ". " + rows.map(([k, v]) => `${k} ${v}`).join(", "));
+    focusEl(body.querySelector("h2"));
   }
   const saveBest = (game, value) => {
     const r = L.recordBest(readBests(), game, state.deck.bookId, value);
@@ -137,7 +140,7 @@ export function flashScreen(meta, q = {}, { onExit } = {}) {
     const grid = h("div.gf-match", { role: "group", "aria-label": "Match each term with its definition", dataset: { pairs: m.pairs } });
     const els = new Map();
     for (const t of m.tiles) {
-      const b = btn(".gf-tile." + t.side, { "aria-pressed": "false", dataset: { key: t.key, pair: t.pair, side: t.side }, onclick: () => tap(t.key) }, T(t.text));
+      const b = btn(".gf-tile." + t.side, { "aria-pressed": "false", dataset: { key: t.key, pair: t.pair, side: t.side }, onclick: () => tap(t.key) }, h("span.sr-only", t.side === "term" ? "Term: " : "Definition: "), T(t.text));
       els.set(t.key, b); grid.append(b);
     }
     const paint = () => { for (const [k, b] of els) { b.setAttribute("aria-pressed", String(m.sel === k)); b.classList.toggle("sel", m.sel === k); } };
@@ -150,10 +153,13 @@ export function flashScreen(meta, q = {}, { onExit } = {}) {
         const t = m.tiles.find((x) => x.key === key);
         for (const x of m.tiles.filter((y) => y.pair === t.pair)) { const b = els.get(x.key); b.classList.add("done"); b.classList.remove("sel"); b.disabled = true; }
         left.textContent = `${m.pairs - m.done.length} pair${m.pairs - m.done.length === 1 ? "" : "s"} left`;
+        say(`Matched. ${left.textContent}`);
         if (L.matchOver(m)) return end();
+        if (document.activeElement === els.get(key) || document.activeElement === document.body) focusEl([...els.values()].find((b) => !b.disabled)); // a disabled tile must not strand keyboard focus
       } else if (r === "miss") {
         sound("error");
         miss.textContent = `${m.misses} miss${m.misses === 1 ? "" : "es"}`;
+        say(`Not a pair. ${miss.textContent}`);
         for (const b of [els.get(key), els.get(prev)]) { b.classList.add("bad"); later(() => b.classList.remove("bad"), 450); }
       } else sound("select");
       paint();
@@ -165,7 +171,8 @@ export function flashScreen(meta, q = {}, { onExit } = {}) {
         record: { won: true, time: ms / 1000, mode: "solo", players: 1, diff: null }, best: { label: "Best time on this deck", text: fmtMs(b.best), isNew: b.newBest }, again: run });
     }
     every(() => { clock.textContent = fmtMs(Date.now() - t0); }, 100);
-    body.replaceChildren(h("div.gf-hud", clock, left, miss), grid, h("p.muted.small", "Tap a term, then its definition. Each wrong pair adds 2 seconds."));
+    body.replaceChildren(h("div.gf-hud", clock, left, miss), grid, h("p.muted.small", "Tap or press Enter on a term, then its definition (Tab moves between tiles). Each wrong pair adds 2 seconds."));
+    focusEl(grid.querySelector("button"));
   }
 
   /* -------------------------------------------------------------- quick fire */
@@ -223,18 +230,21 @@ export function flashScreen(meta, q = {}, { onExit } = {}) {
   function playFall() {
     const items = state.items, deck = L.makeDeck(items, Math.random), s = L.newFall();
     let qn = null, last = Date.now(), over = false;
-    const stage = h("div.gf-fall", { dataset: { state: "falling" } });
+    const stage = h("div.gf-fall", { dataset: { state: "falling", calm: String(reducedMotion()) } });
     const card = h("div.gf-fallcard", { "aria-live": "polite" });
     const ground = h("div.gf-ground");
-    const msg = h("p.gf-msg", { role: "status" });
-    const lives = h("span", { "aria-label": "Lives" }), scoreEl = h("span", "0 points"), levelEl = h("span", "Level 1");
+    const msg = h("p.gf-msg", { "aria-hidden": "true" }); // spoken through the polite live region instead, so it is not read twice
+    let calm = reducedMotion(); // calm mode: the card stays put and nothing times out (offered, and on by default, for reduced motion)
+    const calmBtn = btn(".btn.ghost", { "aria-pressed": String(calm), "data-act": "calm", onclick: () => { calm = !calm; calmBtn.setAttribute("aria-pressed", String(calm)); stage.dataset.calm = String(calm); last = Date.now(); } }, "Calm mode: no falling");
+    const livesTxt = h("span", { "aria-hidden": "true" }), livesSr = h("span.sr-only"), lives = h("span", livesTxt, livesSr), scoreEl = h("span", "0 points"), levelEl = h("span", "Level 1");
     const opts = h("div.gf-options.small", { role: "group", "aria-label": "Answers" });
     const typed = h("input.input", { type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: "Type the term and press Enter", "aria-label": "Type the matching term",
       oninput: () => { if (qn && L.sameAnswer(typed.value, qn.answer)) good(); },
       onkeydown: (e) => { if (e.key === "Enter" && typed.value.trim()) { if (qn && L.sameAnswer(typed.value, qn.answer)) good(); else { typed.classList.add("bad"); sound("error"); later(() => typed.classList.remove("bad"), 350); typed.select(); } } } });
     stage.append(card, ground);
     const hud = () => {
-      lives.textContent = "♥".repeat(Math.max(0, s.lives)) + "♡".repeat(Math.max(0, L.FALL_LIVES - Math.max(0, s.lives)));
+      livesTxt.textContent = "♥".repeat(Math.max(0, s.lives)) + "♡".repeat(Math.max(0, L.FALL_LIVES - Math.max(0, s.lives)));
+      livesSr.textContent = `${Math.max(0, s.lives)} ${s.lives === 1 ? "life" : "lives"} left`;
       scoreEl.textContent = `${s.score.toLocaleString()} points`; levelEl.textContent = `Level ${s.level}`;
     };
     const place = () => { stage.style.setProperty("--p", String(L.fallProgress(s))); };
@@ -251,12 +261,12 @@ export function flashScreen(meta, q = {}, { onExit } = {}) {
     function tapOpt(i) {
       if (over || !qn) return;
       if (i === qn.correct) return good();
-      L.fallWrongTap(s); sound("error"); opts.children[i].disabled = true; opts.children[i].classList.add("bad"); place();
+      if (!calm) L.fallWrongTap(s); sound("error"); opts.children[i].disabled = true; opts.children[i].classList.add("bad"); place();
     }
     every(() => {
       if (over) return;
       const now = Date.now(), dt = Math.min(250, now - last); last = now; // a hidden tab pauses the fall instead of dropping everything
-      const r = L.fallTick(s, dt);
+      const r = L.fallTick(s, calm ? 0 : dt);
       place();
       if (r === "missed") {
         sound("thud"); msg.textContent = `Missed: it was ${T(qn.answer)}`; say(`Missed. It was ${qn.answer}`);
@@ -273,7 +283,7 @@ export function flashScreen(meta, q = {}, { onExit } = {}) {
         record: { score: s.score, time: 0, mode: "solo", players: 1, diff: null, won: undefined }, best: { label: "Best score on this deck", text: b.best.toLocaleString(), isNew: b.newBest }, again: run });
     }
     next(); hud();
-    body.replaceChildren(h("div.gf-hud", lives, scoreEl, levelEl), stage, msg, h("div.gf-answer", typed, h("p.muted.small", "…or tap a term:"), opts));
+    body.replaceChildren(h("div.gf-hud", lives, scoreEl, levelEl, calmBtn), stage, msg, h("div.gf-answer", typed, h("p.muted.small", "…or tap a term:"), opts));
     later(() => { try { typed.focus({ preventScroll: true }); } catch {} }, 50);
   }
 

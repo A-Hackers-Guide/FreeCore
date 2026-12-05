@@ -6,7 +6,7 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freeweather",
-  version: 14,
+  version: 15,
   shell: ["./", "index.html", "style.css", "app.js", "wx.js", "api.js", "safe.js", "places.js", "data.js", "model.js", "alerts.js", "activities.js",
     "scene.js", "charts.js", "radar.js", "ui.js", "home.js", "pages.js", "modes.js", "astro.js", "insights.js", "cards.js", "settings-ui.js",
     "nudges.js", "a11y.js", "sharecard.js", "msgcard.js", "ambient.js", "extra.js", "maps.js",

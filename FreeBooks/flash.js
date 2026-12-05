@@ -60,7 +60,7 @@ const typeBadge = (t) => h("span.badge.sd-type", TYPE_LABEL[t] || "Card");
 const ic = (name) => h("span", { html: icon(name), style: "display:contents" });
 const slug = (s) => String(s || "deck").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "deck";
 // A blank in a card: show it as a gap you can see.
-const withBlank = (s) => { const parts = shown(s).split(BLANK); const out = []; parts.forEach((p, i) => { if (i) out.push(h("span.sd-blank", "     ")); if (p) out.push(p); }); return out; };
+const withBlank = (s) => { const parts = shown(s).split(BLANK); const out = []; parts.forEach((p, i) => { if (i) out.push(h("span.sd-blank", { role: "img", "aria-label": "blank" }, "     ")); if (p) out.push(p); }); return out; };
 
 /* ------------------------------------------------------- decks list */
 export async function studyListPage() {
@@ -87,13 +87,18 @@ export async function deckPage({ id }, query = {}) {
   const offs = [];
   const mode = { v: ["review", "quiz", "make"].includes(query.mode) ? query.mode : "home" };
   let stopVoice = () => {};
-  const setMode = (m) => { stopVoice(); for (const k of Object.keys(kb)) delete kb[k]; mode.v = m; render(); root.scrollIntoView?.({ block: "start" }); };
+  // Keyboard focus follows the screen change: to the new screen's heading (the old controls are gone).
+  const focusHeading = () => { const t = body.querySelector("h2") || body.querySelector("h1"); if (t) { t.tabIndex = -1; t.focus({ preventScroll: true }); } };
+  const focusEl = (el) => { if (el) { el.tabIndex = -1; el.focus({ preventScroll: true }); } };
+  const setMode = (m) => { stopVoice(); for (const k of Object.keys(kb)) delete kb[k]; mode.v = m; render(); root.scrollIntoView?.({ block: "start" }); focusHeading(); };
+  const livebox = h("div.sr-only", { role: "status", "aria-live": "polite" }); // quiz result and score
+  const announce = (t) => { livebox.textContent = ""; setTimeout(() => { livebox.textContent = t; }, 30); };
   const kb = {}; // what the keys do in the current mode (set by review / quiz)
   const key = (combo, desc, fn, when) => offs.push(shortcut(combo, desc, fn, { when: () => root.isConnected && when() }));
   const body = h("div.sd-body");
   const head = () => h("div.sd-head",
     backLink("Back"), h("h1", title), h("p.muted.small", `${plural(deck.cards.length, "card")}${rec && rec.author ? " · " + shown(rec.author) : ""}`));
-  root.append(body);
+  root.append(body, livebox);
 
   /* ---- home */
   const exportMenu = (e) => menu(e, [
@@ -124,8 +129,8 @@ export async function deckPage({ id }, query = {}) {
   }
   const cardRow = (c) => h("div.item.sd-row",
     h("div.meta", h("div.sd-front", withBlank(c.front)), h("div.sd-back.small.muted", shown(c.back)), h("div.small.muted", [TYPE_LABEL[c.type], c.chTitle ? shown(c.chTitle) : "", c.due <= Date.now() ? "due" : ""].filter(Boolean).join(" · "))),
-    iconBtn("edit", "Edit card", async () => { const r = await editCard(c); if (r) { Object.assign(c, r); await saveDeck(deck); render(); } }),
-    iconBtn("delete", "Delete card", async () => { deck.cards = deck.cards.filter((x) => x.id !== c.id); await saveDeck(deck); toast("Card deleted.", { action: "Undo", onAction: async () => { deck.cards.push(c); await saveDeck(deck); render(); } }); render(); }));
+    iconBtn("edit", "Edit card: " + shown(c.front).replace(BLANK, "blank").slice(0, 50), async () => { const r = await editCard(c); if (r) { Object.assign(c, r); await saveDeck(deck); render(); } }),
+    iconBtn("delete", "Delete card: " + shown(c.front).replace(BLANK, "blank").slice(0, 50), async () => { deck.cards = deck.cards.filter((x) => x.id !== c.id); await saveDeck(deck); toast("Card deleted.", { action: "Undo", onAction: async () => { deck.cards.push(c); await saveDeck(deck); render(); } }); render(); }));
   function home() {
     const due = dueCount(deck.cards);
     const acts = h("div.row.wrap.sd-actions",
@@ -167,11 +172,11 @@ export async function deckPage({ id }, query = {}) {
     loadText().catch(() => {});
     const renderCands = () => {
       results.replaceChildren(...cands.map((c, i) => {
-        const front = h("textarea.input.sd-ta", { rows: 2, "aria-label": "Front", oninput: () => { c.front = front.value; refresh(); } }); front.value = c.front;
-        const back = h("textarea.input.sd-ta", { rows: 2, "aria-label": "Back", oninput: () => { c.back = back.value; } }); back.value = c.back;
+        const front = h("textarea.input.sd-ta", { rows: 2, "aria-label": `Card ${i + 1} front`, oninput: () => { c.front = front.value; refresh(); } }); front.value = c.front;
+        const back = h("textarea.input.sd-ta", { rows: 2, "aria-label": `Card ${i + 1} back`, oninput: () => { c.back = back.value; } }); back.value = c.back;
         return h("div.card.sd-cand", { dataset: { n: String(i) } },
-          h("div.row", h("label.row.small.grow", h("input", { type: "checkbox", checked: c.keep, "aria-label": "Keep this card", onchange: (e) => { c.keep = e.target.checked; refresh(); } }), typeBadge(c.type), c.chTitle ? h("span.muted.ellipsis", shown(c.chTitle)) : null),
-            iconBtn("delete", "Remove this card", () => { cands.splice(i, 1); renderCands(); })),
+          h("div.row", h("label.row.small.grow", h("input", { type: "checkbox", checked: c.keep, "aria-label": `Keep card ${i + 1}`, onchange: (e) => { c.keep = e.target.checked; refresh(); } }), typeBadge(c.type), c.chTitle ? h("span.muted.ellipsis", shown(c.chTitle)) : null),
+            iconBtn("delete", `Remove card ${i + 1}`, () => { cands.splice(i, 1); renderCands(); const rm = results.querySelectorAll(".icon-btn"); (rm[Math.min(i, rm.length - 1)] || results).focus?.(); })),
           front, back);
       }));
       refresh();
@@ -223,6 +228,7 @@ export async function deckPage({ id }, query = {}) {
   function review() {
     let queue = dueCards(deck.cards).slice(0, 100);
     const total = queue.length;
+    let again0 = true; // the first draw happens while the screen is being built; setMode() puts focus on the heading then
     let flipped = false, done = 0, again = 0, voice = null, handsFree = false, speaking = 0;
     const card = () => queue[0];
     const stage = h("div.sd-stage");
@@ -287,6 +293,7 @@ export async function deckPage({ id }, query = {}) {
         stage.replaceChildren(h("div.sd-done", ic("check"), h("h2", total ? "All done for now" : "Nothing is due"), h("p.muted", total ? `${plural(done, "card")} reviewed${again ? `, ${plural(again, "slip")} to try again` : ""}.` : "Come back later, or take a quick quiz."),
           h("div.row.wrap.center", btn("primary", "", "Back to the deck", () => setMode("home")), deck.cards.length >= 3 ? btn("", "check", "Quick quiz", () => setMode("quiz")) : null)));
         bar.replaceChildren();
+        if (!again0) focusEl(stage.querySelector("h2"));
         return;
       }
       bar.replaceChildren(h("span.small.muted", `${queue.length} left`), h("span.grow"),
@@ -294,18 +301,21 @@ export async function deckPage({ id }, query = {}) {
         h("label.row.small", { title: "Keep reading cards aloud one after another. Your schedule isn't changed." }, h("span.switch", h("input", { type: "checkbox", checked: handsFree, "aria-label": "Hands-free listening", onchange: (e) => { handsFree = e.target.checked; if (handsFree) { speakCard(true); } else stopSpeech(); } }), h("i")), "Hands-free"),
         btn("ghost.sm", "", "Done", () => setMode("home")));
       stage.replaceChildren(
-        h("div.sd-card", { "aria-live": "polite" },
+        h("div.sd-card", { tabindex: "-1", "data-role": "card" }, // focused after each flip / next card so a screen reader reads it
+
           h("div.sd-q", withBlank(c.front)),
           flipped ? h("div.sd-a", h("div.sd-ans", shown(c.back)), c.extra ? h("p.small.muted.sd-extra", shown(c.extra)) : null) : null,
           c.chTitle ? h("div.small.muted", shown(c.chTitle)) : null),
         flipped
           ? h("div.sd-grades", ["Again", "Hard", "Good", "Easy"].map((label, g) => h("button.btn.sd-g" + g, { type: "button", dataset: { grade: String(g) }, onclick: () => grade(g) }, h("span", label), h("small", intervalLabel(c, g)), h("kbd.badge", String(g + 1)))))
           : h("div.row.center", btn("primary", "", "Show answer", flip, { id: "sd-flip" }), h("span.small.muted.sd-hint", "Space")));
+      const cardEl = stage.querySelector('[data-role="card"]');
+      if (cardEl && !again0) cardEl.focus({ preventScroll: true });
     }
     kb.space = () => { if (!flipped) flip(); else grade(2); };
     kb.grade = (g) => { if (flipped) grade(g); };
     body.replaceChildren(head(), h("h2", "Review"), bar, stage);
-    draw();
+    draw(); again0 = false;
   }
 
   /* ---- quiz */
@@ -316,12 +326,14 @@ export async function deckPage({ id }, query = {}) {
       return;
     }
     const picks = [];
-    let i = 0, answered = false;
+    let i = 0, answered = false, first = true;
     const stage = h("div.sd-stage");
     const cardOf = (qid) => deck.cards.find((c) => c.id === qid);
     const pickOpt = (n) => {
       if (answered || i >= qs.length || n >= qs[i].options.length) return;
       answered = true; picks[i] = n; draw();
+      announce(n === qs[i].correct ? "Correct." : `Not quite. The answer is ${shown(qs[i].options[qs[i].correct])}.`);
+      focusEl(stage.querySelector("#sd-next"));
     };
     const next = () => { if (!answered) return; i++; answered = false; draw(); };
     async function finish() {
@@ -332,19 +344,23 @@ export async function deckPage({ id }, query = {}) {
         await saveDeck(deck).catch(() => {});
       }
       const pct = r.total ? r.score / r.total : 0;
+      announce(`Quiz finished. You scored ${r.score} out of ${r.total}.`);
       stage.replaceChildren(h("div.sd-done", h("div.sd-score", `${r.score} / ${r.total}`), h("h2", pct === 1 ? "Perfect" : pct >= 0.7 ? "Nicely done" : "Worth another look"),
         r.missed.length ? h("p.muted", `${plural(r.missed.length, "card")} you missed ${r.missed.length === 1 ? "is" : "are"} due again.`) : h("p.muted", "You got them all."),
         r.missed.length ? h("div.list.sd-missed", r.missed.map((id) => { const c = cardOf(id); return c ? h("div.item", h("div.meta", h("div.sd-front.small", withBlank(c.front)), h("div.small.muted", shown(c.back)))) : null; })) : null,
         h("div.row.wrap.center", r.missed.length ? btn("primary", "history", "Review them now", () => setMode("review")) : null, btn(r.missed.length ? "" : "primary", "", "Quiz again", () => setMode("quiz")), btn("ghost", "", "Back to the deck", () => setMode("home")))));
+      focusEl(stage.querySelector(".sd-done h2"));
     }
     function draw() {
       if (i >= qs.length) { finish(); return; }
       const q = qs[i];
       stage.replaceChildren(
         h("div.small.muted", `Question ${i + 1} of ${qs.length}`),
-        h("div.sd-card", h("div.sd-q", withBlank(q.front))),
-        h("div.sd-opts", q.options.map((o, n) => h("button.btn.sd-opt" + (answered ? (n === q.correct ? ".right" : n === picks[i] ? ".wrong" : "") : ""), { type: "button", dataset: { opt: String(n) }, disabled: answered, onclick: () => pickOpt(n) }, h("kbd.badge", String(n + 1)), h("span", shown(o))))),
-        answered ? h("div.row.center", h("span.small", picks[i] === q.correct ? "Correct." : "Not quite. The answer is highlighted."), btn("primary", "", i + 1 >= qs.length ? "See score" : "Next", next, { id: "sd-next" })) : null);
+        h("div.sd-card", { tabindex: "-1", "data-role": "q" }, h("div.sd-q", withBlank(q.front))),
+        h("div.sd-opts", { role: "group", "aria-label": "Answers" }, q.options.map((o, n) => h("button.btn.sd-opt" + (answered ? (n === q.correct ? ".right" : n === picks[i] ? ".wrong" : "") : ""), { type: "button", dataset: { opt: String(n) }, "aria-disabled": answered ? "true" : null, onclick: () => pickOpt(n) }, h("kbd.badge", String(n + 1)), h("span", shown(o)), answered && n === q.correct ? h("span.sr-only", " (correct answer)") : answered && n === picks[i] ? h("span.sr-only", " (your answer, wrong)") : null))),
+        answered ? h("div.row.center", h("span.small", picks[i] === q.correct ? "Correct." : "Not quite. The answer is marked with a tick."), btn("primary", "", i + 1 >= qs.length ? "See score" : "Next", next, { id: "sd-next" })) : null);
+      if (!answered && !first) focusEl(stage.querySelector('[data-role="q"]'));
+      first = false;
     }
     kb.pick = pickOpt; kb.enter = next; kb.space = next; // Space after answering goes on, like Enter
     body.replaceChildren(head(), h("h2", "Quick quiz"), stage);

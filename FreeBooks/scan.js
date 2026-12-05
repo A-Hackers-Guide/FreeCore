@@ -284,7 +284,15 @@ export async function openCamera(sessionId, { onClose } = {}) {
   const video = h("video", { playsinline: "", muted: "", autoplay: "", "aria-hidden": "true" });
   video.muted = true; video.playsInline = true;
   const overlay = h("canvas.scan-overlay", { "aria-hidden": "true" });
-  const hint = h("p.scan-cam-hint", { role: "status", "aria-live": "polite" }, "Starting the camera…");
+  const hint = h("p.scan-cam-hint", "Starting the camera…"); // the visible hint changes ~4 times a second; screen readers get it from hintLive, throttled
+  const hintLive = h("p.sr-only", { role: "status", "aria-live": "polite" });
+  let spoken = "", spokeAt = 0, spokeTimer = 0;
+  const setHint = (t, now = false) => {
+    if (hint.textContent !== t) hint.textContent = t;
+    const speak = () => { spokeTimer = 0; if (hint.textContent !== spoken) { spoken = hint.textContent; spokeAt = Date.now(); hintLive.textContent = ""; setTimeout(() => { hintLive.textContent = spoken; }, 30); } };
+    if (now) { clearTimeout(spokeTimer); speak(); }
+    else if (!spokeTimer && t !== spoken) spokeTimer = setTimeout(speak, Math.max(300, 4000 - (Date.now() - spokeAt)));
+  };
   const strip = h("div.scan-strip", { "aria-label": "Pages taken" });
   const count = h("span.scan-count", "0");
   const shutter = h("button.scan-shutter", { type: "button", "aria-label": "Take a photo of the page (Space)", title: "Take a photo (Space)" }, h("span"));
@@ -292,6 +300,7 @@ export async function openCamera(sessionId, { onClose } = {}) {
   const autoIn = h("input", { type: "checkbox", "aria-label": "Take the photo automatically when the page is steady" });
   autoIn.checked = !!localStorage.getItem("freebooks.scanAuto");
   const torchBtn = iconBtn("sun", "Light", () => toggleTorch());
+  torchBtn.setAttribute("aria-pressed", "false");
   torchBtn.hidden = true;
   const pickBtn = iconBtn("upload", "Choose photos or a PDF instead", async () => { const n = await chooseFiles(sessionId); taken += n; count.textContent = String(taken); });
   const root = h("div.scan-cam", { role: "dialog", "aria-modal": "true", "aria-label": "Scan pages with the camera", dataset: { nav: "capture" } },
@@ -300,7 +309,7 @@ export async function openCamera(sessionId, { onClose } = {}) {
       iconBtn("close", "Close the camera", () => close()),
       h("label.scan-auto", h("span.switch", autoIn, h("i")), h("span", "Auto")),
       torchBtn, pickBtn),
-    hint,
+    hint, hintLive,
     h("div.scan-cam-bottom", strip, shutter, doneBtn));
   document.body.append(root);
   document.documentElement.classList.add("scan-cam-on");
@@ -312,7 +321,7 @@ export async function openCamera(sessionId, { onClose } = {}) {
   async function toggleTorch() {
     if (!track) return;
     torch = !torch;
-    try { await track.applyConstraints({ advanced: [{ torch }] }); torchBtn.classList.toggle("on", torch); } catch { torch = false; }
+    try { await track.applyConstraints({ advanced: [{ torch }] }); torchBtn.classList.toggle("on", torch); torchBtn.setAttribute("aria-pressed", String(torch)); } catch { torch = false; }
   }
   function close() {
     if (!CAM) return;
@@ -322,6 +331,7 @@ export async function openCamera(sessionId, { onClose } = {}) {
     document.documentElement.classList.remove("scan-cam-on");
     removeEventListener("keydown", onKey, true);
     removeEventListener("hashchange", close);
+    clearTimeout(spokeTimer);
     CAM = null;
     prepChain.then(() => onClose && onClose(taken));
   }
@@ -342,7 +352,7 @@ export async function openCamera(sessionId, { onClose } = {}) {
     stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
   } catch (e) {
     const denied = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
-    hint.textContent = denied ? "Camera access was refused. You can still choose photos." : "No camera could be started.";
+    setHint(denied ? "Camera access was refused. You can still choose photos." : "No camera could be started.", true);
     root.querySelector(".scan-cam-view").replaceWith(h("div.scan-cam-view.scan-cam-off", emptyState("photo", denied ? "Camera not allowed" : "No camera",
       denied ? "Allow the camera for this site in your browser's settings, or use photos you've already taken." : "Use photos you've already taken, or a scanned PDF.",
       btn("primary", "upload", "Choose photos or PDF", async () => { const n = await chooseFiles(sessionId); taken += n; count.textContent = String(taken); }))));
@@ -355,7 +365,7 @@ export async function openCamera(sessionId, { onClose } = {}) {
   video.srcObject = stream;
   await video.play().catch(() => {});
   shutter.focus();
-  hint.textContent = "Fit one page inside the frame, then tap the button.";
+  setHint("Fit one page inside the frame, then tap the button.", true);
   timer = setInterval(watch, 280);
 
   // Where the video sits on screen (object-fit: contain).
@@ -398,9 +408,9 @@ export async function openCamera(sessionId, { onClose } = {}) {
     if (!q) { lostFor++; if (lostFor > 2) armed = true; } else lostFor = 0;
     lastQuad = q;
     draw(q);
-    hint.textContent = bright < 55 ? "Too dark: turn on a light" + (torchBtn.hidden ? "." : " or tap Light.")
+    setHint(bright < 55 ? "Too dark: turn on a light" + (torchBtn.hidden ? "." : " or tap Light.")
       : q ? (steady >= 3 ? "Hold still…" : "Page found.") + (autoIn.checked ? (armed ? " Taking it when steady." : " Turn the page for the next one.") : " Tap the button to take it.")
-      : "Fit one page inside the frame" + (taken ? `, then tap the button (${taken} taken).` : ", then tap the button.");
+      : "Fit one page inside the frame" + (taken ? `, then tap the button (${taken} taken).` : ", then tap the button."));
     if (autoIn.checked && armed && q && steady >= 4 && bright >= 55) { armed = false; snap(); }
   }
   async function snap() {
@@ -419,7 +429,7 @@ export async function openCamera(sessionId, { onClose } = {}) {
       const img = h("img", { alt: "Page " + taken, src: thumb.toDataURL("image/jpeg", 0.7) });
       strip.append(img);
       strip.scrollLeft = strip.scrollWidth;
-      hint.textContent = `Page ${taken} taken.`;
+      setHint(`Page ${taken} taken.`, true);
       addPhoto(sessionId, c).catch((e) => toast(e.message || "Couldn't keep that photo."));
     } finally { setTimeout(() => { busy = false; }, 350); }
   }
@@ -609,7 +619,10 @@ async function reviewView(id) {
       enqueue(pages.map((p) => p.id));
     }
   });
-  const progress = h("div.scan-progress", { role: "status", "aria-live": "polite" });
+  // Live text names the page being read; the changing percentage is outside the live text (aria-hidden), so OCR progress is announced per page, not per percent.
+  const progText = h("span"), progPct = h("span", { "aria-hidden": "true" });
+  const progress = h("div.scan-progress", { role: "status", "aria-live": "polite" }, progText, progPct);
+  const setProgress = (t, pct = "") => { if (progText.textContent !== t) progText.textContent = t; progPct.textContent = pct ? " " + pct : ""; };
   const bar = h("div.dl-bar.scan-bar", h("i"));
   const pauseBtn = btn("ghost.sm.scan-pause", "pause", "Pause", () => (Q.paused ? resumeOcr() : pauseOcr()));
   const saveBtn = btn("primary.scan-save", "check", book ? "Update the book" : "Save to library", () => save());
@@ -646,10 +659,11 @@ async function reviewView(id) {
     const done = pages.filter((p) => p.status === "done").length, err = pages.filter((p) => p.status === "error").length;
     const left = pages.length - done - err;
     const cur = pages.findIndex((p) => p.id === Q.current);
-    if (!pages.length) progress.textContent = "No pages yet.";
-    else if (!left) progress.textContent = `All ${pages.length} page${pages.length === 1 ? "" : "s"} read${err ? `, ${err} couldn't be read` : ""}. Check the text, then save.`;
-    else if (Q.paused) progress.textContent = `Paused: ${left} page${left === 1 ? "" : "s"} still to read.`;
-    else progress.textContent = cur >= 0 ? `Reading page ${cur + 1} of ${pages.length}… ${Math.round(Q.p * 100)}%` : `Waiting to read ${left} page${left === 1 ? "" : "s"}…`;
+    if (!pages.length) setProgress("No pages yet.");
+    else if (!left) setProgress(`All ${pages.length} page${pages.length === 1 ? "" : "s"} read${err ? `, ${err} couldn't be read` : ""}. Check the text, then save.`);
+    else if (Q.paused) setProgress(`Paused: ${left} page${left === 1 ? "" : "s"} still to read.`);
+    else if (cur >= 0) setProgress(`Reading page ${cur + 1} of ${pages.length}…`, Math.round(Q.p * 100) + "%");
+    else setProgress(`Waiting to read ${left} page${left === 1 ? "" : "s"}…`);
     bar.firstChild.style.width = pages.length ? Math.round(((done + err + (cur >= 0 ? Q.p : 0)) / pages.length) * 100) + "%" : "0%";
     pauseBtn.hidden = !left;
     bar.hidden = !left;
@@ -740,9 +754,9 @@ async function openEditor(sessionId, index) {
   const lowList = h("p.small.scan-ed-low");
   const head = h("h2.scan-ed-title", "");
   const help = h("p.small.muted", { id: "scan-ed-help" }, "Words the reader wasn't sure about are highlighted. Lines starting with # become chapter titles, ## sections. Leave a blank line between paragraphs.");
-  const tabs = h("div.chips.scan-ed-tabs", { role: "tablist" },
-    h("button.chip.on", { type: "button", role: "tab", "aria-selected": "true", onclick: () => setTab("text") }, "Text"),
-    h("button.chip", { type: "button", role: "tab", "aria-selected": "false", onclick: () => setTab("img") }, "Picture"));
+  const tabs = h("div.chips.scan-ed-tabs", { role: "group", "aria-label": "Show" },
+    h("button.chip.on", { type: "button", "aria-pressed": "true", onclick: () => setTab("text") }, "Text"),
+    h("button.chip", { type: "button", "aria-pressed": "false", onclick: () => setTab("img") }, "Picture"));
   const root = h("div.scan-editor", { role: "dialog", "aria-modal": "true", "aria-label": "Check the text of a page" },
     h("div.scan-ed-top",
       iconBtn("back", "Back to the pages", () => close(), "scan-editor-close"),
@@ -759,7 +773,7 @@ async function openEditor(sessionId, index) {
   root.classList.add("tab-text");
   function setTab(t) {
     root.classList.toggle("tab-text", t === "text"); root.classList.toggle("tab-img", t === "img");
-    tabs.querySelectorAll("button").forEach((b, k) => { const on = (k === 0) === (t === "text"); b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+    tabs.querySelectorAll("button").forEach((b, k) => { const on = (k === 0) === (t === "text"); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
   }
   let imgUrl = "";
   const marks = () => {

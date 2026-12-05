@@ -584,20 +584,26 @@ export async function studyMixPage(params, query) {
   const stage = h("div.sm-stage", { "aria-live": "off" });
   const curEl = h("p.sm-cur"), n1 = h("p.sm-next.n1"), n2 = h("p.sm-next.n2"), n3 = h("p.sm-next.n3");
   stage.append(curEl, n1, n2, n3);
+  // Polite live region for screen readers: play/pause changes at once, the current sentence at most every 20 s
+  // (the voice is already speaking it, so announcing every sentence would talk over the reading).
+  const liveSay = h("p.sr-only.sm-live", { role: "status", "aria-live": "polite", "aria-atomic": "true" });
+  const SAY = { last: 0, text: "", playing: null };
+  const say = (t) => { liveSay.textContent = ""; setTimeout(() => { liveSay.textContent = t; }, 30); };
+  let wasShown = null; // moves focus to the new screen's heading when the picker and the player swap
   const bookTitle = h("h2.sm-book"), chSel = h("select.input", { "aria-label": "Chapter", onchange: () => changeChapter(+chSel.value) });
   const playBtn = h("button.icon-btn.fill.lg", { type: "button", "aria-label": "Play or pause", onclick: () => toggle() });
   const prog = h("div.sm-prog", h("i")), progText = h("span.small.muted");
   const voiceBtn = btn("mic", "Voice: …", async () => { const id = await openVoicePicker({ value: S.reader ? S.reader.voice : prefs().voice || undefined, title: "Reading voice" }); if (id) changeVoice(id); }, "ghost sm sm-voice");
   const speed = h("input.range", { type: "range", min: "0.6", max: "1.6", step: "0.05", value: String(p0.speed), "aria-label": "Reading speed" });
   const speedOut = h("span.small.muted", p0.speed.toFixed(2) + "×");
-  speed.oninput = () => { rangeFill(speed); speedOut.textContent = (+speed.value).toFixed(2) + "×"; };
+  speed.oninput = () => { rangeFill(speed); speedOut.textContent = (+speed.value).toFixed(2) + "×"; speed.setAttribute("aria-valuetext", speedOut.textContent); };
   speed.onchange = () => { setPref("speed", +speed.value); applyEffective(); };
   const driftOn = () => prefs().mode === "drift";
   // The music slider is the drift volume in "Study without knowing"; the voice slider then follows it (35%) and is locked.
   const slider = (label, keyFn, id) => {
     const out = h("span.small.muted");
     const r = h("input.range", { type: "range", min: "0", max: "1", step: "0.01", id, "aria-label": label,
-      oninput: () => { rangeFill(r); out.textContent = Math.round(r.value * 100) + "%"; if (!r.disabled) { setPref(keyFn(), +r.value); applyEffective(); syncControls(); } } });
+      oninput: () => { rangeFill(r); out.textContent = Math.round(r.value * 100) + "%"; r.setAttribute("aria-valuetext", out.textContent); if (!r.disabled) { setPref(keyFn(), +r.value); applyEffective(); syncControls(); } } });
     return { el: h("label.field", h("span", label + " ", out), r), r, out, key: keyFn };
   };
   const voiceVolS = slider("Voice volume", () => "voiceVol", "sm-voicevol");
@@ -661,7 +667,7 @@ export async function studyMixPage(params, query) {
     h("div.row.wrap", h("div.grow", bookTitle, chSel), btn("back", "Change book", () => { if (S.reader && S.active) stop(); S.book = null; S.sess = null; refresh(); }, "ghost sm")),
     sessLine, phaseEl, stage, reviewLine, ready,
     h("div.sm-transport", iconBtn("prev", "Previous sentence", () => skip(-1)), playBtn, iconBtn("next", "Next sentence", () => skip(1)), recapBtn, endBreakBtn),
-    h("div.sm-progwrap", prog, progText),
+    h("div.sm-progwrap", prog, progText), liveSay,
     h("div.sm-grid",
       h("div.stack", voiceBtn, h("label.field", h("span", "Speed ", speedOut), speed), voiceVol),
       h("div.stack", h("label.field", h("span", "Background"), bedSel), radioBox, musicVol, h("label.field", h("span", "Auto-duck (music dips while the voice speaks)"), duckSel)),
@@ -766,6 +772,8 @@ export async function studyMixPage(params, query) {
     const has = !!S.book;
     picker.hidden = has; player.hidden = !has;
     statusEl.textContent = S.status || "";
+    if (wasShown !== null && wasShown !== has) setTimeout(() => { const t = has ? bookTitle : picker.querySelector("h2:last-of-type"); if (t) { t.tabIndex = -1; t.focus({ preventScroll: true }); } }, 0);
+    wasShown = has;
     if (!has) { drawSessions(); return; }
     bookTitle.textContent = cleanIf(S.book.title);
     if (chSel.dataset.book !== S.book.id) {
@@ -791,6 +799,9 @@ export async function studyMixPage(params, query) {
     ready.hidden = S.active || !!S.review;
     playBtn.innerHTML = icon(playing ? "pause" : "play");
     playBtn.setAttribute("aria-label", playing ? "Pause" : "Play");
+    if (SAY.playing !== null && SAY.playing !== playing) { SAY.last = Date.now(); say(playing ? "Playing" : "Paused"); }
+    else if (playing && !S.breaking && curEl.textContent && curEl.textContent !== SAY.text && Date.now() - SAY.last >= 20000) { SAY.last = Date.now(); say(curEl.textContent); }
+    SAY.playing = playing; SAY.text = curEl.textContent;
     prog.firstChild.style.width = segs.length ? ((i + 1) / segs.length) * 100 + "%" : "0%";
     progText.textContent = `Sentence ${segs.length ? i + 1 : 0} of ${segs.length}`;
     sleepNote.textContent = S.sleepAt ? "· " + fmtLeft(S.sleepAt - Date.now()) + " left" : "";
@@ -826,7 +837,7 @@ export async function studyMixPage(params, query) {
     const p = prefs(), d = p.mode === "drift", e = eff();
     modeBtns.forEach((b) => { const on = b.dataset.mode === (d ? "drift" : "focus"); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
     driftNote.hidden = !d;
-    const setR = (sl, v, locked) => { sl.r.value = String(v); sl.r.disabled = !!locked; sl.out.textContent = Math.round(v * 100) + "%"; rangeFill(sl.r); };
+    const setR = (sl, v, locked) => { sl.r.value = String(v); sl.r.disabled = !!locked; sl.out.textContent = Math.round(v * 100) + "%"; sl.r.setAttribute("aria-valuetext", sl.out.textContent); rangeFill(sl.r); };
     setR(musicVolS, d ? e.musicVol : p.musicVol, false); setR(voiceVolS, d ? e.voiceVol : p.voiceVol, d);
     duckSel.value = d ? "off" : p.duck; duckSel.disabled = d;
     bedSel.value = d ? (p.driftBed || "drift") : p.bed;

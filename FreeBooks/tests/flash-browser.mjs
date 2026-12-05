@@ -259,7 +259,7 @@ async function runSize(size) {
       const total = +(await evaluate(`document.querySelector(".sd-stage .small")?.textContent`)).match(/of (\d+)/)[1];
       if (total < 5 || total > 10) return { ok: false, detail: "questions: " + total };
       for (let i = 0; i < total; i++) {
-        await waitFor(`document.querySelector(".sd-opt:not([disabled])")`, "question " + (i + 1));
+        await waitFor(`document.querySelector(".sd-opt:not([aria-disabled=true])")`, "question " + (i + 1));
         await press(i % 2 ? "1" : "2");
         await waitFor(`document.querySelector(".sd-opt.right")`, "feedback");
         await press("Enter");

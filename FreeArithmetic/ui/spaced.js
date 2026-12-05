@@ -35,7 +35,7 @@ export async function reviewMistakesPage(root) {
       h("span.q-badge", "Due"));
   };
   root.replaceChildren(h("div.page.queue-page.spaced-page",
-    h("div.page-head", h("div", h("h1", "🛠️ Review mistakes"),
+    h("div.page-head", h("div", h("h1", h("span", { "aria-hidden": "true" }, "🛠️ "), "Review mistakes"),
       h("p.muted.small", "Problem types you got wrong come back after 1, 3, 7 and 14 days. Get one right on two different days in a row and it leaves the list.")),
       h("span.grow"),
       n ? h("button.btn.primary.big", { type: "button", dataset: { act: "start-review" }, onclick: () => start() }, `Review ${plural(n, "problem type")}`) : null),
@@ -92,9 +92,9 @@ export async function warmupPage(root) {
   const plan = buildWarmup({ due, current, n: WARM_SIZE, rng });
   const dueIn = plan.filter((x) => x.review).length;
   root.replaceChildren(h("div.page.queue-page.warm-page",
-    h("div.page-head", h("div", h("h1", "☀️ Warm-up"), h("p.muted.small", `${WARM_SIZE} quick questions: your reviews that are due, mixed with practice at your current level.`)), h("span.grow")),
+    h("div.page-head", h("div", h("h1", h("span", { "aria-hidden": "true" }, "☀️ "), "Warm-up"), h("p.muted.small", `${WARM_SIZE} quick questions: your reviews that are due, mixed with practice at your current level.`)), h("span.grow")),
     h("section.card.warm-card",
-      h("div.warm-streak", { "aria-label": `Warm-up streak ${info.streak} days` }, h("span.warm-fire", { "aria-hidden": "true" }, "🔥"), h("b.warm-n", String(info.streak)), h("span.muted", info.streak === 1 ? "day streak" : "day streak")),
+      h("div.warm-streak", h("span.warm-fire", { "aria-hidden": "true" }, "🔥"), h("b.warm-n", String(info.streak)), h("span.muted", info.streak === 1 ? "day streak" : "day streak")),
       h("p", info.done ? "Today's warm-up is done. Nice! You can do another one for fun." : info.streak ? "Do today's warm-up to keep your streak going." : "Do a warm-up today to start a streak."),
       plan.length ? h("p.small.muted", `${plural(plan.length, "question")}: ${plural(dueIn, "review")} + ${plural(plan.length - dueIn, "from your level")}.`) : null,
       info.best ? h("p.small.muted", `Best streak: ${plural(info.best, "day")}`) : null,

@@ -19,8 +19,10 @@ export function learnPanel(player, r) {
   let tab = "notes";
   let lines = [], trackLabel = "", activeLine = -1, query = "";
   const tabs = h("div.chips.learn-tabs", { role: "tablist" });
-  const body = h("div.learn-body");
-  const root = h("section.learn", { id: "learn" }, h("div.section", h("h2", vi("edit"), "Notes & transcript"), tabs), body);
+  const body = h("div.learn-body", { role: "tabpanel", "aria-label": "Notes and transcript" });
+  const status = h("p.sr-only", { role: "status" }); // polite: "Summary ready", "12 flashcards made", loop changes
+  const announce = (t) => { status.textContent = ""; setTimeout(() => { status.textContent = t; }, 30); };
+  const root = h("section.learn", { id: "learn" }, h("div.section", h("h2", vi("edit"), "Notes & transcript"), tabs), body, status);
 
   // Transcript lines, passed through Clean mode (same length, so search ranges still line up).
   const mk = (cues) => transcriptLines(cues).map((l) => ({ ...l, text: cleanIf(l.text) }));
@@ -28,9 +30,21 @@ export function learnPanel(player, r) {
   const link = (t) => (info.noShare ? null : appURL(watchPath(info.source, info.id, info.ep, t)));
   const chapters = () => player.chapters || [];
 
+  // Arrow keys / Home / End move between the tabs (roving tabindex); the tab row is rebuilt on every draw, so focus is put back on the selected tab.
+  const ORDER = ["notes", "transcript", "study", "chapters"];
+  const focusTab = () => { const b = tabs.querySelector('[aria-selected="true"]'); if (b) b.focus({ preventScroll: true }); };
+  tabs.addEventListener("keydown", (e) => {
+    const i = ORDER.indexOf(tab);
+    const j = e.key === "ArrowRight" ? (i + 1) % ORDER.length : e.key === "ArrowLeft" ? (i + ORDER.length - 1) % ORDER.length : e.key === "Home" ? 0 : e.key === "End" ? ORDER.length - 1 : -1;
+    if (j < 0) return;
+    e.preventDefault(); e.stopPropagation(); tab = ORDER[j]; pendingFocus = null; draw(); focusTab();
+  });
+  // draw() rebuilds the whole body, which would drop keyboard focus (Set A, a speed chip, Make flashcards...). Remember which control had it.
+  let pendingFocus = null;
+  const FOCUSABLE = "button,input,textarea,select";
   function drawTabs() {
     const n = S.notes.count(key);
-    const t = (id, label) => h("button.chip" + (tab === id ? ".on" : ""), { type: "button", role: "tab", "aria-selected": String(tab === id), onclick: () => { tab = id; draw(); } }, label);
+    const t = (id, label) => h("button.chip" + (tab === id ? ".on" : ""), { type: "button", role: "tab", id: "learn-tab-" + id, dataset: { tab: id }, "aria-selected": String(tab === id), "aria-controls": "learn-panel", tabindex: tab === id ? "0" : "-1", onclick: () => { tab = id; pendingFocus = null; draw(); focusTab(); } }, label);
     tabs.replaceChildren(t("notes", "Notes" + (n ? ` (${n})` : "")), t("transcript", "Transcript"), t("study", "Study"), t("chapters", "Chapters" + (chapters().length ? ` (${chapters().length})` : "")));
   }
 
@@ -63,10 +77,10 @@ export function learnPanel(player, r) {
   function noteRow(n) {
     const text = h("div.note-text", n.text);
     const li = h("li.note",
-      h("button.ts", { type: "button", title: "Jump to " + hms(n.t), onclick: () => seek(n.t) }, hms(n.t)), text,
+      h("button.ts", { type: "button", title: "Jump to " + hms(n.t), "aria-label": "Jump to " + hms(n.t), onclick: () => seek(n.t) }, hms(n.t)), text,
       h("div.note-tools",
         h("button.icon-btn.sm", { type: "button", "aria-label": "Edit note", onclick: () => {
-          const ta = h("textarea.input", { rows: 3, onkeydown: (e) => { e.stopPropagation(); if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save(); if (e.key === "Escape") draw(); } });
+          const ta = h("textarea.input", { rows: 3, "aria-label": "Edit note text", onkeydown: (e) => { e.stopPropagation(); if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save(); if (e.key === "Escape") draw(); } });
           ta.value = n.text;
           const save = () => { S.notes.update(key, n.at, ta.value); draw(); };
           text.replaceChildren(ta, h("div.row", h("button.btn.primary.sm", { type: "button", onclick: save }, "Save"), h("button.btn.ghost.sm", { type: "button", onclick: draw }, "Cancel")));
@@ -137,10 +151,10 @@ export function learnPanel(player, r) {
     activeLine = i;
     const list = body.querySelector(".transcript");
     if (!list) return;
-    list.querySelectorAll(".tline.on").forEach((x) => x.classList.remove("on"));
+    list.querySelectorAll(".tline.on").forEach((x) => { x.classList.remove("on"); x.removeAttribute("aria-current"); });
     const el = list.querySelector(`.tline[data-i="${i}"]`);
     if (el) {
-      el.classList.add("on");
+      el.classList.add("on"); el.setAttribute("aria-current", "true");
       // Keep the playing line in view unless you're scrolling it yourself.
       if (!list.matches(":hover") && !list.contains(document.activeElement)) list.scrollTop = el.offsetTop - list.offsetTop - list.clientHeight / 3;
     }
@@ -163,6 +177,7 @@ export function learnPanel(player, r) {
     const l = await getLines();
     summary = l.length ? transcriptSummary(l) : [];
     busy = ""; draw();
+    announce(summary.length ? `Summary ready: ${summary.length} key sentence${summary.length === 1 ? "" : "s"}.` : "No key sentences found.");
   }
   async function makeCards() {
     busy = "cards"; draw();
@@ -174,6 +189,7 @@ export function learnPanel(player, r) {
       cards.csv = () => FB.deckCsv(cards);
     } catch { cards = []; toast("Couldn't load the flashcard generator."); }
     busy = ""; draw();
+    announce(cards.length ? `${cards.length} flashcard${cards.length === 1 ? "" : "s"} made.` : "No flashcards could be made.");
   }
   function drawStudy() {
     const sec = (title, ...kids) => h("div.study-sec", h("h3", title), ...kids);
@@ -181,7 +197,7 @@ export function learnPanel(player, r) {
     const chip = (label, on, fn, extra = {}) => h("button.chip" + (on ? ".on" : ""), { type: "button", "aria-pressed": String(!!on), onclick: fn, ...extra }, label);
     const hasCaps = (media.subs || []).length > 0 || (player.cues && player.cues.length > 0);
     const playback = sec("Playback",
-      h("div.chips", SPEEDS.filter((x) => [0.75, 1, 1.25, 1.5, 2].includes(x)).map((x) => chip(x === 1 ? "1×" : x + "×", Math.abs(player.baseRate - x) < 0.01, () => { player.setSpeed(x); draw(); }, { "data-speed": String(x) }))),
+      h("div.chips", { role: "group", "aria-label": "Playback speed" }, SPEEDS.filter((x) => [0.75, 1, 1.25, 1.5, 2].includes(x)).map((x) => chip(x === 1 ? "1×" : x + "×", Math.abs(player.baseRate - x) < 0.01, () => { player.setSpeed(x); draw(); }, { "data-speed": String(x) }))),
       h("div.row.wrap",
         chip("Pause after each line", !!player.shadow, () => { player.setShadow(!player.shadow); draw(); }, { "data-act": "shadow", title: "Shadowing: playback stops after each caption line so you can say it" }),
         chip("Skip silence", !!player.silence, () => { player.setSkipSilence(!player.silence); setTimeout(draw, 50); }, { "data-act": "silence" })),
@@ -190,7 +206,7 @@ export function learnPanel(player, r) {
         h("button.btn.ghost.sm", { type: "button", "data-act": "setb", onclick: () => { player.markLoop("b"); draw(); } }, "Set B " + hms(player.time)),
         h("button.btn.ghost.sm", { type: "button", "data-act": "loopline", onclick: async () => { const l = await getLines(); const r = lineLoop(l, player.time - player.subDelay); if (!r) { toast("No caption line at this moment."); return; } player.setLoop(r.a + player.subDelay, r.b + player.subDelay); player.seekTo(r.a + player.subDelay); player.play(); draw(); } }, "Loop this line"),
         ab ? h("button.btn.ghost.sm", { type: "button", "data-act": "clearloop", onclick: () => { player.setLoop(null); draw(); } }, "Clear loop") : null),
-      h("p.muted.small.loop-state", ab && ab.a != null ? (ab.b != null ? `Looping ${hms(ab.a)} – ${hms(ab.b)}` : `Loop starts at ${hms(ab.a)}: set B later in the video`) : "A–B loop off. Set A and B, or loop the current caption line."));
+      h("p.muted.small.loop-state", { role: "status" }, ab && ab.a != null ? (ab.b != null ? `Looping ${hms(ab.a)} – ${hms(ab.b)}` : `Loop starts at ${hms(ab.a)}: set B later in the video`) : "A–B loop off. Set A and B, or loop the current caption line."));
     const sum = sec("Summary",
       h("div.row.wrap", h("button.btn.sm", { type: "button", "data-act": "summary", disabled: busy === "summary" || undefined, onclick: makeSummary }, busy === "summary" ? "Working…" : summary ? "Summarize again" : "Key sentences"), summary && summary.length ? h("button.btn.ghost.sm", { type: "button", onclick: async () => { try { await navigator.clipboard.writeText(summary.map(summaryLine).join("\n")); toast("Summary copied"); } catch { toast("Couldn't copy."); } } }, vi("link"), "Copy") : null),
       summary == null ? (hasCaps ? h("p.muted.small", "The most informative sentences from the transcript, with their times.") : noCaps())
@@ -213,8 +229,17 @@ export function learnPanel(player, r) {
   }
 
   function draw() {
+    const act = document.activeElement;
+    if (act && body.contains(act) && act.matches(FOCUSABLE)) pendingFocus = [...body.querySelectorAll(FOCUSABLE)].indexOf(act);
+    const hadTabFocus = !!(act && tabs.contains(act));
     drawTabs();
+    body.setAttribute("aria-labelledby", "learn-tab-" + tab); body.id = "learn-panel";
     if (tab === "notes") drawNotes(); else if (tab === "transcript") drawTranscript(); else if (tab === "study") drawStudy(); else drawChapters();
+    if (hadTabFocus) focusTab();
+    if (pendingFocus != null) {
+      const el = [...body.querySelectorAll(FOCUSABLE)][pendingFocus];
+      if (el && !el.disabled) { pendingFocus = null; el.focus({ preventScroll: true }); }
+    }
   }
   const onTime = () => { follow(); if (tab === "notes" && syncAdd && input && document.activeElement !== input) syncAdd(); };
   player.v.addEventListener("timeupdate", onTime);

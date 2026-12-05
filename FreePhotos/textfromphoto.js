@@ -17,18 +17,28 @@ const STAGES = { prepare: "Preparing the photo", engine: "Starting the text read
 export async function textFromPhoto(it) {
   if (!it || it.kind !== "image") { toast("Text can only be read from photos."); return null; }
   const ac = new AbortController();
-  const body = h("div.stack.tfp", { "aria-live": "polite" });
+  // Not a live region itself: it is rebuilt for every stage, and the percentage changes constantly. The status line below
+  // announces the stage (not every percent), then the result.
+  const body = h("div.stack.tfp");
+  const live = h("p.sr-only", { role: "status", "aria-live": "polite" });
+  const say = (t) => { if (live.textContent !== t) live.textContent = t; };
+  const wrap = h("div", body, live);
   let text = "";
 
   const progress = () => {
     const bar = h("progress.tfp-bar", { max: "100", "aria-label": "Reading the text" });
     bar.value = 0;
     const label = h("span.small.muted", "Preparing the photo…");
+    say("Preparing the photo…");
+    let lastStage = "";
     body.replaceChildren(h("div.row", h("div.spinner.sm"), h("div.grow", label)), bar,
       h("p.small.muted", "Read on this device. The photo never leaves it."));
-    return (p, stage) => { bar.value = Math.round(p * 100); label.textContent = `${STAGES[stage] || "Reading"}… ${Math.round(p * 100)}%`; };
+    return (p, stage) => {
+      bar.value = Math.round(p * 100); label.textContent = `${STAGES[stage] || "Reading"}… ${Math.round(p * 100)}%`;
+      if (stage !== lastStage) { lastStage = stage; say(`${STAGES[stage] || "Reading"}…`); }
+    };
   };
-  const failure = (msg) => body.replaceChildren(h("p", msg), h("p.small.muted", "Nothing was changed."));
+  const failure = (msg) => { body.replaceChildren(h("p", msg), h("p.small.muted", "Nothing was changed.")); say(msg); };
 
   async function run() {
     const report = progress();
@@ -80,6 +90,8 @@ export async function textFromPhoto(it) {
         list.length > 8 ? h("p.small.muted", `+ ${list.length - 8} more in the file.`) : null,
         h("div.row.wrap", h("button.btn.primary", { type: "button", dataset: { act: "csv" }, onclick: csv }, ic("download"), `Download ${list.length} cards (Anki CSV)`),
           h("button.btn.ghost", { type: "button", onclick: () => { text = t; result(r); } }, "Back to the text")));
+      say(`${plural(list.length, "flashcard")} made.`);
+      const first = body.querySelector("[data-cards]"); if (first) { first.tabIndex = -1; first.focus({ preventScroll: true }); }
     };
     body.replaceChildren(area, info,
       h("div.row.wrap",
@@ -87,9 +99,11 @@ export async function textFromPhoto(it) {
         canSend ? h("button.btn.ghost", { type: "button", dataset: { act: "notes" }, onclick: toNotes }, ic("note"), "Save to FreeNotes") : null,
         h("button.btn.ghost", { type: "button", dataset: { act: "cards" }, onclick: cards }, ic("task"), "Make flashcards")),
       canSend ? null : h("p.small.muted", "This is a hidden photo, so its text stays in FreePhotos."));
+    say(info.textContent);
+    area.focus({ preventScroll: true });
   }
 
-  await dialog({ title: "Text from photo", body, wide: true, actions: [{ label: "Close", value: undefined }], onOpen: () => { run(); } });
+  await dialog({ title: "Text from photo", body: wrap, wide: true, actions: [{ label: "Close", value: undefined }], onOpen: () => { run(); } });
   ac.abort();
   return text;
 }
@@ -142,17 +156,26 @@ export async function forgetScan() { try { await ocrDb.clear("text"); } catch {}
 export function docScanPanel({ photoGrid, onOpen }) {
   const box = h("div.stack.doc-scan");
   let cache = null, docs = [], todo = [];
+  const run = { el: null, txt: null, bar: null };
   const draw = () => {
     box.dataset.seen = box.isConnected ? "1" : box.dataset.seen || "";
     const s = scanState();
+    const hadFocus = box.contains(document.activeElement);
+    if (s.running && run.el && box.contains(run.el)) { // update in place: rebuilding would drop focus from the Cancel button on every photo
+      run.txt.textContent = `Reading photos on this device… ${fmt.num(s.done)} of ${fmt.num(s.total)}`;
+      run.bar.max = Math.max(1, s.total); run.bar.value = s.done;
+      return;
+    }
+    run.el = null;
     const head = h("div.section", h("h2", "Found by reading the text"), docs.length ? h("span.muted.small", String(docs.length)) : null);
     const actions = [];
     if (s.running) {
       const bar = h("progress.tfp-bar", { max: String(Math.max(1, s.total)), "aria-label": "Scanning photos" });
       bar.value = s.done;
-      box.replaceChildren(head, h("div.row", h("div.spinner.sm"), h("div.grow", `Reading photos on this device… ${fmt.num(s.done)} of ${fmt.num(s.total)}`),
-        h("button.btn.ghost.sm", { type: "button", dataset: { act: "cancel-scan" }, onclick: cancelScan }, "Cancel")), bar,
-        docs.length ? photoGrid({ items: docs, group: "none", onOpen }) : null);
+      const txt = h("div.grow", `Reading photos on this device… ${fmt.num(s.done)} of ${fmt.num(s.total)}`);
+      const row = h("div.row", h("div.spinner.sm"), txt, h("button.btn.ghost.sm", { type: "button", dataset: { act: "cancel-scan" }, onclick: cancelScan }, "Cancel"));
+      box.replaceChildren(head, row, bar, docs.length ? photoGrid({ items: docs, group: "none", onOpen }) : null);
+      run.el = row; run.txt = txt; run.bar = bar;
       return;
     }
     if (cache) actions.push(h("button.btn.primary.sm", { type: "button", dataset: { act: "scan-docs" }, disabled: !todo.length ? "" : null, onclick: start }, ic("docScan"),
@@ -162,6 +185,7 @@ export function docScanPanel({ photoGrid, onOpen }) {
       h("p.small.muted", "Reads the text in your photos to find pages, receipts, notes and slides. It only runs when you tap the button, takes a while for a big library, stays on this device and can be cancelled."),
       h("div.row.wrap", actions),
       docs.length ? photoGrid({ items: docs, group: "none", onOpen }) : cache && Object.keys(cache).length ? h("p.small.muted", "No photos with a page of text were found.") : null);
+    if (hadFocus && !box.contains(document.activeElement)) { const b = box.querySelector("button:not([disabled])"); if (b) b.focus({ preventScroll: true }); } // the button that had focus is gone: keep the keyboard in the panel
   };
   const refresh = async () => {
     cache = await loadCache();

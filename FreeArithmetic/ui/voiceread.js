@@ -49,7 +49,8 @@ export function readAloudButton(getText, cls = "") {
   let on = false;
   const b = h("button.btn.ghost.sm.fa-readq" + (cls ? "." + cls : ""), { type: "button", "aria-pressed": "false", title: "Read the question aloud" },
     h("span", { html: icon("volume"), style: "display:contents" }), h("span.fa-readq-t", "Read question aloud"));
-  const paint = () => { b.setAttribute("aria-pressed", String(on)); b.querySelector(".fa-readq-t").textContent = on ? "Stop reading" : "Read question aloud"; };
+  // The name stays "Read question aloud" and aria-pressed carries the state (a changing name plus aria-pressed is announced twice).
+  const paint = () => { b.setAttribute("aria-pressed", String(on)); b.title = on ? "Stop reading" : "Read question aloud"; };
   b.onclick = async () => {
     if (on) { on = false; stopReading(); paint(); return; }
     on = true; paint();

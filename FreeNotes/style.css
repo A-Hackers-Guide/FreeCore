@@ -1226,7 +1226,7 @@ details.callout[open] > summary.callout-title::after { transform: rotate(90deg);
 .study-bar[hidden], .study-bar button[hidden] { display: none; }
 .editor[data-mode="outline"] .study-bar { display: none; }
 .study-bar .study-speed { width: auto; min-width: 70px; }
-.study-bar .btn.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.study-bar .btn.on { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }
 ::highlight(fn-listen) { background: color-mix(in srgb, var(--accent) 32%, transparent); color: inherit; }
 .md .listen-now { background: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 4px; }
 .qz-hide { filter: blur(6px); cursor: pointer; user-select: none; border-radius: 4px; background: var(--accent-soft); transition: filter .15s; }
