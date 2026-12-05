@@ -10,7 +10,7 @@
 //
 // Matching is on whole words only (Unicode-aware boundaries), so "Scunthorpe",
 // "class", "assess", "Dickens", "cocktail", "Essex" and "shiitake" are left alone.
-// Words that are also ordinary words (dick, ass, cock, hell, damn, retard, dyke,
+// Words that are also ordinary words (dick, ass, cock, hell, retard, dyke,
 // chink, coon) are deliberately not masked, except "dick" in lower case.
 // Pure module: no DOM, no imports. Nothing here touches the network.
 
@@ -23,7 +23,7 @@ const STEMS = [
   ["dickhead", "s?"], ["dickwad", "s?"], ["cunt", "(?:s|y)?"], ["twat", "s?"], ["wank", "(?:s|er|ers|ed|ing)?"], ["bollock", "(?:s)?"], ["bugger", "(?:s|ed|ing)?"],
   ["piss", "(?:es|ed|ing|er|y)?"], ["crap", "(?:s|py|ped|ping|per)?"], ["prick", "(?:s)?(?=\\W*(?:off|head))"],
   ["whore", "(?:s|d)?"], ["slut", "(?:s|ty)?"], ["skank", "(?:s|y)?"], ["douche", "(?:s|bag|bags)?"], ["cocksucker", "s?"], ["pussy", "(?:ies)?"],
-  ["goddamn", "(?:ed|it)?"], ["goddam", "(?:ned)?"],
+  ["goddamn", "(?:ed|it)?"], ["damn", "(?:ed|it|s|ing)?"], ["dammit", ""], ["goddam", "(?:ned)?"],
   // slurs
   ["nigg(?:er|a|az|as|ers)", ""], ["fag", "(?:got|gots|s)?"], ["faggot", "(?:s|ry)?"], ["spic", "(?:s)?"], ["kike", "s?"], ["gook", "s?"], ["wetback", "s?"],
   ["paki", "s?"], ["jap", "s?"], ["tranny", "(?:ies)?"], ["towelhead", "s?"], ["raghead", "s?"], ["beaner", "s?"], ["coolie", "s?"],

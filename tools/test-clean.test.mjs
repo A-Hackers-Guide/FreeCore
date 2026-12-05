@@ -19,7 +19,7 @@ test("cleanText masks slurs", () => {
 test("cleanText has no false positives (Scunthorpe problem)", () => {
   const ok = ["Scunthorpe", "class", "classic", "assess", "assassin", "passage", "Dickens", "Charles Dickens wrote it", "cocktail", "peacock", "Essex", "Sussex", "shiitake", "Pissarro", "bassist",
     "Hancock", "Cockburn", "grassland", "massive", "Moby Dick", "Dick Whittington", "analysis", "therapist", "button", "mishit", "Penistone", "Lightwater", "arsenic", "farce", "scrap", "crappie",
-    "dyke construction in the Netherlands", "a chink in the armour", "retarded growth rate", "hello world", "The ass and the ox", "hell and damn"];
+    "dyke construction in the Netherlands", "a chink in the armour", "retarded growth rate", "hello world", "The ass and the ox", "hell and back"];
   for (const s of ok) assert.equal(cleanText(s), s, s);
 });
 test("cleanText: lower-case dick is masked, names are not", () => {
@@ -95,4 +95,11 @@ test("Clean mode setting: on by default, off when the shared setting says so", (
   assert.deepEqual(hideAdult([{ nsfw: true }, { nsfw: false }]), [{ nsfw: false }]);
   assert.deepEqual(hideAdult([{ meta: { adult: 1 } }, { meta: {} }], (x) => x.meta), [{ meta: {} }]);
   delete globalThis.localStorage;
+});
+
+test("mild swearing (damn, dammit) is masked as whole words only", async () => {
+  const { cleanText } = await import("../core/clean.js");
+  const assert = (await import("node:assert/strict")).default;
+  assert.equal(cleanText("damn it, dammit"), "d*** it, d*****");
+  assert.equal(cleanText("Amsterdam, condemn"), "Amsterdam, condemn");
 });
