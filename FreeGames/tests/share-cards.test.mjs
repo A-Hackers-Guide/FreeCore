@@ -61,7 +61,7 @@ const valid = (card, what) => {
 };
 
 /* ------------------------------------------------------------------ cards */
-test("90 games are registered", () => { assert.equal(GAMES.length, 90); });
+test("90 canvas games plus the 3 DOM-based flashcard games are registered", () => { assert.equal(GAMES.filter((g) => !g.dom).length, 90); assert.equal(GAMES.filter((g) => g.dom).length, 3); });
 
 test("every card of every game passes validateCard", () => {
   let n = 0;

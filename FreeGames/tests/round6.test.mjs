@@ -13,7 +13,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 test("round-6 games: complete registry entries, files on disk, accessibility hooks, no network", async () => {
   assert.equal(ROUND6.length, 5);
   const { GAMES, byId, CATS } = await import("../games/index.js");
-  assert.equal(GAMES.length, 85 + 5, "85 earlier games plus five new ones");
+  assert.equal(GAMES.filter((g) => !g.dom).length, 85 + 5, "85 earlier games plus five new ones (the flashcard games are DOM-based and counted separately)");
   assert.equal(new Set(GAMES.map((g) => g.name.toLowerCase())).size, GAMES.length, "names are unique");
   assert.equal(new Set(GAMES.map((g) => g.id)).size, GAMES.length, "ids are unique");
   const genres = new Set(GAMES.filter((g) => !ROUND6.includes(g)).map((g) => g.genre.toLowerCase()));

@@ -19,6 +19,7 @@ import BOARD3 from "./reg-board3.js";
 import SIM3 from "./reg-sim3.js";
 import ROUND5 from "./reg-round5.js";
 import ROUND6 from "./reg-round6.js";
+import FLASH from "./reg-flash.js";
 
 const svg = (c1, c2, body) => `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/>${body}</svg>`;
 const W = "#fff";
@@ -29,6 +30,7 @@ export const CATS = [
   { id: "board", label: "Board" },
   { id: "cards", label: "Cards" },
   { id: "sim", label: "Strategy & sim" },
+  { id: "study", label: "Flashcard games" },
 ];
 
 const AI_MODES = [{ id: "ai", label: "vs Computer", players: 1 }, { id: "pvp", label: "2 players, one device", players: 2 }];
@@ -571,7 +573,7 @@ export const GAMES = [
 
 // The newest round's games get a "New" flag on the hub until they've been played.
 const ROUND3 = [...ARCADE3, ...PUZZLE3, ...WORDS3, ...BOARD3, ...SIM3];
-for (const g of [...ROUND3, ...ROUND5, ...ROUND6]) if (!GAMES.some((x) => x.id === g.id)) GAMES.push(g);
+for (const g of [...ROUND3, ...ROUND5, ...ROUND6, ...FLASH]) if (!GAMES.some((x) => x.id === g.id)) GAMES.push(g);
 const NEW = new Set(ROUND6.map((g) => g.id));
 // Older games that also suit young children.
 const KIDS = new Set(["twinflip", "echo", "cove", ...[...ROUND5, ...ROUND6].filter((g) => g.kids).map((g) => g.id)]);
@@ -579,7 +581,7 @@ const WORDY = new Set(["wordhunt", "letterlock", "pollen", "thaw", "inkwell", "t
 // Keep the registry grouped by category (arcade, puzzle, board, cards).
 GAMES.sort((a, b) => CATS.findIndex((c) => c.id === a.cat) - CATS.findIndex((c) => c.id === b.cat));
 for (const g of GAMES) {
-  g.load = () => import(`./${g.id}.js`);
+  g.load = g.dom ? () => import("./flashcards.js") : () => import(`./${g.id}.js`);
   if (NEW.has(g.id)) g.isNew = true;
   if (WORDY.has(g.id)) g.words = true;
   if (KIDS.has(g.id)) g.kids = true;

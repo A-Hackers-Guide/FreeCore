@@ -11,7 +11,7 @@ import { GAMES } from "../games/index.js";
 
 const CASE_MS = Number(process.env.FUZZ_CASE_MS || 6000);
 const only = (process.env.FUZZ_ONLY || "").split(",").filter(Boolean);
-const games = GAMES.filter((g) => !only.length || only.includes(g.id));
+const games = GAMES.filter((g) => !g.dom && (!only.length || only.includes(g.id))); // the DOM-based flashcard games have no canvas create()/save path
 const WORKER = new URL("./fuzz-worker.mjs", import.meta.url);
 
 function runGame(id) {

@@ -1009,3 +1009,9 @@ input.input[type="date"], input.input[type="datetime-local"], input.input[type="
 .nw-row { flex-wrap: nowrap; gap: 8px; align-items: center; }
 .nw-row > .input:first-child { flex: 2 1 0; min-width: 0; }
 .nw-row > .input.num { flex: 1 1 0; min-width: 0; max-width: 11em; }
+
+/* ------------------------------------------------------------ study helpers (tools/study5.js) */
+.cite-fields label[hidden] { display: none; }
+.cite-text { margin: 6px 0 0; line-height: 1.5; padding-left: 2em; text-indent: -2em; word-break: break-word; user-select: text; }
+.cite-status { min-height: 1.3em; margin: 6px 0 0; }
+.pomo-today { text-align: center; margin-top: 4px; font-weight: 600; }

@@ -2,6 +2,8 @@
 import { h, toast, downloadBlob, debounce } from "../../core/core.js";
 import { countText, topWords, CASES, diff as diffLines, lorem as loremGen, markdown as md, escHTML, findRegex, replaceAllText } from "../lib/text.js";
 import { offThread, superseded } from "../lib/guard.js";
+import { readability as readScore } from "../lib/text3.js";
+import { gradeLabel } from "../lib/study5.js";
 import { btn, field, input, num, textarea, select, seg, toggle, kv, fmtN, copyText, copyBtn, shareRow, errorBox, card } from "../ui.js";
 
 const fromInput = (ctx, key, def = "") => (ctx.input && ctx.input.text != null ? ctx.input.text : ctx.pref(key, def));
@@ -15,8 +17,9 @@ export function counter(ctx) {
   const calc = () => {
     ctx.setPref("text", ta.value.length < 200000 ? ta.value : "");
     const c = countText(ta.value);
+    const rd = ta.value.length < 300000 ? readScore(ta.value) : null; // Flesch-Kincaid grade and reading ease
     const mins = (m) => (m < 1 ? `${Math.max(0, Math.round(m * 60))} sec` : `${Math.round(m)} min`);
-    stats.replaceChildren(...[["Words", c.words], ["Characters", c.chars], ["Without spaces", c.noSpaces], ["Sentences", c.sentences], ["Paragraphs", c.paragraphs], ["Lines", c.lines], ["Reading time", mins(c.readingMin)], ["Speaking time", mins(c.speakingMin)], ["Bytes (UTF-8)", c.bytes]]
+    stats.replaceChildren(...[["Words", c.words], ["Characters", c.chars], ["Without spaces", c.noSpaces], ["Sentences", c.sentences], ["Paragraphs", c.paragraphs], ["Lines", c.lines], ["Reading time", mins(c.readingMin)], ["Speaking time", mins(c.speakingMin)], ["Bytes (UTF-8)", c.bytes], ["Reading grade (Flesch-Kincaid)", rd ? gradeLabel(rd.fkGrade) : "—"], ["Reading ease (0 hard, 100 easy)", rd ? String(Math.max(0, Math.min(100, Math.round(rd.fleschRE)))) : "—"]]
       .map(([l, v]) => h("div.count-c", h("div.count-v", typeof v === "number" ? fmtN(v) : v), h("div.count-l", l))));
     top.replaceChildren(...topWords(ta.value, 12).map(([w, n]) => h("span.chip", `${w} · ${n}`)));
     const fits = [["Short social post", 280], ["SMS", 160], ["Meta description", 160], ["Long photo caption", 2200]].map(([n, l]) => `${n}: ${c.chars}/${l}${c.chars > l ? " ✗" : " ✓"}`);

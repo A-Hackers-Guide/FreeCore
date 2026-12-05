@@ -328,7 +328,7 @@ export function timers(ctx) {
 /* ================================================================ pomodoro */
 export function pomodoro(ctx) {
   const p = () => S.state.pomo;
-  const phaseEl = h("div.pomo-phase"), left = h("div.digits.pomo-digits"), round = h("div.small.muted");
+  const phaseEl = h("div.pomo-phase"), left = h("div.digits.pomo-digits"), round = h("div.small.muted"), today = h("div.small.pomo-today", { role: "status" });
   const ring = h("div.pomo-ring", left);
   const startBtn = btn("play", "Start", () => { p().endAt ? S.pomoPause() : S.pomoStart(); sync(); }, "primary lg-btn");
   const NAMES = { focus: "Focus", short: "Short break", long: "Long break" };
@@ -340,6 +340,8 @@ export function pomodoro(ctx) {
     left.textContent = D.clock(Math.ceil(l / 1000) * 1000);
     ring.style.setProperty("--p", (1 - l / total) * 100);
     round.textContent = `Round ${P.round} · long break every ${P.every}`;
+    const n = S.pomoToday();
+    today.textContent = `Today: ${n} focus session${n === 1 ? "" : "s"}`;
     startBtn.replaceChildren(ic(P.endAt ? "pause" : "play"), P.endAt ? "Pause" : l < total ? "Resume" : "Start");
   }
   ctx.every(250, sync);
@@ -351,7 +353,7 @@ export function pomodoro(ctx) {
   ctx.key(" ", "Start / pause", () => startBtn.click(), { when: () => !document.activeElement?.closest?.("button,input") });
   sync();
   return h("div.stack.pomo",
-    h("div.pomo-face", phaseEl, ring, round),
+    h("div.pomo-face", phaseEl, ring, round, today),
     h("div.row.sw-btns", btn("next", "Skip", () => { S.pomoSkip(); sync(); }, "lg-btn"), startBtn),
     btn("replay10", "Reset all", () => { S.pomoReset(); sync(); }, "ghost sm"),
     h("details.card", h("summary", "Settings"),

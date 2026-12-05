@@ -12,6 +12,7 @@ import { featuredDaily as pickDaily, msToNextDay, dailyHistory } from "./lib/pro
 import { linkOpts } from "./lib/safe.js";
 import { pickCard, partyCard, inviteCard, sendCard, sendLabel, picking, practiceAction } from "./lib/cards.js";
 import { canPlayTogether, startTogether, togetherPage, resumeTogether, onResume, activeTogether } from "./lib/together-ui.js";
+import { flashIntro } from "./lib/flashui.js";
 import { levelCard, weeklyCard, achievementsPage, historyChart, leaderboard, gameSettingsCard, profilesDialog, partyPage, partyPlay, personalBests, bestsPage } from "./pages.js";
 
 const { main } = shell({
@@ -26,7 +27,7 @@ const { main } = shell({
     { href: "#/party", label: "Party mode", icon: "person" },
     "-",
     { label: "Categories" },
-    ...CATS.map((c) => ({ href: "#/cat/" + c.id, label: c.label, icon: { arcade: "rocket", puzzle: "grid", board: "apps", cards: "layers", sim: "build" }[c.id] })),
+    ...CATS.map((c) => ({ href: "#/cat/" + c.id, label: c.label, icon: { arcade: "rocket", puzzle: "grid", board: "apps", cards: "layers", sim: "build", study: "book" }[c.id] })),
     { href: "#/cat/words", label: "Word games", icon: "book" },
     { href: "#/cat/new", label: "New games", icon: "star" },
     { href: "#/cat/kids", label: "For kids", icon: "heart" },
@@ -110,6 +111,8 @@ function hubPage(filter = "all", query = {}) {
         h("p.muted.small", doneToday ? "Done for today. Come back tomorrow for a new one!" : "Same puzzle for everyone today. Keep your streak going."),
         h("div.row", h("span.g-streak", { html: icon("timer") + `<b>${data.dailyStreak()}</b> day streak` })))));
     top.push(h("div.g-hubcards", levelCard({ compact: true }), weeklyCard()));
+    top.push(h("a.card.g-flashcard", { href: "#/cat/study", dataset: { id: "flashcards" } }, h("span", { html: icon("layers"), style: "display:contents" }),
+      h("div.stack", h("h2", "Flashcard games"), h("p.muted.small", "Match, Quick fire and Falling words with your FreeBooks decks, or a sample deck."))));
     const saves = GAMES.filter((g) => data.getSave(g.id));
     if (saves.length) top.push(h("div.section", h("h2", "Continue")), h("div.shelf", saves.map((g) => tile(g))));
     const fresh = GAMES.filter((g) => g.isNew);
@@ -120,6 +123,7 @@ function hubPage(filter = "all", query = {}) {
     if (favs.length) top.push(h("div.section", h("h2", "Favourites"), h("a.small", { href: "#/favourites" }, "See all")), h("div.shelf", favs.map((g) => tile(g))));
     top.push(h("div.section", h("h2", "All games"), h("span.muted.small", GAMES.length + " games")));
   } else {
+    if (filter === "study" && !q) top.push(flashIntro());
     top.push(h("div.section", h("h2", filter === "all" ? "Search" : filter === "versus" ? "2-player games" : filter === "favourites" ? "Favourites" : filter === "tv" ? "Remote-friendly games" : filter === "words" ? "Word games" : filter === "new" ? "New games" : filter === "kids" ? "Games for kids" : filter === "pass" ? "Pass-and-play games" : catLabel(filter) + " games")));
   }
   page.append(h("div.page-head", h("h1", "FreeGames"), search), chips, ...top, grid,
@@ -192,6 +196,13 @@ const badgeEl = (b) => { const got = data.hasBadge(b.id); return h("div.g-badge"
 async function playPage(id, q) {
   const g = byId[id];
   if (!g) return notFound();
+  // The flashcard games are plain DOM pages: they keep the navigation and scroll like any page (not the full-screen "play" layout).
+  if (g.dom) {
+    stopGame();
+    document.documentElement.dataset.route = "flash";
+    try { return (await g.load()).default.screen(g, q, { onExit: () => { location.hash = "#/game/" + id; } }); }
+    catch (e) { console.error(e); return h("div.page", h("div.empty", h("h3", "This game couldn't start"), h("p", String(e && e.message || e)), h("a.btn.primary", { href: "#/game/" + id }, "Back"))); }
+  }
   document.documentElement.dataset.route = "play";
   // Link parameters are checked against the game (lib/safe.js): a link can't ask for an unknown
   // mode, a difficulty that doesn't exist, a non-numeric seed or a huge "beat" value.

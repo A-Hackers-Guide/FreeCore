@@ -345,3 +345,41 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .fg-tg-board:not(.myturn) .fg-tg-cell { cursor: default; }
 .fg-tg-offer { margin: 0; font-weight: 700; }
 .fg-tg-bar a.btn { text-decoration: none; }
+
+/* ---------------------------------------------------------- flashcard games (lib/flashui.js) */
+.g-flashcard { display: flex; gap: 14px; align-items: center; text-decoration: none; color: var(--text); margin: 8px 0; padding: 14px 18px; }
+.g-flashcard > span svg { width: 32px; height: 32px; fill: var(--accent); }
+.g-flashcard h2 { margin: 0; font-size: 1.1rem; }
+.gf-intro { margin: 8px 0 16px; }
+.g-flash { max-width: 760px; }
+.g-flash .page-head { display: flex; align-items: center; gap: 10px; }
+.gf-body { display: grid; gap: 14px; }
+.gf-label { display: block; font-weight: 600; margin: 10px 0 4px; }
+.gf-setup select { width: 100%; max-width: 420px; }
+.gf-hud { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: baseline; font-weight: 600; }
+.gf-clock { font-variant-numeric: tabular-nums; font-size: 1.4rem; }
+.gf-match { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+@media (max-width: 560px) { .gf-match { grid-template-columns: repeat(2, 1fr); } }
+.gf-tile { min-height: 76px; padding: 8px; border: 2px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); font: inherit; font-size: .88rem; line-height: 1.25; cursor: pointer; overflow: hidden; text-align: center; }
+.gf-tile.term { font-weight: 700; font-size: 1rem; }
+.gf-tile.sel { border-color: var(--accent); background: var(--accent-soft); }
+.gf-tile.bad { border-color: #d6453d; background: rgba(214, 69, 61, .18); }
+.gf-tile.done { visibility: hidden; }
+.gf-prompt { font-size: 1.15rem; line-height: 1.4; min-height: 4.2em; }
+.gf-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 560px) { .gf-options { grid-template-columns: 1fr; } }
+.gf-opt { justify-content: flex-start; text-align: left; gap: 10px; white-space: normal; height: auto; min-height: 44px; }
+.gf-opt kbd { opacity: .6; }
+.gf-opt.good { border-color: #2e9e5b; background: rgba(46, 158, 91, .2); }
+.gf-opt.bad { border-color: #d6453d; background: rgba(214, 69, 61, .18); }
+.gf-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.gf-bar i { display: block; height: 100%; width: 100%; background: var(--accent); }
+.gf-fall { --p: 0; --cardh: 104px; position: relative; height: 340px; border: 2px solid var(--line); border-radius: 14px; background: linear-gradient(var(--panel), var(--accent-soft)); overflow: hidden; }
+.gf-fall[data-state="missed"] { border-color: #d6453d; }
+.gf-fallcard { position: absolute; left: 8%; right: 8%; top: calc(var(--p) * (100% - var(--cardh))); height: var(--cardh); padding: 10px 14px; display: flex; align-items: center; border-radius: 12px; background: var(--panel); border: 2px solid var(--accent); box-shadow: 0 4px 14px rgba(0, 0, 0, .18); line-height: 1.35; overflow: hidden; }
+.gf-ground { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: #d6453d; opacity: .6; }
+.gf-answer { display: grid; gap: 8px; }
+.gf-answer .input.bad { border-color: #d6453d; }
+.gf-options.small .gf-opt { min-height: 38px; }
+.gf-msg { min-height: 1.4em; margin: 0; font-weight: 600; }
+.gf-newbest { color: var(--accent); font-weight: 700; }

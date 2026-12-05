@@ -5,18 +5,20 @@ import { h, keepAwake, setBadge, dialog, closeTopDialog, haptic } from "../core/
 import { saved, prefs } from "./data.js";
 import { ring, audio } from "./ui.js";
 import { clock } from "./lib/datemath.js";
+import { cleanSessions, bumpSessions, sessionsOn } from "./lib/study5.js";
 
 export const state = { timers: [], alarms: [], pomo: null };
 const subs = new Set();
 export const onChange = (f) => { subs.add(f); return () => subs.delete(f); };
 const emit = () => subs.forEach((f) => { try { f(); } catch {} });
 
-export const POMO_DEFAULT = { focus: 25, short: 5, long: 15, every: 4, auto: true, sound: "bell", phase: "focus", round: 1, endAt: null, left: 25 * 60000 };
+export const POMO_DEFAULT = { focus: 25, short: 5, long: 15, every: 4, auto: true, sound: "bell", phase: "focus", round: 1, endAt: null, left: 25 * 60000, sessions: {} };
 
 export async function initServices() {
   state.timers = await saved.get("timers", []);
   state.alarms = await saved.get("alarms", []);
   state.pomo = { ...POMO_DEFAULT, ...(await saved.get("pomodoro", {})) };
+  state.pomo.sessions = cleanSessions(state.pomo.sessions); // finished focus sessions per day
   // Timers that finished while FreeTools was closed.
   const now = Date.now();
   const missed = state.timers.filter((t) => t.endAt && t.endAt <= now);
@@ -51,12 +53,15 @@ export function pomoReset() { const p = state.pomo; p.phase = "focus"; p.round =
 export function pomoSkip() { advancePomo(false); }
 function advancePomo(rang) {
   const p = state.pomo;
+  if (rang && p.phase === "focus") p.sessions = bumpSessions(p.sessions); // a focus session counts when it runs out, not when it is skipped
   if (p.phase === "focus") { p.phase = p.round % p.every === 0 ? "long" : "short"; }
   else { if (p.phase === "long" || p.phase === "short") p.round += 1; p.phase = "focus"; }
   p.left = phaseLen(p);
   p.endAt = rang && p.auto ? Date.now() + p.left : null;
   savePomo();
 }
+/** Focus sessions finished today (the count is kept per day). */
+export const pomoToday = () => sessionsOn(state.pomo && state.pomo.sessions);
 export const pomoLeft = () => { const p = state.pomo; return p.endAt ? Math.max(0, p.endAt - Date.now()) : p.left; };
 
 /* ------------------------------------------------------------------ alarms */
