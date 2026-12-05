@@ -56,7 +56,9 @@ const tv = () => device.form === "tv" || device.tenFoot;
 
 // While FreeMessenger waits for a pick (?pick=1&return=messenger), every tile gets a "Send to chat"
 // button that hands back a "Let's play <game>" card.
-function tile(g, href = "#/game/" + g.id) {
+function tile(g, href) {
+  // Never trust a second argument blindly: Array.map passes the index there.
+  if (typeof href !== "string") href = "#/game/" + g.id;
   const t = gameTile(g, href);
   if (!picking()) return t;
   return h("div.g-pickwrap", { dataset: { id: g.id } }, t,
@@ -90,7 +92,7 @@ function hubPage(filter = "all", query = {}) {
   const pick = (g) => filter === "all" ? true : filter === "versus" ? g.versus || g.modes?.some((m) => m.players > 1) : filter === "favourites" ? data.isFav(g.id) : filter === "tv" ? g.tv : filter === "words" ? g.words : filter === "new" ? g.isNew : filter === "kids" ? g.kids : filter === "pass" ? g.pass : g.cat === filter;
   function renderGrid() {
     const list = GAMES.filter((g) => pick(g) && matches(g, search.value));
-    grid.replaceChildren(...list.map(tile));
+    grid.replaceChildren(...list.map((g) => tile(g)));
     if (!list.length) grid.replaceChildren(h("div.empty", h("span", { html: icon(filter === "favourites" ? "heart" : "search") }),
       h("h3", filter === "favourites" ? "No favourites yet" : "No games found"),
       h("p", filter === "favourites" ? "Open a game and tap the heart to keep it here." : "Try another word.")));
@@ -109,13 +111,13 @@ function hubPage(filter = "all", query = {}) {
         h("div.row", h("span.g-streak", { html: icon("timer") + `<b>${data.dailyStreak()}</b> day streak` })))));
     top.push(h("div.g-hubcards", levelCard({ compact: true }), weeklyCard()));
     const saves = GAMES.filter((g) => data.getSave(g.id));
-    if (saves.length) top.push(h("div.section", h("h2", "Continue")), h("div.shelf", saves.map(tile)));
+    if (saves.length) top.push(h("div.section", h("h2", "Continue")), h("div.shelf", saves.map((g) => tile(g))));
     const fresh = GAMES.filter((g) => g.isNew);
-    if (fresh.length) top.push(h("div.section", h("h2", "New games"), h("a.small", { href: "#/cat/new" }, "See all")), h("div.shelf", fresh.map(tile)));
+    if (fresh.length) top.push(h("div.section", h("h2", "New games"), h("a.small", { href: "#/cat/new" }, "See all")), h("div.shelf", fresh.map((g) => tile(g))));
     const recent = data.mem.recent.map((id) => byId[id]).filter(Boolean).slice(0, 8);
-    if (recent.length) top.push(h("div.section", h("h2", "Recently played")), h("div.shelf", recent.map(tile)));
+    if (recent.length) top.push(h("div.section", h("h2", "Recently played")), h("div.shelf", recent.map((g) => tile(g))));
     const favs = data.mem.favs.map((id) => byId[id]).filter(Boolean);
-    if (favs.length) top.push(h("div.section", h("h2", "Favourites"), h("a.small", { href: "#/favourites" }, "See all")), h("div.shelf", favs.map(tile)));
+    if (favs.length) top.push(h("div.section", h("h2", "Favourites"), h("a.small", { href: "#/favourites" }, "See all")), h("div.shelf", favs.map((g) => tile(g))));
     top.push(h("div.section", h("h2", "All games"), h("span.muted.small", GAMES.length + " games")));
   } else {
     top.push(h("div.section", h("h2", filter === "all" ? "Search" : filter === "versus" ? "2-player games" : filter === "favourites" ? "Favourites" : filter === "tv" ? "Remote-friendly games" : filter === "words" ? "Word games" : filter === "new" ? "New games" : filter === "kids" ? "Games for kids" : filter === "pass" ? "Pass-and-play games" : catLabel(filter) + " games")));
