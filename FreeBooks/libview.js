@@ -55,6 +55,7 @@ export function bookMenu(e, b, refresh) {
     { label: "Edit details…", icon: "edit", onclick: () => editBookDialog(b.id).then((ok) => ok && refresh()) },
     { label: "Make a cover…", icon: "photo", onclick: () => coverDialog(b.id).then(refresh) },
     { label: "Cite / study guide…", icon: "note", onclick: () => import("./study.js").then((m) => m.studyDialog(b.id)) },
+    b.scanned && b.scanId ? { label: "Add scanned pages / fix the text…", icon: "photo", onclick: () => go("#/scan/" + encodeURIComponent(b.scanId)) } : null,
     { label: "Add to shelf…", icon: "library", onclick: () => shelfMenu(e, b.id) },
     "-",
     ...Object.entries(STATUS).filter(([k]) => k !== b.status).map(([k, l]) => ({ label: "Mark: " + l, icon: k === "finished" ? "check" : k === "reading" ? "book" : "bookmark", onclick: async () => { await patchBook(b.id, { status: k, finishedAt: k === "finished" ? Date.now() : b.finishedAt }); refresh(); } })),
@@ -90,6 +91,7 @@ export async function libraryPage(q = {}) {
   page.append(h("div.page-head", h("h1", "Your library"),
     multiProfile() ? h("button.chip.profile-chip", { type: "button", title: "Switch profile", onclick: () => profilesDialog() }, h("span.pf-dot", { style: { background: currentProfile().color || "var(--accent)" } }), currentProfile().name) : null,
     btn("primary", "upload", "Import", importDialog),
+    btn("scan-start-btn", "photo", "Scan", () => go("#/scan"), { title: "Scan a textbook with the camera or photos", "aria-label": "Scan a textbook" }),
     btn("ghost.lib-tools-btn", "build", "Tools", (e) => libraryToolsMenu(e, { select: startSelect })),
     h("button.icon-btn", { type: "button", title: view === "grid" ? "List view" : "Grid view", "aria-label": "Change view", html: icon(view === "grid" ? "queue" : "grid"), onclick: () => { store.set("libView", view === "grid" ? "list" : "grid"); refresh(); } })));
 
@@ -104,7 +106,7 @@ export async function libraryPage(q = {}) {
 
   if (!books.length) {
     page.append(emptyState("book", "Your library is empty", "Find a free classic, or import your own EPUB, PDF, comic (CBZ), FB2, Word, text, HTML or Markdown files. Drag them onto this window too.",
-      h("a.btn.primary", { href: "#/" }, "Discover books"), btn("", "upload", "Import files", importDialog)));
+      h("a.btn.primary", { href: "#/" }, "Discover books"), btn("", "upload", "Import files", importDialog), btn("scan-start-btn", "photo", "Scan a textbook", () => go("#/scan"))));
     return page;
   }
 

@@ -1,0 +1,21 @@
+Vendored OCR engine for core/ocr.js (FreeCore). Everything runs on the device.
+
+tesseract-core-{relaxedsimd-lstm,simd-lstm,lstm}.{js,wasm}
+  From npm tesseract.js-core@7.0.0 (Tesseract OCR 5 compiled to WebAssembly,
+  LSTM-only builds). License: Apache-2.0, see LICENSE in this folder.
+  Unmodified.
+
+lang/eng.traineddata.gz
+  From npm @tesseract.js-data/eng@1.0.0, file 4.0.0_best_int/eng.traineddata.gz
+  (Tesseract "tessdata_best" English model, integer version). Package license:
+  MIT (see LICENSE-tesseract.js-data.txt); the model itself comes from
+  tesseract-ocr/tessdata_best, Apache-2.0 (see LICENSE).
+
+ocr-worker.js
+  Written for FreeCore (not third-party). Drives the core directly; the
+  SIMD feature check uses the same small wasm byte strings as
+  wasm-feature-detect (Apache-2.0, GoogleChromeLabs).
+
+Other languages are optional downloads, on request, from
+https://cdn.jsdelivr.net/npm/@tesseract.js-data/<code>/4.0.0_best_int/ into
+Cache Storage ("freecore-ocr-langs").

@@ -50,6 +50,8 @@ export async function removeBook(id, { keepRecord = false } = {}) {
   await files.del("files", "cover:" + id).catch(() => {});
   forgetCover(id); // release the cover's blob: URL too
   if (keepRecord) { await patchBook(id, { downloaded: false, size: 0 }); return; }
+  const rec = await getBook(id);
+  if (rec && rec.scanned) await import("./scan-store.js").then((m) => m.forgetScanOf(rec)).catch(() => {});
   await db.del("books", id);
   await db.del("progress", id);
   for (const [k, h] of await db.entries("highlights")) if (h && h.bookId === id) await db.del("highlights", k);

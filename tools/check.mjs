@@ -21,13 +21,17 @@ if (typeof vm.SourceTextModule !== "function") {
   r.on("close", (code) => process.exit(code ?? 1));
 } else {
   const skip = new Set(["node_modules", ".git"]);
+  // Third-party bundles in core/vendor are shipped as published (minified, some are
+  // ES modules without import/export at the top); only FreeCore's own files there are checked.
+  const VENDOR = join(root, "core", "vendor");
+  const OWN_VENDOR = new Set([join(VENDOR, "tesseract", "ocr-worker.js")]);
   const files = [];
   (function walk(dir) {
     for (const n of readdirSync(dir)) {
       if (skip.has(n)) continue;
       const p = join(dir, n);
       if (statSync(p).isDirectory()) walk(p);
-      else if (/\.(m?js)$/.test(n)) files.push(p);
+      else if (/\.(m?js)$/.test(n) && (!p.startsWith(VENDOR) || OWN_VENDOR.has(p))) files.push(p);
     }
   })(root);
 

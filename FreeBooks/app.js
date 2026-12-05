@@ -55,6 +55,7 @@ const MORE = [
   { href: "#/wikisource", label: "Wikisource & Wikipedia", icon: "globe" },
   { href: "#/club", label: "Book clubs", icon: "chat" },
   { label: "Library tools…", icon: "build", run: (e) => libraryToolsMenu(e, { select: () => { go("#/library"); setTimeout(startSelect, 150); } }) },
+  { href: "#/scan", label: "Scan a textbook (camera or photos)", icon: "photo" },
   { label: "Read it later: paste text…", icon: "file", run: () => pasteDialog() },
   { label: "Import e-reader highlights (My Clippings.txt)…", icon: "upload", run: () => importClippingsDialog() },
   { href: "#/browse", label: "Browse by language & subject", icon: "globe" },
@@ -109,6 +110,9 @@ router
   .add("/wikisource", (p, q) => wikisourcePage(q))
   .add("/club", (p, q) => clubPage(q))
   .add("/streak", (p, q) => streakPage(q))
+  // Textbook scanning (camera / photos / scanned PDF → on-device OCR → a book), loaded on first use.
+  .add("/scan", async (p, q) => (await import("./scan.js")).scanView({}, q))
+  .add("/scan/:id", async (p, q) => (await import("./scan.js")).scanView(p, q))
   .add("/read/:id", async (p, q) => {
     const b = await getBook(p.id);
     if (b && FIXED.has(b.format)) return (await loadPages()).pagesView(p.id, q);
@@ -124,6 +128,8 @@ router.onChange((path) => {
 });
 router.render();
 setTimeout(() => { try { clubReminder(); } catch (e) { console.warn(e); } }, 2500);
+// A scan whose text recognition was cut short (reload, closed tab): offer to finish it.
+setTimeout(() => { if (!location.hash.startsWith("#/scan")) import("./scan.js").then((m) => m.resumeHint()).catch(() => {}); }, 5000);
 // Warm the reader module while idle so the first book opens without a wait.
 (window.requestIdleCallback || ((f) => setTimeout(f, 3000)))(() => loadReader().catch(() => {}));
 // Storage full anywhere (a write we didn't catch): an actionable toast, not a silent failure.
@@ -206,6 +212,8 @@ cmd("flashcards", "Practise vocabulary flashcards", "history", () => flashcards(
 cmd("wikisource", "Wikisource: free source texts in many languages", "globe", () => go("#/wikisource"), ["poems", "speeches", "documents", "library"]);
 registerCommand({ id: "books:wikisource-input", input: true, label: (q) => `Search Wikisource for "${q}"`, run: (q) => go("#/wikisource?q=" + encodeURIComponent(q.trim())), keywords: ["books", "wikisource"] });
 cmd("wikipedia", "Save a Wikipedia article as a book", "globe", () => go("#/wikisource"), ["article", "offline", "encyclopedia"]);
+cmd("scan", "Scan a textbook: photograph pages, read the text on this device", "photo", () => go("#/scan"), ["scan", "camera", "ocr", "photo", "textbook", "pages", "recognise", "recognize", "pdf scan"]);
+cmd("scan-camera", "Scan pages with the camera now", "photo", () => { go("#/scan"); setTimeout(() => document.querySelector(".scan-camera-btn") && document.querySelector(".scan-camera-btn").click(), 400); }, ["scan", "camera", "ocr", "photograph"]);
 cmd("paste", "Read it later: paste text, Markdown or a link", "file", () => pasteDialog(), ["read later", "clipboard", "article"]);
 cmd("clippings", "Import e-reader highlights (My Clippings.txt)", "upload", () => importClippingsDialog(), ["e-reader", "clippings", "import", "highlights"]);
 cmd("heatmap", "Reading heatmap, forecasts & achievements", "equalizer", () => go("#/stats"), ["calendar", "badges", "awards", "finish date", "mix"]);
