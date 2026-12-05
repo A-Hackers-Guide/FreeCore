@@ -5,6 +5,7 @@ import { h, dialog, toast, uid, confirmDialog } from "../core/core.js";
 import { fillVars, promptsIn } from "./tplvars.js";
 import { state, saveMeta } from "./store.js";
 import { ico } from "./ui.js";
+import { STUDY_TEMPLATES } from "./studycore.js";
 
 export const BUILTIN = [
   { id: "b:blank", name: "Blank note", icon: "note", title: "", body: "{{cursor}}" },
@@ -130,15 +131,7 @@ export const BUILTIN = [
 - [ ]
 ` },
   { id: "b:todo", name: "To-do list", icon: "check", title: "To do", body: "- [ ] {{cursor}}\n- [ ] \n- [ ] \n" },
-  { id: "b:cornell", cat: "Learning", name: "Lecture (Cornell)", icon: "note", title: "Lecture — {{date}}", body:
-`**Course:** {{cursor}}  ·  **Topic:**
-
-| Cues / questions | Notes |
-|---|---|
-|  |  |
-
-## Summary
-` },
+  ...STUDY_TEMPLATES, // Cornell notes, Lecture notes, Vocabulary list (studycore.js)
   { id: "b:trip", name: "Trip planner", icon: "map", cat: "Life", title: "Trip: {{prompt:Where to?}}", body:
 `**Dates:** {{date:D MMM}} → 
 **Travellers:** 

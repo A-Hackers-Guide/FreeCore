@@ -312,6 +312,9 @@ cmd("outline", "Outline view (current note)", "edit", () => currentEditor()?.set
 cmd("find", "Find in note", "search", () => currentEditor()?.actions?.find?.(), { keywords: ["search"], when: () => !!currentEditor()?.actions });
 cmd("replace", "Find & replace in note (regex)", "search", () => currentEditor()?.actions?.replace?.(), { keywords: ["regex", "substitute"], when: () => !!currentEditor()?.actions });
 cmd("dictate", "Dictate into the note (voice)", "mic", () => currentEditor()?.actions?.dictate?.(), { keywords: ["voice", "speech", "microphone"], when: () => !!currentEditor()?.actions });
+cmd("listen", "Listen to this note (read aloud)", "volume", () => currentEditor()?.study?.listen?.(), { keywords: ["read aloud", "speak", "tts", "voice", "audio"], when: () => !!currentEditor()?.study });
+cmd("note-cards", "Flashcards from this note (Anki CSV)", "cards", () => currentEditor()?.study?.cards?.(), { keywords: ["study", "anki", "quiz", "flashcards"], when: () => !!currentEditor()?.study });
+cmd("hide-answers", "Hide / show answers in this note (self-quiz)", "eye", () => currentEditor()?.study?.toggleHide?.(), { keywords: ["quiz", "study", "blur", "test myself"], when: () => !!currentEditor()?.study });
 // New screens
 cmd("databases", "Databases", "grid", () => go("#/db"), { keywords: ["notion", "table", "board", "gallery", "collection"] });
 cmd("new-db", "New database", "add", () => createDatabase(), { keywords: ["notion", "table", "collection"] });

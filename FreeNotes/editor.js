@@ -14,6 +14,7 @@ import { splitTitleInput } from "./titlecore.js";
 import { isMine, markFor, remoteImagesFor } from "./trust.js";
 import { openSketch, recordVoice, canRecord } from "./media.js";
 import { saveAsTemplate } from "./templates.js";
+import { studyBar } from "./study.js";
 import { lineDiff, compact, diffStats } from "./diff.js";
 import { exportNoteMd, exportNoteTxt, printNote, shareNote, noteToMarkdown } from "./io.js";
 import { noteCard } from "./msgcard.js";
@@ -449,6 +450,7 @@ export function noteEditor(note, { onBack } = {}) {
       always: async () => { note.mark = markFor(note.id); showImages = true; renderPreview(); await saveNote(note, { touch: false, quiet: true }); },
     }));
     hydratePreview();
+    study.afterRender();
   };
   let hydrated = false;
   const hydratePreview = () => {
@@ -796,18 +798,22 @@ export function noteEditor(note, { onBack } = {}) {
     list[i].tabIndex = -1; list[j].tabIndex = 0; list[j].focus();
   });
 
+  /* ---- study tools: Listen, flashcards, Hide answers (study.js) */
+  const study = studyBar({ note, getBody: () => (mode === "outline" && ol ? (ol.flush(), body) : body), preview, getMode: () => mode, setMode: (m) => setMode(m, true), rerender: () => renderPreview() });
+
   /* ---- mode switch */
   const modeBtns = h("div.seg", { role: "group", "aria-label": "View" },
     ...[["edit", "edit", "Edit"], ["split", "split", "Split: edit + preview"], ["read", "eye", "Read (Ctrl+Shift+P)"], ["outline", "outline", "Outline: bullets you can fold, move and reference"]].map(([m, i, l]) =>
       h("button", { type: "button", title: l, "aria-label": l, "aria-pressed": String(mode === m), dataset: { m }, html: ico(i), onclick: () => setMode(m) })));
-  function setMode(m) {
+  function setMode(m, temp) { // temp: a switch made for Listen / Hide answers, not remembered as the default view
     const was = mode;
     if (was === "outline" && ol) ol.flush();
     mode = m;
-    if (!tv && !note.trashed && m !== "outline") prefs.set("mode", m);
+    if (!tv && !note.trashed && m !== "outline" && !temp) prefs.set("mode", m);
     // Outline mode is remembered per note.
     if (!note.trashed && !!note.outline !== (m === "outline") && (m === "outline" || was === "outline")) { note.outline = m === "outline"; saveNote(note, { touch: false, quiet: true }); }
     root.dataset.mode = m;
+    study.setMode(m);
     modeBtns.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.m === m)));
     if (m === "outline") { stopDictation(); fbar.hidden = true; ensureOutline(); }
     else if (was === "outline") ta.value = body;
@@ -940,6 +946,7 @@ export function noteEditor(note, { onBack } = {}) {
           h("div.editor-meta.row.wrap", folderChip, note.daily ? h("span.badge", "Journal · " + note.daily) : null, h("span.small.muted", "Edited " + fmt.ago(note.updated))),
           note.coll ? lazyRowProps(note) : null,
           fbar,
+          study.el,
           h("div.editor-panes", h("div.source", ta, wikiBox, slashBox), preview),
           olPane,
           goalBox,
@@ -960,10 +967,11 @@ export function noteEditor(note, { onBack } = {}) {
   current = {
     note, el: root, flush, focus: () => (note.title || body ? ta : title).focus(),
     focusBody(pos) { if (mode === "read") setMode("edit"); ta.focus(); if (pos != null) ta.setSelectionRange(pos, pos); },
-    setMode, getMode: () => mode, toggleFocus: () => setFocus(!focusMode), actions, insert: (t) => { if (mode === "read" || mode === "outline") setMode("edit"); insertText(ta, t); },
+    study, setMode, getMode: () => mode, toggleFocus: () => setFocus(!focusMode), actions, insert: (t) => { if (mode === "read" || mode === "outline") setMode("edit"); insertText(ta, t); },
     destroy() {
       if (sideTimer) { cancelAnimationFrame(sideTimer); clearTimeout(sideTimer); }
       sayer.stop();
+      study.destroy();
       if (ol) ol.flush();
       stopDictation();
       flush();
