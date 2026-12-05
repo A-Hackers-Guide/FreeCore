@@ -1,4 +1,4 @@
-// Maths skills -> the matching FreeTools tool and, for facts, a FreeGames game.
+// Math skills -> the matching FreeTools tool and, for facts, a FreeGames game.
 //   node --test FreeArithmetic/tests/intents.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -6,7 +6,7 @@ import { skillActions } from "../ui/cards.js";
 import { loadArea, skill } from "../engine/curriculum.js";
 import { TOOL_SKILLS, GAME_SKILLS } from "../../core/intents.js";
 
-test("skillActions: tool and game links for real maths skills", async () => {
+test("skillActions: tool and game links for real math skills", async () => {
   await loadArea("math");
   for (const id of [...new Set([...Object.values(TOOL_SKILLS), ...Object.values(GAME_SKILLS)])]) assert.ok(skill(id), "skill exists: " + id);
   const slope = skillActions(skill("g8-slope-graph"));

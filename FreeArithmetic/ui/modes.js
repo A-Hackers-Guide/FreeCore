@@ -136,7 +136,7 @@ export async function dailyPage(root) {
   root.replaceChildren(h("div.page.daily",
     h("div.daily-hero", h("div.big-emoji", done ? "🌟" : "☀️"), h("h1", "Daily challenge"),
       h("p", `${new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })} · ${gradeLabel(grade)}`),
-      h("p.muted", "Ten questions: six maths, two science, two English. Everyone in your grade gets the same set today, so you can compare with friends."),
+      h("p.muted", "Ten questions: six math, two science, two English. Everyone in your grade gets the same set today, so you can compare with friends."),
       done ? h("p.daily-score", `Today: ${done.score}/${done.total} in ${fmtMs(done.ms)}`) : null, startBtn),
     h("h2.section-h", `🔥 ${store.streak(p)} day streak`), cal));
   async function go() {

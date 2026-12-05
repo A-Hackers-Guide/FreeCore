@@ -266,7 +266,7 @@ const READINGS = {
     R("مدرستي", ["مدرستي كبيرة.", "في مدرستي مكتبة وحديقة.", "أحب درس الرياضيات.", "صديقي اسمه علي."],
       [["What is the writer's school like?", "Big", ["Small", "Very old", "Closed"], "مدرستي كبيرة = my school is big."],
         ["What does the school have?", "A library and a garden", ["A swimming pool and a gym", "A cinema", "A zoo"], "مكتبة وحديقة = a library and a garden."],
-        ["Which lesson does the writer like?", "Maths", ["Science", "Art", "History"], "أحب درس الرياضيات = I like the maths lesson."],
+        ["Which lesson does the writer like?", "Math", ["Science", "Art", "History"], "أحب درس الرياضيات = I like the math lesson."],
         ["What is the writer's friend called?", "Ali", ["Ahmad", "Omar", "Sami"], "صديقي اسمه علي = my friend, his name is Ali."]]),
   ],
 };

@@ -1,7 +1,7 @@
 /* =============================================================================
    FreeArithmetic content module: misc (prefix "x.")
-   Statistics & probability, discrete maths / logic / sets, linear algebra,
-   number theory, financial maths, mental maths, measurement & units.
+   Statistics & probability, discrete math / logic / sets, linear algebra,
+   number theory, financial math, mental math, measurement & units.
    Pure ES module (no DOM). See engine/contract.js for the format.
 
    Conventions used here:
@@ -139,7 +139,7 @@ const STATS = {
       T`Working backwards, a value with a known z-score is $x = \mu + z\sigma$.`,
     ),
     gen(r, level) {
-      const ctxs = [["a maths exam", "points"], ["a reaction-time test", "ms"], ["the heights of a sunflower crop", "cm"], ["a typing speed test", "words per minute"], ["a long-jump competition", "cm"]];
+      const ctxs = [["a math exam", "points"], ["a reaction-time test", "ms"], ["the heights of a sunflower crop", "cm"], ["a typing speed test", "words per minute"], ["a long-jump competition", "cm"]];
       const [ctx, unit] = r.pick(ctxs);
       if (level === 4) {
         // Compare two people on different scales.
@@ -2559,7 +2559,7 @@ add(FINANCE, [
   { id: "fin-credit-cards", name: "Credit card interest and payments", grade: "11", subject: "finance", topic: "Saving and borrowing", gen: "x.creditCard", keywords: ["APR", "minimum payment", "balance"] },
   { id: "fin-depreciation", name: "Depreciation", grade: "9", subject: "finance", topic: "Growth and decay", std: "HSF.LE.A.1", gen: "x.depreciation", keywords: ["straight-line", "declining balance", "value loss"] },
   { id: "fin-inflation", name: "Inflation", grade: "10", subject: "finance", topic: "Growth and decay", gen: "x.inflation", keywords: ["inflation", "purchasing power", "price increase"] },
-  { id: "fin-break-even", name: "Profit and break-even", grade: "8", subject: "finance", topic: "Business maths", std: "8.EE.C.7", gen: "x.breakEven", keywords: ["break-even", "fixed costs", "profit", "revenue"] },
+  { id: "fin-break-even", name: "Profit and break-even", grade: "8", subject: "finance", topic: "Business math", std: "8.EE.C.7", gen: "x.breakEven", keywords: ["break-even", "fixed costs", "profit", "revenue"] },
 ]);
 
 /* =============================================================================

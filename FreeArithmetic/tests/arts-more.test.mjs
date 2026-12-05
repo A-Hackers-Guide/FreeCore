@@ -2,7 +2,7 @@
 // Run from the app folder:  node --test tests/arts-more.test.mjs
 // Every answer is recomputed independently from problem.data with this file's own tables:
 // letter/semitone arithmetic for pitch, W/H step patterns for scales, 1/16-beat integer units for
-// rhythm, stop indices for exposure, plain arithmetic for tempo/ratio/perspective maths.
+// rhythm, stop indices for exposure, plain arithmetic for tempo/ratio/perspective math.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SUBJECT, GENERATORS, SKILLS, VISUALS } from "../subjects/arts/index.js";

@@ -7,7 +7,7 @@ export const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 export const L = (level, arr) => arr[clamp(level | 0, 1, arr.length) - 1];
 export const sum = (a) => a.reduce((s, x) => s + x, 0);
 export const num = (value, extra = {}) => ({ kind: "num", value, ...extra });
-// Markup-safe money text: "\$1,234.50" (a bare $ would start maths).
+// Markup-safe money text: "\$1,234.50" (a bare $ would start math).
 export const usd = (x) => (x < 0 ? "-\\" + money(-x) : "\\" + money(x));
 // Plain money for SVG/HTML visuals (not markup).
 export const usdRaw = (x) => money(x);

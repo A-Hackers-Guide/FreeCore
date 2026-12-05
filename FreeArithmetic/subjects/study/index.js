@@ -503,7 +503,7 @@ G["sk.calendar"] = {
 };
 
 /* ===================================================== SKILLS: schedule blocks */
-const ACTIVITIES = ["reading", "maths practice", "a snack break", "spelling practice", "piano practice", "a science project", "a walk outside", "tidying the desk", "flashcard review", "writing a story"];
+const ACTIVITIES = ["reading", "math practice", "a snack break", "spelling practice", "piano practice", "a science project", "a walk outside", "tidying the desk", "flashcard review", "writing a story"];
 const fmtTime = (t) => { const h = Math.floor(t / 60) % 12 || 12, m = t % 60; return `${h}:${String(m).padStart(2, "0")}`; };
 G["sk.schedule"] = {
   lesson: "A **schedule** breaks time into blocks, one block for each activity. When the blocks follow one another with no gaps, the finish time is the start time plus all the block lengths.\n\nAdd the minutes one block at a time. When the minutes reach 60, that is one more hour: 3:45 plus 30 minutes is 4:15.\n\nAnother way: add up all the minutes first (for example 20 + 35 + 10 = 65 minutes = 1 hour 5 minutes), then add that to the start time.",
@@ -600,14 +600,14 @@ G["sk.spaced"] = {
   },
 };
 
-/* ===================================================== SKILLS: time maths */
+/* ===================================================== SKILLS: time math */
 G["sk.timeMath"] = {
   lesson: (p = {}) => ({
     pomodoro: "The **focus-block** method (often called Pomodoro) alternates work and rest: for example 25 minutes of focused work, then a 5-minute break, then repeat.\n\nIf you do n work blocks, there are only n − 1 breaks *between* them. So 3 blocks of 25 minutes with 5-minute breaks take 3 × 25 + 2 × 5 = 85 minutes.\n\nTo see how many blocks fit in a time, add one work block and one break as a pair and see how many pairs fit, remembering the last block needs no break after it.",
     week: "A weekly study plan adds up the time for each day. If you study the same amount every weekday, multiply by 5; for the two weekend days, multiply by 2.\n\nTotal = 5 × (weekday minutes) + 2 × (weekend minutes).\n\nTo change minutes to hours, divide by 60. To find how long each weekday must be for a weekly target, take away the weekend time and share the rest by 5.",
     exam: "In a timed exam, a good plan shares the time out by **marks**. First set aside time for reading the paper and checking at the end.\n\nMinutes per mark = (exam minutes − reading − checking) ÷ total marks.\n\nThen a question worth k marks should get about k × (minutes per mark). If you go far over, move on and come back later.",
     credit: "College courses are measured in **credit hours**: roughly one hour in class per week for each credit.\n\nA common planning rule says you need 2 to 3 hours of study outside class per credit hour each week. With a 3-credit course and a rule of 2 hours per credit, that is 3 hours in class plus 6 hours of study = 9 hours a week.\n\nAdding up all your courses this way shows whether your timetable is realistic alongside work and rest.",
-  }[p.mode] || "Plan your time with maths."),
+  }[p.mode] || "Plan your time with math."),
   gen(r, level, p = {}) {
     const mode = p.mode || "pomodoro";
     if (mode === "pomodoro") {
@@ -1037,7 +1037,7 @@ const FACTS = ["A week has seven days.", "Spiders have eight legs.", "Bees make 
   "This book has 212 pages.", "The Pacific is the largest ocean on Earth.", "The Nile flows into the Mediterranean Sea.",
   "In last week's vote, 18 of our 30 classmates chose a longer lunch.", "The bridge in our town was built in 1932."];
 const OPINIONS = ["Pizza is the best food.", "Cats are more fun than dogs.", "Blue is the prettiest colour.", "That movie was boring.",
-  "Summer is the nicest season.", "Rainy days are gloomy.", "Maths is the most interesting subject.", "The new playground looks amazing.",
+  "Summer is the nicest season.", "Rainy days are gloomy.", "Math is the most interesting subject.", "The new playground looks amazing.",
   "Homework should be banned.", "Everyone should learn to play the drums.", "The museum's new wing is a waste of money.", "Electric scooters are the coolest way to travel."];
 G["sk.factOpinion"] = {
   lesson: "A **fact** is a statement that can be **checked** and proved true or false: by measuring, counting, or looking it up in a reliable source. \"Spiders have eight legs\" is a fact.\n\nAn **opinion** tells what someone **thinks, feels or believes**. People can disagree, and there is no way to prove it. \"Spiders are creepy\" is an opinion.\n\nClue words for opinions include best, worst, beautiful, boring, should, amazing and nicest. But be careful: a fact can be about a number or date that you have not checked yet; it is still a fact if it *could* be checked.",
@@ -1144,7 +1144,7 @@ export const BANKS = {
     ["Why is it good when a source lists where its facts came from?", "You can check the facts yourself", ["It means it copied everything", "It must be fiction", "It means it is a game"], "Listed sources let you verify claims."],
   ] },
   mindset: { cat: "sel", lesson: "A **growth mindset** is the belief that abilities grow with effort, good strategies and help from others. A **fixed mindset** believes you are simply \"good\" or \"bad\" at something.\n\nThe little word **yet** changes everything: \"I can't do fractions *yet*.\"\n\nMistakes are information: they show you what to practise next. Praise that notices effort and strategies helps people keep growing.", tip: "Growth mindset thoughts include effort, strategies, learning from mistakes and the word yet.", items: [
-    ["Which is a growth mindset thought?", "I can't do this yet, but practice will help.", ["I'm just bad at maths.", "Smart people never make mistakes.", "If it's hard, I should stop."], "It expects improvement through practice."],
+    ["Which is a growth mindset thought?", "I can't do this yet, but practice will help.", ["I'm just bad at math.", "Smart people never make mistakes.", "If it's hard, I should stop."], "It expects improvement through practice."],
     ["You got a low quiz score. Which reaction shows a growth mindset?", "Look at what I missed and practise those parts", ["Hide the quiz", "Decide I'll never be good at it", "Blame the pencil"], "It uses the mistakes to improve."],
     ["What does adding \"yet\" to \"I can't swim\" show?", "You are still learning", ["You never will", "Nothing, it's just longer", "Swimming is boring"], "Yet means the skill is on its way."],
     ["Your friend draws really well. A growth mindset thought is...", "I wonder how they practise; I could learn from them.", ["They were born with it, so I can't.", "Drawing is useless.", "I should stop drawing."], "Others' success can teach you strategies."],

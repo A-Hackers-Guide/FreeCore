@@ -1,5 +1,5 @@
 // FreeArithmetic: Art & music subject (area "arts"). Generator prefix "art.", skill ids "art-".
-// Parts: music.js (reading music & theory), color.js (colour, design, proportion, film maths),
+// Parts: music.js (reading music & theory), color.js (colour, design, proportion, film math),
 // banks.js (original factual banks: art history, composers, instruments, drama, dance, film),
 // visuals.js (custom SVG visuals arts-staff / arts-rhythm / arts-keyboard / arts-wheel / arts-swatch).
 import { GENERATORS as MUSIC } from "./music.js";

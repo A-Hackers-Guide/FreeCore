@@ -2,7 +2,7 @@
 // Run from the app folder:  node --test tests/cs-more.test.mjs
 // Every answer is recomputed independently from problem.data: programs are re-run by a separate
 // interpreter, regexes with the JavaScript RegExp engine, spanning trees with Prim's algorithm,
-// schedules / caches / page tables by fresh simulations, ciphers with BigInt-free bit maths, etc.
+// schedules / caches / page tables by fresh simulations, ciphers with BigInt-free bit math, etc.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SUBJECT, SKILLS as ALL_SKILLS, GENERATORS as ALL_GENS, VISUALS } from "../subjects/cs/index.js";

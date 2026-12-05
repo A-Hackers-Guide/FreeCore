@@ -1,6 +1,6 @@
 // Renders one Problem and the right answer input for its answer kind:
 // big choice tiles, select-all, tap-to-order, < = > buttons, or a text box with an
-// on-screen keypad (digits, fractions, algebra, time...) and a live maths preview.
+// on-screen keypad (digits, fractions, algebra, time...) and a live math preview.
 //   const qv = questionView(problem, { onSubmit, area, category, compact })
 //   qv.el, qv.value(), qv.focus(), qv.lock(), qv.clear(), qv.setValue(v)
 import { h, icon, device } from "../../core/core.js";
@@ -9,6 +9,7 @@ import { renderVisual } from "../engine/visual.js";
 import { exprToTex } from "../engine/check.js";
 import { setting } from "./store.js";
 import { canListen, listen, spokenToAnswer, sayMarkup, canSpeak, VOICE_NOTE } from "./fx.js";
+import { answerBoxEnter } from "./enterkey.js";
 
 const ACCENTS = {
   spanish: "á é í ó ú ñ ü ¿ ¡", french: "é è ê à â ç î ô û ë ï œ", german: "ä ö ü ß", italian: "à è é ì ò ù",
@@ -119,7 +120,9 @@ export function questionView(p, { onSubmit, area, category, compact = false, aut
       type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false", enterkeyhint: "done",
       inputmode: kp === "num" || kp === "frac" || kp === "money" || kp === "time" ? (device.touch && setting("keypad") !== "system" ? "none" : "decimal") : (isMath && device.touch && setting("keypad") !== "system" ? "none" : "text"),
       "aria-label": "Your answer", placeholder: placeholderFor(a, kp),
-      onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } },
+      // Once answered (read-only) Enter is left to the session ("Got it" / "Next");
+      // an IME's Enter confirms its candidate; a held key's repeat never submits.
+      onkeydown: (e) => { const act = answerBoxEnter(e, input.readOnly); if (act === "pass") return; e.preventDefault(); if (act === "submit") submit(); },
       oninput: () => preview(),
     });
     const prev = h("div.qv-preview", { "aria-live": "polite" });

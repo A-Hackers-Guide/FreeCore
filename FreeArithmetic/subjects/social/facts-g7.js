@@ -52,7 +52,7 @@ Which Spanish conquistador defeated the Aztec Empire in 1521? || Hernán Cortés
 Which conquistador led the Spanish conquest of the Inca Empire beginning in 1532? || Francisco Pizarro || Hernán Cortés|Juan Ponce de León|Vasco da Gama|Amerigo Vespucci || Pizarro captured the Inca ruler Atahualpa.
 The famous Inca site high in the Andes, brought to world attention in 1911, is... || Machu Picchu || Chichén Itzá|Teotihuacan|Tikal|Cahokia || It was built in the 1400s.
 Besides warfare, what caused huge numbers of deaths among Indigenous peoples after Europeans arrived? || diseases such as smallpox || volcanoes|floods|earthquakes|meteors || Indigenous peoples had no immunity to these diseases.
-The Maya were one of the first peoples to use a symbol for... || zero || the wheel|the printing press|iron tools|gunpowder || Zero was vital to their calendar maths.`));
+The Maya were one of the first peoples to use a symbol for... || zero || the wheel|the printing press|iron tools|gunpowder || Zero was vital to their calendar math.`));
 
 add(F("medieval", "The medieval world",
   "The **Middle Ages** in Europe lasted roughly from the fall of Rome (476) to about 1500. Under **feudalism**, kings granted land to lords, lords granted land to **knights** for military service, and **serfs** worked the land. In 800 the Pope crowned **Charlemagne** emperor. In 1066 William of Normandy conquered England at **Hastings**, and in 1215 English barons forced King John to accept the **Magna Carta**.\n\nThe **Crusades** began in 1096. The **Black Death** killed about a third of Europe's people in the mid-1300s.\n\nElsewhere, the **Islamic Golden Age** made Baghdad a centre of learning; **Genghis Khan** founded the Mongol Empire in 1206; **Mansa Musa** of Mali made a famous pilgrimage in 1324; Japan had **samurai**; and the Ottomans captured **Constantinople** in 1453.",
@@ -67,7 +67,7 @@ In feudal Japan, warriors who served lords (daimyo) were... || samurai || knight
 Which Frankish king was crowned emperor by the Pope in 800 CE? || Charlemagne || William the Conqueror|Clovis|Otto I|Justinian || He ruled much of western Europe.
 The religious wars in which European Christians sought control of Jerusalem, beginning in 1096, are called the... || Crusades || Hundred Years' War|Wars of the Roses|Punic Wars|Thirty Years' War || There were several crusades over two centuries.
 Which ruler of the Mali Empire became famous for his wealthy pilgrimage to Mecca in 1324? || Mansa Musa || Sundiata|Genghis Khan|Saladin|Charlemagne || He gave away so much gold that prices in Cairo dropped.
-During the Islamic Golden Age, scholars in Baghdad's House of Wisdom... || translated and expanded knowledge in maths, science and medicine || invented the printing press|built the pyramids|reached the Americas|wrote the Magna Carta || Algebra gets its name from an Arabic book title.
+During the Islamic Golden Age, scholars in Baghdad's House of Wisdom... || translated and expanded knowledge in math, science and medicine || invented the printing press|built the pyramids|reached the Americas|wrote the Magna Carta || Algebra gets its name from an Arabic book title.
 The city of Constantinople fell to which empire in 1453? || the Ottoman Empire || the Mongol Empire|the Roman Empire|the Mali Empire|the Holy Roman Empire || It became Istanbul, the Ottoman capital.`));
 
 add(F("renaissance", "Renaissance and Reformation",

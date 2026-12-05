@@ -1,4 +1,4 @@
-// Maths: the generator modules in gen/ (their skills use `subject` = a maths strand,
+// Math: the generator modules in gen/ (their skills use `subject` = a math strand,
 // which becomes the category here).
 import * as early from "../../gen/early.js";
 import * as elem from "../../gen/elem.js";
@@ -11,7 +11,7 @@ import * as college from "../../gen/college.js";
 import { SUBJECTS } from "../../engine/contract.js";
 
 const MODS = [early, elem, middle, algebra, geometry, advanced, misc, college];
-export const SUBJECT = { id: "math", name: "Maths", categories: SUBJECTS.map((s) => ({ id: s.id, name: s.name })) };
+export const SUBJECT = { id: "math", name: "Math", categories: SUBJECTS.map((s) => ({ id: s.id, name: s.name })) };
 export const GENERATORS = Object.assign({}, ...MODS.map((m) => m.GENERATORS));
 export const SKILLS = MODS.flatMap((m) => m.SKILLS.map((s) => ({ ...s, category: s.category || s.subject })));
 export const VISUALS = {};

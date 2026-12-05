@@ -1,7 +1,7 @@
 // Tests for subjects/study/more.js (extra study-skills content), the study glossary and the ELA glossary.
 //   node --test tests/study-more.test.mjs
 // Every answer is recomputed independently from problem.data with code written separately here
-// (own alphabet comparison, own calendar maths, brute-force logic models, brute-force subset search...).
+// (own alphabet comparison, own calendar math, brute-force logic models, brute-force subset search...).
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as MORE from "../subjects/study/more.js";

@@ -100,7 +100,7 @@ export const BANKS2 = {
     ["What is a filter bubble?", "When apps show you only things you already agree with", ["A bubble made by a soap app", "A water filter", "A type of password"], "Recommendation systems can narrow what you see, so seek out different views."],
     ["What should you do if you are not sure whether a website is trustworthy?", "Check who made it, when it was updated and what other sources say", ["Trust it if it looks colourful", "Enter your password to find out", "Assume all .com sites are true"], "Evaluating sources is a key digital literacy skill."],
     ["Which helps make websites accessible to people who are blind?", "Text descriptions for images (alt text)", ["Tiny grey text", "Flashing colours", "Pictures with no words"], "Screen readers read alt text aloud."],
-    ["What is the digital divide?", "The gap between people who have access to technology and the internet and those who do not", ["The line down the middle of a screen", "A broken cable", "A maths topic about fractions"], "Cost, location and skills can all limit access."],
+    ["What is the digital divide?", "The gap between people who have access to technology and the internet and those who do not", ["The line down the middle of a screen", "A broken cable", "A math topic about fractions"], "Cost, location and skills can all limit access."],
   ],
   aiml: [
     ["What is artificial intelligence (AI)?", "Computer systems that do tasks that usually need human intelligence", ["A robot that is always alive", "Any calculator", "A kind of keyboard"], "Recognising speech, translating and recommending are examples."],

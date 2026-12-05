@@ -1,4 +1,4 @@
-// Hand-written maths lessons. See engine/curriculum.js (UNIT_LESSONS / SKILL_LESSONS).
+// Hand-written math lessons. See engine/curriculum.js (UNIT_LESSONS / SKILL_LESSONS).
 // Lessons are written with String.raw so TeX backslashes stay single; a literal dollar sign is \$.
 const r = String.raw;
 
@@ -478,7 +478,7 @@ A **number pattern** follows a rule, like "add 5" or "subtract 10". Find the rul
 # Tip
 Check the rule on every pair, not just the first two numbers.`,
   "2|mental": r`# Big idea
-Mental maths means working in your head using friendly numbers. We double and halve, add numbers near a ten or hundred, and find what makes 100.
+Mental math means working in your head using friendly numbers. We double and halve, add numbers near a ten or hundred, and find what makes 100.
 
 # Key words
 - **Double**: add a number to itself.
@@ -612,7 +612,7 @@ Solve $7 \times \blank = 56$.
 # Tip
 In a table, test your rule on **every** row before you use it.`,
   "3|mental": r`# Big idea
-Quick recall of all multiplication facts up to $12 \times 12$ and the matching division facts makes later maths much easier. We also learn shortcuts: subtracting by **compensation** and finding what makes 1000.
+Quick recall of all multiplication facts up to $12 \times 12$ and the matching division facts makes later math much easier. We also learn shortcuts: subtracting by **compensation** and finding what makes 1000.
 
 # Key words
 - **Fact fluency**: knowing a fact quickly without counting.

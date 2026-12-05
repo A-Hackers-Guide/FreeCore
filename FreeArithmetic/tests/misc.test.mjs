@@ -592,8 +592,8 @@ function shapeCheck(p, skill, level) {
     if (typeof t === "string" && !t.startsWith("{")) {
       const dollars = (t.replace(/\\\$/g, "").match(/\$/g) || []).length;
       assert.equal(dollars % 2, 0, `${where}: unbalanced $ in: ${t}`);
-      // a newline inside maths means "\n..." (e.g. \neg, \ne) was eaten as an escape
-      t.replace(/\\\$/g, "").split("$").forEach((seg, i) => { if (i % 2) assert.ok(!seg.includes("\n"), `${where}: newline inside maths: ${seg}`); });
+      // a newline inside math means "\n..." (e.g. \neg, \ne) was eaten as an escape
+      t.replace(/\\\$/g, "").split("$").forEach((seg, i) => { if (i % 2) assert.ok(!seg.includes("\n"), `${where}: newline inside math: ${seg}`); });
     }
   }
   const nums = [];

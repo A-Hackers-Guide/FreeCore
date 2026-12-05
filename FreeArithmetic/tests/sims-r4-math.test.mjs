@@ -1,4 +1,4 @@
-// Tests for the round-4 maths labs in sims/ (fraction-line, transformations, stats-plotter, ten-frames).
+// Tests for the round-4 math labs in sims/ (fraction-line, transformations, stats-plotter, ten-frames).
 // Run from the app folder:  node --test tests/sims-r4-math.test.mjs
 // Part 1: module shape and quizzes. Part 2: each pure model against independently computed facts.
 // Part 3: challenges are false at the start and reachable through the model's own pure actions.
@@ -42,7 +42,7 @@ for (const id of IDS) {
     assert.ok(!/ixl|khan|desmos|phet/i.test(sim.lesson + sim.desc + sim.title), "no product names");
     assert.equal(sim.area, "math");
     assert.equal(sim.category, CAT[id]);
-    assert.ok(MATH_CATS.has(sim.category), "category is a maths strand");
+    assert.ok(MATH_CATS.has(sim.category), "category is a math strand");
     assert.ok(sim.grades.length && sim.grades.every((g) => GRADE_IDS.has(g)) && new Set(sim.grades).size === sim.grades.length, "grades");
     assert.ok(Array.isArray(sim.topics) && sim.topics.length >= 3 && sim.topics.every((t) => t === t.toLowerCase() && t.trim()) && new Set(sim.topics).size === sim.topics.length, "topics");
     assert.equal(typeof sim.mount, "function"); assert.equal(typeof sim.quiz, "function");

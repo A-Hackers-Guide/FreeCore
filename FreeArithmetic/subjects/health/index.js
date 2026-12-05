@@ -484,7 +484,7 @@ G["hl.heart"] = {
 
 /* ============================================================ BMI */
 G["hl.bmi"] = {
-  lesson: "**Body mass index (BMI)** is a simple ratio of mass to height:\n\n**BMI = mass (kg) ÷ height (m)²**, or in US units, **BMI = 703 × weight (lb) ÷ height (in)²**.\n\nExample: an adult with mass 70 kg and height 1.75 m: $1.75^2 = 3.0625$ and $70 \\div 3.0625 \\approx 22.9$.\n\nBMI is a **screening** number. It can't tell muscle from fat, says nothing about fitness or habits, and for anyone under 20 it is read against age-and-sex growth charts. Only a health professional, looking at the whole person, should interpret it. Here we practise it as a maths formula.",
+  lesson: "**Body mass index (BMI)** is a simple ratio of mass to height:\n\n**BMI = mass (kg) ÷ height (m)²**, or in US units, **BMI = 703 × weight (lb) ÷ height (in)²**.\n\nExample: an adult with mass 70 kg and height 1.75 m: $1.75^2 = 3.0625$ and $70 \\div 3.0625 \\approx 22.9$.\n\nBMI is a **screening** number. It can't tell muscle from fat, says nothing about fitness or habits, and for anyone under 20 it is read against age-and-sex growth charts. Only a health professional, looking at the whole person, should interpret it. Here we practise it as a math formula.",
   gen(r, level, p = {}) {
     const imperial = p.units === "imperial";
     const [name] = pick2(r);

@@ -346,7 +346,7 @@ Planning means knowing **when** things happen. We read calendars and bus timetab
 - **finish time**: start time plus how long it takes
 
 # Worked example
-You start homework at 4:00. Reading takes 15 minutes, then maths takes 30 minutes. When will you finish?
+You start homework at 4:00. Reading takes 15 minutes, then math takes 30 minutes. When will you finish?
 
 1. Add the times: 15 + 30 = 45 minutes.
 2. Count on from 4:00 by 45 minutes.
@@ -567,7 +567,7 @@ Good notes are short: key words and main ideas, not every word. Planning **time 
 - **acrostic**: a sentence whose first letters match a list you must remember
 
 # Worked example
-You start at 3:30 with three blocks: 20 minutes of reading, 25 minutes of maths, 15 minutes of spelling. When do you finish?
+You start at 3:30 with three blocks: 20 minutes of reading, 25 minutes of math, 15 minutes of spelling. When do you finish?
 
 1. Add the blocks: 20 + 25 + 15 = 60 minutes.
 2. 60 minutes is 1 hour.
@@ -743,14 +743,14 @@ A **growth mindset** is the belief that abilities grow with effort, good strateg
 
 # Key words
 - **growth mindset**: "I can improve with practice and new strategies."
-- **fixed mindset**: "I'm just not a maths person."
+- **fixed mindset**: "I'm just not a math person."
 - **strategy**: a plan or method for doing something
 - **yet**: a small word that adds hope: "I can't do it **yet**."
 
 # Worked example
-Jay says, "I failed my fractions quiz. I'm bad at maths." How could he think with a growth mindset?
+Jay says, "I failed my fractions quiz. I'm bad at math." How could he think with a growth mindset?
 
-1. Notice the fixed thought: "I'm bad at maths."
+1. Notice the fixed thought: "I'm bad at math."
 2. Look at the mistakes to see what went wrong, like adding the bottom numbers.
 3. Make a plan: "I'll practise common denominators and ask for help."
 
@@ -1361,7 +1361,7 @@ Starting is the hardest part. Once you begin, it is much easier to keep going.`,
   /* ============================== GRADE 11 ============================== */
   "11|typing": `# Big idea
 [[img:📄]]
-Typing long passages takes steady rhythm and good posture. Workload maths uses words = speed × minutes to plan how long typing will take.
+Typing long passages takes steady rhythm and good posture. Workload math uses words = speed × minutes to plan how long typing will take.
 
 # Key words
 - **passage**: a long piece of text with full punctuation

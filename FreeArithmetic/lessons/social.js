@@ -1,5 +1,5 @@
 // Hand-written social studies lessons. See engine/curriculum.js (UNIT_LESSONS / SKILL_LESSONS).
-// All text is original. No literal dollar signs (a bare "$" starts maths in the renderer).
+// All text is original. No literal dollar signs (a bare "$" starts math in the renderer).
 export const UNIT_LESSONS = {
   // ---------------------------------------------------------------- Pre-K
   "prek|community": `# Big idea
@@ -785,7 +785,7 @@ This unit builds the vocabulary of the **medieval** and **early modern** worlds,
 Medieval means "middle ages", the period between ancient Rome and the Renaissance. Placing a word in time helps you remember it.`,
 
   "7|geography": `# Big idea
-This unit uses maths to read the world: **world time zones**, map scales written as **ratios**, and **percent change** in population.
+This unit uses math to read the world: **world time zones**, map scales written as **ratios**, and **percent change** in population.
 
 # Key words
 - **Scale ratio**: such as 1:50,000, meaning 1 unit on the map equals 50,000 of the same unit on the ground.

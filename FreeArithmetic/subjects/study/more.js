@@ -605,7 +605,7 @@ G["sk.sortFilter"] = {
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const daysIn = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 const dowOf = (y, m, d) => new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-const EVENTS = ["spelling quiz", "class trip", "science fair", "book report", "music show", "maths test", "art project"];
+const EVENTS = ["spelling quiz", "class trip", "science fair", "book report", "music show", "math test", "art project"];
 const dateLab = (y, m, d) => `${MONTHS[m - 1]} ${d}`;
 G["sk.countdown"] = {
   lesson: (p = {}) => p.stage === "weekdays"
@@ -651,7 +651,7 @@ G["sk.countdown"] = {
 };
 
 /* ================================================== free-time planning */
-const ACTS = ["read a chapter", "practise spelling", "tidy your desk", "walk the dog", "practise piano", "do maths homework", "water the plants", "pack your bag",
+const ACTS = ["read a chapter", "practise spelling", "tidy your desk", "walk the dog", "practise piano", "do math homework", "water the plants", "pack your bag",
   "write in your journal", "review flashcards", "help cook dinner", "stretch and exercise", "call your grandmother", "draw a comic"];
 const hm = (m) => (m < 60 ? `${m} minutes` : `${Math.floor(m / 60)} hour${m >= 120 ? "s" : ""}${m % 60 ? ` ${m % 60} minutes` : ""}`);
 G["sk.freeTime"] = {
@@ -1228,7 +1228,7 @@ export const SKILLS = [
   S("sk-11-gpa-target", "Planning for a target GPA", "11", "tests", "Grades", "sk.gpa", { stage: "need" }),
   S("sk-11-which-conclusion", "Which conclusion follows?", "11", "thinking", "Deductive reasoning", "sk.syllogism", { stage: "which", tier: 2 }),
   S("sk-11-final-exam", "Score needed on the final", "11", "tests", "Grades", "sk.testScore", { stage: "final" }),
-  S("sk-11-typing-plans", "Typing workload maths", "11", "typing", "Typing speed", "sk.typingRate", { tier: 4 }),
+  S("sk-11-typing-plans", "Typing workload math", "11", "typing", "Typing speed", "sk.typingRate", { tier: 4 }),
   S("sk-11-filter", "Data queries in tables", "11", "media", "Sorting information", "sk.sortFilter", { tier: 5 }),
   S("sk-11-timetable", "Travel planning with timetables", "11", "skills", "Timetables", "sk.timetable", { tier: 4 }),
   /* Grade 12 */

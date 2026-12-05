@@ -129,7 +129,7 @@ test("word match picks unique, grade-near glossary pairs", async () => {
   const levels = [1, 2, 3, 4, 5].map(pairsPerRound);
   assert.deepEqual(levels, [3, 4, 5, 6, 6]);
   assert.equal(glossaryArea("science"), "science");
-  assert.equal(glossaryArea("languages"), "math", "areas without a glossary fall back to maths");
+  assert.equal(glossaryArea("languages"), "math", "areas without a glossary fall back to math");
   assert.equal(glossaryArea(undefined), "math");
   assert.equal(gradeIdx("prek"), 0);
   assert.equal(gradeIdx("college"), GRADES.length - 1);

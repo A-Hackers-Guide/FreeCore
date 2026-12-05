@@ -373,7 +373,7 @@ const SENTENCES = {
     ["Wir wohnen in Berlin.", "We live in Berlin."], ["Die Katze ist schwarz.", "The cat is black."], ["Ich trinke gern Kakao.", "I like drinking hot chocolate.", ["Kakao trinke ich gern."]],
     ["Meine Schwester ist zehn Jahre alt.", "My sister is ten years old."], ["Die Kinder spielen im Park.", "The children are playing in the park.", ["Im Park spielen die Kinder."]],
     ["Mein Vater arbeitet im Krankenhaus.", "My father works in the hospital.", ["Im Krankenhaus arbeitet mein Vater."]], ["Das Buch liegt auf dem Tisch.", "The book is lying on the table.", ["Auf dem Tisch liegt das Buch."]],
-    ["Heute spielen wir Fußball.", "Today we are playing football.", ["Wir spielen heute Fußball."]], ["Am Montag habe ich Mathe.", "On Monday I have maths.", ["Ich habe am Montag Mathe."]],
+    ["Heute spielen wir Fußball.", "Today we are playing football.", ["Wir spielen heute Fußball."]], ["Am Montag habe ich Mathe.", "On Monday I have math.", ["Ich habe am Montag Mathe."]],
     ["Wo wohnst du?", "Where do you live?"], ["Hast du Geschwister?", "Do you have brothers and sisters?"], ["Ich spreche ein bisschen Deutsch.", "I speak a little German."],
   ],
   advanced: [

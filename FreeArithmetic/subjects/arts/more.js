@@ -1,8 +1,8 @@
 // Art & music expansion (prefix "art."): extra procedural generators for every grade.
 // Early years: beats, colour/shape spotting, sound patterns, rainbow order, word rhythms.
-// Elementary/middle: stage grid, rhythm counting, bar lines, tempo maths, radial design, paint ratios.
+// Elementary/middle: stage grid, rhythm counting, bar lines, tempo math, radial design, paint ratios.
 // High school/college: key signatures, scale degrees, pentatonic and other scales, chord tones,
-// compound intervals, transposing instruments, figured bass, harmonics, exposure stops, hue maths.
+// compound intervals, transposing instruments, figured bass, harmonics, exposure stops, hue math.
 // All pitch work is done from letters + semitones so every spelling is theoretically correct.
 import { L, cap, mc, orderQ, nCh, mod, ORDN, fmt, roundTo } from "./lib.js";
 
@@ -1176,7 +1176,7 @@ const HUE_NAMES = { 0: "red", 60: "yellow", 120: "green", 180: "cyan", 240: "blu
 G["art.hueMath"] = {
   lesson: "Screens and design apps describe colour with **HSL**: hue, saturation, lightness. **Hue** is an angle around a colour wheel from 0° to 360°.\n\n" +
     "On this light-based wheel: **red 0°, yellow 60°, green 120°, cyan 180°, blue 240°, magenta 300°**, then back to red at 360°. (Note: this RGB wheel differs from the painter's red-yellow-blue wheel, where blue's complement is orange. Here blue's complement is yellow.)\n\n" +
-    "Colour schemes become simple angle maths (always wrap past 360° by subtracting 360):\n\n" +
+    "Colour schemes become simple angle math (always wrap past 360° by subtracting 360):\n\n" +
     "**Complementary**: h + 180°. **Triadic**: h + 120° and h + 240°. **Analogous**: h − 30° and h + 30°. **Split-complementary**: h + 150° and h + 210°. **Square (tetradic)**: h + 90°, h + 180°, h + 270°.",
   gen(r, level, p = {}) {
     const modes = p.adv ? L(level, [["split", "triad"], ["split", "square"], ["split", "square", "analog"], ["square", "split", "triad"], ["split", "square", "triad", "analog"]])
@@ -1481,7 +1481,7 @@ export const SKILLS = [
 
   /* ---------- Grade 9 ---------- */
   S("art-9-harmonics", "Harmonics and overtones", "9", "theory", "Sound and pitch", "art.harmonics", { modes: ["harmonic", "which"] }, "MU:Cn11.0"),
-  S("art-9-sight-size", "Perspective size maths", "9", "visual", "Perspective", "art.sightSize", { modes: ["size"] }, "VA:Cr2.1"),
+  S("art-9-sight-size", "Perspective size math", "9", "visual", "Perspective", "art.sightSize", { modes: ["size"] }, "VA:Cr2.1"),
   S("art-9-all-triads", "Chord tones of all triads", "9", "theory", "Chords", "art.chordTones", {}, "MU:Pr4.2", { }),
   S("art-9-stops", "Exposure stops", "9", "visual", "Photography", "art.exposure", { modes: ["stops", "light"] }, "MA:Cr2.1"),
   S("art-9-minor-keysig", "Sharps and flats in minor keys", "9", "theory", "Key signatures", "art.keyAcc", { mode: "listMinor" }, "MU:Pr4.2"),
@@ -1513,7 +1513,7 @@ export const SKILLS = [
   S("art-12-transposed-keys", "Transposed key signatures", "12", "instruments", "Transposition", "art.transposeInstr", { keys: true }, "MU:Pr4.2"),
   S("art-12-figured-sevenths", "Figured bass for seventh chords", "12", "theory", "Harmony", "art.figured", { sevenths: true }, "MU:Pr4.2"),
   S("art-12-build-compound", "Build compound intervals", "12", "theory", "Intervals", "art.compoundInterval", { build: true }, "MU:Pr4.2"),
-  S("art-12-sight-distance", "Perspective distance maths", "12", "visual", "Perspective", "art.sightSize", { modes: ["size", "distance"] }, "VA:Cr2.1"),
+  S("art-12-sight-distance", "Perspective distance math", "12", "visual", "Perspective", "art.sightSize", { modes: ["size", "distance"] }, "VA:Cr2.1"),
   S("art-12-scale-id", "Identify the scale type", "12", "theory", "Scales", "art.scaleId", {}, "MU:Re7.2"),
   S("art-12-delay", "Delay times in milliseconds", "12", "rhythm", "Tempo", "art.tempoMath", { modes: ["ms"] }, "MA:Cr2.1"),
   S("art-12-series", "The harmonic series", "12", "theory", "Sound and pitch", "art.harmonics", { modes: ["series"] }, "MU:Cn11.0"),

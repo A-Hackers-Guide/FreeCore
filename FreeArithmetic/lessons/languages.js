@@ -1,5 +1,5 @@
 // Hand-written world languages lessons. See engine/curriculum.js (UNIT_LESSONS / SKILL_LESSONS).
-// All text is original. No literal dollar signs (a bare "$" starts maths in the renderer).
+// All text is original. No literal dollar signs (a bare "$" starts math in the renderer).
 export const UNIT_LESSONS = {
   // ---------------------------------------------------------------- prek
   "prek|spanish": `# Big idea

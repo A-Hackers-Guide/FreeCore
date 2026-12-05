@@ -139,7 +139,7 @@ test("expression parser basics", () => {
   assert.throws(() => evalStr("2+"));
 });
 
-test("renderer: maths, markup, speech and plain text", () => {
+test("renderer: math, markup, speech and plain text", () => {
   const h = tex("\\frac{3}{4} + x^{2} - \\sqrt{2}");
   assert.match(h, /m-frac/); assert.match(h, /<sup>/); assert.match(h, /m-sqrt/);
   assert.match(h, /aria-label="3 over 4 plus x squared minus the square root of 2"/);

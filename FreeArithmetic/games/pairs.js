@@ -12,7 +12,7 @@ const GI = Object.fromEntries(GRADES.map((g, i) => [g.id, i]));
 export const gradeIdx = (id) => (id != null && GI[String(id)] != null ? GI[String(id)] : GI["3"]);
 const low = (s) => String(s).toLowerCase().trim();
 
-// Small built-in maths list, used only if a glossary file can't be loaded.
+// Small built-in math list, used only if a glossary file can't be loaded.
 export const FALLBACK = [
   { term: "sum", def: "the answer you get when you add numbers together", grade: "1", cat: "operations" },
   { term: "difference", def: "the answer you get when you take one number away from another", grade: "1", cat: "operations" },
@@ -98,7 +98,7 @@ const game = {
     let alive = true;
     import(new URL(`../subjects/${scope.area}/glossary.js`, import.meta.url).href)
       .then((m) => { if (Array.isArray(m.GLOSSARY) && m.GLOSSARY.length >= 6) gloss = m.GLOSSARY; })
-      .catch((e) => console.warn("Word Match: glossary not available, using maths words", e))
+      .catch((e) => console.warn("Word Match: glossary not available, using math words", e))
       .finally(() => { if (!alive) return; ready = true; head.textContent = "Ready!"; if (started) newRound(); });
 
     function newRound() {

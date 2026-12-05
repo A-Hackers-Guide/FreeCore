@@ -25,7 +25,7 @@ const sigTol = (x, n) => (x === 0 ? 1e-9 : 10 ** (Math.floor(Math.log10(Math.abs
 const deg = (d) => (d * Math.PI) / 180;
 const rad2deg = (x) => (x * 180) / Math.PI;
 const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
-const u = (s) => `\\text{ ${s}}`; // unit inside maths
+const u = (s) => `\\text{ ${s}}`; // unit inside math
 
 // Multiple choice from string labels (markup). Correct label appears exactly once.
 function mc(r, { q, correct, wrongs, n = 4, hints, steps, data = {}, fixed = false, ...extra }) {

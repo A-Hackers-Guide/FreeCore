@@ -1,6 +1,6 @@
 // Hand-written money & life skills lessons. See engine/curriculum.js (UNIT_LESSONS / SKILL_LESSONS).
 // All text is original and educational only (no personal financial advice, no brands).
-// Literal dollar signs are escaped (a bare "$" starts maths in the renderer).
+// Literal dollar signs are escaped (a bare "$" starts math in the renderer).
 export const UNIT_LESSONS = {
   // ---------------------------------------------------------------- Pre-K
   "prek|basics": `# Big idea

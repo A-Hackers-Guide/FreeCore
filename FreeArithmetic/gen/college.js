@@ -1,5 +1,5 @@
-// FreeArithmetic: college maths ("co."): Calculus II & III, linear algebra, differential
-// equations, statistics, discrete maths & number theory, plus maths vocabulary skills.
+// FreeArithmetic: college math ("co."): Calculus II & III, linear algebra, differential
+// equations, statistics, discrete math & number theory, plus math vocabulary skills.
 // Pure procedural generators (no DOM). See engine/contract.js for the module format.
 // Problems are built backwards (choose roots / eigenvalues / answers first) so they stay clean.
 import { gcd, lcm, frac, fAdd, fSub, fMul, fDiv, fNeg, fAbs, fEq, fVal, fStr, fTex, fmt, roundTo, factorial, nCr, nPr, isPrime } from "../engine/num.js";
@@ -3215,14 +3215,14 @@ export const SKILLS = [
   nt("co-nt-fermat-euler", "Fermat and Euler theorems", "Number theory", "co.fermatPow", ["modular exponent", "totient"]),
   nt("co-nt-rsa", "RSA encryption", "Cryptography", "co.rsa", ["public key", "private key"]),
 
-  { id: "co-vocab-prek-k", name: "Maths words: pre-K and kindergarten", grade: "k", subject: "counting", topic: "Maths vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "prek", to: "k" }, keywords: ["vocabulary", "glossary"] },
-  { id: "co-vocab-1-2", name: "Maths words: grades 1 and 2", grade: "2", subject: "number", topic: "Maths vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "1", to: "2" }, keywords: ["vocabulary", "glossary"] },
-  { id: "co-vocab-3-4", name: "Maths words: grades 3 and 4", grade: "4", subject: "number", topic: "Maths vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "3", to: "4" }, keywords: ["vocabulary", "glossary"] },
-  { id: "co-vocab-5-6", name: "Maths words: grades 5 and 6", grade: "6", subject: "number", topic: "Maths vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "5", to: "6" }, keywords: ["vocabulary", "glossary"] },
-  { id: "co-vocab-7-8", name: "Maths words: grades 7 and 8", grade: "8", subject: "algebra", topic: "Maths vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "7", to: "8" }, keywords: ["vocabulary", "glossary"] },
-  { id: "co-vocab-9-10", name: "Maths words: grades 9 and 10", grade: "10", subject: "algebra", topic: "Maths vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "9", to: "10" }, keywords: ["vocabulary", "glossary"] },
-  { id: "co-vocab-11-12", name: "Maths words: grades 11 and 12", grade: "12", subject: "trig", topic: "Maths vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "11", to: "12" }, keywords: ["vocabulary", "glossary"] },
-  { id: "co-vocab-college", name: "Maths words: college", grade: "college", subject: "calculus", topic: "Maths vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "college", to: "college" }, keywords: ["vocabulary", "glossary"] },
+  { id: "co-vocab-prek-k", name: "Math words: pre-K and kindergarten", grade: "k", subject: "counting", topic: "Math vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "prek", to: "k" }, keywords: ["vocabulary", "glossary"] },
+  { id: "co-vocab-1-2", name: "Math words: grades 1 and 2", grade: "2", subject: "number", topic: "Math vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "1", to: "2" }, keywords: ["vocabulary", "glossary"] },
+  { id: "co-vocab-3-4", name: "Math words: grades 3 and 4", grade: "4", subject: "number", topic: "Math vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "3", to: "4" }, keywords: ["vocabulary", "glossary"] },
+  { id: "co-vocab-5-6", name: "Math words: grades 5 and 6", grade: "6", subject: "number", topic: "Math vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "5", to: "6" }, keywords: ["vocabulary", "glossary"] },
+  { id: "co-vocab-7-8", name: "Math words: grades 7 and 8", grade: "8", subject: "algebra", topic: "Math vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "7", to: "8" }, keywords: ["vocabulary", "glossary"] },
+  { id: "co-vocab-9-10", name: "Math words: grades 9 and 10", grade: "10", subject: "algebra", topic: "Math vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "9", to: "10" }, keywords: ["vocabulary", "glossary"] },
+  { id: "co-vocab-11-12", name: "Math words: grades 11 and 12", grade: "12", subject: "trig", topic: "Math vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "11", to: "12" }, keywords: ["vocabulary", "glossary"] },
+  { id: "co-vocab-college", name: "Math words: college", grade: "college", subject: "calculus", topic: "Math vocabulary", std: "VOCAB.MATH", gen: "co.vocab", params: { from: "college", to: "college" }, keywords: ["vocabulary", "glossary"] },
 ];
 
 export const GENERATORS = { ...G, "co.vocab": vocabGen(GLOSSARY) };

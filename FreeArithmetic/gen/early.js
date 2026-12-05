@@ -875,7 +875,7 @@ G["e.subFacts"] = {
 G["e.makeTen"] = {
   lesson: (p = {}) => (p.mode === "bridge"
     ? "**Making a ten** turns a hard fact into an easy one. Ten is a friendly number: 10 + 4 is simply 14.\n\nFor 8 + 5: 8 needs 2 more to make 10. Split 5 into 2 and 3. Then $8 + 2 = 10$ and $10 + 3 = 13$.\n\nThe same trick works for bigger numbers: for 47 + 5, use 3 of the 5 to reach 50, then add the 2 left: 52."
-    : "Pairs of numbers that add up to 10 are **partners of ten**: 1 and 9, 2 and 8, 3 and 7, 4 and 6, 5 and 5.\n\nA ten-frame shows them well: the filled boxes and the empty boxes always make 10 together.\n\nKnowing these pairs by heart helps with lots of other maths, like finding how much more is needed to reach 20, 30 or 50."),
+    : "Pairs of numbers that add up to 10 are **partners of ten**: 1 and 9, 2 and 8, 3 and 7, 4 and 6, 5 and 5.\n\nA ten-frame shows them well: the filled boxes and the empty boxes always make 10 together.\n\nKnowing these pairs by heart helps with lots of other math, like finding how much more is needed to reach 20, 30 or 50."),
   gen(r, level, p = {}) {
     if (p.mode === "bridge") {
       const a1 = r.pick(L(level, [[9], [8, 9], [7, 8, 9], [6, 7, 8, 9], [6, 7, 8, 9]]));
@@ -1720,8 +1720,8 @@ export const SKILLS = [
   S("g1-before-after-120", "Before, after and between (to 120)", "1", "number", "Before, after, between", "e.beforeAfter", { max: 120, kind: "mixed" }, { std: "1.NBT.A.1" }),
   S("g1-tens-ones", "Tens and ones", "1", "number", "Place value", "e.placeValue", { mode: "tensOnes" }, { std: "1.NBT.B.2" }),
   S("g1-compare-100", "Compare two-digit numbers", "1", "number", "Comparing numbers", "e.compareNum", { max: 100, mode: "symbol" }, { std: "1.NBT.B.3", keywords: ["greater than", "less than"] }),
-  S("g1-ten-more-less", "10 more, 10 less", "1", "number", "Mental maths with tens", "e.tens", { mode: "moreLess", ds: [10], max: 100 }, { std: "1.NBT.C.5" }),
-  S("g1-tens-add-sub", "Add and subtract tens", "1", "operations", "Mental maths with tens", "e.tens", { mode: "multiples" }, { std: "1.NBT.C.6" }),
+  S("g1-ten-more-less", "10 more, 10 less", "1", "number", "Mental math with tens", "e.tens", { mode: "moreLess", ds: [10], max: 100 }, { std: "1.NBT.C.5" }),
+  S("g1-tens-add-sub", "Add and subtract tens", "1", "operations", "Mental math with tens", "e.tens", { mode: "multiples" }, { std: "1.NBT.C.6" }),
   S("g1-add-10", "Addition facts to 10", "1", "operations", "Addition facts", "e.addFacts", { max: 10, form: "plain" }, { std: "1.OA.C.6", fact: true }),
   S("g1-sub-10", "Subtraction facts to 10", "1", "operations", "Subtraction facts", "e.subFacts", { max: 10, form: "plain" }, { std: "1.OA.C.6", fact: true }),
   S("g1-add-20", "Addition facts to 20", "1", "operations", "Addition facts", "e.addFacts", { max: 20, form: "plain" }, { std: "1.OA.C.6", fact: true }),
@@ -1763,7 +1763,7 @@ export const SKILLS = [
   S("g2-skip-5", "Count by 5s to 1000", "2", "counting", "Skip counting", "e.skipCount", { by: 5, max: 1000 }, { std: "2.NBT.A.2", fact: true }),
   S("g2-skip-10", "Count by 10s from any number", "2", "counting", "Skip counting", "e.skipCount", { by: 10, max: 1000, any: true }, { std: "2.NBT.A.2", fact: true }),
   S("g2-skip-100", "Count by 100s", "2", "counting", "Skip counting", "e.skipCount", { by: 100, max: 1000 }, { std: "2.NBT.A.2", fact: true }),
-  S("g2-10-100-more-less", "10 or 100 more or less", "2", "number", "Mental maths with tens", "e.tens", { mode: "moreLess", ds: [10, 100], max: 1000 }, { std: "2.NBT.B.8" }),
+  S("g2-10-100-more-less", "10 or 100 more or less", "2", "number", "Mental math with tens", "e.tens", { mode: "moreLess", ds: [10, 100], max: 1000 }, { std: "2.NBT.B.8" }),
   S("g2-add-20-all", "Addition within 20: all forms", "2", "operations", "Addition facts", "e.addFacts", { max: 20, form: "mixed" }, { std: "2.OA.B.2" }),
   S("g2-sub-20-all", "Subtraction within 20: all forms", "2", "operations", "Subtraction facts", "e.subFacts", { max: 20, form: "mixed" }, { std: "2.OA.B.2" }),
   S("g2-add-2d", "Add two-digit numbers (no regrouping)", "2", "operations", "Adding within 100", "e.multiDigit", { kind: "2d2d", op: "+", regroup: "no" }, { std: "2.NBT.B.5" }),

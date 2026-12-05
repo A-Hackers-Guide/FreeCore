@@ -637,7 +637,7 @@ function checkShape(p, where) {
   checkAnswer(p.a, where);
   const text = [p.q, ...p.hints, ...p.steps, ...(p.choices || []), p.a.display || "", p.prompt || "", p.unit || ""].join("\n");
   assert.ok(!BAD.test(text), `${where}: bad text ${(text.match(/.{0,50}(NaN|undefined|\[object|Infinity).{0,30}/) || [""])[0]}`);
-  // balanced $ for maths (ignoring escaped \$)
+  // balanced $ for math (ignoring escaped \$)
   for (const s of [p.q, ...p.hints, ...p.steps]) assert.equal((s.replace(/\\\$/g, "").match(/\$/g) || []).length % 2, 0, `${where}: unbalanced $ in ${s}`);
   if (p.a.kind === "choice") {
     assert.ok(Array.isArray(p.choices) && p.choices.length >= 3 && p.choices.length <= 6, `${where}: 3-6 choices`);

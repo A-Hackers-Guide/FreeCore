@@ -60,7 +60,7 @@ const S = {
   righttri: [{ a: "3", b: "4", c: "?" }, { a: "", b: "x", c: "15", angle: { at: "A", label: "θ" } }, { a: "x", b: "10", c: "", angle: { at: "B", label: "30°" } }, {}, { a: "1", b: "100" }, { a: "$\\sqrt{3}$", b: "1", c: "2" }],
   plane: [{ xmin: -10, xmax: 10, ymin: -10, ymax: 10, grid: true, points: [{ x: 2, y: 3, label: "A" }, { x: -4, y: -1 }] },
     { xmin: -5, xmax: 5, ymin: -3, ymax: 3, grid: true, fns: ["2*cos((3)*(x-(0)*pi))+(0)"] },
-    { xmin: -5, xmax: 5, ymin: -5, ymax: 5, fns: ["1/x", "tan(x)", "sqrt(x)", "log(x)", "this is not maths ((", ""] },
+    { xmin: -5, xmax: 5, ymin: -5, ymax: 5, fns: ["1/x", "tan(x)", "sqrt(x)", "log(x)", "this is not math ((", ""] },
     { xmin: -10, xmax: 10, ymin: -10, ymax: 10, lines: [{ m: 2, b: 1 }, { x: 3 }, { m: 0, b: -2 }], shade: { m: 2, b: 1, op: ">=" } },
     { xmin: -10, xmax: 10, ymin: -10, ymax: 10, shade: { m: -0.5, b: 2, op: "<" }, segments: [[0, 0, 4, 4]], polygons: [[[0, 0], [3, 0], [0, 4]]], vectors: [[0, 0, 3, 2]] },
     { xmin: -38, xmax: 38, ymin: -6, ymax: 2, grid: true }, { xmin: 0, xmax: 10, ymin: 0, ymax: 100 }, { xmin: 5, xmax: 5, ymin: 1, ymax: 1 }, {},

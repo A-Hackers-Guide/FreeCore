@@ -14,7 +14,7 @@ const SEEDS = 200;
 const ANSWER_KINDS = new Set(["num", "frac", "money", "expr", "eq", "set", "list", "tuple", "choice", "text", "compare", "ineq", "time", "complex", "matrix"]);
 const VISUALS = new Set(["objects", "tenframe", "dice", "fingers", "clock", "coins", "base10", "numberline", "fracbar", "fraccircle", "array", "areamodel", "grid", "shape", "shapes", "polygon", "rect", "circle", "solid", "angle", "lines", "righttri", "plane", "bars", "pictograph", "lineplot", "linegraph", "histogram", "boxplot", "scatter", "pie", "table", "tally", "spinner", "venn", "pattern", "ruler", "scale", "thermometer", "cup", "tree", "graph", "unitcircle", "vectors", "transform"]);
 
-/* ----------------------------------------------------- independent maths */
+/* ----------------------------------------------------- independent math */
 const G = (a, b) => { a = Math.abs(a); b = Math.abs(b); while (b) [a, b] = [b, a % b]; return a; };
 const Rd = (n, d) => { if (d < 0) { n = -n; d = -d; } const g = G(n, d) || 1; return [n / g, d / g]; };
 const Fadd = (a, b) => Rd(a[0] * b[1] + b[0] * a[1], a[1] * b[1]);
@@ -458,7 +458,7 @@ for (const s of SKILLS) {
           if (p.a.kind === "num") assert.ok(Number.isFinite(p.a.value), "finite");
           if (p.a.kind === "frac" && p.a.simplest !== false) assert.equal(G(p.a.n, p.a.d), 1, "lowest terms");
           if (s.fact) assert.ok(p.a.kind === "num" && Number.isInteger(p.a.value) && Math.abs(p.a.value) < 1000, "fact answers are short integers");
-          // maths
+          // math
           V[s.gen](p, p.data, s);
           if (check && answerToInput) {
             const res = check(answerToInput(p.a), p.a);

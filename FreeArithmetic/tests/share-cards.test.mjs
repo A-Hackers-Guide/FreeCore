@@ -21,7 +21,7 @@ test("practice card: Beat my score in <skill>, route to the skill with ?beat=", 
   assert.equal(c.app, "math");
   assert.equal(c.kind, "practice");
   assert.equal(c.title, "Beat my score in Multiplication facts to 10 × 10");
-  assert.equal(c.subtitle, "17 of 20 right · Maths · Grade 3");
+  assert.equal(c.subtitle, "17 of 20 right · Math · Grade 3");
   assert.equal(cleanRoute(c.route), c.route);
   const { seg, q } = parse(c.route);
   assert.deepEqual(seg, ["skill", sk.id]);
@@ -72,7 +72,7 @@ test("worksheet card: every setting in the route, read back exactly", () => {
   const pq = parse(plain.route).q;
   assert.equal(pq.sk, undefined);
   assert.equal(pq.t, undefined);
-  assert.equal(plain.title, "Maths worksheet");
+  assert.equal(plain.title, "Math worksheet");
   assert.deepEqual(readWorksheetQuery(pq).skills, []);
 });
 

@@ -1566,7 +1566,7 @@ With n inputs, the table has $2^n$ rows. List the inputs in binary counting orde
 
   // ---------------------------------------------------------------- Grade 11
   "11|thinking": r`# Big idea
-Upper-level computer science combines maths, hardware and software. Precise terms such as **two's complement**, **subnet**, **hash function** and **Boolean algebra** make complex ideas exact.
+Upper-level computer science combines math, hardware and software. Precise terms such as **two's complement**, **subnet**, **hash function** and **Boolean algebra** make complex ideas exact.
 
 [[img:📖]]
 

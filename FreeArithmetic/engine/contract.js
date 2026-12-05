@@ -88,11 +88,11 @@
      { kind: "matrix", rows: [[1,2],[3,4]] }    "[[1,2],[3,4]]" or "1 2; 3 4".
      Every kind may also carry  display: "markup"  to override how the answer is shown.
 
-   4. MARKUP (engine/render.js): plain text with TeX-subset maths between $...$
+   4. MARKUP (engine/render.js): plain text with TeX-subset math between $...$
    ------------------------------------------------------------------------------
      Text: **bold**, *italic*, blank line = new paragraph, "\n" = line break,
            \_\_\_ or the token [[blank]] = an answer blank box.
-     Maths ($...$): numbers, letters (italic vars), + - = < > ( ) [ ] | , .
+     Math ($...$): numbers, letters (italic vars), + - = < > ( ) [ ] | , .
        \frac{a}{b} \dfrac{a}{b}  \sqrt{x} \sqrt[3]{x}  x^{2} x^2  a_{n} a_1
        \times \div \cdot \pm \mp \le \ge \ne \approx \equiv \to \infty \circ (use 30^{\circ}) \degree
        \pi \theta \alpha \beta \gamma \delta \Delta \sigma \Sigma \mu \lambda \phi \omega \epsilon
@@ -103,8 +103,8 @@
        \land \lor \neg \Rightarrow \Leftrightarrow \forall \exists \therefore
        \mat{1,2;3,4}  (matrix, rows split by ;)   \vmat{...} (determinant bars)
        \left( \right) (sizing is automatic, these are accepted and ignored)  \quad \, (spaces)
-       \boxed{x} \blank (an empty box inside maths)  \underline{x}  \color{red}{x} (red|green|blue|accent|muted)
-     Money in text: write "\$5" or "$\$5$"... simplest: use the word or the ¢ sign; a bare "$" starts maths.
+       \boxed{x} \blank (an empty box inside math)  \underline{x}  \color{red}{x} (red|green|blue|accent|muted)
+     Money in text: write "\$5" or "$\$5$"... simplest: use the word or the ¢ sign; a bare "$" starts math.
      ALWAYS escape a literal dollar sign as \$ (in JS strings: "\\$").
 
    5. VISUALS (engine/visual.js renders these to SVG; use only these types)
@@ -174,8 +174,8 @@
 /* =============================================================================
    7. ALL SUBJECTS (added): pluggable subject folders
    =============================================================================
-   The app covers every school subject ("areas", see AREAS below). Maths lives in
-   gen/*.js (its skills use `subject` = a maths strand from SUBJECTS). Every other
+   The app covers every school subject ("areas", see AREAS below). Math lives in
+   gen/*.js (its skills use `subject` = a math strand from SUBJECTS). Every other
    area lives in subjects/<area>/ :
 
      subjects/<area>/<part>.js   exports GENERATORS, SKILLS, optional VISUALS
@@ -259,7 +259,7 @@
 ============================================================================= */
 
 export const AREAS = [
-  { id: "math", name: "Maths", color: "#65a30d", icon: "🧮" },
+  { id: "math", name: "Math", color: "#65a30d", icon: "🧮" },
   { id: "science", name: "Science", color: "#0284c7", icon: "🔬" },
   { id: "ela", name: "English", color: "#e11d48", icon: "📚" },
   { id: "social", name: "Social studies", color: "#b45309", icon: "🌍" },
@@ -303,11 +303,11 @@ export const SUBJECTS = [
   { id: "integers", name: "Integers & the number system", icon: "±" },
   { id: "trig", name: "Trigonometry & precalculus", icon: "∿" },
   { id: "calculus", name: "Calculus", icon: "∫" },
-  { id: "discrete", name: "Discrete maths, logic & sets", icon: "∴" },
+  { id: "discrete", name: "Discrete math, logic & sets", icon: "∴" },
   { id: "linalg", name: "Linear algebra & matrices", icon: "▦" },
   { id: "numtheory", name: "Number theory", icon: "ℙ" },
-  { id: "finance", name: "Financial maths", icon: "💵" },
-  { id: "mental", name: "Mental maths & fluency", icon: "⚡" },
+  { id: "finance", name: "Financial math", icon: "💵" },
+  { id: "mental", name: "Mental math & fluency", icon: "⚡" },
 ];
 
 export const gradeIndex = (id) => GRADES.findIndex((g) => g.id === id);

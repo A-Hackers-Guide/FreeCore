@@ -1,5 +1,5 @@
 // CS part 3: binary & data. Number bases, bits & bytes, ASCII, pixels & colour,
-// run-length encoding, Caesar / Vigenère ciphers, two's complement, networks maths, passwords.
+// run-length encoding, Caesar / Vigenère ciphers, two's complement, networks math, passwords.
 import { L, mc, num, txt, code, LETTERS, cap } from "./util.js";
 
 const G = {};
@@ -255,7 +255,7 @@ G["cs.cipher"] = {
   },
 };
 
-/* ======================================================== networks maths */
+/* ======================================================== networks math */
 G["cs.netmath"] = {
   lesson: (p = {}) => ({
     packets: "Data sent across the internet is chopped into small **packets**. Each packet travels separately, maybe by different routes, and the receiving computer puts them back together in order.\n\nTo find how many packets a file needs, divide the file size by how much data fits in one packet, and **round up**: a half-full packet is still a packet.",

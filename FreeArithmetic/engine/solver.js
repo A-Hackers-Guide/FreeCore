@@ -5,7 +5,7 @@
 //   detect(text) -> family id | null
 //   FAMILIES     -> [{ id, name, examples: [...] }]   (tappable examples in the UI)
 //
-// Markup = plain text with TeX-subset maths between $...$ (engine/contract.js section 4).
+// Markup = plain text with TeX-subset math between $...$ (engine/contract.js section 4).
 // Everything is exact (rational arithmetic, exact radicals). Anything that is not
 // confidently supported returns null instead of a guess.
 import { gcd, lcm, isPrime, divisors, fTex, fStr, fMixedTex, fMixedStr, texFrac, polyTex, fmt } from "./num.js";

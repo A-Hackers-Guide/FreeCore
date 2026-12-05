@@ -1,4 +1,4 @@
-// Art & music: colour, design, proportion and film-maths generators (prefix "art.").
+// Art & music: colour, design, proportion and film-math generators (prefix "art.").
 // Colour relationships are computed on a 12-step RYB artist's colour wheel:
 //   0 red, 2 orange, 4 yellow, 6 green, 8 blue, 10 violet (even = primary/secondary), odd = tertiary.
 import { L, cap, mc, orderQ, nCh, mod, fmt, roundTo } from "./lib.js";
@@ -423,7 +423,7 @@ G["art.symmetry"] = {
   },
 };
 
-/* ------------------------------------------------------------ film maths */
+/* ------------------------------------------------------------ film math */
 G["art.film"] = {
   lesson: "A film is a fast series of still pictures called **frames**. Cinema traditionally shows **24 frames per second (fps)**; video often uses 25, 30 or 60 fps. Frames = fps × seconds.\n\n" +
     "Hand-drawn animators sometimes draw a new picture only every second frame (\"on twos\"), so 24 fps needs 12 drawings per second.\n\n" +

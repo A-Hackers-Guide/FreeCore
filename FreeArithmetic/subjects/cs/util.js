@@ -48,7 +48,7 @@ export function pickWindow(r, level, arr) {
    Statements:  {k:"set",n,e} {k:"print",e} {k:"if",c,t:[..],f:[..]|null} {k:"for",n,a,b,s,body}
                 {k:"forin",n,e,body} {k:"while",c,body} {k:"def",f,ps:[..],body} {k:"ret",e} {k:"push",n,e}
                 {k:"seti",n,i,e}   (list item assignment)
-   Integer maths only; "//" is floor division, "%" is used only with non-negative values.        */
+   Integer math only; "//" is floor division, "%" is used only with non-negative values.        */
 export const E = {
   n: (v) => ({ k: "n", v }), s: (v) => ({ k: "s", v }), b: (v) => ({ k: "b", v }), v: (n) => ({ k: "v", n }),
   op: (o, a, b) => ({ k: "op", o, a, b }), not: (a) => ({ k: "not", a }), len: (a) => ({ k: "len", a }),

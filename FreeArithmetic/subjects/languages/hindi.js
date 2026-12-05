@@ -270,7 +270,7 @@ const READINGS = deepNorm({
     { title: "मेरा स्कूल", text: ["मेरा स्कूल बड़ा है।", "स्कूल में एक बड़ा पुस्तकालय है।", "मुझे हिंदी पसंद है।", "मेरी दोस्त का नाम अनु है।"],
       qs: [["What is the writer's school like?", "Big", ["Small", "Old", "Far away"], "मेरा स्कूल बड़ा है = my school is big."],
         ["What does the school have?", "A big library", ["A swimming pool", "A zoo", "A cinema"], "एक बड़ा पुस्तकालय = a big library."],
-        ["Which subject does the writer like?", "Hindi", ["Maths", "Science", "Art"], "मुझे हिंदी पसंद है = I like Hindi."],
+        ["Which subject does the writer like?", "Hindi", ["Math", "Science", "Art"], "मुझे हिंदी पसंद है = I like Hindi."],
         ["What is the writer's friend called?", "Anu", ["Priya", "Sita", "Raj"], "मेरी दोस्त का नाम अनु है = my friend's name is Anu."]] },
   ],
 });

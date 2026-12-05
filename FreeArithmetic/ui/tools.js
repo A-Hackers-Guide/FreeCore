@@ -1,5 +1,5 @@
 /* =============================================================================
-   FreeArithmetic study tools: interactive maths & reference tools.
+   FreeArithmetic study tools: interactive math & reference tools.
      export const TOOLS = [{ id, name, icon, desc, mount(root, ctx) -> cleanup }]
    ctx = { reducedMotion, lowEnd, toast(msg) }
    Every control is a real <button>/<input>/<select> (keyboard, TV remote and
@@ -905,7 +905,7 @@ export const TOOLS = [
   { id: "unitcircle", name: "Unit circle", icon: "⭕", desc: "Drag the angle and watch sine, cosine and tangent, with exact values.", mount: wrapMount(mountUnitCircle, "tl-t-unitcircle") },
   { id: "timesgrid", name: "Times table grid", icon: "✖️", desc: "Explore the multiplication grid, highlight rows and columns, or quiz yourself.", mount: wrapMount(mountTimesGrid, "tl-t-timesgrid") },
   { id: "scratchpad", name: "Scratchpad", icon: "✏️", desc: "Work things out by hand with a finger, stylus or mouse.", mount: wrapMount(mountScratchpad, "tl-t-scratchpad") },
-  { id: "formulas", name: "Formula sheets", icon: "📐", desc: "Key formulas from elementary maths to calculus, statistics, physics and chemistry.", mount: wrapMount(mountFormulas, "tl-t-formulas") },
+  { id: "formulas", name: "Formula sheets", icon: "📐", desc: "Key formulas from elementary math to calculus, statistics, physics and chemistry.", mount: wrapMount(mountFormulas, "tl-t-formulas") },
   { id: "periodic", name: "Periodic table", icon: "⚛️", desc: "All 118 elements with symbols, masses and families.", mount: wrapMount(mountPeriodic, "tl-t-periodic") },
   { id: "units", name: "Unit converter", icon: "📏", desc: "Convert length, mass, volume, temperature, time, speed and area.", mount: wrapMount(mountUnits, "tl-t-units") },
 ];

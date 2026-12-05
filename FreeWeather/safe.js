@@ -297,6 +297,17 @@ export function cleanSearchHit(r) {
   const id = Number.isSafeInteger(r.id) && r.id >= 0 ? "g" + r.id : null;
   return cleanPlace({ id, name: r.name, admin: r.admin1, country: r.country, cc: r.country_code, lat: r.latitude, lon: r.longitude, tz: r.timezone, elev: r.elevation, pop: r.population });
 }
+// The one place a bare name most likely means (the welcome screen's "Try Tokyo"
+// examples open it directly): the most populated hit, ties going to the search
+// service's own order. Tokyo, Japan beats Tokyo, Papua New Guinea and Tokyo Hill.
+export function topMatch(hits) {
+  let best = null;
+  for (const p of Array.isArray(hits) ? hits : []) {
+    if (!isObj(p) || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+    if (!best || (Number(p.pop) || 0) > (Number(best.pop) || 0)) best = p;
+  }
+  return best;
+}
 // A reverse-geocoding answer → { name, admin, country, cc } strings.
 export function cleanReverse(j) {
   const a = isObj(j) && isObj(j.address) ? j.address : {};

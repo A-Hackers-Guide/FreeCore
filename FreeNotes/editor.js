@@ -10,6 +10,7 @@ import { state, prefs, saveNote, noteTitle, trashNote, findNoteByTitle, backlink
 import { ico, ibtn, btn, go, colorDots, plural, popover } from "./ui.js";
 import { setLock, unlockNote, bodyOf, saveLockedBody, removeLock, beforeLockAll, changePasscode } from "./lock.js";
 import { opensDirectly } from "./storecore.js";
+import { splitTitleInput } from "./titlecore.js";
 import { isMine, markFor, remoteImagesFor } from "./trust.js";
 import { openSketch, recordVoice, canRecord } from "./media.js";
 import { saveAsTemplate } from "./templates.js";
@@ -399,7 +400,7 @@ export function noteEditor(note, { onBack } = {}) {
   }
 
   let body = bodyOf(note) ?? "";
-  const title = h("input.note-title", { value: note.title || "", placeholder: "Title", "aria-label": "Title", maxlength: "300", readOnly: !!note.trashed, dir: "auto" });
+  const title = h("input.note-title", { value: note.title || "", placeholder: "Title", "aria-label": "Title", maxlength: "300", enterkeyhint: "next", readOnly: !!note.trashed, dir: "auto" });
   // dir=auto + CSS unicode-bidi: plaintext → each paragraph of Arabic / Hebrew runs right-to-left.
   const ta = h("textarea.note-body", { placeholder: "Start writing… Type / for blocks. Markdown works: **bold**, - [ ] task, [[link]], #tag", "aria-label": "Note text", dir: "auto", spellcheck: String(prefs.get("spellcheck", true)) });
   ta.value = body;
@@ -565,7 +566,45 @@ export function noteEditor(note, { onBack } = {}) {
   ta.addEventListener("click", scrollTypewriter);
   ta.addEventListener("keyup", (e) => { if (/Arrow|Page|Home|End/.test(e.key)) scrollTypewriter(); });
   title.addEventListener("input", () => { changed(); });
-  title.addEventListener("keydown", (e) => { if (composing(e)) return; if (e.key === "Enter" || (e.key === "ArrowDown" && title.selectionStart === title.value.length)) { e.preventDefault(); if (mode === "read") setMode("edit"); ta.focus(); ta.setSelectionRange(0, 0); } });
+  // Enter (or ↓ at the end) in the title moves the caret to the start of the body.
+  // Shift+Enter, a multi-line paste / drop and an IME or keyboard that sends a
+  // line break as input split there: first line title, the rest leads the body
+  // (an <input> would drop the newlines and run it all into the title).
+  const toBody = (caret = 0) => {
+    if (mode === "read") setMode("edit");
+    if (mode === "outline" && ol) { ol.focusFirst(); return; }
+    ta.focus(); ta.setSelectionRange(caret, caret);
+  };
+  const splitTitle = (text) => {
+    if (title.readOnly) return false;
+    const r = splitTitleInput(title.value, title.selectionStart, title.selectionEnd, text, mode === "outline" ? body : ta.value);
+    if (!r) return false;
+    if (mode === "outline" && r.body !== body) setMode("edit");
+    title.value = r.title; changed();
+    if (r.body !== ta.value) { ta.value = r.body; body = r.body; changed(); updateStats(); autoGrow(); renderPreviewSoon(); }
+    toBody(r.caret);
+    return true;
+  };
+  title.addEventListener("keydown", (e) => {
+    if (composing(e)) return;
+    if (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); if (!e.repeat) splitTitle("\n"); return; }
+    if (e.key === "Enter" || (e.key === "ArrowDown" && title.selectionStart === title.value.length)) { e.preventDefault(); toBody(0); }
+  });
+  title.addEventListener("beforeinput", (e) => {
+    const it = e.inputType || "";
+    if (it === "insertLineBreak" || it === "insertParagraph") { e.preventDefault(); toBody(0); return; }
+    if (!/^insert/.test(it)) return;
+    const text = e.data != null ? e.data : e.dataTransfer ? e.dataTransfer.getData("text/plain") : "";
+    if (/[\r\n]/.test(text) && splitTitle(text)) e.preventDefault();
+  });
+  title.addEventListener("paste", (e) => {
+    const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    if (/[\r\n]/.test(text) && splitTitle(text)) e.preventDefault();
+  });
+  title.addEventListener("drop", (e) => {
+    const text = e.dataTransfer ? e.dataTransfer.getData("text/plain") : "";
+    if (/[\r\n]/.test(text) && splitTitle(text)) e.preventDefault();
+  });
 
   const actions = {
     bold: () => wrap(ta, "**"), italic: () => wrap(ta, "*"), strike: () => wrap(ta, "~~"), mark: () => wrap(ta, "=="), code: () => {

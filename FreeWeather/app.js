@@ -6,7 +6,7 @@ import { h, icon, shell, makeRouter, boot, shortcut, extraSettings, registerComm
 import { store, UNIT_OPTS, units } from "./wx.js";
 import * as places from "./places.js";
 import * as data from "./data.js";
-import { clearCache } from "./api.js";
+import { clearCache, searchPlaces } from "./api.js";
 import { homePage, dayPage, share, placeUrl, sendWeather, sendLabel, mapAction, planAction } from "./home.js";
 import { placesPage, chartsPage, airPage, marinePage, skiPage, climatePage, comparePage, activitiesPage, alertsPage } from "./pages.js";
 import { shareText } from "./model.js";
@@ -14,7 +14,7 @@ import { empty, loading, go } from "./ui.js";
 import { enableNotify, notifyOn } from "./alerts.js";
 import { startNudges } from "./nudges.js";
 import { rulesPage, checkRules } from "./rules-ui.js";
-import { parseLaunch, parseHashLaunch, keepPickParams, launchDayIndex, searchTries } from "./safe.js";
+import { parseLaunch, parseHashLaunch, keepPickParams, launchDayIndex, searchTries, topMatch } from "./safe.js";
 import { weatherRoute } from "./msgcard.js";
 import { publishSummary } from "../core/core.js";
 import { T, codeLabel } from "./wx.js";
@@ -206,10 +206,28 @@ function welcome() {
       h("p.muted", "Forecasts, rain radar, air quality and alerts for anywhere. No account, no ads, no tracking. Your places stay on this device."),
       h("button.btn.primary.welcome-locate", { type: "button", onclick: () => places.locate().then(() => go("#/")).catch((e) => toast(e.message)) }, h("span", { html: icon("myLocation"), style: "display:contents" }), "Use my location"),
       h("p.small.muted.welcome-try", "Or search below: a city, a town, a postcode, a ski resort. Try ",
-        ...["Reykjavík", "Tokyo", "Chamonix"].flatMap((n, i) => [i ? ", " : "", h("button.linkish", { type: "button", onclick: () => { const inp = page.querySelector("input.search"); if (inp) { inp.value = n; inp.dispatchEvent(new Event("input")); inp.focus(); } } }, n)]), ".")),
+        ...["Reykjavík", "Tokyo", "Chamonix"].flatMap((n, i) => [i ? ", " : "", h("button.linkish", { type: "button", onclick: (e) => openExample(n, e.currentTarget) }, n)]), ".")),
     placesPage({ focusSearch: !device.touch && !tourPending() }));
   setTimeout(() => startTour(), 600);
   return page;
+}
+
+// "Try Reykjavík, Tokyo, Chamonix": open that place's forecast straight away (the
+// most populated match), not a list to pick from; Today offers "Save place" for it.
+let exampleCtl = null;
+async function openExample(name, btn) {
+  exampleCtl?.abort(); exampleCtl = new AbortController();
+  const ctl = exampleCtl;
+  if (btn) btn.setAttribute("aria-busy", "true");
+  try {
+    const p = topMatch(await searchPlaces(name, ctl.signal));
+    if (ctl.signal.aborted) return;
+    if (!p) { toast(`Couldn't find ${name}.`); return; }
+    places.setTemp(p);
+    go("#/");
+  } catch (e) {
+    if (e?.name !== "AbortError") toast(navigator.onLine === false ? "Search isn't available offline." : `Couldn't look up ${name}. Try again in a moment.`);
+  } finally { if (btn) btn.removeAttribute("aria-busy"); }
 }
 
 /* ---------------------------------------------------------- first run */

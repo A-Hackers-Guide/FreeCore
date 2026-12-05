@@ -1,5 +1,5 @@
-// Maths glossary: original plain-language definitions from pre-K to college.
-// Format: see engine/vocab.js. `cat` is a maths strand id from SUBJECTS (engine/contract.js).
+// Math glossary: original plain-language definitions from pre-K to college.
+// Format: see engine/vocab.js. `cat` is a math strand id from SUBJECTS (engine/contract.js).
 export const GLOSSARY = [
   // ---- pre-K and kindergarten
   { term: "count", def: "to say number names in order, one for each thing, to find how many there are", grade: "prek", cat: "counting", ex: "Let's count the ducks on the pond." },
@@ -267,7 +267,7 @@ export const GLOSSARY = [
   { term: "pigeonhole principle", def: "if more items than boxes are placed in boxes, some box holds at least two items", grade: "college", cat: "discrete", ex: "By the pigeonhole principle, two of any 13 people share a birth month." },
   { term: "inclusion-exclusion", def: "a counting rule that adds group sizes and then corrects for overlaps counted twice", grade: "college", cat: "discrete", ex: "Use inclusion-exclusion to count numbers divisible by 2 or 3." },
   { term: "recurrence relation", def: "a rule that defines each term of a sequence from earlier terms", grade: "college", cat: "discrete", ex: "The Fibonacci numbers satisfy a recurrence relation." },
-  { term: "graph", def: "in discrete maths, a set of dots (vertices) joined by lines (edges)", grade: "college", cat: "discrete", ex: "A road map can be drawn as a graph." },
+  { term: "graph", def: "in discrete math, a set of dots (vertices) joined by lines (edges)", grade: "college", cat: "discrete", ex: "A road map can be drawn as a graph." },
   { term: "tree", def: "a connected network of dots and lines with no loops", grade: "college", cat: "discrete", ex: "Any tree with 5 vertices has exactly 4 edges." },
   { term: "chromatic number", def: "the fewest colours needed so that no two joined vertices share a colour", grade: "college", cat: "discrete", ex: "The chromatic number of a triangle is 3." },
   { term: "Euler circuit", def: "a closed walk that uses every edge of a network exactly once", grade: "college", cat: "discrete", ex: "A connected graph whose vertices all have even degree has an Euler circuit." },
@@ -287,6 +287,6 @@ export const GLOSSARY = [
   { term: "amortisation", def: "paying off a loan with regular payments that cover interest and part of the balance", grade: "college", cat: "finance", ex: "The amortisation table shows how much of each payment reduces the debt." },
   { term: "present value", def: "what a future amount of money is worth today, after discounting for interest", grade: "college", cat: "finance", ex: "The present value of 110 dollars next year at 10% is 100 dollars." },
   { term: "net present value", def: "the total of all future cash flows of a project, each discounted back to today, minus its cost", grade: "college", cat: "finance", ex: "Accept the project only if its net present value is positive." },
-  { term: "mental maths", def: "working out calculations in your head, often by splitting or rounding numbers cleverly", grade: "3", cat: "mental", ex: "Use mental maths to add 99 by adding 100 and taking 1 away." },
+  { term: "mental math", def: "working out calculations in your head, often by splitting or rounding numbers cleverly", grade: "3", cat: "mental", ex: "Use mental math to add 99 by adding 100 and taking 1 away." },
   { term: "compensation", def: "a mental strategy of changing one number to make it easier, then adjusting the answer", grade: "4", cat: "mental", ex: "To work out 48 + 27 by compensation, do 50 + 27 then subtract 2." },
 ];

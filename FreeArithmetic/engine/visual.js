@@ -100,7 +100,7 @@ function arrow(x1, y1, x2, y2, color = "var(--text)", w = 2, head = 9) {
   const p1 = [bx + (h / 2) * Math.sin(a), by - (h / 2) * Math.cos(a)], p2 = [bx - (h / 2) * Math.sin(a), by + (h / 2) * Math.cos(a)];
   return L(x1, y1, bx, by, color, w) + P([[x2, y2], p1, p2], color, color, 1);
 }
-// arc path (SVG y-down; angles in maths degrees, counter-clockwise)
+// arc path (SVG y-down; angles in math degrees, counter-clockwise)
 function arcD(cx, cy, r, a0, a1) {
   const rad = (d) => (d * Math.PI) / 180;
   const sweep = a1 - a0;
@@ -615,7 +615,7 @@ R_.pattern = (v) => {
 };
 
 /* -------------------------------------------------------------- polygon */
-// fit maths coords (y up) into a box; returns mapper
+// fit math coords (y up) into a box; returns mapper
 function fitter(pts, W, H, pad) {
   let xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);

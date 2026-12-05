@@ -787,7 +787,7 @@ G["fl.inflation"] = {
 };
 
 G["fl.portfolio"] = {
-  lesson: "**Diversification** means spreading money across different investments so that one bad result doesn't sink everything.\n\nThe return of a whole portfolio is the **weighted average** of its parts: multiply each investment's share (as a decimal) by its return, then add. A portfolio that is 60% stocks returning 8% and 40% bonds returning 3% returns $0.6 \\times 8 + 0.4 \\times 3 = 6\\%$.\n\nThe returns here are made-up examples for practising the maths, not predictions or advice.",
+  lesson: "**Diversification** means spreading money across different investments so that one bad result doesn't sink everything.\n\nThe return of a whole portfolio is the **weighted average** of its parts: multiply each investment's share (as a decimal) by its return, then add. A portfolio that is 60% stocks returning 8% and 40% bonds returning 3% returns $0.6 \\times 8 + 0.4 \\times 3 = 6\\%$.\n\nThe returns here are made-up examples for practising the math, not predictions or advice.",
   gen(r, level) {
     const assets = ["a stock fund", "a bond fund", "an international fund", "a real-estate fund", "cash savings"];
     if (level === 4) {
@@ -810,7 +810,7 @@ G["fl.portfolio"] = {
 };
 
 G["fl.rule72"] = {
-  lesson: "The **Rule of 72** is a mental-maths shortcut: money growing at r% a year (compounded) roughly **doubles in 72 ÷ r years**.\n\nAt 6%, money doubles in about $72 \\div 6 = 12$ years; at 8%, about 9 years. It works backwards too: to double in 10 years you need about 7.2% a year.\n\nThe exact doubling time is **ln 2 ÷ ln(1 + r)**. The rule is close for rates between about 4% and 12%.",
+  lesson: "The **Rule of 72** is a mental-math shortcut: money growing at r% a year (compounded) roughly **doubles in 72 ÷ r years**.\n\nAt 6%, money doubles in about $72 \\div 6 = 12$ years; at 8%, about 9 years. It works backwards too: to double in 10 years you need about 7.2% a year.\n\nThe exact doubling time is **ln 2 ÷ ln(1 + r)**. The rule is close for rates between about 4% and 12%.",
   gen(r, level) {
     if (level === 1) { const rate = r.pick([2, 3, 4, 6, 8, 9, 12]);
       return { q: `Using the Rule of 72, about how many years does it take money to double at **${rate}%** a year?`, a: num(72 / rate), unit: "years", hints: ["Years ≈ 72 ÷ rate.", `72 ÷ ${rate}`], steps: [`72 ÷ ${rate} = **${72 / rate}** years.`], data: { rate, ask: "years" } }; }

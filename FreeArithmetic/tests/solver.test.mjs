@@ -26,7 +26,7 @@ function wellFormed(r, input) {
     assert.ok(!/NaN|undefined|\[object|null/.test(t), `bad text "${t}" for "${input}"`);
     const d = (t.replace(/\\\$/g, "").match(/\$/g) || []).length;
     assert.equal(d % 2, 0, `unbalanced $ in "${t}" for "${input}"`);
-    // braces balanced inside maths
+    // braces balanced inside math
     let depth = 0;
     for (const ch of t.replace(/\\[{}]/g, "")) { if (ch === "{") depth++; if (ch === "}") depth--; assert.ok(depth >= 0, `brace order in "${t}"`); }
     assert.equal(depth, 0, `unbalanced braces in "${t}" for "${input}"`);

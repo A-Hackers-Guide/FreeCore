@@ -29,7 +29,7 @@ export function onboarding(root, done) {
     h("div.welcome-hero",
       h("div.welcome-art", { "aria-hidden": "true" }, "🧮📚🔬🌍🎨"),
       h("h1", "Welcome to FreeArithmetic"),
-      h("p.lead", "Every subject, every grade, Pre-K to college: maths, science, English, social studies, languages, coding, art, music, health and money skills. Lessons, practice, games and science labs."),
+      h("p.lead", "Every subject, every grade, Pre-K to college: math, science, English, social studies, languages, coding, art, music, health and money skills. Lessons, practice, games and science labs."),
       h("p.muted.small", "Free forever. No ads, no account. Your progress is saved on this device only.")),
     h("div.card.welcome-card", h("h2", "Who's learning?"),
       profileForm({}, { onSubmit: async (v) => { const p = await store.createProfile(v.name, v); await store.switchProfile(p.id); toast(`Hi ${p.name}! Let's learn.`); done(); } })),

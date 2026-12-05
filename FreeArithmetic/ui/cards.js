@@ -106,7 +106,7 @@ export async function sendCard(card) {
 
 /* ------------------------------------------- cross-app (core/intents.js) */
 
-// A maths skill → the FreeTools tool that helps with it ("Graphing calculator"
+// A math skill → the FreeTools tool that helps with it ("Graphing calculator"
 // for slope skills) and, for addition / times-table facts, a number game in
 // FreeGames. Only the tool or game id travels; nothing about the learner.
 export function skillActions(sk) {

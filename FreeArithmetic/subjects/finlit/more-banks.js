@@ -291,7 +291,7 @@ Object.assign(MORE_BANKS, {
     lesson: "An **ad** (advertisement) or **commercial** is a message made to get you to **buy** something or do something.\n\nAds use bright colours, fun music, happy kids and catchy songs. They often show only the best parts. A toy might look giant and super fast on TV but be small in real life.\n\nWhen you see an ad, ask: *What do they want me to buy? Do I really need it? Is it really like that?*",
     hint: "Remember: an ad's job is to make you want to buy.",
     items: [
-      ["What is the main goal of an ad?", "To get you to buy something", ["To teach you maths", "To help you sleep", "To give away money"], "Ads are made to sell.", "📺"],
+      ["What is the main goal of an ad?", "To get you to buy something", ["To teach you math", "To help you sleep", "To give away money"], "Ads are made to sell.", "📺"],
       ["A toy looks huge in a commercial. In the store it is small. What happened?", "The ad made it look bigger than it is", ["The toy shrank", "The store is magic", "You grew"], "Ads can make things look better than they are.", "🧸"],
       ["Why do ads use catchy songs?", "So you remember the product", ["To help you do homework", "Because songs are free", "To make you sleepy"], "Catchy tunes help you remember what they sell.", "🎵"],
       ["After seeing an ad, a smart question is...", "Do I really need this?", ["How fast can I buy it?", "How many can I get?", "Should I cry until I get it?"], "Thinking first helps you choose wisely.", "🤔"],

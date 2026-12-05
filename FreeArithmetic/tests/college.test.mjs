@@ -1,4 +1,4 @@
-// College maths (gen/college.js, prefix co.) and the maths glossary.
+// College math (gen/college.js, prefix co.) and the math glossary.
 // Every generator is run for SEEDS seeds x levels 1..5, and each answer is recomputed
 // INDEPENDENTLY from problem.data with this file's own tools: a small expression
 // evaluator, numeric differentiation/integration, exact fractions, matrix arithmetic,
@@ -593,7 +593,7 @@ V["co.rvVariance"] = (p) => {
   return expectNum(p.a, ys.reduce((s, y, i) => s + (y - my) ** 2 * d.ps[i], 0), "Var(aX+b)", 1e-10);
 };
 
-// ---- Discrete maths
+// ---- Discrete math
 function* perms(arr) { if (arr.length <= 1) { yield arr.slice(); return; } for (let i = 0; i < arr.length; i++) { const rest = [...arr.slice(0, i), ...arr.slice(i + 1)]; for (const p of perms(rest)) yield [arr[i], ...p]; } }
 const adjacent = (p, a, b, circ) => { const i = p.indexOf(a), j = p.indexOf(b), n = p.length; return Math.abs(i - j) === 1 || (circ && Math.abs(i - j) === n - 1); };
 function combos(n, k) { const out = []; const rec = (s, c) => { if (c.length === k) { out.push(c.slice()); return; } for (let i = s; i < n; i++) { c.push(i); rec(i + 1, c); c.pop(); } }; rec(0, []); return out; }
@@ -724,7 +724,7 @@ test("college module shape: >= 45 college skills, all generators verified and us
   const ids = new Set(); for (const s of SKILLS) { assert.ok(!ids.has(s.id), "duplicate id " + s.id); ids.add(s.id); assert.ok(GENERATORS[s.gen], "missing generator " + s.gen); assert.ok(SUBJECTS.some((x) => x.id === s.subject), "bad subject " + s.subject); assert.ok(GRADES.some((g) => g.id === s.grade), "bad grade " + s.grade); assert.ok(s.gen.startsWith("co."), "prefix " + s.gen); }
   for (const g of Object.keys(GENERATORS)) if (g !== "co.vocab") assert.ok(V[g], "no independent verifier for " + g);
   for (const g of Object.keys(GENERATORS)) assert.ok(SKILLS.some((s) => s.gen === g), "unused generator " + g);
-  // registered in the maths subject
+  // registered in the math subject
   for (const s of SKILLS) assert.ok(ALL_MATH_SKILLS.some((x) => x.id === s.id), "not registered: " + s.id);
   assert.ok(ALL_MATH_GENS["co.vocab"], "co.vocab not registered");
 });
@@ -762,7 +762,7 @@ for (const s of genSkills) {
   });
 }
 
-test("vocab skills: one per grade band, built on the maths glossary", () => {
+test("vocab skills: one per grade band, built on the math glossary", () => {
   const voc = SKILLS.filter((s) => s.gen === "co.vocab");
   assert.equal(voc.length, 8);
   const bands = voc.map((s) => `${s.params.from}-${s.params.to}`);
@@ -775,7 +775,7 @@ test("vocab skills: one per grade band, built on the maths glossary", () => {
   }
 });
 
-test("maths glossary: >= 200 original terms, valid strands, no problems", () => {
+test("math glossary: >= 200 original terms, valid strands, no problems", () => {
   assert.ok(GLOSSARY.length >= 200, `only ${GLOSSARY.length} terms`);
   assert.deepEqual(glossaryProblems(GLOSSARY, SUBJECTS.map((s) => s.id)), []);
   for (const t of GLOSSARY) assert.ok(t.cat && SUBJECTS.some((s) => s.id === t.cat), "cat for " + t.term);

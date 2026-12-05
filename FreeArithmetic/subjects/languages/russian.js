@@ -325,7 +325,7 @@ const READINGS = {
     { title: "Моя школа", text: ["Моя школа большая.", "В школе есть библиотека и спортзал.", "Я люблю математику.", "Мою подругу зовут Маша."],
       qs: [["What is the writer's school like?", "Big", ["Small", "Old", "New"], "Моя школа большая = my school is big."],
         ["What does the school have?", "A library and a gym", ["A pool and a garden", "A cinema", "A zoo"], "библиотека и спортзал = a library and a gym."],
-        ["Which subject does the writer love?", "Maths", ["Russian", "Music", "History"], "Я люблю математику = I love maths."],
+        ["Which subject does the writer love?", "Math", ["Russian", "Music", "History"], "Я люблю математику = I love math."],
         ["What is the writer's friend called?", "Masha", ["Anna", "Ivan", "Olga"], "Мою подругу зовут Маша = my friend is called Masha."]] },
   ],
 };

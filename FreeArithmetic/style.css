@@ -197,7 +197,7 @@ table.data th { color: var(--muted); font-weight: 600; font-size: .8rem; text-tr
 .qv-key-btn:active { transform: translateY(2px); box-shadow: none; }
 .qv-tip { margin: 0; }
 
-/* ------------------------------------------------------- maths renderer */
+/* ------------------------------------------------------- math renderer */
 .math { display: inline-block; white-space: nowrap; font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", Cambria, "Times New Roman", serif; font-size: 1.08em; vertical-align: middle; }
 .m-in { display: inline-flex; align-items: center; flex-wrap: nowrap; }
 .m-v { font-style: italic; }

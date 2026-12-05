@@ -104,6 +104,7 @@ export function installBanner(meta, ui) {
   let left = SHOW_MS, since = 0, poll = 0, done = false, clear = 0;
   const detach = () => {
     if (bar.isConnected) { left -= Date.now() - since; bar.remove(); }
+    removeEventListener("resize", syncOverlayInset);
     clearTimeout(clear); syncOverlayInset();
   };
   const finish = () => { done = true; clearInterval(poll); detach(); };
@@ -112,6 +113,9 @@ export function installBanner(meta, ui) {
     if (device.standalone || left <= 0) return finish();
     since = Date.now();
     document.body.append(bar);
+    // Its height changes as the text rewraps (rotation, split screen), and toasts
+    // and floating buttons stack above it from --fc-overlay-b.
+    addEventListener("resize", syncOverlayInset);
     syncOverlayInset();
     setTimeout(syncOverlayInset, 300); // again once the slide-in animation has settled
     clearTimeout(clear); clear = setTimeout(finish, left);

@@ -1,4 +1,4 @@
-// Games, simulations (labs), maths tools and the homework helper.
+// Games, simulations (labs), math tools and the homework helper.
 import { h, icon, toast, device, haptic, shareOrCopy, sendToMessenger, applyTheme } from "../../core/core.js";
 import * as store from "./store.js";
 import { AREAS, areaById, gradeIndex } from "../engine/contract.js";
@@ -182,7 +182,7 @@ export async function simPage(root, params) {
 /* ------------------------------------------------------------------ tools */
 export async function toolsPage(root) {
   const { TOOLS } = await import("./tools.js");
-  root.replaceChildren(h("div.page", h("h1", "🧰 Maths tools"), h("p.muted", "Use them any time, or open them beside a question with the Tools button."),
+  root.replaceChildren(h("div.page", h("h1", "🧰 Math tools"), h("p.muted", "Use them any time, or open them beside a question with the Tools button."),
     h("div.tool-grid", TOOLS.map((t) => h("a.tool-card", { href: "#/tool/" + t.id }, h("span.tool-icon", t.icon), h("b", t.name), h("span.small.muted", t.desc))))));
 }
 export async function toolPage(root, params) {
@@ -233,7 +233,7 @@ export async function helperPage(root, params, q) {
   input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); } });
   root.replaceChildren(h("div.page.helper",
     h("h1", "🧑‍🏫 Homework helper"),
-    h("p.muted", "Type or paste a maths problem and get every step explained. Works offline: what you type stays on this device." + (canListen ? " Speak uses the browser's own speech recognition, which some browsers run on an online service." : "")),
+    h("p.muted", "Type or paste a math problem and get every step explained. Works offline: what you type stays on this device." + (canListen ? " Speak uses the browser's own speech recognition, which some browsers run on an online service." : "")),
     h("div.helper-bar", input, h("div.row", mic, h("span.grow"), h("button.btn.primary", { type: "button", onclick: go }, "Solve"))),
     out,
     h("h2.section-h", "What I can solve"),

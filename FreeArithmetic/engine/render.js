@@ -1,7 +1,7 @@
 // Markup renderer (see engine/contract.js sections 4 and 7). Pure: returns strings.
-//   md(markup, opts)      -> HTML (paragraphs, lists, quotes, code, headings, inline maths)
+//   md(markup, opts)      -> HTML (paragraphs, lists, quotes, code, headings, inline math)
 //   inline(markup, opts)  -> HTML without paragraph wrappers (choices, buttons, table cells)
-//   tex(src)              -> HTML for one maths expression (no $ delimiters)
+//   tex(src)              -> HTML for one math expression (no $ delimiters)
 //   speak(markup)         -> plain spoken English for read-aloud (fractions as "3 over 4"...)
 //   plain(markup)         -> plain text ("3/4", "x^2", "sqrt(2)") for copy/share/aria
 // opts: { blankHtml } custom HTML for an answer blank.

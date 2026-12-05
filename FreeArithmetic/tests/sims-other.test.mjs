@@ -1,4 +1,4 @@
-// Tests for the maths & non-science simulations in sims/. Run from the app folder:
+// Tests for the math & non-science simulations in sims/. Run from the app folder:
 //   node --test "tests/sims-other.test.mjs"
 // 1. Every module imports in node (no DOM), has the contract section 8 fields, and quiz(r) returns
 //    3-5 valid Problems for 50 seeds. Challenges must not throw on, and must not already be solved by,

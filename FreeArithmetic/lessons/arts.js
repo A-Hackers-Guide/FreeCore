@@ -1496,7 +1496,7 @@ Zooming changes the lens; tracking moves the camera. In a track, the background 
 
   // ---------------------------------------------------------------- Grade 10
   "10|color": `# Big idea
-A **hex code** like #FF8C00 writes red, green and blue as three pairs of hexadecimal digits, each from 00 (0) to FF (255). Hex digits go 0–9 then A = 10 up to F = 15. A pair is worth (first digit × 16) + second digit. On the light-based **hue wheel**, red is 0°, yellow 60°, green 120°, cyan 180°, blue 240° and magenta 300°; colour schemes become angle maths.
+A **hex code** like #FF8C00 writes red, green and blue as three pairs of hexadecimal digits, each from 00 (0) to FF (255). Hex digits go 0–9 then A = 10 up to F = 15. A pair is worth (first digit × 16) + second digit. On the light-based **hue wheel**, red is 0°, yellow 60°, green 120°, cyan 180°, blue 240° and magenta 300°; colour schemes become angle math.
 
 # Key words
 - **hexadecimal**: base 16
@@ -1894,7 +1894,7 @@ Find the hue of rgb(255, 128, 0).
 You can work with 0–255 values directly, since the ratio (G − B) ÷ Δ is the same either way.`,
 
   "college|visual": `# Big idea
-Design theory includes **Gestalt** principles (proximity, similarity, closure, figure–ground), the Bauhaus idea that **form follows function**, and colour theory. Know artists by movement: Monet (Impressionism), Picasso and Braque (Cubism), Duchamp (Dada), Dalí and Magritte (Surrealism), Pollock (Abstract Expressionism), Warhol (Pop Art). In exposure maths, n stops = a factor of 2ⁿ in light.
+Design theory includes **Gestalt** principles (proximity, similarity, closure, figure–ground), the Bauhaus idea that **form follows function**, and colour theory. Know artists by movement: Monet (Impressionism), Picasso and Braque (Cubism), Duchamp (Dada), Dalí and Magritte (Surrealism), Pollock (Abstract Expressionism), Warhol (Pop Art). In exposure math, n stops = a factor of 2ⁿ in light.
 
 # Key words
 - **closure**: the mind completes incomplete shapes

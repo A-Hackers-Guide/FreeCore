@@ -9,6 +9,7 @@ import { md, inline, plain } from "../engine/render.js";
 import { check, formatAnswer } from "../engine/check.js";
 import { makeProblem, skill as getSkill } from "../engine/curriculum.js";
 import { questionView } from "./question.js";
+import { sessionEnter } from "./enterkey.js";
 import * as store from "./store.js";
 import { sfx, confetti, praise, stopSpeaking, buddyLine, reducedMotion, toggleSound } from "./fx.js";
 import { playerLevel } from "../engine/mastery.js";
@@ -134,6 +135,9 @@ export function runSession(root, cfg) {
       return;
     }
     cur.answered = true;
+    // The key press that submitted (Enter in the answer box, a choice's letter)
+    // is still bubbling to onKey below; it must not also press "Got it" / "Next".
+    cur.answeredAt = performance.now();
     clearTimeout(perQTimer);
     const ms = Date.now() - st.qStart;
     const ok = !!res.ok;
@@ -233,7 +237,10 @@ export function runSession(root, cfg) {
   const onKey = (e) => {
     if (st.done) return;
     if (qv && qv.keys && !cur?.answered) qv.keys(e);
-    if (e.key === "Enter" && cur && cur.answered && document.activeElement?.tagName !== "BUTTON") { const b = card.querySelector(".sorry .btn.primary") || card._submit; if (b && !b.hidden) { e.preventDefault(); b.click(); } }
+    // One Enter = submit; a second, separate press = Got it / Next (ui/enterkey.js).
+    const act = sessionEnter(e, { answered: !!(cur && cur.answered), answeredAt: cur && cur.answeredAt, onButton: document.activeElement?.tagName === "BUTTON" });
+    if (act === "swallow") e.preventDefault();
+    else if (act === "advance") { const b = card.querySelector(".sorry .btn.primary") || card._submit; if (b && !b.hidden) { e.preventDefault(); b.click(); } }
   };
   document.addEventListener("keydown", onKey);
   cleanups.push(() => document.removeEventListener("keydown", onKey));

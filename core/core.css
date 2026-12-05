@@ -228,7 +228,11 @@ a.item { text-decoration: none; }
 .menu button:hover { background: var(--panel-2); }
 .menu button svg { width: 18px; height: 18px; fill: currentColor; opacity: .75; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
-.toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(20px + var(--player-h) + var(--safe-b) + var(--tabbar-h, 0px)); z-index: 1000; display: grid; gap: 8px; justify-items: center; pointer-events: none; }
+/* Toasts sit above the bottom overlays (install / pick banners publish their reach
+   as --fc-overlay-b, see core/messenger.js syncOverlayInset) so neither is covered.
+   Inset from both edges rather than left: 50% + translate, which left them only
+   half the screen to lay out in (they wrapped at 160 px on a 320 px phone). */
+.toasts { position: fixed; left: 12px; right: 12px; bottom: max(calc(20px + var(--player-h) + var(--safe-b) + var(--tabbar-h, 0px)), calc(var(--fc-overlay-b, 0px) + 10px)); z-index: 1000; display: grid; gap: 8px; justify-items: center; pointer-events: none; }
 .toast { background: #1c1f26; color: #fff; padding: 10px 16px; border-radius: 12px; box-shadow: var(--shadow); font-size: 14px; display: flex; gap: 12px; align-items: center; pointer-events: auto; animation: up .2s; max-width: min(92vw, 520px); }
 .toast button { color: #8fb3ff; font-weight: 700; }
 @keyframes fade { from { opacity: 0; } }
@@ -339,9 +343,16 @@ h1 { font-size: calc(26px * var(--text-scale)); } h2 { font-size: calc(20px * va
 .install-steps { margin: 0; padding-left: 22px; display: grid; gap: 10px; font-size: 1.02em; }
 .install-steps li::marker { color: var(--accent); font-weight: 800; }
 .install-perks { margin: 0; padding: 12px 14px 12px 32px; background: var(--panel-2); border-radius: 12px; display: grid; gap: 4px; font-size: 14px; }
-.install-banner { position: fixed; z-index: 890; left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 20px));
-  bottom: calc(12px + var(--player-h) + var(--safe-b) + var(--tabbar-h, 0px)); display: flex; align-items: center; gap: 12px;
-  padding: 10px 10px 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); animation: up .25s; }
+/* Inset from both edges (not left: 50% + translateX(-50%) + 100vw: 100vw counts a
+   desktop scrollbar, and the slide-in animation's transform dropped the -50% so it
+   started half off the right edge). The text column shrinks and wraps; a long app
+   name breaks rather than pushing the How button and close x off-screen. */
+.install-banner { position: fixed; z-index: 890; left: max(10px, env(safe-area-inset-left, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); margin: 0 auto; max-width: 560px; box-sizing: border-box;
+  bottom: calc(12px + var(--player-h) + var(--safe-b) + var(--tabbar-h, 0px)); display: flex; align-items: center; gap: 10px;
+  padding: 10px 8px 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); animation: up .25s; }
+.install-banner > .grow { min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
+.install-banner > .btn, .install-banner > .icon-btn { flex: none; }
+@media (max-width: 359px) { .install-banner { gap: 8px; padding-left: 10px; } .install-banner > .app-icon { display: none; } }
 .app-icon.sm { width: 40px; height: 40px; border-radius: 11px; flex: none; }
 .app-icon.sm svg { width: 24px; height: 24px; }
 details.device-settings { border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; }
