@@ -4,11 +4,13 @@
 //   import { listDecks, getCards } from "../core/decks.js";
 //   const decks = await listDecks();        // [{ bookId, title, author, count }], [] when there is nothing
 //   const cards = await getCards(bookId);   // [{ id, type, front, back, extra }], [] when missing
+//   const due = await dueCount();           // { total, decks: [{ bookId, title, due }] }: cards due now, counted read-only
 //
 // Strictly read-only and never creates anything: the database is opened WITHOUT a version
 // number, so it is never upgraded; if it (or the store) doesn't exist, the open is aborted
 // and the answer is an empty list. Nothing here writes, so spaced-repetition schedules
-// (ease, interval, due) stay exactly as FreeBooks left them: they are not even returned.
+// (ease, interval, due) stay exactly as FreeBooks left them: cards come back without them. dueCount()
+// reads `due` only to COUNT due cards; the dates are never returned.
 // Pure module: no imports. `idb` can be a fake IndexedDB factory (tests).
 
 export const DECK_DB = "freebooks";
@@ -86,4 +88,31 @@ export function getCards(bookId, { idb = globalThis.indexedDB } = {}) {
     r.onsuccess = () => done(normCards(r.result));
     r.onerror = () => done(undefined);
   }).then((v) => v || []);
+}
+
+/** Playable cards of a stored deck that are due at `now`. Same rule as FreeBooks (a card with no due date is due). Counts only. */
+export function dueIn(deck, now = Date.now()) {
+  const seen = new Set();
+  let n = 0, k = 0;
+  for (const raw of Array.isArray(deck && deck.cards) ? deck.cards.slice(0, MAX_CARDS) : []) {
+    const c = normCard(raw);
+    if (!c) continue;
+    const id = c.id || "c" + k;
+    k++;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if ((Number.isFinite(raw.due) ? raw.due : 0) <= now) n++;
+  }
+  return n;
+}
+/** Cards due now, without exposing or touching the schedule: { total, decks: [{ bookId, title, due }] } (decks with something due, most due first). */
+export function dueCount({ idb = globalThis.indexedDB, now = Date.now() } = {}) {
+  return readStore(idb, (os, done) => {
+    const ks = os.getAllKeys(), vs = os.getAll();
+    vs.onsuccess = () => done((ks.result || []).map((k, i) => {
+      const info = deckInfo(vs.result[i], k);
+      return info && { bookId: info.bookId, title: info.title, due: dueIn(vs.result[i], now) };
+    }).filter((d) => d && d.due > 0).sort((a, b) => b.due - a.due || a.title.localeCompare(b.title)));
+    vs.onerror = () => done(undefined);
+  }).then((decks) => ({ total: (decks || []).reduce((n, d) => n + d.due, 0), decks: decks || [] }));
 }

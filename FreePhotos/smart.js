@@ -60,6 +60,8 @@ export function smartPage(q = {}) {
       body.append(rec.length ? h("div.section", h("h2", "Receipts"), h("span.muted.small", String(rec.length))) : null, rec.length ? photoGrid({ items: rec, group: "none", onOpen: open }) : null,
         pap.length ? h("div.section", h("h2", "Documents & notes"), h("span.muted.small", String(pap.length))) : null, pap.length ? photoGrid({ items: pap, group: "none", onOpen: open }) : null,
         !docs.length ? emptyState("docScan", "No documents found", "Photos of paper (receipts, letters, notes, whiteboards) are sorted here automatically.", btn("docScan", "Scan a document", () => go("#/create/scan"), "primary")) : null);
+      const tok = (render.tok = (render.tok || 0) + 1); // the OCR section is added once the module has loaded, unless the page was redrawn meanwhile
+      import("./textfromphoto.js").then((m) => { if (render.tok === tok && tab === "docs") body.append(m.docScanPanel({ photoGrid, onOpen: open })); }).catch(() => {});
     } else if (tab === "shots") body.append(listView(items.filter((i) => i.screenshot), "phone", "No screenshots", "Screenshots are recognised by their name and screen-like size."));
     else body.append(colourView(colour, (c) => { colour = c; history.replaceState(null, "", "#/smart?t=colour" + (c ? "&c=" + c : "")); }));
   };

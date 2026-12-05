@@ -263,6 +263,7 @@ export function openViewer(list, index = 0, opts = {}) {
     menu(e, [
       { label: "Download", icon: "download", onclick: () => downloadItems([it]) },
       it.kind === "image" ? { label: "Export (format, size, privacy)…", icon: "save", onclick: () => exportDialog(it) } : null,
+      it.kind === "image" ? { label: "Extract text (copy, notes, flashcards)…", icon: "docScan", onclick: () => import("./textfromphoto.js").then((m) => m.textFromPhoto(it)).catch((e) => toast("Couldn't open text reading: " + e.message)) } : null,
       { label: "Download original file", icon: "file", onclick: () => downloadItems([it], { original: true }) },
       messengerAllowed(it) ? { label: "Send in FreeMessenger", icon: "chat", onclick: () => messengerItem(it) } : null,
       "-",

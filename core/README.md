@@ -141,7 +141,7 @@ arranging apps (`freecore.hub.pinned`, `freecore.hub.order`), recently used apps
 pages at `#/storage` (per-app usage, protect from clean-up, back up or clear one app), `#/privacy`,
 `#/accessibility`, `#/shortcuts`, `#/news`, `#/install` (steps per device + QR codes), `#/changelog`
 (changes per app, from `changelog.json`: run `node tools/make-changelog.mjs` after committing a round) and `#/health`
-(which apps open offline, their cache sizes, save every app for offline, data saver). Each app card has a ⋯ menu
+(which apps open offline, their cache sizes, save every app for offline, data saver). A **Today's study** card appears only when something is due: FreeBooks flashcards (`dueCount()` in `core/decks.js`: read-only, counts due cards without returning schedules), FreeArithmetic reviews due + warm-up streak (read-only `peekDB`), and, alongside, a "Continue Study Mix" line from `freemusic.studymix`. The card model is the pure `core/study-today.js`. Each app card has a ⋯ menu
 (QR code, changes, install, save offline, back up / clear its data). Hide Today with `freecore.hub.today = false`
 (the Hide button). Every reader is defensive: missing data is skipped silently.
 

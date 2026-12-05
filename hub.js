@@ -292,6 +292,30 @@ const readers = {
     paintMessenger(); // msgStatus is kept current by onMessengerStatus (storage events + the bridge channel)
     return msgStatus.signedIn && MSG ? msgSection : null;
   },
+  // Today's study: FreeBooks flashcards due, FreeArithmetic reviews due + warm-up streak, and a Study Mix "continue" line.
+  // All read-only (core/decks.js dueCount, peekDB: neither creates nor upgrades a database), loaded only now, after first paint.
+  async study() {
+    const [{ dueCount }, { studyCardModel, mathStudy, mixCandidates }] = await Promise.all([import("./core/decks.js"), import("./core/study-today.js")]);
+    const books = hasDB("freebooks") ? await safe(() => dueCount(), null) : null;
+    let math = null;
+    if (hasDB("freearithmetic")) {
+      const active = await peek("freearithmetic", "meta", "active");
+      const p = typeof active === "string" ? await peek("freearithmetic", "profiles", active) : null;
+      math = safeSync(() => mathStudy(p));
+    }
+    let mix = null;
+    for (const c of safeSync(() => mixCandidates(readLS("freemusic.studymix", null)), [])) {
+      if (c.bookId === "sample-study") { mix = { ...c, title: "Sample" }; break; }
+      const b = await peek("freebooks", "books", c.bookId);
+      if (b && typeof b === "object" && txt(b.title)) { mix = { ...c, title: txt(b.title).slice(0, 80) }; break; }
+    }
+    const m = studyCardModel({ books, math, mix });
+    if (!m) return null;
+    return h("section.today-card.study-card", { "aria-label": "Today's study", dataset: { total: String(m.total) } },
+      h("header", h("span.app-icon", { html: icon("task") }), h("h3", "Today's study")),
+      h("div.today-list", m.rows.map((r) => { const a = byId[r.app]; return a ? h("a.today-row", { href: a.path + r.route, dataset: { act: r.id }, style: { "--c": a.color }, "aria-label": cleanIf(`${r.title}${r.sub ? ", " + r.sub : ""} (${a.name})`) },
+        appIcon(a, 22), h("span.grow", h("span.t", cleanIf(r.title)), r.sub ? h("span.s", cleanIf(r.sub)) : null)) : null; })));
+  },
   async video() {
     const prof = readLS("freevideo.profile", "main") || "main";
     const all = readLS(prof === "main" ? "freevideo.resume" : `freevideo.p.${prof}.resume`, null);
