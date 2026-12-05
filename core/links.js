@@ -11,6 +11,7 @@ export const LINKS = [
   ["music", "#/recap", "Your listening recap", "wrapped stats year"],
   ["music", "#/podcasts", "Podcasts", "episodes shows"],
   ["music", "#/books", "Audiobooks", "librivox listen"],
+  ["music", "#/studymix", "Study Mix", "listen textbook read aloud voice study rain recap"],
   ["music", "#/library", "Your music library", "songs albums artists files"],
   ["music", "#/playlists", "Playlists"],
   ["music", "#/now", "Now playing", "player queue lyrics"],

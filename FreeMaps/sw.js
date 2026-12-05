@@ -17,14 +17,14 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freemaps",
-  version: 15,
+  version: 16,
   shell: ["./", "index.html", "msgcard.js", "liveloc.js", "app.js", "style.css", "map.js", "geo.js", "api.js", "services.js", "data.js", "location.js", "nav.js", "navui.js",
     "ui.js", "icons.js", "directions.js", "saved.js", "tracks.js", "measure.js", "weather.js", "reach.js", "placeinfo.js",
     "radar.js", "events.js", "bikes.js", "hike.js", "sky.js", "iss.js", "draw.js", "qr.js", "share.js", "travel.js", "access.js", "quiz.js", "commute.js", "countries.js",
     "oh.js", "coords.js", "fitstats.js", "fitness.js", "terrain.js", "offpack.js", "offline.js", "compass.js", "notes.js", "parking.js",
     "navextra.js", "listshare.js", "wayback.js",
     "emergency.js", "sos.js", "checkin.js", "trails.js", "grades.js", "filters.js", "wikilayer.js",
-    "routeflags.js", "placename.js", "compare.js", "gbfs.js", "placesio.js", "levels.js", "indoor.js",
+    "routeflags.js", "placename.js", "cleanview.js", "compare.js", "gbfs.js", "placesio.js", "levels.js", "indoor.js",
     "gpsfilter.js", "stoporder.js", "tripcost.js", "printdir.js", "cluster.js", "reminders.js", "freedrive.js", "mapviews.js", "stoplines.js",
     "tripcalc.js", "transitlines.js", "remindlogic.js", "odometer.js", "viewlogic.js",
     "routemodel.js", "netpolicy.js", "tour.js", "maplist.js", "safe.js", "xmlscan.js",

@@ -4,6 +4,7 @@ import {
   menu, dialog, showQR, clearAppData, backupApps, appOfKey, dataSaver, devicePrefs, setDevicePref, settings,
   messengerStatus, onMessengerStatus, unreadLabel, safeAvatar, readSummary, clearSummary,
 } from "./core/core.js";
+import { cleanIf } from "./core/clean.js";
 
 boot("hub");
 applyTheme();
@@ -300,7 +301,7 @@ const readers = {
     const v = byId.video;
     return todayCard("video", "Continue watching", h("div.today-list", items.map((x) =>
       h("a.today-row", { href: v.path + (x.href && String(x.href).startsWith("#/") ? x.href : "") },
-        h("span.grow", h("span.t", txt(x.title)), h("span.s", x.dur ? `${fmt.time(x.pos)} of ${fmt.time(x.dur)}` : fmt.time(x.pos) + " in"), x.dur ? progress(x.pos / x.dur, "Watched") : null)))), { href: "#/continue" });
+        h("span.grow", h("span.t", cleanIf(txt(x.title))), h("span.s", x.dur ? `${fmt.time(x.pos)} of ${fmt.time(x.dur)}` : fmt.time(x.pos) + " in"), x.dur ? progress(x.pos / x.dur, "Watched") : null)))), { href: "#/continue" });
   },
   async music() {
     const s = readLS("freemusic.session", null);
@@ -308,10 +309,10 @@ const readers = {
     const last = cur || (readLS("freemusic.history", []) || [])[0];
     if (!last || !txt(last.title)) return null;
     const live = last.kind === "radio" || last.kind === "url";
-    const sub = [txt(last.artist) || txt(last.album), live ? "Live radio" : last.kind === "podcast" ? "Podcast" : last.kind === "book" ? "Audiobook" : ""].filter(Boolean).join(" · ");
+    const sub = [cleanIf(txt(last.artist) || txt(last.album)), live ? "Live radio" : last.kind === "podcast" ? "Podcast" : last.kind === "book" ? "Audiobook" : ""].filter(Boolean).join(" · ");
     const more = cur && s.queue.length > 1 ? plural(s.queue.length - 1, "more in the queue", "more in the queue") : "";
     return todayCard("music", live ? "Listen again" : "Continue listening", h("a.today-row", { href: byId.music.path + "#/now" },
-      h("span.grow", h("span.t", txt(last.title)), h("span.s", [sub, more].filter(Boolean).join(" · ") || "Tap to pick up where you left off"))), { href: "#/now" });
+      h("span.grow", h("span.t", cleanIf(txt(last.title))), h("span.s", [sub, more].filter(Boolean).join(" · ") || "Tap to pick up where you left off"))), { href: "#/now" });
   },
   async books() {
     const prog = await peek("freebooks", "progress", undefined, { entries: true });
@@ -323,7 +324,7 @@ const readers = {
       const b = await peek("freebooks", "books", id);
       if (!b || !txt(b.title)) continue;
       rows.push(h("a.today-row", { href: byId.books.path + "#/read/" + encodeURIComponent(txt(id)) },
-        h("span.grow", h("span.t", txt(b.title)), h("span.s", [txt(b.author), Math.floor((p.pct || 0) * 100) + "% read"].filter(Boolean).join(" · ")), progress(p.pct || 0, "Read"))));
+        h("span.grow", h("span.t", cleanIf(txt(b.title))), h("span.s", [cleanIf(txt(b.author)), Math.floor((p.pct || 0) * 100) + "% read"].filter(Boolean).join(" · ")), progress(p.pct || 0, "Read"))));
     }
     return rows.length ? todayCard("books", "Continue reading", h("div.today-list", rows), { href: "#/library" }) : null;
   },
@@ -448,9 +449,9 @@ export function todayStrip({ now = Date.now() } = {}) {
     const s = a && readSummary(app, { now, maxAge });
     if (!s) continue;
     const it = s.items[0];
-    items.push(h("a.today-row.strip-item", { href: it.url, dataset: { app }, "aria-label": `${what}: ${it.title}${it.sub ? ", " + it.sub : ""} (${a.name})`,
+    items.push(h("a.today-row.strip-item", { href: it.url, dataset: { app }, "aria-label": cleanIf(`${what}: ${it.title}${it.sub ? ", " + it.sub : ""} (${a.name})`),
       style: { "--c": a.color, flex: "0 0 auto", width: "min(250px, 72vw)", margin: "0", background: "var(--panel)", border: "1px solid var(--line)", scrollSnapAlign: "start" } },
-      appIcon(a, 22), h("span.grow", h("span.s", what + (it.sub ? " · " + it.sub : "")), h("span.t", it.title))));
+      appIcon(a, 22), h("span.grow", h("span.s", what + (it.sub ? " · " + cleanIf(it.sub) : "")), h("span.t", cleanIf(it.title)))));
   }
   return items.length ? h("nav.today-strip", { "aria-label": "At a glance", style: { display: "flex", gap: "8px", overflowX: "auto", padding: "2px 2px 10px", scrollSnapType: "x proximity" } }, items) : null;
 }

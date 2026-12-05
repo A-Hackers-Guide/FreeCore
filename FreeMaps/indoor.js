@@ -5,6 +5,7 @@
 // 2.5D building extrusion drawn on the device from the same data. One
 // Overpass request per opened place, cached for 10 minutes by api.overpass.
 import { h, clear, toast } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
 import * as api from "./api.js";
 import { haversine } from "./geo.js";
 import { app, ico, ibtn, header, errorBox, loadingBox, distText } from "./ui.js";
@@ -206,7 +207,7 @@ export function indoorView(params, q, isCurrent) {
     const three = h("input", { type: "checkbox", checked: I.three, onchange: () => { I.three = three.checked; app.store.set("buildings3d", I.three); if (I.three && app.map.zoom < 16.5) app.focus(lon, lat, 17); app.map.redraw(); } });
     const fRow = (f, icon, sub) => h("button.item", { type: "button", dataset: { fid: f.id }, "aria-current": f.id === I.sel ? "true" : null,
       onclick: () => { I.sel = f.id; app.focus(f.center[0], f.center[1], Math.max(18, app.map.zoom)); app.map.redraw(); render(); } },
-      h("span.thumb", ico(icon)), h("span.meta", h("span.title", f.name || sub), f.name ? h("span.sub", sub) : null),
+      h("span.thumb", ico(icon)), h("span.meta", h("span.title", cleanIf(f.name) || sub), f.name ? h("span.sub", sub) : null),
       me ? h("span.muted.small", distText(haversine([me.lon, me.lat], f.center))) : null);
     clear(body).append(
       levels.length ? h("div.fm-sec", `${levels.length} floor${levels.length === 1 ? "" : "s"} mapped`) : null,

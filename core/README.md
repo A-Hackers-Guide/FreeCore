@@ -829,3 +829,9 @@ Notes for the apps that don't ship one yet (or where it's still being added):
   shortly after launch: a backup can make those apps talk to a server of the
   file author's choosing. Consider confirming restored servers/feeds once.
 - Remote images in restored notes load automatically (a tracking pixel at worst).
+
+## Study Mix deep link and Clean mode in the other apps
+
+- `routes.studyMix(bookId, ch?)` (core/intents.js) builds `#/studymix?book=<id>[&ch=<n>]` (`ch` is the 1-based chapter). FreeMusic's Study Mix opens that book ready to play (never autoplays; the user taps play). FreeBooks links to it as `../FreeMusic/#/studymix?book=<id>` ("Listen in Study Mix": book detail, the reader's read-aloud panel, the scan review screen and the save toast). An unknown or adult-flagged book falls back to the book list.
+- Study Mix "Recap at chapter end" (on by default) says "Chapter recap." and 3 to 5 key sentences (`pickRecap` in FreeMusic/studymix-logic.js: definitions, sentences with numbers, first sentences of paragraphs), then moves on; "Recap now" does it on demand.
+- Clean mode (`cleanIf`, `hideAdult`) now also covers the display of third-party text in FreeMaps, FreeNotes (calendar subscriptions and invites, imported text), FreeWeather (alerts, place search) and the hub's Today strip. Only what is shown changes, never stored data.

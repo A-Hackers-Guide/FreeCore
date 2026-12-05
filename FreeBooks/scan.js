@@ -8,7 +8,7 @@
 // Text recognition runs in the background (one page at a time, in a Web Worker):
 // you can keep reading or browsing; a toast says when the scan is ready.
 import { h, icon, iconBtn, toast, dialog, confirmDialog, pickFiles, fmt, haptic, debounce, clamp, uid } from "../core/core.js";
-import { go, btn, emptyState, readHref } from "./ui.js";
+import { go, btn, emptyState, readHref, studyMixHref, studyMixLink } from "./ui.js";
 import * as S from "./scan-store.js";
 import { on, allBooks, getBook } from "./store.js";
 import { detectQuad, pageSize, warpGray, rotateGray, enhance, resizeGray, blurScore, meanOf, strokeWidth } from "./scan-image.js";
@@ -615,7 +615,7 @@ async function reviewView(id) {
   const saveBtn = btn("primary.scan-save", "check", book ? "Update the book" : "Save to library", () => save());
   const grid = h("div.scan-grid", { role: "list", "aria-label": "Scanned pages" });
   page.append(
-    h("div.page-head", h("h1", book ? "Add pages" : "Review your scan"), book ? h("a.btn.ghost.sm", { href: readHref(book.id) }, "Open the book") : null),
+    h("div.page-head", h("h1", book ? "Add pages" : "Review your scan"), book ? h("div.row.wrap", h("a.btn.ghost.sm", { href: readHref(book.id) }, "Open the book"), studyMixLink(book.id, "btn ghost sm")) : null),
     h("div.card.scan-meta",
       h("label.field", h("span", "Title"), title),
       h("label.field", h("span", "Subject"), subject, subjList),
@@ -706,7 +706,8 @@ async function reviewView(id) {
       const first = ps.find((p) => p.img);
       if (first) { const g = await grayOf(first.img, 600); cover = await grayBlob(g.gray, g.width, g.height, 0, 0.85); }
       const b = await S.saveScanBook(id, { cover });
-      toast(book ? `Updated "${b.title}".` : `Saved "${b.title}" to your library.`);
+      const smHref = studyMixHref(b.id);
+      toast(book ? `Updated "${b.title}".` : `Saved "${b.title}" to your library.`, smHref ? { action: "Listen in Study Mix", onAction: () => location.assign(smHref), ms: 9000, id: "fb-scan-studymix" } : undefined);
       go(readHref(b.id));
     } catch (e) { toast(e.message || "Couldn't save the book."); }
     finally { saveBtn.disabled = false; }

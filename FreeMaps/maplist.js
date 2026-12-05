@@ -3,6 +3,7 @@
 // events), for screen-reader, keyboard and switch users and anyone who
 // finds the map hard to read. Loaded on demand.
 import { h, dialog, closeTopDialog } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
 import * as data from "./data.js";
 import { haversine } from "./geo.js";
 import { app, ico, distText } from "./ui.js";
@@ -16,7 +17,7 @@ export async function mapListDialog() {
   const b = app.map.getBounds(), c = app.map.getCenter();
   const inView = (lon, lat) => lon >= b[0] && lon <= b[2] && lat >= b[1] && lat <= b[3];
   const row = (iconName, title, sub, onclick) => h("button.item", { type: "button", onclick: () => { closeTopDialog(); onclick(); } },
-    h("span.thumb", ico(iconName)), h("span.meta", h("span.title", title), sub ? h("span.sub", sub) : null));
+    h("span.thumb", ico(iconName)), h("span.meta", h("span.title", cleanIf(title)), sub ? h("span.sub", cleanIf(sub)) : null));
   const section = (title, rows, empty) => h("section.fm-maplist",
     h("h3.fm-sec", title, rows.length ? h("span.muted.small", ` (${rows.length > MAX ? MAX + " of " + rows.length : rows.length})`) : null),
     rows.length ? h("div.list", { role: "list" }, rows.slice(0, MAX).map((r) => h("div", { role: "listitem" }, r))) : h("p.muted.small", empty));

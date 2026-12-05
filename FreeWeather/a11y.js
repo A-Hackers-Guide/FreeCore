@@ -3,6 +3,7 @@
 // sonified temperature graph: Web Audio plays the next hours as rising and
 // falling pitch, with soft clicks for rain, so blind users can hear the trend.
 import { h, icon, toast } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
 import { T, P, S, W, codeLabel, tHour, tDay, tTime, tDayLong, uvInfo, usAqi, dirName } from "./wx.js";
 import { dayIndex, nextHours, summary } from "./model.js";
 import { wearAdvice, umbrellaAdvice } from "./insights.js";
@@ -25,7 +26,7 @@ export function fullSummary(place, s) {
   if (wear) parts.push("What to wear: " + wear.text);
   if (umb) parts.push(`Umbrella: ${umb.word}. ${umb.text}`);
   if (s.aq?.current?.us_aqi != null) parts.push(`Air quality ${usAqi(s.aq.current.us_aqi).label.toLowerCase()}, index ${s.aq.current.us_aqi}.`);
-  if (s.alerts?.length) parts.push(`${s.alerts.length} alert${s.alerts.length > 1 ? "s" : ""}: ` + s.alerts.slice(0, 3).map((a) => a.title).join(", ") + ".");
+  if (s.alerts?.length) parts.push(`${s.alerts.length} alert${s.alerts.length > 1 ? "s" : ""}: ` + s.alerts.slice(0, 3).map((a) => cleanIf(a.title)).join(", ") + ".");
   const nh = nextHours(fc, 13).filter((_, i) => i && i % 3 === 0);
   parts.push("Coming hours: " + nh.map((r) => `${tHour(r.t, tz)} ${T(r.temperature_2m)} ${codeLabel(r.weather_code).toLowerCase()}${(r.precipitation_probability ?? 0) >= 30 ? `, ${r.precipitation_probability} percent chance of ${kindWord(hourChanceKind(r))}` : ""}`).join("; ") + ".");
   const days = [];

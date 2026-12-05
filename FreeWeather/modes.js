@@ -11,6 +11,7 @@ import * as places from "./places.js";
 import { dayKind, kindLabel } from "./precip.js";
 import { makeCycler } from "./tvcycle.js";
 import { sendWeather, sendLabel } from "./home.js";
+import { cleanIf } from "../core/clean.js";
 
 function clockTicker(el, tz, withDate) {
   const tick = () => {
@@ -43,7 +44,7 @@ export function tvPage(place, s) {
       h("div.tv-now", wxIcon(c.weather_code, !!c.is_day, "xl"), h("div", h("div.tv-temp", T(c.temperature_2m)), h("div.tv-cond", codeLabel(c.weather_code)),
         h("div.tv-sub", `Feels like ${T(c.apparent_temperature)} · H ${T(dl.temperature_2m_max[d0])} L ${T(dl.temperature_2m_min[d0])} · Wind ${Wd(c.wind_speed_10m)}`))),
       h("p.tv-sum", summary(fc)),
-      al.length ? h("div.tv-alerts", { role: "status" }, al.map((a) => h("a.tv-alert." + a.level, { href: "#/alerts" }, h("span", { html: icon("warning"), style: "display:contents" }), h("strong", a.title), " ", h("span", a.text)))) : null),
+      al.length ? h("div.tv-alerts", { role: "status" }, al.map((a) => h("a.tv-alert." + a.level, { href: "#/alerts" }, h("span", { html: icon("warning"), style: "display:contents" }), h("strong", cleanIf(a.title)), " ", h("span", cleanIf(a.text))))) : null),
     h("div.tv-hours", nextHours(fc, 12).filter((_, i) => i % 2 === 0).map((r, i) => h("div", h("span", i ? tHour(r.t, tz) : "Now"), wxIcon(r.weather_code, !!r.is_day), h("strong", T(r.temperature_2m)), h("span.p", (r.precipitation_probability ?? 0) >= 20 ? r.precipitation_probability + "%" : "")))),
     h("div.tv-days", Array.from({ length: 7 }, (_, k) => d0 + k).filter((d) => d < dl.time.length).map((d, k) => h("a.tv-day", { href: "#/day/" + k, tabindex: "0" },
       h("span", k ? tDay(dl.time[d], tz) : "Today"), wxIcon(dl.weather_code[d], true), h("span.lo", T(dl.temperature_2m_min[d])), rangeBar(dl.temperature_2m_min[d], dl.temperature_2m_max[d], min, max), h("span.hi", T(dl.temperature_2m_max[d]))))),

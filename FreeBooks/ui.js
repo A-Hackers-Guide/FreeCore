@@ -4,11 +4,19 @@ import { coverUrl } from "./store.js";
 import { netMessage } from "./logic.js";
 import { webUrl } from "./safe.js";
 import { cleanIf } from "../core/clean.js";
+import { routes } from "../core/intents.js";
 
 export const go = (hash) => { location.hash = hash; };
 export const bookHref = (key) => "#/book/" + encodeURIComponent(key);
 export const readHref = (id) => "#/read/" + encodeURIComponent(id);
 export const authorHref = (name) => "#/author/" + encodeURIComponent(name);
+// FreeMusic's Study Mix with this book open, ready to play (core/intents.js routes.studyMix). null when the id can't be linked.
+export function studyMixHref(id, ch) { const r = routes.studyMix(String(id || ""), ch); return r ? "../FreeMusic/" + r : null; }
+/** "Listen in Study Mix" link-button for a book id, or null. `cls` are the button classes. */
+export function studyMixLink(id, cls = "btn ghost", { ch, label = "Listen in Study Mix" } = {}) {
+  const href = studyMixHref(id, ch);
+  return href ? h("a", { class: cls + " studymix-link", href, dataset: { studymix: "1" } }, h("span", { html: icon("volume"), style: "display:contents" }), label) : null;
+}
 
 // Opens a web page in a new tab: http(s) only (a stored or downloaded address
 // could say javascript: or data:), without telling the page where it came from.

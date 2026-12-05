@@ -3,6 +3,7 @@
 // timezone=auto answer), and country facts (currency, languages, driving
 // side, calling code) from a small on-device table built from Wikidata.
 import { h, clear, fetchJSON, cached, fmt } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
 import * as api from "./api.js";
 import * as svc from "./services.js";
 import { haversine, formatLatLon } from "./geo.js";
@@ -79,7 +80,7 @@ export function travelBox(p, { open = false } = {}) {
     }).catch(() => timeRow.remove());
     api.countryAt(p.lat, p.lon).then(async (c) => {
       const info = c && await countryByCode(c.code);
-      if (!info) { if (c && c.name) countryEl.append(h("div.fm-row", h("span.fm-flag", flag(c.code)), h("div.grow", h("b", c.name)))); return; }
+      if (!info) { if (c && c.name) countryEl.append(h("div.fm-row", h("span.fm-flag", flag(c.code)), h("div.grow", h("b", cleanIf(c.name))))); return; }
       countryEl.append(countryCard(info));
     }).catch(() => {});
     if (isCityLike(p) || open) {
@@ -87,8 +88,8 @@ export function travelBox(p, { open = false } = {}) {
       wikivoyage(p.name, p.lat, p.lon).then((v) => {
         clear(voyEl);
         if (!v) return;
-        voyEl.append(h("div.fm-sec", "Travel guide"), h("div.fm-wiki", h("p", v.extract.length > 600 ? v.extract.slice(0, 580).replace(/\s\S*$/, "") + "…" : v.extract),
-          h("a.small", { href: v.url, target: "_blank", rel: "noopener" }, `Read “${v.title}” on Wikivoyage`)));
+        voyEl.append(h("div.fm-sec", "Travel guide"), h("div.fm-wiki", h("p", cleanIf(v.extract.length > 600 ? v.extract.slice(0, 580).replace(/\s\S*$/, "") + "…" : v.extract)),
+          h("a.small", { href: v.url, target: "_blank", rel: "noopener" }, `Read “${cleanIf(v.title)}” on Wikivoyage`)));
       }).catch(() => clear(voyEl));
     }
   };
@@ -98,7 +99,7 @@ export function travelBox(p, { open = false } = {}) {
 }
 export function countryCard(c) {
   return h("div.fm-country",
-    h("div.fm-countryhead", h("span.fm-flag", flag(c.code)), h("div.grow", h("b", c.name), h("div.muted.small", `${c.continent}${c.capital ? " · capital " + c.capital : ""}`))),
+    h("div.fm-countryhead", h("span.fm-flag", flag(c.code)), h("div.grow", h("b", cleanIf(c.name)), h("div.muted.small", `${c.continent}${c.capital ? " · capital " + c.capital : ""}`))),
     h("div.fm-stats",
       c.currency ? h("div.fm-stat", h("span", "Currency"), h("b", `${c.currency}`), h("span", c.currencyName)) : null,
       h("div.fm-stat", h("span", "Drive on the"), h("b", c.drive === "L" ? "Left" : "Right")),
@@ -116,7 +117,7 @@ export function guideView(params, query, isCurrent) {
   let lat = ll ? ll.lat : NaN, lon = ll ? ll.lon : NaN;
   if (!ll) [lon, lat] = app.map.getCenter();
   query = { ...query, name: str(query.name, 200) };
-  const node = h("div.fm-guide", header(query.name || "Travel guide", { sub: query.name ? "Travel guide" : formatLatLon(lat, lon, 3), onClose: app.back }));
+  const node = h("div.fm-guide", header(cleanIf(query.name) || "Travel guide", { sub: query.name ? "Travel guide" : formatLatLon(lat, lon, 3), onClose: app.back }));
   app.addViewMarker({ lon, lat, el: h("div.fm-dot.start", { title: query.name || "Here" }) });
   if (!app.inView(lon, lat)) app.focus(lon, lat, Math.max(app.map.zoom, 10));
   const p = { name: query.name || "", lat, lon, tags: {}, type: "" };
@@ -126,7 +127,7 @@ export function guideView(params, query, isCurrent) {
     api.reverse(lat, lon, { zoom: 10 }).then((r) => {
       if (!isCurrent()) return;
       p.name = r ? r.name : "";
-      node.querySelector(".fm-head h2").textContent = p.name || "Travel guide";
+      node.querySelector(".fm-head h2").textContent = cleanIf(p.name) || "Travel guide";
       box.replaceWith(travelBox(p, { open: true }));
     }).catch((e) => { if (isCurrent()) box.replaceWith(errorBox(e.message)); });
   } else node.append(travelBox(p, { open: true }));

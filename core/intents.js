@@ -284,6 +284,13 @@ export const routes = Object.freeze({
   notesImport(fields) { return noteImportRoute(fields); },
   musicSearch(q) { return withParam("#/search?", "q", q); },
   musicAudiobooks(q) { return withParam("#/books?", "q", q); },
+  // FreeMusic's Study Mix with a FreeBooks book open and ready to play (the user taps play: browsers block autoplay).
+  // `ch` is the 1-based chapter number (optional). The book id is passed as is; Study Mix looks it up on this device.
+  studyMix(bookId, ch) {
+    if (typeof bookId !== "string" || !bookId || bookId.length > 200) return null;
+    const n = Number.isInteger(ch) && ch >= 1 && ch <= 9999 ? "&ch=" + ch : "";
+    return cleanRoute("#/studymix?book=" + enc(bookId) + n);
+  },
   videoSearch(q) { return withParam("#/search?", "q", q); },
   mathSkill(id) { return typeof id === "string" && ID.test(id) ? cleanRoute(`#/skill/${id}?a=math`) : null; },
   tool(id) { return typeof id === "string" && ID.test(id) ? cleanRoute("#/" + id) : null; },

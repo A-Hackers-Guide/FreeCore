@@ -13,6 +13,7 @@ import { chart } from "./charts.js";
 import { wxIcon, tile, compass, sunArc, rangeBar, windArrow, updated, placeLine, go, empty, loading } from "./ui.js";
 import * as places from "./places.js";
 import { dialog } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
 import { adviceCard, commuteCard, timelineCard, riskTiles, voiceEl, recordNotes } from "./cards.js";
 import { a11yCard, fullSummary } from "./a11y.js";
 import { sunFor } from "./tz.js";
@@ -210,7 +211,7 @@ export function homePage(place, s, { onRefresh }) {
   page.append(h("section.sr-only", { "aria-label": "Forecast in words" }, h("h2", "Forecast summary"), h("p", fullSummary(place, s))));
   if (s.stale || s.fc.expired) page.append(staleBanner(s, onRefresh));
   if (place.temp) page.append(h("div.card.wx-save", h("span.grow", `${place.name} isn't in your places.`), h("button.btn.primary.sm", { type: "button", onclick: () => { places.add(place); toast(`Saved ${place.name}.`); } }, "Save place")));
-  if (s.alerts && s.alerts.length) page.append(h("div.alerts", s.alerts.slice(0, 3).map((a) => alertBanner(a, { onOpen: () => dialog({ title: a.title, body: alertDetail(a, fc.timezone) }) })),
+  if (s.alerts && s.alerts.length) page.append(h("div.alerts", s.alerts.slice(0, 3).map((a) => alertBanner(a, { onOpen: () => dialog({ title: cleanIf(a.title), body: alertDetail(a, fc.timezone) }) })),
     s.alerts.length > 3 ? h("a.small", { href: "#/alerts" }, `All ${s.alerts.length} alerts`) : null));
   const mins = minutely(s, place);
   // "Why so warm / cold?" only from history already on the device (no request).

@@ -47,6 +47,8 @@ import { initTrails, toggleTrails, trailsOn, trailChips, trailFacts } from "./tr
 import { initWikiLayer, toggleWiki, wikiOn } from "./wikilayer.js";
 import { checkinView, initCheckin, checkinActive, compose as checkinCompose } from "./checkin.js";
 import { distinctType, placeSub } from "./placename.js";
+import { cleanIf } from "../core/clean.js";
+import { hideAdultPlaces } from "./cleanview.js";
 import { placesView, importPlacesFlow } from "./saved.js";
 import { indoorWorthy } from "./levels.js";
 // Round 7: free drive, saved map views, nearby reminders, trip cost.
@@ -557,7 +559,7 @@ let sugItems = [], sugActive = -1, sugCtl = null;
 const recentRow = (r, onRemove) => h("div.fm-sugrow",
   h("button.item.fm-sug", { type: "button", role: "option", onclick: () => pickSuggestion(r) },
     h("span.thumb", ico(r.kind === "home" ? "home" : r.kind === "work" ? "work" : r.recent ? "history" : r.icon || "place")),
-    h("span.meta", h("span.title", r.name), h("span.sub", placeSub(r))),
+    h("span.meta", h("span.title", cleanIf(r.name)), h("span.sub", cleanIf(placeSub(r)))),
     r.dist != null ? h("span.muted.small", distText(r.dist)) : null),
   onRemove ? ibtn("close", "Remove from history", onRemove, "sm") : null);
 
@@ -596,8 +598,9 @@ async function renderSuggest(list) {
   if (list && list.error) suggestEl.append(h("div.fm-sugnote", list.error));
   else if (list) {
     const [clon, clat] = Loc.last ? [Loc.last.lon, Loc.last.lat] : map.getCenter();
-    for (const p of list) { p.dist = haversine([clon, clat], [p.lon, p.lat]); suggestEl.append(recentRow(p)); sugItems.push(p); }
-    if (!list.length && !ll && !local.length) suggestEl.append(h("div.fm-sugnote", "No suggestions. Press Enter to search everywhere."));
+    const vis = hideAdultPlaces(list);
+    for (const p of vis) { p.dist = haversine([clon, clat], [p.lon, p.lat]); suggestEl.append(recentRow(p)); sugItems.push(p); }
+    if (!vis.length && !ll && !local.length) suggestEl.append(h("div.fm-sugnote", "No suggestions. Press Enter to search everywhere."));
   } else if (!ll) suggestEl.append(h("div.fm-sugnote", h("span.spinner.sm"), "Searching…"));
   const all = { search: true, name: `Search for “${q}”` };
   suggestEl.append(h("button.item.fm-sug.fm-sugall", { type: "button", role: "option", onclick: () => submitSearch() }, h("span.thumb", ico("search")), h("span.meta", h("span.title", all.name), h("span.sub", "Press Enter"))));
@@ -786,7 +789,7 @@ function homeView() {
     commuteStrip(),
     recent.length ? h("div.fm-sec", "Recent") : null,
     recent.length ? h("div.list", recent.map((r) => h("button.item", { type: "button", onclick: () => app.openPlace(r) },
-      h("span.thumb", ico("history")), h("span.meta", h("span.title", r.name), h("span.sub", r.address || r.type || ""))))) : null);
+      h("span.thumb", ico("history")), h("span.meta", h("span.title", cleanIf(r.name)), h("span.sub", cleanIf(r.address || r.type || "")))))) : null);
   homeWorkRow().then((row) => node.querySelector(".fm-hwslot")?.replaceWith(row)).catch(() => node.querySelector(".fm-hwslot")?.remove());
   return node;
 }
@@ -835,7 +838,7 @@ function searchView(params, query, isCurrent) {
   app.onLeave(offMove);
   const savedSection = (local) => local.length ? h("div.fm-savedhits", h("div.fm-sec", "Your saved places"), h("div.list", local.slice(0, 5).map((p) => {
     app.placeCache.set(p.id, p);
-    return h("button.item", { type: "button", onclick: () => app.openPlace(p, { recent: true }) }, h("span.thumb", ico(p.icon || "bookmark")), h("span.meta", h("span.title", p.name), h("span.sub", [p.local, p.address].filter(Boolean).join(" · "))));
+    return h("button.item", { type: "button", onclick: () => app.openPlace(p, { recent: true }) }, h("span.thumb", ico(p.icon || "bookmark")), h("span.meta", h("span.title", cleanIf(p.name)), h("span.sub", cleanIf([p.local, p.address].filter(Boolean).join(" · ")))));
   }))) : null;
   const run = async () => {
     clear(list).append(loadingBox("Searching…"));
@@ -844,7 +847,7 @@ function searchView(params, query, isCurrent) {
     if (!isCurrent()) return;
     try {
       const b = map.getBounds();
-      const res = await api.search(q, { viewbox: b, bounded: area, signal: ctl.signal });
+      const res = hideAdultPlaces(await api.search(q, { viewbox: b, bounded: area, signal: ctl.signal }));
       if (!isCurrent()) return;
       clear(list);
       if (!res.length) {
@@ -856,11 +859,11 @@ function searchView(params, query, isCurrent) {
       if (res.length === 1 && !local.length) { app.openPlace(res[0], { recent: true, replace: true }); return; }
       const me = Loc.last ? [Loc.last.lon, Loc.last.lat] : null;
       list.append(savedSection(local), h("div.fm-sec", `${res.length} result${res.length === 1 ? "" : "s"}`), h("div.list", res.map((p) => {
-        const mk = poiMarker(p.icon, { title: p.name, onclick: () => app.openPlace(p, { recent: true }) });
+        const mk = poiMarker(p.icon, { title: cleanIf(p.name), onclick: () => app.openPlace(p, { recent: true }) });
         app.addViewMarker({ lon: p.lon, lat: p.lat, el: mk });
         return h("button.item", { type: "button", onclick: () => app.openPlace(p, { recent: true }), onmouseenter: () => mk.classList.add("hl"), onmouseleave: () => mk.classList.remove("hl"),
           onfocus: () => mk.classList.add("hl"), onblur: () => mk.classList.remove("hl") },
-          h("span.thumb", ico(p.icon)), h("span.meta", h("span.title", p.name), h("span.sub", [distinctType(p), p.address].filter(Boolean).join(" · "))),
+          h("span.thumb", ico(p.icon)), h("span.meta", h("span.title", cleanIf(p.name)), h("span.sub", cleanIf([distinctType(p), p.address].filter(Boolean).join(" · ")))),
           me ? h("span.muted.small", distText(haversine(me, [p.lon, p.lat]))) : null);
       })));
       if (!area) {
@@ -982,8 +985,8 @@ function renderPlace(p, state, rerender) {
   const dist = app.distanceFromMe(p.lon, p.lat);
   // Tags come from map data anyone can edit (or a restored backup): strings only, and links are checked below.
   const t = cleanTags(p.tags);
-  const title = p.pin ? (p.title ? p.title : "Dropped pin") : p.name;
-  const sub = [p.pin ? "Dropped pin" : distinctType(p), dist != null ? distText(dist) + " away" : null].filter(Boolean).join(" · ");
+  const title = cleanIf(p.pin ? (p.title ? p.title : "Dropped pin") : p.name);
+  const sub = cleanIf([p.pin ? "Dropped pin" : distinctType(p), dist != null ? distText(dist) + " away" : null].filter(Boolean).join(" · "));
   const saved = state.saved && state.saved.length;
   const sunFor = sunMinutes(+p.lat, +p.lon);
   const open = t.opening_hours ? isOpenNow(t.opening_hours, new Date(), { sunFor }) : null;
@@ -991,7 +994,7 @@ function renderPlace(p, state, rerender) {
   const week = t.opening_hours ? ohWeek(t.opening_hours, new Date(), { sunFor, h12: H12 }) : null;
   const rows = [];
   const row = (icon, content, action) => rows.push(h("div.fm-row", ico(icon), h("div.grow", content), action || null));
-  if (p.address) row("place", p.address, ibtn("copy", "Copy address", () => copyText(p.address, "Address copied"), "sm"));
+  if (p.address) row("place", cleanIf(p.address), ibtn("copy", "Copy address", () => copyText(p.address, "Address copied"), "sm"));
   const coords = formatLatLon(p.lat, p.lon);
   const plus = olcEncode(p.lat, p.lon);
   row("myLocation", h("div", h("span.mono", coords), h("div.muted.small.mono", plus)), ibtn("copy", "Copy coordinates", (e) => menu(e, [
@@ -1014,11 +1017,11 @@ function renderPlace(p, state, rerender) {
   const email = mailHref(t.email || t["contact:email"]);
   if (email) row("link", h("a", { href: email }, email.slice(7)));
   const facts = [];
-  if (t.cuisine) facts.push(["Cuisine", t.cuisine.replace(/_/g, " ").replace(/;/g, ", ")]);
+  if (t.cuisine) facts.push(["Cuisine", cleanIf(t.cuisine.replace(/_/g, " ").replace(/;/g, ", "))]);
   if (t.wheelchair) row("accessible", h("span", { class: t.wheelchair === "yes" ? "ok-text" : t.wheelchair === "no" ? "danger-text" : "" }, "Wheelchair: " + ({ yes: "accessible", no: "not accessible", limited: "limited access" }[t.wheelchair] || t.wheelchair)));
   if (t["toilets:wheelchair"] === "yes") facts.push(["Restrooms", "Wheelchair accessible"]);
-  if (t.operator) facts.push(["Operator", t.operator]);
-  if (t.brand && t.brand !== p.name) facts.push(["Brand", t.brand]);
+  if (t.operator) facts.push(["Operator", cleanIf(t.operator)]);
+  if (t.brand && t.brand !== p.name) facts.push(["Brand", cleanIf(t.brand)]);
   if (t.fee) facts.push(["Fee", t.fee === "yes" ? "Yes" : t.fee === "no" ? "Free" : t.fee]);
   if (t.capacity) facts.push(["Capacity", t.capacity]);
   if (t.internet_access) facts.push(["Wi-Fi", t.internet_access === "no" ? "No" : "Yes"]);
@@ -1035,7 +1038,7 @@ function renderPlace(p, state, rerender) {
   if (t.outdoor_seating) facts.push(["Outdoor seating", t.outdoor_seating === "yes" ? "Yes" : "No"]);
   if (t.takeaway) facts.push(["Takeaway", t.takeaway === "yes" ? "Yes" : t.takeaway === "only" ? "Takeaway only" : "No"]);
   if (wikidataHref(t.wikidata) && !wikipediaRef(t.wikipedia)) facts.push(["Wikidata", h("a", { href: wikidataHref(t.wikidata), target: "_blank", rel: "noopener" }, t.wikidata)]);
-  if (t.description) facts.push(["About", t.description]);
+  if (t.description) facts.push(["About", cleanIf(t.description)]);
   // "lang:Title": the language becomes part of the host name, so only real language codes are linked.
   const wp = wikipediaRef(t.wikipedia);
   if (wp) facts.push(["Wikipedia", h("a", { href: wp.href, target: "_blank", rel: "noopener" }, wp.title)]);
@@ -1173,7 +1176,7 @@ function categoryView(params, query, isCurrent) {
     return h("div.chips.wrap.fm-catfilters", { role: "group", "aria-label": "Filters" }, chips);
   };
   const show = (fit) => {
-    const res = lastRes, near = lastNear;
+    const res = hideAdultPlaces(lastRes), near = lastNear;
     app.clearViewMarkers();
     clear(list);
     const shown = filterPlaces(res, F, (oh) => isOpenNow(oh, new Date(), { sunFor: sunMinutes(near[1], near[0]) }));
@@ -1193,12 +1196,12 @@ function categoryView(params, query, isCurrent) {
     list.append(h("div.list", shown.map((p) => {
       app.placeCache.set(p.id, p);
       const open = p.tags.opening_hours ? isOpenNow(p.tags.opening_hours) : null;
-      const mk = poiMarker(cat.icon, { title: p.name, onclick: () => app.openPlace(p) });
+      const mk = poiMarker(cat.icon, { title: cleanIf(p.name), onclick: () => app.openPlace(p) });
       app.addViewMarker({ lon: p.lon, lat: p.lat, el: mk });
       const ev = cat.id === "ev" ? evSummary(p.tags) : "";
       return h("button.item", { type: "button", onclick: () => app.openPlace(p), onmouseenter: () => mk.classList.add("hl"), onmouseleave: () => mk.classList.remove("hl") },
         h("span.thumb", ico(cat.icon)),
-        h("span.meta", h("span.title", p.name), h("span.sub", [open === true ? "Open" : open === false ? "Closed" : null, p.tags.wheelchair === "yes" ? "Wheelchair access" : null, ev || placeSub(p)].filter(Boolean).join(" · "))),
+        h("span.meta", h("span.title", cleanIf(p.name)), h("span.sub", cleanIf([open === true ? "Open" : open === false ? "Closed" : null, p.tags.wheelchair === "yes" ? "Wheelchair access" : null, ev || placeSub(p)].filter(Boolean).join(" · ")))),
         h("span.muted.small", distText(p.dist)));
     })));
     if (shown.length && (fit || !app.inView(shown[0].lon, shown[0].lat))) {

@@ -296,3 +296,13 @@ test("a live location card offers no calendar event (it carries no place)", () =
   const place = { v: 1, app: "maps", kind: "place", title: "Big Ben", route: "#/@51.5,-0.12,17z" };
   assert.ok(actionsFor(place).some((a) => a.id === "notes:place-event"));
 });
+
+test("routes.studyMix: Study Mix deep link for a book, optional 1-based chapter", () => {
+  assert.equal(routes.studyMix("scan-abc123"), "#/studymix?book=scan-abc123");
+  assert.equal(routes.studyMix("scan-abc123", 3), "#/studymix?book=scan-abc123&ch=3");
+  assert.equal(routes.studyMix("local:my book/1"), "#/studymix?book=local%3Amy%20book%2F1", "id is %-encoded");
+  assert.equal(routes.studyMix("x", 0), "#/studymix?book=x", "chapter numbers start at 1");
+  assert.equal(routes.studyMix("x", 2.5), "#/studymix?book=x");
+  for (const bad of ["", null, undefined, 5, "a".repeat(201), "javascript://x"]) assert.equal(routes.studyMix(bad), null, String(bad));
+  assert.equal(intentUrl("music", routes.studyMix("scan-1")), "/FreeCore/FreeMusic/#/studymix?book=scan-1");
+});

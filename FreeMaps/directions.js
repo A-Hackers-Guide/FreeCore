@@ -4,6 +4,7 @@
 // saving a route offline, the route line on the map, and the hand-off to
 // navigation.
 import { h, clear, menu, debounce, downloadBlob, toast, dialog, fmt, persistStorage } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
 import * as api from "./api.js";
 import * as svc from "./services.js";
 import * as data from "./data.js";
@@ -569,7 +570,7 @@ export function directionsView(params, query, isCurrent) {
     if (D.along) results.append(alongBox());
     results.append(h("div.fm-sec", `${r.steps.length} steps`));
     results.append(h("ol.fm-steps", r.steps.map((s) => h("li", h("button.fm-step", { type: "button", onclick: () => { app.focus(s.location[0], s.location[1], 17); if (isMobile()) app.sheet.set("peek", { peek: 220 }); } },
-      maneuverIcon(s), h("span.grow", s.text, s.lanes ? lanesEl(s.lanes, true) : null), s.type !== "arrive" && s.distance > 0 ? h("span.muted.small", distText(s.distance)) : null)))));
+      maneuverIcon(s), h("span.grow", cleanIf(s.text), s.lanes ? lanesEl(s.lanes, true) : null), s.type !== "arrive" && s.distance > 0 ? h("span.muted.small", distText(s.distance)) : null)))));
   };
 
   // Arrival time at each stop of a multi-stop route.
@@ -579,7 +580,7 @@ export function directionsView(params, query, isCurrent) {
       const p = D.points[i + 1] || {};
       const last = i === etas.length - 1;
       return h("li", h("span.fm-wpdot", { dataset: { role: last ? "dest" : "stop" } }, last ? "" : String(i + 1)),
-        h("span.grow", p.me ? "Your location" : p.label || (last ? "Destination" : "Stop " + (i + 1))),
+        h("span.grow", p.me ? "Your location" : cleanIf(p.label) || (last ? "Destination" : "Stop " + (i + 1))),
         h("span.muted.small", `${distText(e.distance)} · ${durText(e.duration)} · `, h("b", fmt.clock(e.at))));
     })));
   };
@@ -684,7 +685,7 @@ export function directionsView(params, query, isCurrent) {
     else if (a.error) box.append(errorBox(a.error, () => searchAlong(a.cat)));
     else if (!a.list.length) box.append(h("p.muted.small.fm-hint", "Nothing found near the route."));
     else box.append(h("div.list", a.list.slice(0, 30).map((p) => h("button.item", { type: "button", dataset: { id: p.id }, onclick: (e) => alongMenu({ ...p, _el: e.currentTarget }) },
-      h("span.thumb", ico(a.cat.icon)), h("span.meta", h("span.title", p.name), h("span.sub", `${distText(p.along)} along · ${distText(p.dist)} off route`))))));
+      h("span.thumb", ico(a.cat.icon)), h("span.meta", h("span.title", cleanIf(p.name)), h("span.sub", `${distText(p.along)} along · ${distText(p.dist)} off route`))))));
     return box;
   };
 
@@ -702,11 +703,11 @@ export function directionsView(params, query, isCurrent) {
     results.append(h("div.fm-sec", "Journey"), h("ol.fm-tlegs", it.legs.map((l) => h("li" + (l.walk ? ".walk" : ""), { style: !l.walk && l.color ? { "--leg": l.color } : null },
       h("div.fm-tltime", fmt.clock(l.start), l.realTime && l.schedStart && Math.abs(l.start - l.schedStart) > 59e3 ? h("s.muted.small", fmt.clock(l.schedStart)) : null),
       h("div.fm-tlbody",
-        h("b", l.from + (l.fromTrack ? ` · platform ${l.fromTrack}` : "")),
+        h("b", cleanIf(l.from + (l.fromTrack ? ` · platform ${l.fromTrack}` : ""))),
         l.walk ? h("div.muted.small", `Walk ${durText(l.duration)}${l.distance ? " · " + distText(l.distance) : ""}`)
-          : h("div.row.small", lineBadge(l), h("span", `${l.label}${l.headsign ? " towards " + l.headsign : ""}`)),
-        !l.walk ? h("div.muted.small", `${l.stops ? l.stops + " stops · " : ""}${durText(l.duration)}${l.agency ? " · " + l.agency : ""}${l.realTime ? " · live" : ""}${l.cancelled ? " · CANCELED" : ""}`) : null)))),
-    h("div.fm-tldest", h("span.fm-tltime", fmt.clock(it.end)), h("b", D.points.at(-1).label || "Destination")),
+          : h("div.row.small", lineBadge(l), h("span", cleanIf(`${l.label}${l.headsign ? " towards " + l.headsign : ""}`))),
+        !l.walk ? h("div.muted.small", `${l.stops ? l.stops + " stops · " : ""}${durText(l.duration)}${l.agency ? " · " + cleanIf(l.agency) : ""}${l.realTime ? " · live" : ""}${l.cancelled ? " · CANCELED" : ""}`) : null)))),
+    h("div.fm-tldest", h("span.fm-tltime", fmt.clock(it.end)), h("b", cleanIf(D.points.at(-1).label) || "Destination")),
     h("p.muted.small.fm-credit", "Timetables from ", h("a", { href: "https://transitous.org", target: "_blank", rel: "noopener" }, "Transitous"), " (community-run, open data). Check with the operator before you travel."));
   };
 

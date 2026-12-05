@@ -3,6 +3,7 @@
 // after the map stops moving, at most once per second, cached for an hour
 // (services.wikiNearby). Tap a pin for the place sheet with its summary.
 import { toast, debounce } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
 import * as svc from "./services.js";
 import { haversine } from "./geo.js";
 import { app } from "./ui.js";
@@ -25,7 +26,7 @@ function draw(ctx, m) {
     ctx.fillStyle = "#202122"; ctx.font = "700 11px Georgia, 'Times New Roman', serif";
     ctx.fillText("W", x, y + 0.5);
     if (labels && n++ < 40) {
-      const t = a.title.length > 28 ? a.title.slice(0, 27) + "…" : a.title;
+      const t = cleanIf(a.title.length > 28 ? a.title.slice(0, 27) + "…" : a.title);
       ctx.font = "600 12px system-ui, sans-serif";
       ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.strokeText(t, x, y + 19);
       ctx.fillStyle = "#202122"; ctx.fillText(t, x, y + 19);

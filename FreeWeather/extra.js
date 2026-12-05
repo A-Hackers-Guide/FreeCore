@@ -3,6 +3,7 @@
 // records & climate (month-by-month records, a calendar of this month vs
 // normal, "warmest since…" notes) and tropical storms (GDACS).
 import { h, icon, clear } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
 import * as W from "./wx.js";
 import { T, P, tTime, tDay, tDate, tDayLong, moon, moonSVG, dirName, firstDay, codeLabel } from "./wx.js";
 import { climate, garden, kpForecast, auroraAt, tropical, normalsFor } from "./api.js";
@@ -193,7 +194,7 @@ export async function stormsPage(place) {
     else body.append(h("div.list", list.map((x) => {
       const dist = km(place, x);
       return h("div.item.storm." + (x.level || "green"), h("span.thumb", { html: icon("warning") }),
-        h("div.meta", h("div.title", x.name, " ", h("span.badge." + (x.level === "red" ? "severe" : x.level === "orange" ? "warning" : "advisory"), (x.level || "green") + " alert")),
+        h("div.meta", h("div.title", cleanIf(x.name), " ", h("span.badge." + (x.level === "red" ? "severe" : x.level === "orange" ? "warning" : "advisory"), (x.level || "green") + " alert")),
           h("div.sub", [x.sev, x.countries.slice(0, 4).join(", ")].filter(Boolean).join(" · ")),
           h("div.sub.muted", `${W.D(dist * 1000)} from ${place.name}${isFinite(x.to) ? " · updated " + tDate(x.to) : ""}`)),
         x.link ? h("a.btn.ghost.sm", { href: x.link, target: "_blank", rel: "noopener" }, "Details") : null);

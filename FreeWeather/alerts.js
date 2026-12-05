@@ -7,6 +7,7 @@ import { T, W, P, S, D, tDay, tTime, store, usAqi, isStorm } from "./wx.js";
 import { dayIndex, hourIndex, nextHours } from "./model.js";
 import { dedupeAlerts } from "./dedupe.js";
 import { explainerFor } from "./severe.js";
+import { cleanIf } from "../core/clean.js";
 
 const LEVEL = { advisory: 1, warning: 2, severe: 3 };
 
@@ -61,16 +62,16 @@ export function alertBanner(a, { onOpen } = {}) {
   // The level is written out (and has its own icon shape), not only coloured.
   return h("button.wx-alert." + a.level, { type: "button", onclick: onOpen },
     h("span.ai", { html: icon(a.mine ? "flag" : a.level === "advisory" ? (a.icon || "info") : "warning") }),
-    h("span.meta", h("strong", h("span.lvl-tag." + a.level, a.mine ? "My alert" : levelWord(a.level)), " ", a.title, a.official ? h("span.badge", "Official") : null), h("span.small", a.text)),
+    h("span.meta", h("strong", h("span.lvl-tag." + a.level, a.mine ? "My alert" : levelWord(a.level)), " ", cleanIf(a.title), a.official ? h("span.badge", "Official") : null), h("span.small", cleanIf(a.text))),
     h("span", { html: icon("chevron"), class: "chev" }));
 }
 
 export function alertDetail(a, tz) {
   return h("div.stack",
     h("p", h("span.badge." + a.level, a.level === "severe" ? "Severe" : a.level === "warning" ? "Warning" : "Advisory"), " ", a.official ? `Issued by ${a.source}` : "Computed by FreeWeather from the forecast"),
-    a.area ? h("p.small.muted", a.area) : null,
-    h("p", a.text),
-    a.detail ? h("p.prewrap", a.detail) : null,
+    a.area ? h("p.small.muted", cleanIf(a.area)) : null,
+    h("p", cleanIf(a.text)),
+    a.detail ? h("p.prewrap", cleanIf(a.detail)) : null,
     a.end ? h("p.small.muted", `Until ${tDay(a.end, tz)} ${tTime(a.end, tz)}`) : null,
     !a.official ? h("p.small.muted", "These are automatic hints from forecast thresholds, not official warnings. Always follow your national weather service.") : null,
     (() => { const e = explainerFor(a); return e ? h("a.btn.ghost.sm.explain-link", { href: "#/explain/" + e.id, onclick: () => closeTopDialog() }, h("span", { html: icon("info"), style: "display:contents" }), `${e.title}: what it means and what to do`) : null; })());
@@ -103,7 +104,7 @@ export function notifyNew(place, alerts) {
     const url = location.href.split("#")[0] + "#/alerts";
     for (const a of fresh.slice(0, 3)) {
       // Through the service worker where there is one (Android needs it).
-      try { await notify(`${a.title} · ${place.name}`, { body: a.text, tag: place.id + "|" + a.id, url, fallback: false }); } catch {}
+      try { await notify(cleanIf(`${a.title} · ${place.name}`), { body: cleanIf(a.text), tag: place.id + "|" + a.id, url, fallback: false }); } catch {}
     }
   });
 }

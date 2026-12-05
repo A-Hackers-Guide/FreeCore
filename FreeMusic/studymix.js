@@ -7,28 +7,28 @@
 // IndexedDB (core/books-api.js), voices come from core/voice.js, nothing is uploaded.
 import { h, icon, iconBtn, clear, toast, fmt, rangeFill } from "../core/core.js";
 import { createReader, splitIntoSegments, resolveVoice, openVoicePicker, listVoices } from "../core/voice.js";
-import { listBooks, getChapters as apiChapters, getChapterText as apiText } from "../core/books-api.js";
+import { listBooks, getBook as apiBook, getChapters as apiChapters, getChapterText as apiText } from "../core/books-api.js";
 import { SAMPLE_ID, SAMPLE_BOOK, sampleChapters, sampleText } from "./studymix-sample.js";
 const getChapters = async (id) => id === SAMPLE_ID ? sampleChapters() : apiChapters(id);
 const getChapterText = async (id, ch) => id === SAMPLE_ID ? sampleText(ch) : apiText(id, ch);
-import { cleanIf, hideAdult } from "../core/clean.js";
+import { cleanIf, hideAdult, isAdult, cleanMode } from "../core/clean.js";
 import * as P from "./player.js";
 import { store, liked } from "./store.js";
 import { libraryTracks, localFile } from "./library.js";
 import { pageHead, emptyState, btn } from "./ui.js";
 import { createEngine } from "./studymix-audio.js";
-import { DUCK_LEVELS, SLEEP_OPTIONS, REVIEW_OPTIONS, BED_KINDS, fadeMs, pickKeySentence, nextReviewAt, getPosition, savePosition, loadPrefs, savePref } from "./studymix-logic.js";
+import { DUCK_LEVELS, SLEEP_OPTIONS, REVIEW_OPTIONS, BED_KINDS, fadeMs, pickKeySentence, pickRecap, paragraphStarts, RECAP_INTRO, nextReviewAt, getPosition, savePosition, loadPrefs, savePref } from "./studymix-logic.js";
 
 // Tests may put a fake speech engine here ({ synth(text, voiceKey, speed) -> Promise<{ pcm, sr }> }).
 export const _test = { engine: null };
 
-const DEFAULT_PREFS = { bed: "rain", voiceVol: 1, musicVol: 0.5, duck: "medium", speed: 1, sleep: 0, review: 0, voice: "" };
+const DEFAULT_PREFS = { bed: "rain", voiceVol: 1, musicVol: 0.5, duck: "medium", speed: 1, sleep: 0, review: 0, recap: true, voice: "" };
 const prefs = () => ({ ...DEFAULT_PREFS, ...loadPrefs(store) });
 const setPref = (k, v) => savePref(store, k, v);
 
 // One session for the whole app: it keeps playing while you browse FreeMusic.
 const S = { engine: null, reader: null, review: null, book: null, chapters: [], ch: 0, segs: [], seg: 0, active: false, sleepAt: 0, cancelSleep: null, sleepTimer: 0,
-  reviewAt: null, reviewFrom: 0, reviewing: false, lastSaved: 0, ui: null, status: "" };
+  reviewAt: null, reviewFrom: 0, reviewing: false, text: "", starts: null, recapCont: null, lastSaved: 0, ui: null, status: "" };
 
 const emitUI = () => { if (S.ui && S.ui.root.isConnected) S.ui.refresh(); };
 
@@ -79,10 +79,11 @@ async function applyBed() {
 async function loadChapter(ch, startAt = 0) {
   const text = await getChapterText(S.book.id, ch);
   let segs = splitIntoSegments(text);
+  S.text = text; S.starts = paragraphStarts(text, segs);
   S.ch = ch; S.segs = segs; S.seg = Math.min(startAt, Math.max(0, segs.length - 1)); S.reviewFrom = S.seg;
   return segs.length;
 }
-async function openBook(b) {
+async function openBook(b, { ch: wantCh } = {}) {
   S.status = "Opening…"; emitUI();
   try {
     S.chapters = await getChapters(b.id);
@@ -91,7 +92,8 @@ async function openBook(b) {
     const pos = getPosition(store, b.id);
     let ch = pos && pos.ch < S.chapters.length ? pos.ch : S.chapters.findIndex((c) => c.chars > 400);
     if (ch < 0) ch = 0;
-    await loadChapter(ch, pos && pos.ch === ch ? pos.seg : 0);
+    if (Number.isInteger(wantCh) && wantCh >= 0 && wantCh < S.chapters.length) ch = wantCh;
+    await loadChapter(ch, pos && pos.ch === ch && wantCh == null ? pos.seg : 0);
     S.status = "";
     S.active = false;
     if (S.reader) S.reader.stop();
@@ -108,7 +110,7 @@ function wire(r) {
     maybeReview(i);
   });
   r.on("state", (s) => {
-    if (s === "ended" && S.active && !S.reviewing) nextChapter();
+    if (s === "ended" && S.active && !S.reviewing) { if (prefs().recap) recapThen(nextChapter); else nextChapter(); }
     emitUI();
   });
   r.on("error", (e) => { toast("Reading stopped: " + (e && e.message || e)); emitUI(); });
@@ -130,6 +132,7 @@ async function nextChapter() {
 
 export async function start() {
   if (!S.book) return;
+  if (S.review) { resume(); return; }
   const eng = ensureEngine();
   await eng.resume();
   try { P.pause(); } catch {}
@@ -159,12 +162,13 @@ export async function start() {
   watch();
   emitUI();
 }
-export function pause() { if (S.reader) S.reader.pause(); if (S.engine) S.engine.pauseBed(); savePos(); emitUI(); }
-export function resume() { if (S.engine) { S.engine.resume(); S.engine.resumeBed(); } if (S.reader) S.reader.play(); emitUI(); }
-export function toggle() { if (S.reader && (S.reader.state === "playing" || S.reader.state === "loading")) pause(); else if (S.reader && S.reader.state === "paused") resume(); else start(); }
+export function pause() { if (S.review) S.review.pause(); if (S.reader) S.reader.pause(); if (S.engine) S.engine.pauseBed(); savePos(); emitUI(); }
+export function resume() { if (S.engine) { S.engine.resume(); S.engine.resumeBed(); } if (S.review) S.review.play(); else if (S.reader) S.reader.play(); emitUI(); }
+const live = (r) => !!r && (r.state === "playing" || r.state === "loading");
+export function toggle() { if (S.review) { if (live(S.review)) pause(); else resume(); } else if (S.reader && (S.reader.state === "playing" || S.reader.state === "loading")) pause(); else if (S.reader && S.reader.state === "paused") resume(); else start(); }
 export function stop() {
   savePos();
-  S.active = false; S.reviewing = false;
+  S.active = false; S.reviewing = false; S.recapCont = null;
   if (S.reader) S.reader.stop();
   if (S.review) { S.review.destroy(); S.review = null; }
   clearSleep();
@@ -173,6 +177,7 @@ export function stop() {
 }
 function skip(d) { if (S.reader && S.segs.length) { S.reader.seek(Math.max(0, Math.min(S.segs.length - 1, S.seg + d))); S.seg = S.reader.index; emitUI(); } }
 async function changeChapter(ch) {
+  cancelRecap();
   const was = S.reader && (S.reader.state === "playing" || S.reader.state === "loading");
   S.status = "Loading chapter…"; emitUI();
   await loadChapter(ch, 0);
@@ -212,7 +217,7 @@ function maybeReview(i) {
   const mins = prefs().review;
   S.reviewAt = nextReviewAt(Date.now(), mins); S.reviewFrom = i;
   if (!pick) return;
-  S.reviewing = true; S.reviewText = pick.text;
+  S.reviewing = true; S.reviewIsRecap = false; S.reviewText = pick.text;
   const main = S.reader;
   main.pause();
   const rr = makeReader(main.voice, main.speed);
@@ -227,11 +232,65 @@ function maybeReview(i) {
   emitUI();
 }
 
+/* ------------------------------------------------------- chapter recap */
+// "Chapter recap." plus 3-5 key sentences, spoken by a second reader (like the gentle review). At a chapter's end
+// (when the option is on) it runs, then continues with `cont` (the next chapter); "Recap now" runs it on what has been read so far.
+function cancelRecap() {
+  S.recapCont = null;
+  if (S.review) { S.review.destroy(); S.review = null; }
+  S.reviewing = false; S.reviewText = "";
+}
+function recapThen(cont, { upTo } = {}) {
+  const picks = pickRecap(S.segs, { starts: S.starts, to: upTo });
+  if (!picks.length) { cont && cont(); return false; }
+  const main = S.reader;
+  S.reviewing = true; S.reviewIsRecap = true; S.reviewText = picks.map((x) => x.text).join(" "); S.recapCont = cont || null;
+  S.recapPicks = picks.map((x) => x.text); S.recapCount = (S.recapCount || 0) + 1;
+  const rr = makeReader(main.voice, main.speed);
+  S.review = rr;
+  rr.on("state", (s) => {
+    if (s !== "ended" && s !== "error") return;
+    rr.destroy(); if (S.review === rr) S.review = null; else return;
+    const c = S.recapCont; S.recapCont = null;
+    S.reviewing = false; S.reviewText = ""; emitUI();
+    if (c && S.active) c(); else if (S.active && !c) main.play();
+  });
+  rr.on("error", (e) => toast("The recap stopped: " + (e && e.message || e)));
+  rr.load([RECAP_INTRO, ...picks.map((x) => x.text)]).play();
+  emitUI();
+  return true;
+}
+/** "Recap now": pauses the reading, recaps the chapter so far (the whole chapter when only a little has been read), then carries on. */
+export function recapNow() {
+  if (!S.book || !S.segs.length || S.review || !S.reader || !S.active) {
+    if (S.book && !S.active && !S.review) toast("Press play first, then Recap now.");
+    return false;
+  }
+  const upTo = S.seg >= 8 ? S.seg : undefined;
+  if (!pickRecap(S.segs, { starts: S.starts, to: upTo }).length) { toast("Not enough text yet for a recap."); return false; }
+  S.reader.pause();
+  return recapThen(null, { upTo });
+}
+
+/* ------------------------------------------------------- deep link */
+async function openLinked(id, chParam) {
+  if (S.book && S.book.id === id && !chParam) { return true; }
+  const n = /^\d{1,4}$/.test(String(chParam || "")) ? +chParam - 1 : null;
+  let b = null;
+  try { b = id === SAMPLE_ID ? SAMPLE_BOOK : await apiBook(id); } catch {}
+  const idle = () => { if (!S.active && !S.review) S.book = null; return false; }; // failed link: show the book list
+  if (!b) { toast("That book isn't on this device yet. Open it in FreeBooks first, then listen here."); return idle(); }
+  if (cleanMode() && isAdult({ subjects: b.subjects })) { toast("That book is hidden by Clean mode."); return idle(); }
+  if (S.reader && S.active) stop();
+  cancelRecap();
+  return openBook(b, { ch: n });
+}
+
 /* ------------------------------------------------------------- the page */
 const fmtLeft = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const voiceLabel = async (id) => { if (!id) return "Automatic"; try { const v = (await listVoices()).find((x) => x.id === id); return v ? v.name : id; } catch { return id; } };
 
-export async function studyMixPage() {
+export async function studyMixPage(params, query) {
   const root = h("div.page.studymix");
   const p0 = prefs();
   const bookList = h("div.sm-books");
@@ -264,18 +323,22 @@ export async function studyMixPage() {
   const sleepNote = h("span.small.muted");
   const revSel = h("select.input", { id: "sm-review", "aria-label": "Gentle review", onchange: () => scheduleReview(+revSel.value) },
     REVIEW_OPTIONS.map(([v, l]) => h("option", { value: String(v), selected: p0.review === v }, l)));
+  const recapBox = h("input", { type: "checkbox", id: "sm-recap", checked: p0.recap !== false, onchange: () => setPref("recap", recapBox.checked) });
+  const recapRow = h("label.row.tg.sm-recap", h("span.grow", "Recap at chapter end", h("span.small.muted.block", "Says \"Chapter recap.\" and 3 to 5 key sentences, then goes on to the next chapter")), h("span.switch", recapBox, h("i")));
+  const recapBtn = btn("note", "Recap now", () => recapNow(), "ghost sm sm-recapnow");
+  const ready = h("p.sm-ready.small", { role: "status" }, "Ready. Press the play button to listen.");
   const note = h("p.small.muted.sm-note");
   const reviewLine = h("p.sm-review.small");
   const statusEl = h("p.small.muted.sm-status", { role: "status" });
   const player = h("section.sm-player", { hidden: true },
     h("div.row.wrap", h("div.grow", bookTitle, chSel), btn("back", "Change book", () => { if (S.reader && S.active) stop(); S.book = null; refresh(); }, "ghost sm")),
-    stage, reviewLine,
-    h("div.sm-transport", iconBtn("prev", "Previous sentence", () => skip(-1)), playBtn, iconBtn("next", "Next sentence", () => skip(1))),
+    stage, reviewLine, ready,
+    h("div.sm-transport", iconBtn("prev", "Previous sentence", () => skip(-1)), playBtn, iconBtn("next", "Next sentence", () => skip(1)), recapBtn),
     h("div.sm-progwrap", prog, progText),
     h("div.sm-grid",
       h("div.stack", voiceBtn, h("label.field", h("span", "Speed ", speedOut), speed), voiceVol),
       h("div.stack", h("label.field", h("span", "Background"), bedSel), musicVol, h("label.field", h("span", "Auto-duck (music dips while the voice speaks)"), duckSel)),
-      h("div.stack", h("label.field", h("span", "Sleep timer (fades out) ", sleepNote), sleepSel), h("label.field", h("span", "Gentle review (replays a key sentence)"), revSel))),
+      h("div.stack", h("label.field", h("span", "Sleep timer (fades out) ", sleepNote), sleepSel), h("label.field", h("span", "Gentle review (replays a key sentence)"), revSel), recapRow)),
     note, statusEl);
 
   let filter = "all", books = null;
@@ -314,19 +377,23 @@ export async function studyMixPage() {
     // Displayed text is masked in Clean mode (same length, so nothing shifts); the reader gets the original and bleeps it.
     curEl.textContent = cleanIf(segs[i] || "This chapter has no text.");
     n1.textContent = cleanIf(segs[i + 1] || ""); n2.textContent = cleanIf(segs[i + 2] || ""); n3.textContent = cleanIf(segs[i + 3] || "");
-    const playing = !!S.reader && (S.reader.state === "playing" || S.reader.state === "loading");
+    const playing = live(S.reader) || live(S.review);
+    ready.hidden = S.active || !!S.review;
     playBtn.innerHTML = icon(playing ? "pause" : "play");
     playBtn.setAttribute("aria-label", playing ? "Pause" : "Play");
     prog.firstChild.style.width = segs.length ? ((i + 1) / segs.length) * 100 + "%" : "0%";
     progText.textContent = `Sentence ${segs.length ? i + 1 : 0} of ${segs.length}`;
     sleepNote.textContent = S.sleepAt ? "· " + fmtLeft(S.sleepAt - Date.now()) + " left" : "";
     if (!S.sleepAt && sleepSel.value !== "0") sleepSel.value = "0";
-    reviewLine.textContent = S.reviewing ? "Quick review: " + cleanIf(S.reviewText || "") : "";
+    reviewLine.textContent = S.reviewing ? (S.reviewIsRecap ? "Chapter recap: " : "Quick review: ") + cleanIf(S.reviewText || "") : "";
     const r = S.reader;
     note.textContent = r && !r.output ? "This voice is a system voice: it plays through your device's speech engine, so it can't be mixed or ducked precisely. Pick a natural voice for the full mix." : S.nowSong ? "Music: " + cleanIf(S.nowSong.title) : "";
     voiceLabel(r ? r.voice : prefs().voice).then((l) => { voiceBtn.lastChild.textContent = "Voice: " + l; });
   }
   S.ui = { root, refresh };
+  // Deep link: #/studymix?book=<id>[&ch=<n>] opens that book ready to play (no autoplay: browsers need a tap). ch is 1-based.
+  const want = query && typeof query.book === "string" ? query.book : "";
+  if (want && !(S.book && S.book.id === want && (S.active || S.review) && !query.ch)) openLinked(want, query.ch).then(() => { refresh(); });
   root.append(pageHead("Study Mix"), h("p.muted", "Listen to your textbooks calmly while you study: a natural voice reads over rain, a soft pad or your own songs. Everything stays on this device."), picker, player);
   drawBooks(); refresh();
   listBooks({ readable: true }).then((l) => { books = hideAdult(l, (b) => ({ subjects: b.subjects })); drawBooks(); }).catch(() => { books = []; drawBooks(); });
@@ -336,6 +403,6 @@ export async function studyMixPage() {
 
 /** For tests and diagnostics. */
 export const debug = () => ({ active: S.active, state: S.reader && S.reader.state, seg: S.seg, ch: S.ch, book: S.book && S.book.id, ducked: S.engine ? S.engine.ducked : null,
-  duckGain: S.engine ? S.engine.duckGain : null, master: S.engine ? S.engine.masterGain : null, bed: S.engine ? S.engine.bedKind : null, sleepAt: S.sleepAt, reviewing: S.reviewing, viaStream: S.engine ? S.engine.viaStream : null,
+  duckGain: S.engine ? S.engine.duckGain : null, master: S.engine ? S.engine.masterGain : null, bed: S.engine ? S.engine.bedKind : null, sleepAt: S.sleepAt, reviewing: S.reviewing, recapText: S.reviewIsRecap ? S.reviewText : "", recapPicks: S.recapPicks || [], recapCount: S.recapCount || 0, recap: prefs().recap, viaStream: S.engine ? S.engine.viaStream : null,
   voice: S.reader ? S.reader.voice : null, hasOutput: S.reader ? !!S.reader.output : null, reviewAt: S.reviewAt, speed: S.reader ? S.reader.speed : null, voiceVol: S.engine ? S.engine.voiceVol : null, musicVol: S.engine ? S.engine.musicVol : null });
 export const _S = S;

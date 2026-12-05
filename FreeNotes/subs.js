@@ -10,6 +10,7 @@ import { parseICS } from "./ics.js";
 import { btn, ibtn, plural } from "./ui.js";
 import { EVENT_COLORS } from "./ui.js";
 import { isMine, markFor } from "./trust.js";
+import { cleanIf } from "../core/clean.js";
 import { calendarLink } from "./notesafe.js";
 
 const cache = new Map(); // subId → [event]
@@ -112,7 +113,7 @@ export async function manageSubscriptions() {
 // Read-only details for a subscribed event.
 export function showSubEvent(e) {
   const when = e.allDay || !e.startTime ? (e.start === (e.end || e.start) ? e.start : `${e.start} – ${e.end}`) : `${e.start} ${e.startTime}–${e.endTime || ""}`;
-  return dialog({ title: e.title || "(No title)", body: h("div.stack",
-    h("p", when), e.location ? h("p", e.location) : null, e.notes ? h("p.pre-wrap", e.notes) : null,
-    h("p.small.muted", `From the subscribed calendar “${e.subName}”. Read-only — it changes when that calendar does.`)) });
+  return dialog({ title: cleanIf(e.title) || "(No title)", body: h("div.stack",
+    h("p", when), e.location ? h("p", cleanIf(e.location)) : null, e.notes ? h("p.pre-wrap", cleanIf(e.notes)) : null,
+    h("p.small.muted", `From the subscribed calendar “${cleanIf(e.subName)}”. Read-only — it changes when that calendar does.`)) });
 }

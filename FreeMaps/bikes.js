@@ -5,6 +5,7 @@
 // and free docks on the map and in a list (#/bikes), and suggestions for
 // bike routes.
 import { h, clear, fetchJSON, fmt, toast } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
 import { haversine } from "./geo.js";
 import { app, ico, ibtn, header, errorBox, loadingBox, distText } from "./ui.js";
 import { systemsNear, systemStations, dedupeStations, GBFS_SYSTEMS } from "./gbfs.js";
@@ -147,19 +148,19 @@ export function bikesView(params, query, isCurrent) {
     if (!app.inView(s.lon, s.lat) || app.map.zoom < 15) app.focus(s.lon, s.lat, Math.max(16, app.map.zoom));
     const d = app.distanceFromMe(s.lon, s.lat);
     clear(body).append(
-      h("div.fm-bikecard", stationThumb(s), h("div.grow", h("b", s.name), h("div.muted.small", [s.netName, d != null ? distText(d) + " from you" : null].filter(Boolean).join(" · ")))),
+      h("div.fm-bikecard", stationThumb(s), h("div.grow", h("b", cleanIf(s.name)), h("div.muted.small", cleanIf([s.netName, d != null ? distText(d) + " from you" : null].filter(Boolean).join(" · "))))),
       h("div.fm-stats",
         h("div.fm-stat", h("span", "Bikes"), h("b", s.bikes ?? "–")),
         s.ebikes != null ? h("div.fm-stat", h("span", "E-bikes"), h("b", String(s.ebikes))) : null,
         h("div.fm-stat", h("span", "Free docks"), h("b", s.docks ?? "–")),
         h("div.fm-stat", h("span", "Updated"), h("b", s.updated ? fmt.ago(s.updated) : "–"))),
       !s.renting ? h("p.fm-note-warn.small", ico("warning"), h("span", "This station isn't renting bikes right now.")) : null,
-      s.address ? h("p.muted.small.fm-hint", s.address) : null,
+      s.address ? h("p.muted.small.fm-hint", cleanIf(s.address)) : null,
       h("div.fm-actions",
         h("button.btn.primary", { type: "button", onclick: () => app.setDirections({ to: { name: s.name, lat: s.lat, lon: s.lon, id: "bike:" + s.id }, mode: "foot" }) }, ico("walk"), h("span", "Walk here")),
         h("button.btn", { type: "button", onclick: () => app.setDirections({ from: { name: s.name, lat: s.lat, lon: s.lon, id: "bike:" + s.id }, mode: "bike" }) }, ico("bike"), h("span", "Cycle from here")),
         h("button.btn", { type: "button", onclick: () => { B.sel = null; app.setHash("/bikes"); render(); } }, ico("listView"), h("span", "All stations"))),
-      h("p.muted.small.fm-credit", ...(s.source === "gbfs" ? ["Live from the operator's open GBFS feed (", s.netName, ")"] : ["Live data from ", h("a", { href: "https://citybik.es", target: "_blank", rel: "noopener" }, "CityBikes")]), ". Availability can change quickly."));
+      h("p.muted.small.fm-credit", ...(s.source === "gbfs" ? ["Live from the operator's open GBFS feed (", cleanIf(s.netName), ")"] : ["Live data from ", h("a", { href: "https://citybik.es", target: "_blank", rel: "noopener" }, "CityBikes")]), ". Availability can change quickly."));
   };
   let data = null;
   const render = () => {
@@ -172,7 +173,7 @@ export function bikesView(params, query, isCurrent) {
     }
     clear(body);
     if (!data.nets.length) { body.append(h("div.empty", ico("bike"), h("h3", "No bike share here"), h("p", "Neither CityBikes nor the operator feeds FreeMaps knows list a bike share system near this part of the map."))); return; }
-    sub.textContent = data.nets.map((n) => n.name).join(", ");
+    sub.textContent = cleanIf(data.nets.map((n) => n.name).join(", "));
     const withBikes = data.list.filter((s) => s.renting && s.bikes > 0).slice(0, 5);
     const withDocks = data.list.filter((s) => s.returning && s.docks > 0).slice(0, 5);
     body.append(
@@ -182,7 +183,7 @@ export function bikesView(params, query, isCurrent) {
   };
   const row = (s, want) => h("button.item", { type: "button", onclick: () => { app.setHash(`/bikes?st=${encodeURIComponent(s.net + "|" + s.id)}`); showStation(s); } },
     h("span.thumb", { style: { background: colorFor(s, want) } }, h("b.fm-white.fm-mag", String(want === "docks" ? s.docks : s.bikes))),
-    h("span.meta", h("span.title", s.name), h("span.sub", avail(s))), h("span.muted.small", distText(s.dist)));
+    h("span.meta", h("span.title", cleanIf(s.name)), h("span.sub", avail(s))), h("span.muted.small", distText(s.dist)));
   const run = async (force) => {
     clear(body).append(loadingBox("Finding bike share stations…"));
     try {
@@ -203,7 +204,7 @@ const Loc = () => app.lastPos && app.lastPos();
 function sourceCredit(nets) {
   const g = nets.filter((n) => n.source === "gbfs"), c = nets.filter((n) => n.source !== "gbfs");
   const out = [];
-  if (g.length) out.push(`the operator's open GBFS feed${g.length > 1 ? "s" : ""} (${g.map((n) => n.name).join(", ")})`);
+  if (g.length) out.push(`the operator's open GBFS feed${g.length > 1 ? "s" : ""} (${cleanIf(g.map((n) => n.name).join(", "))})`);
   if (g.length && c.length) out.push(" and ");
   if (c.length || !g.length) out.push(h("a", { href: "https://citybik.es", target: "_blank", rel: "noopener" }, "CityBikes"));
   return out;
@@ -225,8 +226,8 @@ export function bikeShareSuggestion(from, to, onUse) {
       box.hidden = false;
       clear(box).append(ico("bike"), h("div.grow",
         h("b", "Bike share nearby"),
-        h("div.small", `Pick up at ${pick.name} (${pick.bikes} bike${pick.bikes === 1 ? "" : "s"}, ${distText(pick.dist)} walk)`),
-        h("div.small", `Drop off at ${drop.name} (${drop.docks} free dock${drop.docks === 1 ? "" : "s"}, ${distText(drop.dist)} from the destination)`)),
+        h("div.small", `Pick up at ${cleanIf(pick.name)} (${pick.bikes} bike${pick.bikes === 1 ? "" : "s"}, ${distText(pick.dist)} walk)`),
+        h("div.small", `Drop off at ${cleanIf(drop.name)} (${drop.docks} free dock${drop.docks === 1 ? "" : "s"}, ${distText(drop.dist)} from the destination)`)),
         h("button.btn.sm", { type: "button", onclick: () => onUse(pick, drop) }, "Route via stations"));
     } catch { box.remove(); }
   })();

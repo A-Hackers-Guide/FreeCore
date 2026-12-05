@@ -8,6 +8,7 @@ import { hourIndex, dayIndex, nextHours } from "./model.js";
 import { chart, spark } from "./charts.js";
 import { ACTIVITIES, allActivities, scores, bestWindows, scoreColor, scoreWord } from "./activities.js";
 import { alertBanner, alertDetail, enableNotify, notifyOn } from "./alerts.js";
+import { cleanIf } from "../core/clean.js";
 import { wxIcon, tile, compass, empty, loading, pageHead, placeLine, seg, go, windArrow, staleNote } from "./ui.js";
 import * as places from "./places.js";
 import { store } from "./wx.js";
@@ -29,7 +30,7 @@ export function placesPage({ focusSearch = false } = {}) {
       const r = await searchPlaces(q, ctl.signal);
       results.replaceChildren(...(r.length ? r.map((p) => h("div.item",
         h("span.thumb", { html: icon("place") }),
-        h("button.meta.plain", { type: "button", onclick: () => { places.setTemp(p); go("#/"); } }, h("div.title", p.name), h("div.sub", [p.admin, p.country].filter(Boolean).join(", ") + (p.pop ? ` · ${W.round1(p.pop / 1000).toLocaleString()}k people` : ""))),
+        h("button.meta.plain", { type: "button", onclick: () => { places.setTemp(p); go("#/"); } }, h("div.title", cleanIf(p.name)), h("div.sub", cleanIf([p.admin, p.country].filter(Boolean).join(", ")) + (p.pop ? ` · ${W.round1(p.pop / 1000).toLocaleString()}k people` : ""))),
         h("button.btn.sm.primary", { type: "button", onclick: () => { places.add(p); haptic("success"); toast(`Added ${p.name}.`); input.value = ""; results.hidden = true; draw(); } }, "Add"))) :
         [h("div.item", h("span.muted", `No places match "${q}".`))]));
     } catch (e) { if (e.name !== "AbortError") results.replaceChildren(h("div.item", h("span.muted", "Search isn't available offline."))); }
@@ -435,7 +436,7 @@ export function alertsPage(place, s) {
   if (!s) return loading();
   const page = h("div.page.wx-alerts", pageHead("Alerts"), placeLine(place));
   const al = [...(s.alerts || []), ...ruleAlerts(place, s)];
-  page.append(al.length ? h("div.alerts", al.map((a) => alertBanner(a, { onOpen: () => dialog({ title: a.title, body: alertDetail(a, s.fc.timezone) }) }))) :
+  page.append(al.length ? h("div.alerts", al.map((a) => alertBanner(a, { onOpen: () => dialog({ title: cleanIf(a.title), body: alertDetail(a, s.fc.timezone) }) }))) :
     empty("check", "No alerts", "Nothing notable in the next few days. FreeWeather checks heat, frost, wind, heavy rain and snow, storms, fog, UV and air quality whenever the forecast updates. Want a heads-up for something of your own, like frost on the tomatoes?", h("a.btn.primary", { href: "#/rules" }, "Make my own alert")));
   const sw = h("input", { type: "checkbox", checked: notifyOn(), onchange: async () => { if (sw.checked) sw.checked = await enableNotify(); else store.set("notify", false); } });
   page.append(h("div.card.stack",

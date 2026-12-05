@@ -4,7 +4,7 @@ import { h, icon, toast, dialog, menu, shareOrCopy, shuffleArray, clamp, fmt, de
 import { searchStandard, searchGutenberg, searchAll, itemByKey, openLibraryInfo, wikiSummary, CURATED, LANGS, SE_TAGS, gutendexDown, personName } from "./sources.js";
 import { store, allBooks, getBook, allProgress, patchBook, allShelves, removeBook, highlightsFor } from "./store.js";
 import { addToLibrary, download, itemFromRecord } from "./books.js";
-import { tile, shelfRow, skeletons, emptyState, backLink, btn, errorBox, go, bookHref, readHref, authorHref, cover, STATUS, plural, openWeb, webUrl } from "./ui.js";
+import { tile, shelfRow, skeletons, emptyState, backLink, btn, errorBox, go, bookHref, readHref, authorHref, cover, STATUS, plural, openWeb, webUrl, studyMixLink } from "./ui.js";
 import { shelfMenu } from "./libview.js";
 import { myBooks, isKid, kidFriendly } from "./profiles.js";
 import { highlightOfTheDay, dueToday, quoteCardDialog } from "./review.js";
@@ -291,6 +291,7 @@ export async function bookPage({ key }) {
         renderActions();
       }),
       btn("ghost", "podcast", audioPos(key) ? "Keep listening" : "Listen free", () => listen()),
+      r && r.downloaded && ["epub", "txt", "html", "md", "fb2", "fb2z", "docx"].includes(r.format) ? studyMixLink(key) : null,
       // While FreeMessenger is choosing, "Send to chat" is right here (otherwise it's in More).
       picking() && cardOf() ? btn("primary", "chat", "Send to chat", () => sendCard(cardOf()), { dataset: { card: "book" } }) : null,
       h("button.icon-btn", { type: "button", title: "More", "aria-label": "More options", html: icon("more"), onclick: (e) => moreMenu(e) }));

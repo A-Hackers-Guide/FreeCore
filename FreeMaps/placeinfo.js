@@ -3,6 +3,7 @@
 // Wikimedia Commons photos, Panoramax street-level photos and live
 // departures for transit stops. Everything loads lazily and is cached.
 import { h, clear, fmt } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
 import * as svc from "./services.js";
 import { formatLatLon, formatDMS, toUTM, olcEncode } from "./geo.js";
 import { app, ico, ibtn, copyText, errorBox, loadingBox, distText, lineBadge } from "./ui.js";
@@ -61,7 +62,7 @@ export function placeExtras(p) {
         clear(wikiBox);
         if (!s || !s.extract) return;
         wikiBox.append(h("div.fm-sec", "About"), h("div.fm-wiki", s.thumb ? h("img", { src: s.thumb, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : null,
-          h("p", s.extract.length > 420 ? s.extract.slice(0, 400).replace(/\s\S*$/, "") + "…" : s.extract),
+          h("p", cleanIf(s.extract.length > 420 ? s.extract.slice(0, 400).replace(/\s\S*$/, "") + "…" : s.extract)),
           s.url ? h("a.small", { href: s.url, target: "_blank", rel: "noopener" }, "Read more on Wikipedia") : null));
       }).catch(() => clear(wikiBox));
     }
@@ -84,7 +85,7 @@ export async function departuresBox(box, lat, lon, name, stopId) {
       const mins = Math.round((d.time - Date.now()) / 60000);
       const late = Math.round((d.time - d.sched) / 60000);
       return h("div.item" + (d.cancelled ? ".cancelled" : ""), lineBadge(d),
-        h("span.meta", h("span.title", d.headsign || d.label), h("span.sub", [d.track ? "Platform " + d.track : null, d.realTime ? (late > 0 ? `${late} min late` : "on time") : "scheduled", d.cancelled ? "cancelled" : null].filter(Boolean).join(" · "))),
+        h("span.meta", h("span.title", cleanIf(d.headsign || d.label)), h("span.sub", [d.track ? "Platform " + cleanIf(String(d.track)) : null, d.realTime ? (late > 0 ? `${late} min late` : "on time") : "scheduled", d.cancelled ? "cancelled" : null].filter(Boolean).join(" · "))),
         h("span.fm-depmin", mins <= 0 ? "now" : mins < 60 ? mins + " min" : fmt.clock(d.time)));
     })), h("p.muted.small.fm-credit", "Live data from ", h("a", { href: "https://transitous.org", target: "_blank", rel: "noopener" }, "Transitous"), " where available."));
   } catch (e) { clear(box).append(h("div.fm-sec", "Departures"), errorBox(e.message, () => departuresBox(box, lat, lon, name, stopId))); }
@@ -96,8 +97,8 @@ async function photos(box, p) {
     const list = await svc.commonsNearby(p.lat, p.lon, { radius: p.osm ? 150 : 250 });
     clear(box);
     if (!list.length) { box.append(h("p.muted.small", "No freely licensed photos taken here yet.")); return; }
-    box.append(h("div.fm-photos", list.filter((ph) => ph.url && ph.thumb).map((ph) => h("a.fm-photo", { href: ph.url, target: "_blank", rel: "noopener", title: `${ph.title}${ph.artist ? " · " + ph.artist : ""}${ph.license ? " · " + ph.license : ""}` },
-      h("img", { src: ph.thumb, alt: ph.title, loading: "lazy", referrerpolicy: "no-referrer" })))),
+    box.append(h("div.fm-photos", list.filter((ph) => ph.url && ph.thumb).map((ph) => h("a.fm-photo", { href: ph.url, target: "_blank", rel: "noopener", title: cleanIf(`${ph.title}${ph.artist ? " · " + ph.artist : ""}${ph.license ? " · " + ph.license : ""}`) },
+      h("img", { src: ph.thumb, alt: cleanIf(ph.title), loading: "lazy", referrerpolicy: "no-referrer" })))),
     h("p.muted.small", "Photos from Wikimedia Commons. Tap one for the author and license."));
   } catch (e) { clear(box).append(errorBox(e.message, () => { clear(box); photos(box, p); })); }
 }
@@ -126,6 +127,6 @@ async function nearbyWiki(box, p) {
       else window.open(w.url, "_blank", "noopener");
     } },
       w.thumb ? h("span.thumb", h("img", { src: w.thumb, alt: "", loading: "lazy", referrerpolicy: "no-referrer" })) : h("span.thumb", ico("article")),
-      h("span.meta", h("span.title", w.title), h("span.sub", [w.desc, w.dist != null ? distText(w.dist) : null].filter(Boolean).join(" · ")))))));
+      h("span.meta", h("span.title", cleanIf(w.title)), h("span.sub", cleanIf([w.desc, w.dist != null ? distText(w.dist) : null].filter(Boolean).join(" · "))))))));
   } catch (e) { clear(box).append(errorBox(e.message, () => { clear(box); nearbyWiki(box, p); })); }
 }

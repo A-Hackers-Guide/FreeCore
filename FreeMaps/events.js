@@ -3,6 +3,7 @@
 // dust...). Both are free, keyless and CORS-enabled. Drawn on the map canvas,
 // with filters, a list (#/events) and detail sheets (#/event/:id).
 import { h, clear, fetchJSON, fmt, toast } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
 import { haversine, formatLatLon } from "./geo.js";
 import { text as str, httpUrl } from "./safe.js";
 import { app, ico, ibtn, header, errorBox, loadingBox, distText } from "./ui.js";
@@ -144,7 +145,7 @@ export function initEvents() {
 const ago = (t) => fmt.ago(t.getTime ? t.getTime() : t);
 function eventSub(e) {
   const d = app.distanceFromMe(e.lon, e.lat);
-  return [e.kind === "quake" ? `M${e.mag?.toFixed(1)} · ${Math.round(e.depth)} km deep` : e.catTitle || KINDS[e.kind].label, ago(e.time), d != null ? distText(d) + " away" : null].filter(Boolean).join(" · ");
+  return cleanIf([e.kind === "quake" ? `M${e.mag?.toFixed(1)} · ${Math.round(e.depth)} km deep` : e.catTitle || KINDS[e.kind].label, ago(e.time), d != null ? distText(d) + " away" : null].filter(Boolean).join(" · "));
 }
 const thumb = (e) => h("span.thumb", { style: { background: KINDS[e.kind].color } }, e.kind === "quake" ? h("b.fm-white.fm-mag", e.mag.toFixed(1)) : h("span.fm-white", ico(KINDS[e.kind].icon)));
 
@@ -177,7 +178,7 @@ export function eventsView(params, query, isCurrent) {
     if (EV.partial) listEl.append(h("p.fm-note-warn.small", ico("info"), h("span", EV.partial)));
     if (!list.length) { listEl.append(h("div.empty", ico("quake"), h("h3", "Nothing to show"), h("p", inView ? "No events in this part of the map. Zoom out or turn off “Only in view”." : "Try another time range or turn on more types."))); return; }
     listEl.append(h("div.list", list.slice(0, 200).map((e) => h("button.item", { type: "button", onclick: () => app.go("/event/" + encodeURIComponent(e.id)) },
-      thumb(e), h("span.meta", h("span.title", e.kind === "quake" ? e.place || e.title : e.title), h("span.sub", eventSub(e)))))),
+      thumb(e), h("span.meta", h("span.title", cleanIf(e.kind === "quake" ? e.place || e.title : e.title)), h("span.sub", eventSub(e)))))),
     list.length > 200 ? h("p.muted.small.fm-hint", `Showing the 200 newest of ${list.length}.`) : null);
   };
   const offMove = app.map.on("moveend", () => { if (inView) renderList(); });
@@ -212,8 +213,8 @@ export function eventView(params, query, isCurrent) {
       if (e.alert) facts.push(["PAGER alert", e.alert]);
       if (e.tsunami) facts.push(["Tsunami", "A tsunami message was issued for this region — check official sources"]);
     } else {
-      facts.push(["Type", e.catTitle || K.label], ["Last update", e.time.toLocaleString()]);
-      if (e.magnitude) facts.push(["Size", e.magnitude]);
+      facts.push(["Type", cleanIf(e.catTitle || K.label)], ["Last update", e.time.toLocaleString()]);
+      if (e.magnitude) facts.push(["Size", cleanIf(e.magnitude)]);
       if (e.track) facts.push(["Track", `${e.track.length} positions since ${e.trackTimes[0].toLocaleDateString()}`]);
     }
     facts.push(["Location", formatLatLon(e.lat, e.lon, 3)]);
@@ -221,15 +222,15 @@ export function eventView(params, query, isCurrent) {
     if (d != null) facts.push(["From you", distText(d)]);
     const links = e.kind === "quake" ? [["USGS event page", e.url]] : [["NASA EONET", e.url], ...e.sources.map((s) => [s.id, s.url])];
     clear(node).append(
-      header(e.kind === "quake" ? (e.place || e.title) : e.title, { sub: `${K.label} · ${ago(e.time)}`, onClose: app.back }),
+      header(cleanIf(e.kind === "quake" ? (e.place || e.title) : e.title), { sub: `${K.label} · ${ago(e.time)}`, onClose: app.back }),
       h("div.fm-actions",
         h("button.btn", { type: "button", onclick: () => app.focus(e.lon, e.lat, e.kind === "quake" ? 8 : 9) }, ico("myLocation"), h("span", "Zoom to")),
         h("button.btn", { type: "button", onclick: () => app.go(`/weather?lat=${e.lat.toFixed(4)}&lon=${e.lon.toFixed(4)}`) }, ico("cloud"), h("span", "Weather there")),
         e.track ? h("button.btn", { type: "button", onclick: () => { const lons = e.track.map((c) => c[0]), lats = e.track.map((c) => c[1]); app.fitBounds([Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)], 9); } }, ico("route"), h("span", "Whole track")) : null),
       h("dl.fm-facts", facts.map(([k, v]) => [h("dt", k), h("dd", v)])),
-      e.place && e.kind !== "quake" ? h("p.fm-note", e.place) : null,
+      e.place && e.kind !== "quake" ? h("p.fm-note", cleanIf(e.place)) : null,
       h("div.fm-sec", "Sources"),
-      h("div.list", links.map(([label, url]) => [str(label, 80), httpUrl(url)]).filter((l) => l[1]).map(([label, url]) => h("a.item", { href: url, target: "_blank", rel: "noopener" }, h("span.thumb", ico("openInNew")), h("span.meta", h("span.title", label), h("span.sub", url.replace(/^https?:\/\//, "").slice(0, 60)))))),
+      h("div.list", links.map(([label, url]) => [str(label, 80), httpUrl(url)]).filter((l) => l[1]).map(([label, url]) => h("a.item", { href: url, target: "_blank", rel: "noopener" }, h("span.thumb", ico("openInNew")), h("span.meta", h("span.title", cleanIf(label)), h("span.sub", url.replace(/^https?:\/\//, "").slice(0, 60)))))),
       h("p.muted.small.fm-credit", e.kind === "quake" ? "Earthquake data: U.S. Geological Survey (public domain)." : "Event data: NASA Earth Observatory Natural Event Tracker (EONET). Not for emergency use."));
   };
   if (!EV.on) setEvents(true);

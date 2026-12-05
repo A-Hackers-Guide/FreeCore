@@ -11,6 +11,7 @@ import { notesPage, notesView, notesMounted } from "./notes.js";
 import { tasksPage, openTask, VIEWS, deleteListDialog } from "./tasks.js";
 import { calendarPage, editEvent, openInvite, openDraft, publishNextEvent } from "./calendar.js";
 import { readNoteImport, noteImportBody } from "../core/intents.js";
+import { cleanIf } from "../core/clean.js";
 import { ALL_APPS as ALL_FREE_APPS } from "../core/core.js";
 import { searchPage, watchPage, openDaily, startReminders, askNotifications, carryOverNow, rolloverSettings } from "./views.js";
 import { comfortDialog, applyComfort } from "./comfort.js";
@@ -255,9 +256,9 @@ async function openImport(code) {
   const from = (ALL_FREE_APPS.find((a) => a.id === imp.from) || {}).name || "another app";
   const body = h("div.stack.import-view",
     h("p.small.muted", `From ${from}. Nothing is saved unless you tap Save note.`),
-    imp.title ? h("h3", imp.title) : null,
-    h("blockquote.import-text", { style: { whiteSpace: "pre-wrap", maxHeight: "40vh", overflow: "auto", margin: "0" } }, imp.text),
-    imp.source ? h("p.small.muted", "— " + imp.source) : null);
+    imp.title ? h("h3", cleanIf(imp.title)) : null,
+    h("blockquote.import-text", { style: { whiteSpace: "pre-wrap", maxHeight: "40vh", overflow: "auto", margin: "0" } }, cleanIf(imp.text)),
+    imp.source ? h("p.small.muted", "— " + cleanIf(imp.source)) : null);
   const ok = await confirmDialog("Save to FreeNotes?", body, "Save note");
   if (!ok) return;
   const n = newNote({ title: imp.title || (imp.kind === "quote" ? "Quote" + (imp.source ? " · " + imp.source : "") : "Saved text").slice(0, 120), body: noteImportBody(imp), manualTags: ["saved"], mark: null });

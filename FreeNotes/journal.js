@@ -8,6 +8,7 @@
 // stored on the entry on this device. Map pictures come from
 // tile.openstreetmap.org only when you open the Map tab.
 import { h, toast, dialog, fetchJSON, settings, pickFiles, haptic, debounce } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
 import { state, prefs, saveNote, saveMeta, liveNotes, putFile, fileURL } from "./store.js";
 import { stripMarkdown } from "./md.js";
 import { todayYmd, addDays, addMonths, startOfMonth, startOfWeek, parseYmd, monthTitle, fmtDate, relDay } from "./dates.js";
@@ -166,7 +167,7 @@ export async function pickPlace(current) {
       const j = await fetchJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(v)}&count=6&format=json`, { timeout: 8000 });
       const rs = (j && j.results) || [];
       results.replaceChildren(...rs.map((r) => h("button.item", { type: "button", onclick: () => pick({ lat: +(+r.latitude).toFixed(4), lon: +(+r.longitude).toFixed(4), name: r.name }) },
-        h("div.meta", h("div.title", r.name), h("div.sub", [r.admin1, r.country].filter(Boolean).join(", "))))));
+        h("div.meta", h("div.title", cleanIf(r.name)), h("div.sub", cleanIf([r.admin1, r.country].filter(Boolean).join(", ")))))));
       if (!rs.length) results.replaceChildren(h("p.small.muted", "No places found."));
     } catch { results.replaceChildren(h("p.small.muted", "Couldn't search (offline?). Try “Use my location”.")); }
   }, 350);

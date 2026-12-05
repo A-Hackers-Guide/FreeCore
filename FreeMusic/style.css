@@ -958,3 +958,6 @@ button.folder-row { width: 100%; text-align: left; background: none; border: 0; 
 .sm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; margin-top: 8px; }
 .sm-voice { align-self: start; }
 :root[data-reducemotion] .sm-cur { transition: none; }
+.sm-ready { margin: 0 0 4px; text-align: center; color: var(--muted); }
+.sm-recapnow { margin-left: 6px; }
+.sm-recap { margin-top: 4px; }

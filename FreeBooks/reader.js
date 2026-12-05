@@ -11,7 +11,7 @@ import { ID_PREFIX } from "./formats.js";
 import { store, saveProgress, getProgress, patchBook, highlightsFor, saveHighlight, deleteHighlight, bookmarksFor, saveBookmark, deleteBookmark,
   addStats, flushStats, wpm, learnSpeed, readerPrefs, setReaderPref, on as onStore, setBookScope, bookPrefs, setBookPrefsOn } from "./store.js";
 import { define, wikiSummary } from "./sources.js";
-import { go, bookHref, emptyState, btn, webUrl } from "./ui.js";
+import { go, bookHref, emptyState, btn, webUrl, studyMixLink } from "./ui.js";
 import { customFonts, loadCustomFonts, importFonts, removeFont } from "./fonts.js";
 import { translateDialog } from "./translate.js";
 import { xrayDialog } from "./xray.js";
@@ -2093,7 +2093,8 @@ function ttsPanel() {
     h("label.field", h("span", "Sleep timer"), sleepSel),
     h("div.row.wrap",
       h("button.btn.ghost.sm", { type: "button", onclick: () => pronDialog() }, "Pronunciations…"),
-      h("button.btn.ghost.sm", { type: "button", onclick: () => ACTIONS.audiobook() }, "Human-read audiobook (LibriVox)")),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => ACTIONS.audiobook() }, "Human-read audiobook (LibriVox)"),
+      studyMixLink(st.id, "btn ghost sm")),
     h("label.row.tg", h("span.grow", "Highlight each word", h("span.small.muted.block", "When the voice reports word positions")), h("span.switch", h("input", { type: "checkbox", checked: st.prefs.ttsWords !== false, onchange: (e) => setReaderPref("ttsWords", e.target.checked) }), h("i"))),
     h("label.row.tg", h("span.grow", "Skip footnote markers"), h("span.switch", h("input", { type: "checkbox", checked: st.prefs.ttsSkipNotes !== false, onchange: (e) => { setReaderPref("ttsSkipNotes", e.target.checked); if (st.tts && st.tts.on) { const cur = st.tts.sentences[st.tts.idx]; buildSentences(); if (cur) st.tts.idx = Math.max(0, st.tts.sentences.findIndex((x) => x.end > cur.start)); } } }), h("i"))),
     !vs.length ? h("p.small.muted", "No voices found yet. Your device's text-to-speech voices appear here once the browser loads them.") : null));

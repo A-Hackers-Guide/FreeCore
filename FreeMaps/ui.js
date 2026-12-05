@@ -1,5 +1,6 @@
 // Shared UI context + small builders used by every FreeMaps view.
 import { h, fmt, toast } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
 import { mi } from "./icons.js";
 
 // Runtime context, filled in by app.js at start-up (map, router helpers, sheet...).
@@ -92,5 +93,5 @@ export function climb(heights) {
 }
 // Coloured line badge ("S3", "U2") for transit.
 export function lineBadge(l) {
-  return h("span.fm-line", { style: l.color ? { background: l.color, color: l.textColor || "#fff" } : null }, ico(l.icon), l.line ? h("b", l.line) : null);
+  return h("span.fm-line", { style: l.color ? { background: l.color, color: l.textColor || "#fff" } : null }, ico(l.icon), l.line ? h("b", cleanIf(l.line)) : null);
 }

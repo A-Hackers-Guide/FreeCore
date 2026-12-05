@@ -9,6 +9,7 @@ import { daysBetween, tripDays, summarize, packingList, isoDay } from "./trips.j
 import { offsetFn } from "./tz.js";
 import { pageHead, empty, wxIcon, loading, go } from "./ui.js";
 import * as places from "./places.js";
+import { cleanIf } from "../core/clean.js";
 
 export const allTrips = () => (Array.isArray(store.get("trips", [])) ? store.get("trips", []) : []).filter((t) => t && t.place && t.start && t.end);
 const saveTrips = (a) => store.set("trips", a.slice(0, 30));
@@ -28,7 +29,7 @@ function placePicker(initial) {
     try {
       const r = await searchPlaces(q, ctl.signal);
       out.hidden = false;
-      out.replaceChildren(...(r.length ? r.slice(0, 6).map((p) => h("button.item.plain", { type: "button", onclick: () => pick(p) }, h("div.meta", h("div.title", p.name), h("div.sub", [p.admin, p.country].filter(Boolean).join(", "))))) : [h("div.item.muted", "No matches")]));
+      out.replaceChildren(...(r.length ? r.slice(0, 6).map((p) => h("button.item.plain", { type: "button", onclick: () => pick(p) }, h("div.meta", h("div.title", cleanIf(p.name)), h("div.sub", cleanIf([p.admin, p.country].filter(Boolean).join(", ")))))) : [h("div.item.muted", "No matches")]));
     } catch (e) { if (e.name !== "AbortError") { out.hidden = false; out.replaceChildren(h("div.item.muted", "Search isn't available offline.")); } }
   }, 300));
   return { el: h("div.stack", input, out, places.all().length ? saved : null), get: () => chosen };

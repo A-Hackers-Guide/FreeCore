@@ -10,6 +10,7 @@ import { customRule, openTask } from "./tasks.js";
 import { importDialog, exportICS } from "./io.js";
 import { parseQuickAdd } from "./nlp.js";
 import { subEvents, manageSubscriptions, showSubEvent } from "./subs.js";
+import { cleanIf } from "../core/clean.js";
 import { freeSlots, slotText } from "./track.js";
 import { tzOccurrence, detachOccurrence } from "./ics.js";
 import { isPicking, returnCard, sendToMessenger, registerCommand, confirmDialog, actionsFor, publishSummary } from "../core/core.js";
@@ -44,10 +45,10 @@ export async function openInvite(code) {
   const timeLine = ev.allDay ? "All day" : `${fmtTime(ev.startTime)} – ${fmtTime(ev.endTime)}`;
   const body = h("div.stack.invite-view",
     h("p.small.muted", "Someone sent you an event. Nothing is saved unless you add it."),
-    h("h3.invite-title", ev.title),
+    h("h3.invite-title", cleanIf(ev.title)),
     h("p", fmtDate(ev.start, { weekday: "long", month: "long", day: "numeric", year: "numeric" }) + (ev.end !== ev.start ? " – " + fmtDate(ev.end, { weekday: "short", month: "short", day: "numeric" }) : "")),
     h("p", timeLine),
-    ev.location ? h("p", h("span", { html: ico("place"), style: "display:contents" }), " ", ev.location) : null,
+    ev.location ? h("p", h("span", { html: ico("place"), style: "display:contents" }), " ", cleanIf(ev.location)) : null,
     ev.notes ? h("p.small.muted", `Sent as ${whenText(inv)} (${inv.tz}); shown in your time.`) : null,
     same ? h("p.small.warn-text", "You already have an event with this title at this time.") : null);
   const ok = await confirmDialog("Add to my calendar?", body, "Add to my calendar");
@@ -193,9 +194,9 @@ function monthView(date) {
 function evChip(x, d) {
   const e = x.ev;
   const multi = x.date !== x.end;
-  const c = h("button.chip-ev", { type: "button", style: { "--ec": colorOf(e) }, class: e.allDay || multi ? "allday" : "", title: e.title + (e.location ? " · " + e.location : ""), draggable: device.touch ? null : "true",
+  const c = h("button.chip-ev", { type: "button", style: { "--ec": colorOf(e) }, class: e.allDay || multi ? "allday" : "", title: cleanIf(e.title + (e.location ? " · " + e.location : "")), draggable: device.touch ? null : "true",
     onclick: (ev) => { ev.stopPropagation(); editEvent(e, x.date, x.rdate); } },
-    !e.allDay && e.startTime && d === x.date ? h("span.ev-time", fmtTime(e.startTime)) : null, h("span.ellipsis", e.title || "(No title)"), e.recur ? h("span.ev-rep", { html: ico("repeat") }) : null);
+    !e.allDay && e.startTime && d === x.date ? h("span.ev-time", fmtTime(e.startTime)) : null, h("span.ellipsis", cleanIf(e.title) || "(No title)"), e.recur ? h("span.ev-rep", { html: ico("repeat") }) : null);
   c.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/x-freeevent", JSON.stringify({ id: e.id, date: x.date, rdate: x.rdate || x.date })); ev.dataTransfer.effectAllowed = "move"; });
   return c;
 }
@@ -292,8 +293,8 @@ function timeGrid(days) {
     for (const it of layoutColumns(timed)) {
       const e = it.x.ev;
       const block = h("button.tg-ev", { type: "button", style: { top: (it.s / 60) * HOUR + "px", height: Math.max(20, ((it.e - it.s) / 60) * HOUR - 2) + "px", left: `calc(${(it.col / it.cols) * 100}% + 2px)`, width: `calc(${100 / it.cols}% - 4px)`, "--ec": colorOf(e) },
-        title: `${e.title} · ${fmtTime(e.startTime)}–${fmtTime(e.endTime)}`, onclick: (ev) => { if (block.dataset.dragged) { delete block.dataset.dragged; return; } ev.stopPropagation(); editEvent(e, it.x.date, it.x.rdate); } },
-        h("b.ellipsis", e.title || "(No title)"), h("span.small", `${fmtTime(e.startTime)} – ${fmtTime(e.endTime)}`), e.location ? h("span.small.ellipsis", e.location) : null);
+        title: cleanIf(`${e.title} · ${fmtTime(e.startTime)}–${fmtTime(e.endTime)}`), onclick: (ev) => { if (block.dataset.dragged) { delete block.dataset.dragged; return; } ev.stopPropagation(); editEvent(e, it.x.date, it.x.rdate); } },
+        h("b.ellipsis", cleanIf(e.title) || "(No title)"), h("span.small", `${fmtTime(e.startTime)} – ${fmtTime(e.endTime)}`), e.location ? h("span.small.ellipsis", cleanIf(e.location)) : null);
       if (!device.touch) dragBlock(block, it.x, it.s);
       col.append(block);
     }
@@ -468,7 +469,7 @@ function agendaView(from) {
         const e = x.ev;
         const row = h("button.item.ag-item", { type: "button", onclick: () => editEvent(e, x.date, x.rdate), style: { "--ec": colorOf(e) } },
           h("span.ag-bar"),
-          h("div.meta", h("div.title", e.title || "(No title)"), h("div.sub", (e.allDay || !e.startTime ? "All day" : `${fmtTime(e.startTime)} – ${fmtTime(e.endTime)}`) + (e.location ? " · " + e.location : "") + (e.recur ? " · " + describeRule(e.recur) : ""))),
+          h("div.meta", h("div.title", cleanIf(e.title) || "(No title)"), h("div.sub", (e.allDay || !e.startTime ? "All day" : `${fmtTime(e.startTime)} – ${fmtTime(e.endTime)}`) + (e.location ? " · " + cleanIf(e.location) : "") + (e.recur ? " · " + describeRule(e.recur) : ""))),
           h("span.small.muted", e.category || ""));
         // "Send invite": this occurrence as a FreeMessenger card (not with the app lock on).
         return canSend() ? h("div.ag-row", row, ibtn("chat", sendLabel("invite for “" + (e.title || "event") + "” "), () => sendInvite(e, x.date), "ag-send")) : row;
