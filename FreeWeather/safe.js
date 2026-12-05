@@ -291,11 +291,39 @@ export function cleanStorm(f) {
   };
 }
 
+// Geonames feature codes that are places you'd save a forecast for: settlements, administrative areas, countries, islands.
+const PLACE_CODE = /^(PPL[A-Z0-9]*|ADM[1-5]H?|PCL[A-Z]*|TERR|RGN|ISL|ISLS)$/;
+// A hit that is a feature (a dam, lake, airport, station ...) rather than a place; hits without a feature code count as places.
+export const isFeatureHit = (r) => isObj(r) && typeof r.feature_code === "string" && r.feature_code !== "" && !PLACE_CODE.test(r.feature_code);
+const FEATURE_WORD = /\s+(dam|reservoir|lake|pond|airport|airfield|station|bridge|park|harbou?r|marina|stadium|university|college|hospital|school|mall|tower|port|pier|lighthouse|beach|hill|hills|mountain|mount|river|creek|falls|canal|lock|plant|museum|zoo|cemetery|church|cathedral|island|bay|point|peak|valley|forest|trail|center|centre)$/i;
+const AREA_WORD = /\s+(county|parish|borough|region|district|province|prefecture|municipality|department|canton|township)$/i;
+// "Milwaukee Dam" (a feature) → "Milwaukee" (its city or town) when that is a named area around it; else its municipality
+// (admin4/admin3) when the geocoder has one; else the feature's own name.
+export function featureCityName(r) {
+  const own = text(r && r.name, 120);
+  if (!isFeatureHit(r)) return own;
+  const roots = [r.admin4, r.admin3, r.admin2, r.admin1].map((a) => text(a, 120).replace(AREA_WORD, "").trim().toLowerCase()).filter(Boolean);
+  const stripped = own.replace(FEATURE_WORD, "").trim();
+  if (stripped && stripped !== own && roots.includes(stripped.toLowerCase())) return stripped;
+  const town = text(r.admin4, 120) || text(r.admin3, 120);
+  if (town && town.toLowerCase() !== own.toLowerCase() && !AREA_WORD.test(town)) return town;
+  return own;
+}
 // A geocoding search hit → a place (cleanPlace) with its population, or null.
+// A feature hit is named for its city or town (see featureCityName).
 export function cleanSearchHit(r) {
   if (!isObj(r)) return null;
   const id = Number.isSafeInteger(r.id) && r.id >= 0 ? "g" + r.id : null;
-  return cleanPlace({ id, name: r.name, admin: r.admin1, country: r.country, cc: r.country_code, lat: r.latitude, lon: r.longitude, tz: r.timezone, elev: r.elevation, pop: r.population });
+  return cleanPlace({ id, name: featureCityName(r), admin: r.admin1, country: r.country, cc: r.country_code, lat: r.latitude, lon: r.longitude, tz: r.timezone, elev: r.elevation, pop: r.population });
+}
+// A whole geocoder answer → places: real places first (the service's order kept), features after them; a feature that
+// ends up with the same name and region as a place is dropped (it would be the same entry twice).
+export function cleanSearchHits(results, max = 20) {
+  const rows = (Array.isArray(results) ? results : []).slice(0, max).map((r) => ({ feature: isFeatureHit(r), p: cleanSearchHit(r) })).filter((x) => x.p);
+  const key = (p) => (p.name + "|" + p.admin + "|" + p.cc).toLowerCase();
+  const places = rows.filter((x) => !x.feature), seen = new Set(places.map((x) => key(x.p)));
+  const feats = rows.filter((x) => x.feature).filter((x) => !seen.has(key(x.p)) && seen.add(key(x.p)));
+  return [...places, ...feats].map((x) => x.p);
 }
 // The one place a bare name most likely means (the welcome screen's "Try Tokyo"
 // examples open it directly): the most populated hit, ties going to the search

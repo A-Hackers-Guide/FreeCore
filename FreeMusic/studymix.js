@@ -199,9 +199,19 @@ function skip(d) { if (S.reader && S.segs.length) { S.reader.seek(Math.max(0, Ma
 async function changeChapter(ch) {
   cancelRecap();
   const was = S.reader && (S.reader.state === "playing" || S.reader.state === "loading");
+  const ss = S.sess;
+  if (ss && !ss.outside) ss.resumeSeg = S.seg; // where the session chapter was left, kept if we wander off
   S.status = "Loading chapter…"; emitUI();
   await loadChapter(ch, 0);
   S.status = "";
+  if (ss && S.sess === ss) {
+    // A chapter picked by hand: follow it when it is in the session queue, else pause the session's place.
+    const idx = ss.queue.findIndex((q, k) => k >= ss.i && q.book.id === S.book.id && q.ch === ch);
+    const any = idx >= 0 ? idx : ss.queue.findIndex((q) => q.book.id === S.book.id && q.ch === ch);
+    if (any >= 0) { ss.i = any; ss.outside = false; ss.resumeSeg = 0; }
+    else ss.outside = true;
+    persistSess();
+  }
   if (S.reader) { S.reader.load(S.segs, { startAt: 0 }); S.loadedFor = S.book.id + ":" + ch; if (was) S.reader.play(); }
   savePos(); emitUI();
 }
@@ -225,7 +235,7 @@ async function enterItem(it, startAt = 0) {
 }
 function persistSess() {
   const s = S.sess;
-  if (s) saveSession(store, { id: s.id, name: s.name, items: s.items, order: s.order, seed: s.seed, queue: s.queue, cursor: s.i, seg: S.seg });
+  if (s) saveSession(store, { id: s.id, name: s.name, items: s.items, order: s.order, seed: s.seed, queue: s.queue, cursor: s.i, seg: s.outside ? (s.resumeSeg | 0) : S.seg });
 }
 /** Start (or resume) a saved/built session: rec = { id, name, items, order, seed, queue?, cursor?, seg? }. The song-break and Pomodoro options are the page's own, not the session's. */
 export async function beginSession(rec, { resume = false } = {}) {
@@ -254,20 +264,24 @@ async function advanceSession() {
   const ss = S.sess;
   if (!ss) return;
   const cur = ss.queue[ss.i];
-  savePosition(store, cur.book.id, cur.ch + 1 < S.chapters.length ? cur.ch + 1 : 0, 0); // next time this book starts at its next chapter
-  let i = ss.i + 1;
+  // Playing outside the session (a chapter picked by hand): the session picks up again at the chapter it was paused on.
+  const wasOutside = !!ss.outside, backSeg = ss.resumeSeg | 0;
+  if (!wasOutside) savePosition(store, cur.book.id, cur.ch + 1 < S.chapters.length ? cur.ch + 1 : 0, 0); // next time this book starts at its next chapter
+  let i = wasOutside ? ss.i : ss.i + 1;
+  ss.outside = false; ss.resumeSeg = 0;
   if (i >= ss.queue.length) { finishPlaying("Session finished."); return; }
   ss.i = i; S.status = "Next chapter…"; emitUI();
   if (prefs().chapterSong && !pomoCfg().on) await runBreak({ pomodoro: false });
   if (S.sess !== ss || !S.active) { S.status = ""; return; }
   let ok = false;
-  for (; i < ss.queue.length; i++) { ss.i = i; if ((ok = await enterItem(ss.queue[i], 0))) break; }
+  const firstI = i;
+  for (; i < ss.queue.length; i++) { ss.i = i; if ((ok = await enterItem(ss.queue[i], wasOutside && i === firstI ? backSeg : 0))) break; }
   S.status = "";
   if (!ok) { finishPlaying("Session finished."); return; }
-  S.reader.load(S.segs, { startAt: 0 }).play();
+  S.reader.load(S.segs, { startAt: S.seg }).play();
   S.loadedFor = S.book.id + ":" + S.ch;
   S.reader.mediaSession({ title: S.book.title, artist: "Study Mix", album: S.chapters[S.ch].title });
-  S.seg = 0; savePos(); persistSess(); emitUI();
+  savePos(); persistSess(); emitUI();
 }
 /** End of a book or of the session: the key sentences still waiting are said once more, then everything pauses. */
 function finishPlaying(message) {
@@ -279,7 +293,7 @@ function finishPlaying(message) {
   };
   if (rest.length && S.reader) { S.repeated.push(...rest); S.repeatCount += rest.length; speakAside(rest, "Once more: ", done); } else done();
 }
-export const sessionInfo = () => S.sess && { id: S.sess.id, name: S.sess.name, i: S.sess.i, n: S.sess.queue.length, queue: S.sess.queue.map((q) => q.book.id + "#" + q.ch) };
+export const sessionInfo = () => S.sess && { id: S.sess.id, name: S.sess.name, i: S.sess.i, n: S.sess.queue.length, outside: !!S.sess.outside, queue: S.sess.queue.map((q) => q.book.id + "#" + q.ch) };
 
 /* ------------------------------------------------------- song breaks */
 // A break plays your own songs at full volume (not the music volume, never ducked); the voice and the bed rest meanwhile.
@@ -658,7 +672,8 @@ export async function studyMixPage(params, query) {
     // session / Pomodoro lines
     const ss = S.sess, pc = pomoCfg();
     sessLine.hidden = !ss;
-    if (ss) { const nx = ss.queue[ss.i + 1]; sessLine.textContent = `Session "${ss.name}" · chapter ${ss.i + 1} of ${ss.queue.length}` + (nx ? ` · next: ${cleanIf(nx.book.title)}, ${cleanIf(nx.chTitle)}` : " · last chapter"); }
+    if (ss && ss.outside) sessLine.textContent = `Session "${ss.name}" paused, playing outside the session · it resumes at chapter ${ss.i + 1} of ${ss.queue.length} when this chapter ends`;
+    else if (ss) { const nx = ss.queue[ss.i + 1]; sessLine.textContent = `Session "${ss.name}" · chapter ${ss.i + 1} of ${ss.queue.length}` + (nx ? ` · next: ${cleanIf(nx.book.title)}, ${cleanIf(nx.chTitle)}` : " · last chapter"); }
     const showPhase = pc.on && S.active && !!S.pomo;
     phaseEl.hidden = !showPhase;
     if (showPhase) phaseEl.textContent = S.pomo.phase === "break" ? `Song break · ${fmtClock(pomoLeft(S.pomo, pc))} left` + (S.breakSong ? " · " + cleanIf(S.breakSong.title) : "") : `Reading · ${fmtClock(pomoLeft(S.pomo, pc))} left` + (S.pomo.due ? " · break at the next sentence" : "");

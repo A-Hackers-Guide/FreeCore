@@ -11,7 +11,7 @@ import { levelKeys } from "./mountain.js";
 import { retryDelay, parseRetryAfter, retryable, makeCooldown } from "./net.js";
 import { normLon, dayIndexAt } from "./tz.js";
 import { providerOrder, runChain, fromMetNo, fromNws, inUS as coordsInUS } from "./providers.js";
-import { latLon, cleanNwsAlerts, cleanSearchHit, cleanReverse, cleanRadarIndex, cleanStorm, RADAR_HOST, RADAR_PATH } from "./safe.js";
+import { latLon, cleanNwsAlerts, cleanSearchHits, cleanReverse, cleanRadarIndex, cleanStorm, RADAR_HOST, RADAR_PATH } from "./safe.js";
 
 // Forecast + 30-year history caches are rebuildable, so they live in
 // "freeweather-offline", which suite backups skip. Saved places and settings
@@ -297,7 +297,7 @@ export async function nwsAlerts(place, opts) {
 export async function searchPlaces(q, signal) {
   const lang = (navigator.language || "en").split("-")[0];
   const j = await wxFetch("https://geocoding-api.open-meteo.com/v1/search?" + qs({ name: q, count: 12, language: lang, format: "json" }), { signal, timeout: 10000 });
-  return (Array.isArray(j?.results) ? j.results.slice(0, 20) : []).map(cleanSearchHit).filter(Boolean);
+  return cleanSearchHits(j?.results);
 }
 export async function reverse(lat, lon) {
   try {

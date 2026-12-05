@@ -234,7 +234,8 @@ export class MapView {
     for (const o of this.extraTiles) if (!o.hidden) fading = this._renderTiles(now, o, true) || fading;
     this._renderOverlays();
     this._placeMarkers();
-    if (!this.scaleEl.textContent) this._updateScale(); // first frame: the opening view never "moved"
+    // First frame (the opening view never "moved"), or the units setting changed since the bar was drawn: redo the bar.
+    if (!this.scaleEl.textContent || (this.units ? this.units() : "metric") !== this._scaleUnits) this._updateScale();
     if (this._moved) {
       this._moved = false;
       this._updateScale();
@@ -412,6 +413,7 @@ export class MapView {
   }
   _updateScale() {
     const units = this.units ? this.units() : "metric";
+    this._scaleUnits = units;
     const { px, label } = niceScale(this.metersPerPixel(), 110, units);
     this.scaleEl.style.width = Math.round(px) + "px";
     this.scaleEl.textContent = label;

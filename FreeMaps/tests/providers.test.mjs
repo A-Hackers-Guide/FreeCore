@@ -98,3 +98,57 @@ test("tile watch: fails over only when many tiles error and none load", () => {
   const w4 = makeTileWatch({ errors: 3, windowMs: 1000, now: () => t });
   t = 20000; w4.error(); t = 22000; w4.error(); t = 24000; assert.equal(w4.error(), false);
 });
+
+/* ---- QA round: viewport bias, Milwaukee from Chicago; scale bar units ---- */
+import { placeRank, isMajorPlace, mixPlaces } from "../geochain.js";
+import { readFileSync } from "node:fs";
+import { niceScale } from "../geo.js";
+
+test("mixPlaces: a distant big city outranks local streets that share its name", () => {
+  const ave = { id: "osm:W1", osm: "W1", name: "Milwaukee Avenue", lat: 41.9, lon: -87.7, osmKey: "highway", osmValue: "primary", type: "Road", importance: 0.3 };
+  const ave2 = { id: "osm:W2", osm: "W2", name: "Milwaukee Avenue", lat: 42.1, lon: -87.9, osmKey: "highway", osmValue: "residential", type: "Road", importance: 0.2 };
+  const mke = { id: "osm:R1", osm: "R1", name: "Milwaukee", lat: 43.04, lon: -87.91, osmKey: "boundary", osmValue: "administrative", addrType: "city", type: "City", importance: 0.64 };
+  const shop = { id: "osm:N9", osm: "N9", name: "Milwaukee Shop, Seattle", lat: 47.6, lon: -122.3, osmKey: "shop", osmValue: "bakery", type: "Bakery" };
+  const out = mixPlaces([ave, ave2], [shop, mke, { ...ave }], { limit: 15 });
+  assert.equal(out[0].name, "Milwaukee", "the city is first");
+  assert.deepEqual(out.map((p) => p.id), ["osm:R1", "osm:W1", "osm:W2"], "local streets keep their order; a far-away shop and a duplicate are dropped");
+});
+
+test("mixPlaces: Photon place features, importance and population decide; ties keep the near-first order", () => {
+  // shaped like api.js placeFromPhoton output (api.js needs the browser, so it is not imported here)
+  const photon = { id: "osm:N5", osm: "N5", name: "Milwaukee", lat: 43.0389, lon: -87.9065, osmKey: "place", osmValue: "city", addrType: "city", type: "City", address: "Wisconsin, United States" };
+  const road = { id: "osm:W6", osm: "W6", name: "Milwaukee Avenue", lat: 41.9, lon: -87.7, osmKey: "highway", osmValue: "primary", addrType: "street", type: "Road", address: "Chicago, Illinois" };
+  assert.ok(placeRank(photon) >= 3 && isMajorPlace(photon)); assert.equal(placeRank(road), 0);
+  assert.equal(mixPlaces([road], [photon])[0].name, "Milwaukee");
+  const town = { id: "a", name: "Springfield", lat: 1, lon: 1, osmKey: "place", osmValue: "town", type: "Town", importance: 0.4 };
+  const bigger = { id: "b", name: "Springfield", lat: 2, lon: 2, osmKey: "place", osmValue: "city", type: "City", importance: 0.7 };
+  assert.deepEqual(mixPlaces([town], [bigger]).map((p) => p.id), ["b", "a"], "bigger first");
+  assert.deepEqual(mixPlaces([{ ...town, id: "t1", importance: 0.4 }, { ...town, id: "t2", lat: 3, lon: 3, importance: 0.4 }], []).map((p) => p.id), ["t1", "t2"]);
+  assert.equal(mixPlaces([road, road], [], { limit: 1 }).length, 1);
+  assert.deepEqual(mixPlaces(null, undefined), []);
+  assert.ok(isMajorPlace({ name: "x", population: 500000 }) && !isMajorPlace({ name: "x", population: 500 }));
+});
+
+test("api.js keeps Nominatim's importance and also asks without the view bias", () => {
+  const src = readFileSync(new URL("../api.js", import.meta.url), "utf8");
+  assert.ok(src.includes("importance: +j.importance"));
+  assert.ok(src.includes(`osmTag: "place"`) && src.includes("osm_tag"));
+  assert.equal(src.split("mixPlaces(near, far").length - 1, 2, "search and suggest both mix");
+  const bigCity = { id: "x", name: "Milwaukee", lat: 43, lon: -88, osmKey: "boundary", osmValue: "administrative", addrType: "city", type: "City", importance: 0.64 };
+  assert.ok(placeRank(bigCity) > 3);
+});
+
+test("scale bar and distance lists agree on the unit setting", async () => {
+  assert.match(niceScale(5000, 110, "metric").label, / km$/);
+  assert.match(niceScale(5000, 110, "imperial").label, / mi$/);
+  assert.match(niceScale(1, 110, "imperial").label, / ft$/);
+  const { MapView } = await import("../map.js");
+  let units = "metric";
+  const fake = { units: () => units, metersPerPixel: () => 20000, scaleEl: { style: {}, textContent: "" } };
+  MapView.prototype._updateScale.call(fake);
+  assert.match(fake.scaleEl.textContent, /km$/);
+  units = "imperial";
+  assert.notEqual((fake.units() !== fake._scaleUnits), false, "the frame loop notices that the bar was drawn for other units");
+  MapView.prototype._updateScale.call(fake);
+  assert.match(fake.scaleEl.textContent, /mi$/); assert.equal(fake._scaleUnits, "imperial");
+});

@@ -473,7 +473,7 @@ export function todayStrip({ now = Date.now() } = {}) {
     const s = a && readSummary(app, { now, maxAge });
     if (!s) continue;
     const it = s.items[0];
-    items.push(h("a.today-row.strip-item", { href: it.url, dataset: { app }, "aria-label": cleanIf(`${what}: ${it.title}${it.sub ? ", " + it.sub : ""} (${a.name})`),
+    items.push(h("a.today-row.strip-item", { href: it.url, dataset: { app }, title: cleanIf(`${what}${it.sub ? " · " + it.sub : ""}: ${it.title}`), "aria-label": cleanIf(`${what}: ${it.title}${it.sub ? ", " + it.sub : ""} (${a.name})`),
       style: { "--c": a.color, flex: "0 0 auto", width: "min(250px, 72vw)", margin: "0", background: "var(--panel)", border: "1px solid var(--line)", scrollSnapAlign: "start" } },
       appIcon(a, 22), h("span.grow", h("span.s", what + (it.sub ? " · " + cleanIf(it.sub) : "")), h("span.t", cleanIf(it.title)))));
   }

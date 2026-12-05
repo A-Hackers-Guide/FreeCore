@@ -10,7 +10,7 @@ import { routes, openIn, NOTE_IMPORT } from "../core/intents.js";
 import { getBookText } from "../core/books-api.js";
 import { db, store, getBook, highlightsFor, guard, emit } from "./store.js";
 import { go, bookHref, readHref, emptyState, btn, plural, backLink, studyMixLink } from "./ui.js";
-import { cardsFromText, generateCards, cardFromHighlight, newCard, normDeck, normFront, schedule, dueCards, dueCount, intervalLabel, markDue, makeQuiz, gradeQuiz,
+import { cardsFromText, generateCards, cardFromHighlight, newCard, normDeck, normFront, pickableChapters, planAdd, skipNote, schedule, dueCards, dueCount, intervalLabel, markDue, makeQuiz, gradeQuiz,
   deckCsv, deckMarkdown, BLANK, MAX_CARDS } from "./flash-logic.js";
 
 /* ------------------------------------------------------------- store */
@@ -30,20 +30,13 @@ async function deckFor(bookId) {
   const rec = await getBook(bookId).catch(() => null);
   return { bookId, title: rec ? rec.title : "", author: rec ? rec.author : "", cards: [], created: 0, updated: 0 };
 }
-/** Adds cards (skipping any whose front is already in the deck). -> { added, skipped, deck } */
+/** Adds cards (skipping any whose front is already in the deck). -> { added, skipped (count), why (counts by reason), note (text), deck } */
 export async function addCards(bookId, cards) {
   const deck = await deckFor(bookId);
-  const have = new Set(deck.cards.map((c) => normFront(c.front)));
-  let added = 0, skipped = 0;
-  for (const c of cards) {
-    const k = normFront(c.front);
-    if (!k || !c.back || have.has(k) || deck.cards.length >= MAX_CARDS) { skipped++; continue; }
-    have.add(k);
-    deck.cards.push(c.id && c.due != null ? c : newCard(c));
-    added++;
-  }
-  if (added) await saveDeck(deck);
-  return { added, skipped, deck };
+  const { add, skipped: why } = planAdd(deck.cards, cards, { max: MAX_CARDS });
+  for (const c of add) deck.cards.push(c.id && c.due != null ? c : newCard(c));
+  if (add.length) await saveDeck(deck);
+  return { added: add.length, skipped: (cards || []).length - add.length, why, note: skipNote(why), deck };
 }
 /** One tap in the reader: a highlight becomes a card in this book's deck. */
 export async function cardFromReaderHighlight(bookId, hl) {
@@ -156,7 +149,7 @@ export async function deckPage({ id }, query = {}) {
     const src = h("select.input", { "aria-label": "Make cards from" }, h("option", { value: "text" }, "The book's text"), h("option", { value: "hl" }, "My highlights"));
     const results = h("div.sd-cands");
     const foot = h("div.sd-foot.row.wrap");
-    let chapters = null, cands = [];
+    let chapters = null, pickable = [], cands = [];
     const note = h("p.small.muted");
     body.replaceChildren(head(), h("h2", "Make cards"),
       h("p.small.muted", "FreeBooks finds definitions, key sentences and numbers, and you choose what to keep. Edit or remove any card first."),
@@ -166,7 +159,9 @@ export async function deckPage({ id }, query = {}) {
       note.textContent = "Reading the book…";
       chapters = await getBookText(id).catch(() => []);
       note.textContent = "";
-      chapters.forEach((c, i) => pick.append(h("option", { value: String(i) }, shown(c.title) || `Section ${i + 1}`)));
+      // Front matter (contents, ads, "=TITLE=" entries) is left out of the list; "Whole book" still covers it.
+      pickable = pickableChapters(chapters);
+      pickable.forEach((c, n) => pick.append(h("option", { value: String(n) }, shown(c.title).replace(/^=+\s*|\s*=+$/g, "") || `Section ${c.i + 1}`)));
       return chapters;
     };
     loadText().catch(() => {});
@@ -193,7 +188,7 @@ export async function deckPage({ id }, query = {}) {
       const keep = cands.filter((c) => c.keep && c.front.trim() && c.back.trim());
       const r = await addCards(id, keep);
       deck = r.deck;
-      toast(r.added ? `${plural(r.added, "card")} saved.${r.skipped ? ` ${plural(r.skipped, "duplicate")} skipped.` : ""}` : "Those cards are already in the deck.");
+      toast(r.added ? `${plural(r.added, "card")} saved.${r.note ? " " + r.note.charAt(0).toUpperCase() + r.note.slice(1) + "." : ""}` : (r.note ? "Nothing new to save: " + r.note + "." : "Those cards are already in the deck."), { ms: r.note ? 6000 : undefined });
       setMode("home");
     }
     async function run() {
@@ -209,14 +204,13 @@ export async function deckPage({ id }, query = {}) {
           if (!chs.length) { note.textContent = rec && !rec.downloaded ? "Download this book first, then make cards from it." : "This book's text isn't available on this device."; results.replaceChildren(); refresh(); return; }
           await new Promise((r) => setTimeout(r, 30)); // let the spinner paint
           if (pick.value === "all") found = generateCards(chs, { perChapter: 24, max: 120 });
-          else { const i = +pick.value; found = cardsFromText(chs[i].text, { defs: 15, nums: 8, cloze: 12 }).map((c) => ({ ...c, ch: i, chTitle: chs[i].title })); }
+          else { const pc = pickable[+pick.value]; found = cardsFromText(pc.text, { defs: 15, nums: 8, cloze: 12 }).map((c) => ({ ...c, ch: pc.i, chTitle: pc.title })); }
           if (!found.length) note.textContent = "Couldn't find definitions or key sentences there. Try another chapter, or add your own cards.";
         }
-        const have = new Set(deck.cards.map((c) => normFront(c.front)));
-        const fresh = found.filter((c) => !have.has(normFront(c.front)));
-        const dup = found.length - fresh.length;
-        cands = fresh.map((c) => ({ ...c, keep: true }));
-        if (found.length) note.textContent = `${plural(cands.length, "card")} to look through${dup ? ` (${plural(dup, "card")} already in the deck left out)` : ""}.`;
+        const plan = planAdd(deck.cards, found, { max: Infinity });
+        const dup = plan.skipped.inDeck, rep = plan.skipped.repeated;
+        cands = plan.add.map((c) => ({ ...c, keep: true }));
+        if (found.length) note.textContent = `${plural(cands.length, "card")} to look through${dup || rep ? ` (left out: ${[dup ? plural(dup, "card") + " already in the deck" : "", rep ? plural(rep, "repeat") : ""].filter(Boolean).join(", ")})` : ""}.`;
       } catch (e) { note.textContent = "Couldn't make cards: " + (e && e.message || e); }
       renderCands();
     }
@@ -352,7 +346,7 @@ export async function deckPage({ id }, query = {}) {
         h("div.sd-opts", q.options.map((o, n) => h("button.btn.sd-opt" + (answered ? (n === q.correct ? ".right" : n === picks[i] ? ".wrong" : "") : ""), { type: "button", dataset: { opt: String(n) }, disabled: answered, onclick: () => pickOpt(n) }, h("kbd.badge", String(n + 1)), h("span", shown(o))))),
         answered ? h("div.row.center", h("span.small", picks[i] === q.correct ? "Correct." : "Not quite. The answer is highlighted."), btn("primary", "", i + 1 >= qs.length ? "See score" : "Next", next, { id: "sd-next" })) : null);
     }
-    kb.pick = pickOpt; kb.enter = next;
+    kb.pick = pickOpt; kb.enter = next; kb.space = next; // Space after answering goes on, like Enter
     body.replaceChildren(head(), h("h2", "Quick quiz"), stage);
     draw();
   }

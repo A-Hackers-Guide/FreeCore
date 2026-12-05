@@ -242,3 +242,59 @@ test("stored decks are checked: hostile or broken data is cleaned, not trusted",
   assert.equal(normDeck(null, "x"), null); assert.equal(normCard("x"), null);
   assert.deepEqual(normDeck({ cards: "nope" }, "x").cards, []);
 });
+
+/* ---- QA round: cloze answers, chapter picker, save feedback ---- */
+import { cleanAnswer, normDashes, pickableChapters, planAdd, skipNote } from "../flash-logic.js";
+
+test("cloze answers: dash artefacts, stopwords, tiny words and edge punctuation never become the blank", () => {
+  assert.equal(normDashes("the gloves--that fit"), "the gloves — that fit");
+  const c = cardsFromText("The old farmer pulled on his thick leather gloves--that kept the cold out--before he walked out into the snow and across the frozen field.");
+  for (const k of c) { assert.ok(!/--/.test(k.front + k.back + k.extra), "no -- left: " + JSON.stringify(k)); assert.ok(!/gloves--that/.test(k.back)); }
+  // clozeTerm on a raw string with "--" never glues the two words
+  const t = clozeTerm("Many travellers carried waterproof gloves--that were stitched by hand in the village.");
+  assert.ok(!t || !/--/.test(t.text), JSON.stringify(t));
+  // "called out": the stopword is refused, so the next strategy gets a say
+  assert.equal(clozeTerm("The dog was called out of the barn by a shrill whistle from the house."), null);
+  assert.equal(cleanAnswer("out"), null); assert.equal(cleanAnswer("the"), null); assert.equal(cleanAnswer("cat"), null);
+  assert.equal(cleanAnswer("out-of-way"), null, "dash chain of short words");
+  assert.equal(cleanAnswer("of the"), null);
+  assert.equal(cleanAnswer("state-of-the-art"), null);
+  assert.equal(cleanAnswer("well-known").text, "well-known");
+  assert.equal(cleanAnswer("“mitochondrion,”").text, "mitochondrion");
+  assert.equal(cleanAnswer("-gloves-").text, "gloves");
+  assert.equal(cleanAnswer("--gloves").text, "gloves", "leading dashes are punctuation");
+  assert.equal(cleanAnswer("gloves--that"), null, "an unseparated dash run is never an answer");
+  // offsets point at the cleaned text
+  const s = 'It is called "mitochondrion", and it makes energy for the cell.', r = clozeTerm(s);
+  assert.equal(s.slice(r.start, r.end), r.text); assert.equal(r.text, "mitochondrion");
+  // a call-out phrase must not yield "out" even when it is the only candidate shaped like a term
+  const hl = cardFromHighlight({ text: "She called out to the children across the garden wall again." });
+  assert.ok(!hl || hl.back !== "out", JSON.stringify(hl));
+});
+
+test("chapter picker: front matter and =TITLE= entries are skipped, their text merged into the next chapter", () => {
+  const long = "A sentence that carries real content about the subject. ".repeat(10);
+  const chs = [{ title: "=AESOP'S FABLES.=", text: "Advertisement text here that is plenty long enough to count as something if titles were ignored. ".repeat(6) },
+    { title: "Contents", text: "1 .... 3" }, { title: "The Fox and the Grapes", text: long }, { title: "The Crow", text: long }, { title: "Back ad", text: "Buy more" }];
+  const p = pickableChapters(chs);
+  assert.deepEqual(p.map((x) => x.i), [2, 3], "only the real chapters are listed");
+  assert.ok(p[0].text.startsWith("Advertisement") && p[0].text.includes("real content"), "front matter merged into the next chapter");
+  assert.equal(p[1].text, long, "no merge into a chapter that follows a real one");
+  assert.deepEqual(pickableChapters([{ title: "Ch 1", text: long }]).map((x) => x.title), ["Ch 1"]);
+  assert.deepEqual(pickableChapters([]), []);
+  // "Whole book" still sees every chapter (generateCards uses the unfiltered list)
+  assert.ok(generateCards(chs.map((c) => ({ ...c })), {}).every((c) => c.ch >= 0));
+});
+
+test("save feedback: counts why cards were skipped", () => {
+  const deck = [newCard({ front: "What is osmosis?", back: "b" })];
+  const cards = [{ front: "What is osmosis?", back: "x" }, { front: "What is  OSMOSIS", back: "x" }, { front: "A new one", back: "y" }, { front: "a new one.", back: "y" }, { front: "", back: "z" }, { front: "No back", back: " " }, { front: "Fresh", back: "q" }];
+  const { add, skipped } = planAdd(deck, cards);
+  assert.deepEqual(add.map((c) => c.front), ["A new one", "Fresh"]);
+  assert.deepEqual(skipped, { inDeck: 2, repeated: 1, empty: 2, full: 0 });
+  assert.equal(skipNote(skipped), "2 were already in the deck, 1 repeated another new card, 2 had no front or back");
+  assert.equal(skipNote({ inDeck: 1, repeated: 0, empty: 0, full: 0 }), "1 was already in the deck");
+  assert.equal(skipNote({ inDeck: 0, repeated: 0, empty: 0, full: 0 }), "");
+  assert.equal(planAdd(deck, [{ front: "x1", back: "b" }, { front: "x2", back: "b" }], { max: 2 }).skipped.full, 1, "the deck is full");
+  assert.equal(add.length + skipped.inDeck + skipped.repeated + skipped.empty, cards.length, "every card is accounted for");
+});

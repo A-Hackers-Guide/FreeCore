@@ -89,28 +89,50 @@ export function keyNumber(sentence) {
 /* ------------------------------------------------------------ cloze */
 const COMMON = new Set(["important", "different", "following", "because", "however", "therefore", "although", "between", "through", "another", "something", "everything", "sometimes", "usually", "generally", "especially", "particular", "possible", "necessary", "example", "examples", "several", "together", "knowledge", "information", "understand", "includes", "including", "increase", "increases", "decrease", "provides", "produces", "requires", "describes", "consider", "considered", "according", "difficult", "situation", "available", "beginning", "children", "everyone", "anything", "whatever", "whenever", "wherever", "throughout", "originally", "eventually", "currently", "approximately", "significant", "significantly", "typically", "relationship", "relationships", "development", "environment", "government", "community", "different"]);
 const STOPCAP = new Set(["The", "A", "An", "In", "On", "At", "It", "This", "That", "These", "Those", "They", "He", "She", "We", "You", "I", "There", "But", "And", "Or", "If", "When", "While", "As", "For", "With", "By", "From", "Of", "To", "Some", "Many", "Most", "All", "Each", "However", "Therefore", "Thus", "Also", "Then", "Because", "Although", "Such"]);
+// Words never worth blanking (function words); answers of 3 letters or fewer are refused too.
+const STOPWORDS = new Set("a about above across after again against all also am an and any are as at be because been before being below between both but by can could did do does doing down during each either else even every few for from further had has have having he her here hers him his how i if in into is it its itself just like may me might more most much must my no nor not now of off on once one only onto or other our out over own per same she should since so some such than that the their them then there these they this those through thus to too under until up upon us very via was we were what when where whether which while who whom whose why will with within without would yet you your".split(" "));
+// A word: letters and apostrophes, with single hyphens inside ("well-known"), never a "--" dash run.
+const W = "(?:[\\p{L}'’]|-(?!-))";
+const TRIM = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
+/** Strips surrounding punctuation from a candidate answer and refuses stopwords, tiny words and dash artefacts; null when it isn't a good blank. */
+export function cleanAnswer(text, start = 0) {
+  let t = String(text || "");
+  const lead = (t.match(/^[^\p{L}\p{N}]*/u) || [""])[0].length;
+  t = t.replace(TRIM, "");
+  if (!t || /--|—|–/.test(t)) return null;
+  const ws = t.split(/[\s-]+/).filter(Boolean);
+  if (ws.length === 1 && (t.replace(/[^\p{L}\p{N}]/gu, "").length <= 3 || STOPWORDS.has(t.toLowerCase()))) return null;
+  if (ws.every((w) => w.length <= 3 || STOPWORDS.has(w.toLowerCase()))) return null; // "out-of-way", "of the"
+  if (/-/.test(t) && !/\s/.test(t) && ws.length > 2) return null; // chains such as "state-of-the-art" make clumsy answers
+  return { text: t, start: start + lead, end: start + lead + t.length };
+}
 /** The term to blank out of a sentence: { text, start, end } or null. */
 export function clozeTerm(sentence) {
   const s = String(sentence || "");
-  let m = /\b(?:called|termed|known as|named|referred to as|labell?ed)\s+(?:the\s+|a\s+|an\s+)?(?:term\s+)?["“‘]?(\p{L}[\p{L}'’-]*(?:\s\p{L}[\p{L}'’-]*){0,2}?)(?=["”’]?(?:[,.;:)]|\s(?:and|or|which|that|because|when|where|is|are|in|of|by|to)\b|$))/iu.exec(s);
-  if (m) { const start = m.index + m[0].length - m[1].length; return { text: m[1], start, end: start + m[1].length }; }
+  const called = new RegExp(String.raw`\b(?:called|termed|known as|named|referred to as|labell?ed)\s+(?:the\s+|a\s+|an\s+)?(?:term\s+)?["“‘]?(\p{L}${W}*(?:\s\p{L}${W}*){0,2}?)(?=["”’]?(?:[,.;:)]|\s(?:and|or|which|that|because|when|where|is|are|in|of|by|to)\b|$))`, "iu");
+  let m = called.exec(s), r;
+  if (m) { r = cleanAnswer(m[1], m.index + m[0].length - m[1].length); if (r) return r; }
   // A capitalised term in the middle of the sentence ("the Krebs cycle", "Treaty of Versailles").
-  const re = /(?<=[\p{Ll}\p{N},;:)]\s)(\p{Lu}[\p{L}'’-]{2,}(?:\s(?:of|de|the)?\s?\p{Lu}[\p{L}'’-]+)*)/gu;
+  const re = new RegExp(String.raw`(?<=[\p{Ll}\p{N},;:)]\s)(\p{Lu}${W}{2,}(?:\s(?:of|de|the)?\s?\p{Lu}${W}+)*)`, "gu");
   let best = null;
   while ((m = re.exec(s))) {
     if (STOPCAP.has(m[1])) continue;
-    if (!best || m[1].length > best.text.length) best = { text: m[1], start: m.index, end: m.index + m[1].length };
+    r = cleanAnswer(m[1], m.index);
+    if (r && (!best || r.text.length > best.text.length)) best = r;
   }
   if (best) return best;
   // Otherwise the longest uncommon word (8+ letters), not the first word of the sentence.
-  const wre = /\p{L}[\p{L}'’-]{7,}/gu;
+  const wre = new RegExp(String.raw`\p{L}${W}{7,}`, "gu");
   while ((m = wre.exec(s))) {
     if (m.index === 0 || COMMON.has(m[0].toLowerCase())) continue;
     if (/(?:ly|ing)$/i.test(m[0])) continue;
-    if (!best || m[0].length > best.text.length) best = { text: m[0], start: m.index, end: m.index + m[0].length };
+    r = cleanAnswer(m[0], m.index);
+    if (r && (!best || r.text.length > best.text.length)) best = r;
   }
   return best;
 }
+/** Dash runs ("--", em and en dashes) become word boundaries so "gloves--that" is two words. */
+export const normDashes = (s) => String(s || "").replace(/\s*(?:--+|[—–])\s*/g, " — ");
 export const blankOut = (s, a) => s.slice(0, a.start) + BLANK + s.slice(a.end);
 
 /* ------------------------------------------------------ generation */
@@ -129,6 +151,7 @@ export function newCard(c, now = Date.now()) {
  * limits: defs, nums, cloze (max of each kind).
  */
 export function cardsFromText(text, { defs = 15, nums = 8, cloze = 12 } = {}) {
+  text = normDashes(text);
   const segs = splitIntoSegments(text);
   const starts = paragraphStarts(text, segs);
   const used = new Set();
@@ -184,6 +207,46 @@ export function generateCards(chapters, { perChapter = 24, max = 150 } = {}) {
     if (out.length >= max) break;
   }
   return out.slice(0, max);
+}
+
+/**
+ * Chapters worth offering in the "Make cards" chapter picker: [{ i (index in the book), title, text }].
+ * Front matter (a chapter under ~300 characters, or a title wrapped in "=...=" such as a table of contents or an ad)
+ * is not offered; its text is merged into the next real chapter, so "Whole book" (which uses every chapter) loses nothing.
+ */
+export function pickableChapters(chapters, { minChars = 300 } = {}) {
+  const out = [];
+  let carry = "";
+  (chapters || []).forEach((c, i) => {
+    const title = String((c && c.title) || "").trim(), text = String((c && c.text) || "");
+    if (/^=.*=$/.test(title) || text.trim().length < minChars) { carry += text.trim() ? text.trim() + "\n\n" : ""; return; }
+    out.push({ i, title, text: carry + text });
+    carry = "";
+  });
+  return out;
+}
+
+/** Which of `cards` can join a deck holding `existing`, and why the rest can't: { add, skipped: { inDeck, repeated, empty, full } }. */
+export function planAdd(existing, cards, { max = MAX_CARDS } = {}) {
+  const inDeck = new Set((existing || []).map((c) => normFront(c.front)));
+  const batch = new Set();
+  const add = [], skipped = { inDeck: 0, repeated: 0, empty: 0, full: 0 };
+  let size = (existing || []).length;
+  for (const c of cards || []) {
+    const k = normFront(c && c.front);
+    if (!k || !String((c && c.back) || "").trim()) skipped.empty++;
+    else if (inDeck.has(k)) skipped.inDeck++;
+    else if (batch.has(k)) skipped.repeated++;
+    else if (size >= max) skipped.full++;
+    else { batch.add(k); add.push(c); size++; }
+  }
+  return { add, skipped };
+}
+/** "7 were already in the deck, 2 repeated another new card" for a toast; "" when nothing was skipped. */
+export function skipNote(sk) {
+  const n = (v, one, many) => (v ? `${v} ${v === 1 ? one : many}` : "");
+  return [n(sk.inDeck, "was already in the deck", "were already in the deck"), n(sk.repeated, "repeated another new card", "repeated other new cards"),
+    n(sk.empty, "had no front or back", "had no front or back"), n(sk.full, "didn't fit (the deck is full)", "didn't fit (the deck is full)")].filter(Boolean).join(", ");
 }
 
 /** A card from a reader highlight: your note is the answer if there is one; otherwise a definition or a blanked sentence. null if the highlight is too short to ask about. */

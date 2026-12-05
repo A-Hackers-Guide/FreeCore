@@ -13,7 +13,7 @@ import { haversine, sampleLine } from "./geo.js";
 import { unpavedFromEdges } from "./routeflags.js";
 import { normalizeRoute } from "./routemodel.js";
 import { nameFromTags, kindKey } from "./placename.js";
-import { placeFromOpenMeteo, inViewbox, fallbackChain, routeIsFinal, OPEN_METEO_GEOCODE, OSRM_DEMO, isAreaPlace, areaCityQuery, pickMainCity, pickLandPoint, probeRing, areaHint } from "./geochain.js";
+import { placeFromOpenMeteo, inViewbox, mixPlaces, fallbackChain, routeIsFinal, OPEN_METEO_GEOCODE, OSRM_DEMO, isAreaPlace, areaCityQuery, pickMainCity, pickLandPoint, probeRing, areaHint } from "./geochain.js";
 export { isAreaPlace };
 
 export const PHOTON = "https://photon.komoot.io/api/";
@@ -115,7 +115,8 @@ export function placeFromNominatim(j) {
   const bb = j.boundingbox ? j.boundingbox.map(Number) : null;
   return finish({ id: osm ? "osm:" + osm : `pt:${lat.toFixed(6)},${lon.toFixed(6)}`, name, lat, lon, address,
     type: typeName(j.category || j.class, j.type), icon: placeIcon(j.category || j.class, j.type), osm,
-    bbox: bb && bb.length === 4 && bb.every(isFinite) ? [bb[2], bb[0], bb[3], bb[1]] : null, tags: j.extratags || {}, source: "nominatim", display: j.display_name, osmKey: j.category || j.class, osmValue: j.type, addrType: j.addresstype });
+    bbox: bb && bb.length === 4 && bb.every(isFinite) ? [bb[2], bb[0], bb[3], bb[1]] : null, tags: j.extratags || {}, source: "nominatim", display: j.display_name, osmKey: j.category || j.class, osmValue: j.type, addrType: j.addresstype,
+    ...(isFinite(+j.importance) && j.importance !== null ? { importance: +j.importance } : {}) });
 }
 
 export function placeFromOverpass(el) {
@@ -139,12 +140,13 @@ export function placeFromOverpass(el) {
 const photonGate = makeGate(1000);
 const photonCache = makeCache(120, 15 * 60000);
 const photonLang = () => { const l = (typeof navigator !== "undefined" && navigator.language || "en").slice(0, 2); return ["en", "de", "fr", "it"].includes(l) ? l : null; };
-async function photonSearch(q, { lat, lon, signal, limit, bbox } = {}) {
+async function photonSearch(q, { lat, lon, signal, limit, bbox, osmTag } = {}) {
   const u = new URL(PHOTON);
   u.searchParams.set("q", q);
   u.searchParams.set("limit", limit);
   if (isFinite(lat) && isFinite(lon)) { u.searchParams.set("lat", (+lat).toFixed(4)); u.searchParams.set("lon", (+lon).toFixed(4)); }
   if (bbox) u.searchParams.set("bbox", bbox.join(","));
+  if (osmTag) u.searchParams.set("osm_tag", osmTag);
   const lang = photonLang();
   if (lang) u.searchParams.set("lang", lang);
   const j = await photonGate.run(() => fetchJSON(u.href, { signal, timeout: 10000, retries: 0, ...REFERRER }), signal);
@@ -170,7 +172,13 @@ export async function suggest(q, { lat, lon, signal, limit = 8 } = {}) {
   if (hit) return hit;
   try {
     const { value } = await fallbackChain([
-      { id: "photon", run: () => photonSearch(q, { lat, lon, signal, limit }) },
+      { id: "photon", run: async () => {
+        const near = await photonSearch(q, { lat, lon, signal, limit });
+        if (!(isFinite(lat) && isFinite(lon))) return near;
+        // The view bias can bury a city under local streets ("Milwaukee" near Chicago): also ask for places anywhere.
+        const far = await photonSearch(q, { signal, limit: 4, osmTag: "place" }).catch((e) => { if (e && e.name === "AbortError") throw e; return []; });
+        return mixPlaces(near, far, { limit });
+      } },
       { id: "openmeteo", run: () => openMeteoSearch(q, { signal, limit }) },
     ]);
     return photonCache.set(key, value);
@@ -201,7 +209,14 @@ export async function search(q, { viewbox, bounded = false, signal } = {}) {
   const area = bounded && viewbox ? viewbox : null;
   try {
     const { value } = await fallbackChain([
-      { id: "nominatim", run: async () => (await nominatim("/search", { format: "jsonv2", q, limit: 15, addressdetails: 1, extratags: 1, viewbox: viewbox ? viewbox.join(",") : null, bounded: area ? 1 : null }, signal)).map(placeFromNominatim) },
+      { id: "nominatim", run: async () => {
+        const base = { format: "jsonv2", q, limit: 15, addressdetails: 1, extratags: 1 };
+        const near = (await nominatim("/search", { ...base, viewbox: viewbox ? viewbox.join(",") : null, bounded: area ? 1 : null }, signal)).map(placeFromNominatim);
+        if (!viewbox || area) return near; // "search this area" stays inside the area
+        // The viewbox only biases, but strongly: also ask without it so a city elsewhere ("Milwaukee" from Chicago) is not lost.
+        const far = await nominatim("/search", { ...base, limit: 6 }, signal).then((r) => r.map(placeFromNominatim)).catch((e) => { if (e && e.name === "AbortError") throw e; return []; });
+        return mixPlaces(near, far, { limit: 15 });
+      } },
       { id: "photon", run: async () => {
         const [x1, y1, x2, y2] = area || [];
         return photonSearch(q, { signal, limit: 15, bbox: area ? [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)] : null });

@@ -82,6 +82,44 @@ export const routeIsFinal = (e, stepId) => !!(e && e.final) || (stepId !== "valh
 // Geocoding order: what suggestions (typing) and explicit searches may use. Nominatim never autocompletes.
 export const GEOCODE_ORDER = { suggest: ["photon", "openmeteo"], search: ["nominatim", "photon", "openmeteo"], reverse: ["nominatim", "photon"] };
 
+/* ------------------------------------------------ mixing biased and unbiased results
+   Searching with the map centred on Chicago biases results to the view, so "Milwaukee" finds Milwaukee
+   Avenue and not Milwaukee, WI. api.js therefore also asks without any bias (Nominatim without a viewbox,
+   Photon osm_tag=place) and mixes the two with these pure helpers (tests/providers.test.mjs). */
+const CITY_VALUE = /^(city|town|village|municipality|borough|capital)$/i;
+// 0 = a local feature (street, shop, building ...); higher = a bigger, better-known place.
+export function placeRank(p) {
+  if (!p || typeof p !== "object") return 0;
+  const imp = isFinite(+p.importance) ? +p.importance : 0, pop = isFinite(+p.population) ? +p.population : 0;
+  const key = String(p.osmKey || ""), val = String(p.osmValue || ""), addr = String(p.addrType || ""), type = String(p.type || "");
+  let r = 0;
+  const settlement = (key === "place" && CITY_VALUE.test(val)) || CITY_VALUE.test(addr) || /^(capital|city|town)$/i.test(type);
+  if (settlement) r = /^(city|capital)$/i.test(val || addr || type) ? 3 : 2;
+  else if ((key === "place" || key === "boundary") && /^(state|country|region|province|county|administrative)$/i.test(val || addr || type)) r = imp >= 0.5 ? 2 : 0.5;
+  if (pop >= 1000000) r += 2; else if (pop >= 100000) r += 1.5; else if (pop >= 20000) r += 0.75;
+  return r + imp * 2;
+}
+// A city/town-class result, or any result that is clearly well known: allowed to outrank local streets.
+export const isMajorPlace = (p) => placeRank(p) >= 2 || (isFinite(+(p && p.importance)) && +p.importance >= 0.55) || (isFinite(+(p && p.population)) && +p.population >= 100000);
+const sameSpot = (a, b) => (a.osm && a.osm === b.osm) || (a.id && a.id === b.id)
+  || (String(a.name).toLowerCase() === String(b.name).toLowerCase() && Math.abs(a.lat - b.lat) < 0.05 && Math.abs(a.lon - b.lon) < 0.05);
+/**
+ * `biased` = results ranked near the map view, `unbiased` = results from the whole world. Returns at most `limit` places:
+ * cities, towns and other well-known places first (best known first; ties keep the view-biased order), then the nearby
+ * results in their own order. Unbiased results that are only local features are dropped (a street on another continent
+ * is noise); duplicates of the same place are merged.
+ */
+export function mixPlaces(biased, unbiased, { limit = 15 } = {}) {
+  const out = [];
+  const add = (p) => { if (p && !out.some((q) => sameSpot(p, q))) out.push(p); };
+  (biased || []).forEach(add);
+  (unbiased || []).filter(isMajorPlace).forEach(add);
+  const order = new Map(out.map((p, i) => [p, i]));
+  const major = out.filter(isMajorPlace).sort((a, b) => placeRank(b) - placeRank(a) || order.get(a) - order.get(b));
+  const rest = out.filter((p) => !isMajorPlace(p));
+  return [...major, ...rest].slice(0, limit);
+}
+
 /* ------------------------------------------------ area results used as route points
    A county, state or region is geocoded to a centroid that can sit in a lake, and
    the router then drives onto a ferry. Pure helpers (tests/areapoint.test.mjs); the

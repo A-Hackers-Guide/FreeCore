@@ -63,6 +63,9 @@
 .today-row .t { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .today-card .s { color: var(--muted); font-size: 13.5px; margin: 0; overflow: hidden; text-overflow: ellipsis; }
 .today-row .s { white-space: nowrap; }
+/* Today strip pills are a fixed width: long text wraps (two lines, full text in the title) instead of running behind the next pill. */
+.strip-item .s { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
+.strip-item .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .today-card .s.late { color: var(--danger, #d63031); }
 .today-row.task > span > svg { width: 20px; height: 20px; fill: var(--muted); flex: none; }
 .today-row.weather .big { font-size: 34px; font-weight: 800; letter-spacing: -.03em; line-height: 1; color: var(--c); flex: none; }
