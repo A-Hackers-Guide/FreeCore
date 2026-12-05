@@ -584,6 +584,120 @@ while an app is locked (FreeNotes clears its summary when its app lock is on).
 Note: `core.js` imports `intents.js`, so `core/sw-lib.js`'s `CORE` list and the
 hub's `sw.js` need `core/intents.js` for offline use.
 
+## Voice (core/voice.js)
+
+Realistic text-to-speech that runs **on the device**, for read-aloud (FreeBooks, scanned
+textbooks) and mixing a reading voice with music (FreeMusic). The text never leaves the
+device: the only network traffic is downloading model files, and the synthesis worker gets
+the text by `postMessage`.
+
+| Engine | Voices | Quality | Size | Notes |
+|---|---|---|---|---|
+| `kokoro` | 28 English: American female Heart, Bella, Nicole, Aoede, Kore, Sarah, Alloy, Nova, Sky, Jessica, River; American male Fenrir, Michael, Puck, Echo, Eric, Liam, Onyx, Santa, Adam; British female Emma, Isabella, Alice, Lily; British male George, Fable, Lewis, Daniel | neural, natural | model 92 MB (q8, shared) + 0.5 MB per voice, once | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0) via kokoro-js / transformers.js / onnxruntime-web, in `core/voice-worker.js`. Recommended: Heart, Bella, Michael, Fenrir, Emma, George |
+| `system` | whatever `speechSynthesis` has | standard | 0 | instant fallback; only `localService` (offline) voices unless `setVoiceOptions({ onlineSystemVoices: true })` |
+
+Online system voices (Edge "… Online (Natural)", Chrome "Google …") are **hidden by
+default**: the browser sends the text to Microsoft's / Google's servers, which breaks the
+"text never leaves the device" rule. When turned on they're listed as `"<name> (online)"`
+with `online: true`. Piper is not included (Kokoro covers English better; Piper would add
+other languages, but needs its own phonemizer build).
+
+```js
+import { listVoices, ensureVoice, previewVoice, createReader, splitIntoSegments } from "../core/voice.js";
+
+listVoices({ online? }) -> Promise<[{ id, name, engine: "kokoro"|"piper"|"system", lang, gender, accent,
+  quality: "neural"|"standard", sizeMB, ready, recommended, totalMB, grade?, note?, online? }]>
+  // id "kokoro:af_heart" | "system:<voiceURI>"; sizeMB = MB still to download (0 when ready)
+ensureVoice(id, { onProgress(fraction), signal }) -> Promise<void>   // download (resumable) + start the engine
+previewVoice(id, text?) -> Promise<void>                              // short sample; stops any other preview (stopPreview())
+createReader({ voice, speed = 1, audioContext?, destination?, citations: "skip"|"keep" }) -> Reader
+splitIntoSegments(text) -> string[]
+normalizeForSpeech(text, { citations, heading }) -> string           // what the engine is given
+setVoiceOptions({ device: "auto"|"wasm"|"webgpu", workers: 0|1..4, onlineSystemVoices, autoFallback }), voiceOptions()
+voiceEngineInfo() -> { device, dtype, workers, threads, rtf, effectiveRtf, loadMs } | null
+voiceStorage() -> { bytes, files };  deleteDownloadedVoices()
+openVoicePicker({ value, title }) -> Promise<id>                       // dialog; or voicePicker() from core/voice-picker.js
+```
+
+**Reader** plays a list of segments as speech, synthesising ahead in the worker(s):
+
+```js
+const r = createReader({ voice: "kokoro:af_heart", speed: 1, audioContext: ctx, destination: musicBus });
+r.load(splitIntoSegments(text), { startAt: 0 });   // or r.load("plain text")
+r.play(); r.pause(); r.stop(); r.seek(i); r.setSpeed(1.25); r.setVoice("kokoro:bm_george");
+r.output        // GainNode for neural voices (mix / duck it), null for system voices
+r.on("segment", (i) => highlight(i));
+r.on("word", ({ segment, charIndex, length, estimated }) => …);  // Kokoro: estimated from word lengths; system: real boundaries
+r.on("state", (s) => …);   // "loading" | "playing" | "paused" | "ended" | "error" (also "idle" after load)
+r.on("progress", (fraction) => …);   r.on("error", (e) => …);
+r.on("notice", ({ kind: "slow", message, switching }) => toast(message));
+r.mediaSession({ title, artist, artwork });   // lock-screen / headset play, pause, previous / next sentence
+r.state, r.index, r.voice, r.speed, r.audioContext;  r.destroy();
+```
+
+- `stop()` ends playback (state `ended`) and keeps the position; `play()` after `ended`
+  starts again from the top. `seek()` while paused just moves (emits `segment`).
+- Pass your own `audioContext` + `destination` to mix with music (FreeMusic's Study Mix):
+  the reader connects `output` to `destination` and never suspends the context (pause stops
+  only its own sources). Without a destination it plays to `ctx.destination`;
+  `mediaSession()` then routes it through a hidden `<audio>` (MediaStream) so Chrome shows
+  lock-screen controls and keeps a background tab fully alive.
+- Gapless: buffers are scheduled back to back on the AudioContext clock with natural pauses
+  (≈0.3 s after a sentence, 0.55 s after a heading, 0.09 s between pieces of one sentence,
+  divided by speed); Kokoro's own leading/trailing silence is trimmed. Background tabs keep
+  playing: scheduling is driven by `onended` and worker messages, not timers.
+- First audio fast: the first sentence starts with a short clause; long sentences are cut at
+  clause boundaries into pieces sized to the device's measured speed (whole sentences on a
+  fast device, short clauses on a slow one, so several workers share a sentence).
+- Synthesised audio is kept in an in-memory LRU (≈12 min of audio, shared by all readers),
+  so seeking back is instant. Speed changes re-synthesise from the current piece (Kokoro's
+  own speed control, no pitch change).
+- Textbook reading (`normalizeForSpeech`): "Fig. 3.2" → "figure 3 point 2", Eq./Sec./p./pp./
+  Vol./No., e.g. / i.e. / etc. / cf. / vs., Dr./Prof./St., units after numbers (km, m/s, °C,
+  mL, Hz, …), ×, ÷, ≤, ≥, ≠, ≈, ±, √, ², ³, x^n, subscripts, Greek letters, %, en-dash ranges,
+  Roman numerals after Chapter/Part/Book/… (and a heading that is only a numeral), citation
+  brackets `[12]` skipped (`citations: "keep"` to read them), links read as their site name.
+  `splitIntoSegments` handles abbreviations, initials, decimals, quotes, lists, headings,
+  paragraphs, hard-wrapped / OCR text (re-joins hyphenated line breaks) and keeps pieces
+  ≤ 260 characters.
+
+**Engine details.** `core/voice-worker.js` is a same-origin module worker (`worker-src 'self'`,
+no blob workers, no eval). WASM by default (q8, 92 MB). Without cross-origin isolation ORT
+runs one thread per worker, so the reader starts several workers (1–4 by
+`hardwareConcurrency` / `deviceMemory`; each holds its own model copy) that synthesise
+different pieces side by side. WebGPU (`setVoiceOptions({ device: "webgpu" })`, fp32,
+326 MB) is checked with a test sentence on start and falls back to WASM if the audio is
+broken (seen on an AMD RX 580: garbage output for q8 and fp32; fp16 needs `shader-f16`).
+q4 isn't offered: Kokoro's q4 file is 305 MB and no faster on WASM. When the device can't
+keep up on average (effective real-time factor > 0.9) the reader emits a `notice`, and with
+`autoFallback` (default) switches to the best English system voice above 1.1.
+
+Downloads: model files go to Cache Storage `transformers-cache` (keys = the huggingface.co
+URLs, where transformers.js looks) and voices to `kokoro-voices` (where kokoro-js looks).
+Big files download in 4 MB range requests kept in `freecore-voice-parts`, so a dropped
+connection or closed tab resumes; each part's `Content-Range` and the final size are checked.
+`deleteDownloadedVoices()` removes only Kokoro's entries. Settings live in
+`localStorage["freecore.voice"]` (suite-wide: device, workers, last voice, measured speed).
+
+**CSP.** Apps that use natural voices need `script-src 'self' 'wasm-unsafe-eval'` (FreeBooks
+and FreeMusic have it; it allows compiling WebAssembly only, not `eval`) and
+`connect-src https:` (or `https://huggingface.co https://*.hf.co`) for the model download.
+This replaces the earlier note that no app needs `'wasm-unsafe-eval'`. Bump the app's
+`sw.js` version after the CSP change.
+
+**Service worker.** Don't precache `core/vendor/kokoro/` (21 MB wasm + 2 MB JS) or the
+model: they should be runtime-cached once, suite-wide (see the report for `sw-lib.js`).
+
+Vendored code: `core/vendor/kokoro/` (kokoro-js 1.2.1 `kokoro.web.js`, which bundles
+transformers.js 3.5.1, the onnxruntime-web 1.22.0-dev JS and phonemizer with eSpeak NG's
+English data; plus the matching `ort-wasm-simd-threaded.jsep.mjs/.wasm`). Licences and how to
+update are in `core/vendor/kokoro/NOTICE.txt` (note: eSpeak NG is GPL-3.0).
+
+Tests: `node --test tools/test-voice.test.mjs` (segmenting and normalisation edge cases,
+voice list shape with a fake `speechSynthesis`, the reader state machine with a fake engine
+and AudioContext: order, gapless scheduling, pause/resume, seek, speed, cache hits, errors,
+system voices).
+
 ## Security
 
 Everything an app stores can come back from somewhere else: a restored backup

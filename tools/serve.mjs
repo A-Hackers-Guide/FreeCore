@@ -13,7 +13,8 @@ const mounts = { "/FreeCore/": root, "/FreeMessenger/": resolve(root, "..", "Fre
 const port = +process.argv[2] || 8420;
 const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".json": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".ico": "image/x-icon",
-  ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".vtt": "text/vtt", ".glb": "model/gltf-binary", ".txt": "text/plain; charset=utf-8" };
+  ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".vtt": "text/vtt", ".glb": "model/gltf-binary", ".txt": "text/plain; charset=utf-8",
+  ".wasm": "application/wasm" };
 
 createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, "http://x").pathname);

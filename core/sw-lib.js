@@ -21,7 +21,7 @@ function freecoreSW({ name, version = 1, shell = [], core = true, runtime = [], 
   const CACHE = `${name}-v${version}`;
   const RUNTIME = `${name}-runtime`;
   const VENDOR = "freecore-vendor";
-  const CORE = core ? ["../core/core.js", "../core/core.css", "../core/icons.js", "../core/apps.js", "../core/device.js", "../core/install.js", "../core/spatial.js", "../core/suite.js", "../core/extras.js", "../core/links.js", "../core/pure.js", "../core/qr.js", "../core/messenger.js", "../core/intents.js", "../core/ocr.js", "../core/books-api.js"] : [];
+  const CORE = core ? ["../core/core.js", "../core/core.css", "../core/icons.js", "../core/apps.js", "../core/device.js", "../core/install.js", "../core/spatial.js", "../core/suite.js", "../core/extras.js", "../core/links.js", "../core/pure.js", "../core/qr.js", "../core/messenger.js", "../core/intents.js", "../core/ocr.js", "../core/books-api.js", "../core/voice.js", "../core/voice-text.js", "../core/voice-worker.js", "../core/voice-picker.js"] : [];
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const OLD = new RegExp("^" + esc(name) + "-v\\d+$");
   // This app's own folder ("/FreeCore/FreeMusic/"), from where sw.js lives.

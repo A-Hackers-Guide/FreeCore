@@ -1,0 +1,15 @@
+Third-party code used by core/voice.js (on-device text-to-speech). Unmodified.
+
+kokoro.web.js                      kokoro-js 1.2.1 (npm), Apache-2.0, LICENSE-kokoro-js.txt
+                                   bundles @huggingface/transformers 3.5.1 (Apache-2.0, LICENSE-transformers.txt),
+                                   onnxruntime-web 1.22.0-dev.20250409 JS (MIT, LICENSE-onnxruntime.txt) and
+                                   phonemizer 1.2.1 (Apache-2.0, LICENSE-phonemizer.txt), which embeds
+                                   eSpeak NG compiled to WebAssembly with its English data (GPL-3.0-or-later,
+                                   COPYING-espeak-ng.txt; source: https://github.com/espeak-ng/espeak-ng).
+ort-wasm-simd-threaded.jsep.mjs    onnxruntime-web 1.22.0-dev.20250409-89f8206ba4 (MIT), the WebAssembly
+ort-wasm-simd-threaded.jsep.wasm   runtime (CPU + WebGPU) matching the ORT JS inside kokoro.web.js.
+
+Model weights are NOT here: onnx-community/Kokoro-82M-v1.0-ONNX (Apache-2.0, hexgrad/Kokoro-82M) is
+downloaded from huggingface.co on first use into Cache Storage. No text is ever sent anywhere.
+To update: npm install kokoro-js in a scratch folder, copy dist/kokoro.web.js and the
+ort-wasm-simd-threaded.jsep.* files of the onnxruntime-web version kokoro.web.js was built with.
