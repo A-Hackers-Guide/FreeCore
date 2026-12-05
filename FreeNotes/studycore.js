@@ -105,8 +105,8 @@ export function parseStudyLines(md) {
       else if (q) { q.a += " " + m[1]; q.lns.push(ln); }
       continue;
     }
-    if (q) { // a continuation line of the question or the answer
-      if (!TERM_RE.test(body)) { if (q.a == null) q.text += " " + body; else q.a += " " + body; q.lns.push(ln); continue; }
+    if (q) { // a continuation line of the question or the answer (a new list item ends it)
+      if (!TERM_RE.test(body) && !(MARK.test(text) && q.a != null)) { if (q.a == null) q.text += " " + body; else q.a += " " + body; q.lns.push(ln); continue; }
       flush();
     }
     if ((m = TERM_RE.exec(body))) { push(m[1], m[2], "term", ln); continue; }

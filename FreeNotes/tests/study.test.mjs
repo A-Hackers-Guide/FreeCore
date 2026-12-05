@@ -156,3 +156,12 @@ test("templates.js spreads the study templates and the old table-based Cornell i
   const sw = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
   for (const f of ["studycore.js", "study.js", "../FreeBooks/flash-logic.js"]) assert.ok(sw.includes('"' + f + '"'), f + " in the service worker shell");
 });
+
+test("a list item after an A: line starts its own card instead of extending the answer", async () => {
+  const { parseStudyLines } = await import("../studycore.js");
+  const assert = (await import("node:assert/strict")).default;
+  const c = parseStudyLines("Q: What is chlorophyll?\nA: The green pigment in leaves.\n- Xylem - tubes carrying water up from roots");
+  assert.equal(c.length, 2);
+  assert.equal(c[0].back, "The green pigment in leaves.");
+  assert.equal(c[1].front, "Xylem");
+});
