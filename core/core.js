@@ -574,7 +574,7 @@ export async function install(app) { return installGuide(metaOf(app), ui()); }
 export function registerSW(url = "sw.js") {
   if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
   const go = () => {
-    navigator.serviceWorker.register(url).then((reg) => {
+    navigator.serviceWorker.register(url, { updateViaCache: "none" }).then((reg) => {
       reg.addEventListener("updatefound", () => {
         const nw = reg.installing;
         nw && nw.addEventListener("statechange", () => {

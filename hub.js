@@ -207,7 +207,7 @@ async function clearDialog(a) {
 async function saveOffline(a, { quiet = false } = {}) {
   if (!navigator.serviceWorker || location.protocol === "file:") { if (!quiet) toast("This browser can't save apps for offline use."); return false; }
   try {
-    const reg = await navigator.serviceWorker.register(a.path + "sw.js", { scope: a.path });
+    const reg = await navigator.serviceWorker.register(a.path + "sw.js", { scope: a.path, updateViaCache: "none" });
     const w = reg.installing || reg.waiting;
     if (w && w.state !== "activated") await new Promise((res) => { const t = setTimeout(res, 20000); w.addEventListener("statechange", () => { if (w.state === "activated" || w.state === "redundant") { clearTimeout(t); res(); } }); });
     if (!quiet) toast(`${a.name} is saved for offline use.`);
