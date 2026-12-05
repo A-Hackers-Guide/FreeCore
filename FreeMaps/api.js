@@ -47,7 +47,7 @@ function explain(e, what) {
 
 const titleCase = (s) => String(s || "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 const TYPE_NAMES = { yes: "", house: "Address", residential: "Street", primary: "Road", secondary: "Road", tertiary: "Road", unclassified: "Road",
-  service: "Road", trunk: "Highway", motorway: "Motorway", fast_food: "Fast food", fuel: "Fuel station", charging_station: "EV charging",
+  service: "Road", trunk: "Highway", motorway: "Freeway", fast_food: "Fast food", fuel: "Gas station", charging_station: "EV charging",
   atm: "ATM", cafe: "Café", defibrillator: "Defibrillator (AED)", viewpoint: "Viewpoint", police: "Police", administrative: "Area", bus_stop: "Bus stop", station: "Station", aerodrome: "Airport", supermarket: "Supermarket" };
 export const typeName = (key, value) => (value in TYPE_NAMES ? TYPE_NAMES[value] : titleCase(value)) || titleCase(key);
 
@@ -217,7 +217,7 @@ export async function details(osm, { signal } = {}) {
 export const CATEGORIES = [
   { id: "restaurant", label: "Restaurants", icon: "restaurant", q: ['nwr["amenity"~"^(restaurant|fast_food)$"]'] },
   { id: "cafe", label: "Cafés", icon: "cafe", q: ['nwr["amenity"="cafe"]'] },
-  { id: "fuel", label: "Fuel", icon: "fuel", q: ['nwr["amenity"="fuel"]'], along: true },
+  { id: "fuel", label: "Gas", icon: "fuel", q: ['nwr["amenity"="fuel"]'], along: true },
   { id: "ev", label: "EV charging", icon: "ev", q: ['nwr["amenity"="charging_station"]'], along: true },
   { id: "parking", label: "Parking", icon: "parking", q: ['nwr["amenity"="parking"]["access"!~"^(private|no|customers)$"]'] },
   { id: "transit", label: "Transit stops", icon: "bus", q: ['node["highway"="bus_stop"]', 'nwr["railway"~"^(station|halt|tram_stop)$"]', 'node["public_transport"="station"]'] },
@@ -225,7 +225,7 @@ export const CATEGORIES = [
   { id: "pharmacy", label: "Pharmacies", icon: "pharmacy", q: ['nwr["amenity"="pharmacy"]'] },
   { id: "hospital", label: "Hospitals", icon: "hospital", q: ['nwr["amenity"~"^(hospital|clinic)$"]'] },
   { id: "atm", label: "ATMs", icon: "atm", q: ['nwr["amenity"="atm"]', 'nwr["amenity"="bank"]["atm"="yes"]'] },
-  { id: "toilets", label: "Toilets", icon: "wc", q: ['nwr["amenity"="toilets"]["access"!~"^(private|no|customers)$"]'], along: true },
+  { id: "toilets", label: "Restrooms", icon: "wc", q: ['nwr["amenity"="toilets"]["access"!~"^(private|no|customers)$"]'], along: true },
   { id: "water", label: "Drinking water", icon: "water", q: ['nwr["amenity"="drinking_water"]', 'nwr["drinking_water"="yes"]["amenity"~"^(fountain|water_point)$"]'] },
   { id: "hotel", label: "Hotels", icon: "hotel", q: ['nwr["tourism"~"^(hotel|motel|guest_house|hostel)$"]'], along: true },
   { id: "viewpoint", label: "Viewpoints", icon: "visibility", q: ['nwr["tourism"="viewpoint"]'] },
@@ -351,7 +351,7 @@ export const MODES = {
   scooter: { id: "scooter", label: "Scooter", icon: "scooter", speed: 9, valhalla: "motor_scooter", osrm: "car", avoid: ["ferries"] },
   truck: { id: "truck", label: "Truck", icon: "truck", speed: 11, valhalla: "truck", osrm: "car", avoid: ["tolls", "highways", "ferries", "unpaved"] },
 };
-export const AVOID_LABELS = { tolls: "Tolls", highways: "Motorways", ferries: "Ferries", unpaved: "Unpaved roads" };
+export const AVOID_LABELS = { tolls: "Tolls", highways: "Highways", ferries: "Ferries", unpaved: "Unpaved roads" };
 
 // normalizeRoute (OSRM / Valhalla-osrm JSON → route model) lives in routemodel.js so Node tests can use it.
 export { normalizeRoute };
@@ -425,7 +425,7 @@ async function valhallaRoute(M, points, { alternatives, bearing, avoid, exclude 
   // 442/443 = no path; 171/170/158 = point too far from a road; 154 = over the distance limit
   const code = j.error_code || 0;
   if (j.code === "NoRoute" || code === 442 || code === 443 || /no path|impossible route/i.test(msg))
-    throw new ApiError(avoid.length || ex.length ? "No route found with these avoid options. Try allowing tolls, motorways or ferries" + (ex.length ? ", or clear the spots you chose to avoid." : ".") : "No route found between these places with this mode of travel.", { retryable: false, final: true });
+    throw new ApiError(avoid.length || ex.length ? "No route found with these avoid options. Try allowing tolls, highways or ferries" + (ex.length ? ", or clear the spots you chose to avoid." : ".") : "No route found between these places with this mode of travel.", { retryable: false, final: true });
   if (code === 170 || code === 171 || /no suitable edges/i.test(msg))
     throw new ApiError("One of the points is too far from any road or path. Try a point closer to a road.", { retryable: false, final: true });
   if (code === 154 || /exceeds the max/i.test(msg)) throw new ApiError("This route is too long for this travel mode on the free routing server.", { retryable: false });

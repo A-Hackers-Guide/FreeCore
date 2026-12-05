@@ -68,7 +68,7 @@ export const CO2_SOURCES = {
   ecf: { name: "European Cyclists' Federation: Quantifying CO2 savings of cycling (2011)", url: "https://ecf.com/groups/quantifying-co2-savings-cycling" },
 };
 export const CO2_FACTORS = {
-  car: { g: 170, per: "vehicle", what: "average car (petrol, diesel and hybrid mix)", src: "desnz" },
+  car: { g: 170, per: "vehicle", what: "average car (gas, diesel and hybrid mix)", src: "desnz" },
   truck: { g: 900, per: "vehicle", what: "average heavy goods vehicle", src: "desnz" },
   scooter: { g: 83, per: "vehicle", what: "small motorbike or scooter", src: "desnz" },
   bus: { g: 100, per: "passenger", what: "average local bus", src: "desnz" },

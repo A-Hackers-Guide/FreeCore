@@ -136,6 +136,11 @@ html, body { overflow: hidden; overscroll-behavior: none; }
 .fm-credit a { color: var(--muted); }
 .fm-error { display: flex; align-items: center; gap: 12px; margin: 8px 14px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--danger) 11%, transparent); }
 .fm-error > .ico { color: var(--danger); }
+/* "Your location" unavailable in directions: a small neutral notice, not an alarm box. */
+.fm-locnote { display: flex; align-items: flex-start; gap: 10px; margin: 6px 14px; padding: 10px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); }
+.fm-locnote > .ico { color: var(--muted); margin-top: 2px; flex: none; }
+.fm-locnote p { margin: 0 0 8px; color: var(--muted); line-height: 1.35; }
+.fm-locnote-btns { gap: 8px; }
 .fm-loading { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 28px 16px; }
 .fm-loading.small { justify-content: flex-start; padding: 8px 18px; }
 .fm-body .list { margin: 0 12px 8px; }

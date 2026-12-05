@@ -78,7 +78,7 @@ export function sosView(params, query_, isCurrent) {
     whereEl.append(
       h("div.fm-soscoords",
         h("div.fm-sosbig.mono", { "aria-label": "Your coordinates: " + spokenCoords(lat, lon) }, `${lat.toFixed(5)}, ${lon.toFixed(5)}`),
-        h("div.small" + (S.source === "gps" ? ".muted" : ".warn-text"), [S.source === "gps" ? "GPS" : S.source === "cache" ? "Last known position" : "Map centre, not your GPS position", acc, S.pos.timestamp ? fmt.ago(S.pos.timestamp) : null].filter(Boolean).join(" · ")),
+        h("div.small" + (S.source === "gps" ? ".muted" : ".warn-text"), [S.source === "gps" ? "GPS" : S.source === "cache" ? "Last known position" : "Map center, not your GPS position", acc, S.pos.timestamp ? fmt.ago(S.pos.timestamp) : null].filter(Boolean).join(" · ")),
         S.address ? h("div.fm-sosaddr", ico("place"), h("span", S.address)) : null),
       h("dl.fm-facts.fm-sosformats", fm.slice(1, 6).map(([k, v]) => [h("dt", k), h("dd.mono", v)])),
       h("div.fm-actions.wrap",
@@ -186,7 +186,7 @@ export function sosView(params, query_, isCurrent) {
     if (!isCurrent() || S.pos) return;
     const [lon, lat] = app.map.getCenter();
     setPos({ lon, lat, timestamp: Date.now() }, "centre");
-    toast("Couldn't get your GPS position. Showing the map centre.", { id: "sos" });
+    toast("Couldn't get your GPS position. Showing the map center.", { id: "sos" });
   });
   const offPos = Loc.on("position", (p) => { if (isCurrent() && S.source !== "gps") setPos(p, "gps"); else if (isCurrent() && S.pos && Math.abs((p.accuracy || 0) - (S.pos.accuracy || 0)) > 5) { S.pos = { lat: p.lat, lon: p.lon, accuracy: p.accuracy, timestamp: p.timestamp }; renderWhere(); } });
   app.onLeave(offPos);

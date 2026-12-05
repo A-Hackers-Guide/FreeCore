@@ -42,7 +42,7 @@ export function weatherView(params, query, isCurrent) {
   }
   const name = text(query.name, 200);
   const title = name || "Weather";
-  const node = h("div.fm-weather", header(title, { sub: name ? formatLatLon(lat, lon, 4) : "At the map centre · " + formatLatLon(lat, lon, 3), onClose: app.back }), loadingBox("Loading the forecast…"));
+  const node = h("div.fm-weather", header(title, { sub: name ? formatLatLon(lat, lon, 4) : "At the map center · " + formatLatLon(lat, lon, 3), onClose: app.back }), loadingBox("Loading the forecast…"));
   app.addViewMarker({ lon, lat, el: h("div.fm-dot.start", { title }) });
   if (!app.inView(lon, lat)) app.focus(lon, lat, Math.max(app.map.zoom, 11));
   const run = async () => {

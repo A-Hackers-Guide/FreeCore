@@ -49,7 +49,7 @@ export function compareBox(ctx) {
         tr("Arrive", (r, i) => cell(i, etaText(r.duration))),
         tr("Climb", (r, i) => cell(i, r.gain != null ? "↑ " + eleText(r.gain) : S.elevBusy ? h("span.spinner.sm", { "aria-label": "Loading" }) : "–", anyGain && best.gain === i && rows.length > 1)),
         tr("Tolls", (r, i) => cell(i, flagCell(r.flags.toll, "atm"))),
-        tr("Motorway", (r, i) => cell(i, flagCell(r.flags.motorway, "car"))),
+        tr("Highways", (r, i) => cell(i, flagCell(r.flags.motorway, "car"))),
         tr("Ferry", (r, i) => cell(i, flagCell(r.flags.ferry, "directions"))),
         tr("Tunnels", (r, i) => cell(i, r.flags.tunnel > 0 ? distText(r.flags.tunnel) : "None")),
         tr("Unpaved", (r, i) => cell(i, routes[i].unpaved != null ? (routes[i].unpaved > 0 ? h("span.fm-cmpflag.yes", ico("terrain"), distText(routes[i].unpaved)) : h("span.fm-cmpflag.no", "None")) : S.surfBusy ? h("span.spinner.sm", { "aria-label": "Checking" }) : "?")),
@@ -63,7 +63,7 @@ export function compareBox(ctx) {
         DRIVE.test(ctx.mode) ? h("label.fm-cmpocc.small", "People in the vehicle ", occSelect()) : null),
       S.elevErr ? h("p.muted.small.fm-hint", "Heights: " + S.elevErr) : null,
       S.surfErr ? h("p.muted.small.fm-hint", "Surfaces: " + S.surfErr) : null,
-      h("p.muted.small.fm-hint", "Tolls, motorways, ferries and tunnels come from the router's road classes (approximate lengths). Unpaved roads are checked against OpenStreetMap surface tags on request."),
+      h("p.muted.small.fm-hint", "Tolls, highways, ferries and tunnels come from the router's road classes (approximate lengths). Unpaved roads are checked against OpenStreetMap surface tags on request."),
       otherModes(routes[ctx.sel] ? routes[ctx.sel].distance : routes[0].distance),
       sources());
   };

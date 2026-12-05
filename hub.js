@@ -354,17 +354,20 @@ const readers = {
     const k = `${(+place.lat).toFixed(3)},${(+place.lon).toFixed(3)}`;
     const rec = (await peek("freeweather-offline", "cache", "fc:" + k)) || (await peek("freeweather-offline", "cache", "brief:" + k));
     const c = rec && rec.v && rec.v.current;
-    if (!c || c.temperature_2m == null) return null;
-    const unit = (rec.v.current_units && rec.v.current_units.temperature_2m) || "°";
+    if (!c || c.temperature_2m == null || !Number.isFinite(+c.temperature_2m)) return null;
+    // Same units as FreeWeather and its Today-strip line (its own °C/°F choice,
+    // else the suite's Units setting), not the units the forecast was saved in.
+    const u = weatherUnits(settings.get("units"), readLS("freeweather.units", {}));
+    const tf = recTempFn(rec.v, u.temp);
     const d = rec.v.daily;
     let hiLo = "";
-    if (d && Array.isArray(d.time) && d.temperature_2m_max) {
+    if (d && Array.isArray(d.time) && Array.isArray(d.temperature_2m_max) && Array.isArray(d.temperature_2m_min)) {
       const i = d.time.findIndex((t) => ymd(new Date(t * 1000)) === ymd());
-      if (i >= 0) hiLo = `High ${Math.round(d.temperature_2m_max[i])}° · Low ${Math.round(d.temperature_2m_min[i])}°`;
+      if (i >= 0 && Number.isFinite(+d.temperature_2m_max[i]) && Number.isFinite(+d.temperature_2m_min[i])) hiLo = `High ${tf(d.temperature_2m_max[i])}° · Low ${tf(d.temperature_2m_min[i])}°`;
     }
     const age = Date.now() - rec.t;
     return todayCard("weather", txt(place.name) || "Weather", h("a.today-row.weather", { href: byId.weather.path + "#/" },
-      h("span.big", Math.round(c.temperature_2m) + unit),
+      h("span.big", tf(c.temperature_2m) + (u.temp === "f" ? "°F" : "°C")),
       h("span.grow", h("span.t", wmoText(c.weather_code) || "Now"), h("span.s", [hiLo, (age > 3 * 3600e3 ? "Saved " : "Updated ") + fmt.ago(rec.t)].filter(Boolean).join(" · ")))), { href: "#/" });
   },
   // Only shown when the browser's space for Free apps is nearly used up.
@@ -403,6 +406,30 @@ const readers = {
         h("strong.streak-n", { "aria-label": plural(n, "day") + " in a row" }, n ? plural(n, "day") : "–")) : null; })));
   },
 };
+
+// Weather units as FreeWeather resolves them (FreeWeather/units.js
+// resolveUnits): a per-unit choice stored by FreeWeather ("freeweather.units",
+// "auto" or missing = follow the suite) wins over the suite's Units setting.
+// Values come from storage, so only known choices count.
+const WX_UNITS = { temp: ["c", "f"], wind: ["kmh", "mph", "ms", "kn", "bft"], precip: ["mm", "in"] };
+export function weatherUnits(suite, over) {
+  const imp = suite === "imperial", o = over && typeof over === "object" ? over : {};
+  const pick = (k, metric, imperial) => (WX_UNITS[k].includes(o[k]) ? o[k] : imp ? imperial : metric);
+  return { temp: pick("temp", "c", "f"), wind: pick("wind", "kmh", "mph"), precip: pick("precip", "mm", "in") };
+}
+// Rounds a temperature from a saved forecast into the wanted unit ("c"/"f"),
+// reading the unit the forecast was saved in (Open-Meteo's current_units;
+// FreeWeather saves °C) so it is never converted twice.
+export function recTempFn(v, want) {
+  const saved = String((v && (v.current_units || v.daily_units) && ((v.current_units || {}).temperature_2m || (v.daily_units || {}).temperature_2m_max)) || "°C");
+  const fromF = /F/i.test(saved);
+  return (x) => {
+    const n = +x;
+    if (!Number.isFinite(n)) return "–";
+    const c = fromF ? (n - 32) / 1.8 : n;
+    return String(Math.round(want === "f" ? c * 1.8 + 32 : c));
+  };
+}
 
 // The Today strip: one line per app, read ONLY from the small text summaries
 // the apps publish (core/intents.js publishSummary, localStorage

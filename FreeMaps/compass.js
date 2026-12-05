@@ -110,7 +110,7 @@ export function compassView(params, query, isCurrent) {
     menu(e, [
       car ? { label: "Your parked car", icon: "parking", onclick: () => go({ ...car, name: "Your parked car" }) } : null,
       ...places.map((p) => ({ label: p.kind === "home" ? "Home" : p.kind === "work" ? "Work" : p.name, icon: p.kind || "bookmark", onclick: () => go({ ...p, name: p.kind === "home" ? "Home" : p.kind === "work" ? "Work" : p.name }) })),
-      { label: "Map centre", icon: "myLocation", onclick: () => { const [lon, lat] = app.map.getCenter(); go({ lat, lon, name: "Map centre" }); } },
+      { label: "Map center", icon: "myLocation", onclick: () => { const [lon, lat] = app.map.getCenter(); go({ lat, lon, name: "Map center" }); } },
       { label: "Search for a place…", icon: "search", onclick: async () => go(await pickPlaceDialog("Point the arrow to…")) },
     ]);
   };
@@ -147,7 +147,7 @@ export function coordsView(params, query, isCurrent) {
   input.addEventListener("input", () => {
     const r = parseAnyCoord(input.value, app.map.getCenter());
     if (r) show(r, r.format);
-    else if (input.value.trim()) status.textContent = "Not recognised yet. Examples: 48.8582, 2.2945 · 48°51′29″N 2°17′40″E · 31U DQ 48251 11935 · 8FW4V75V+8Q";
+    else if (input.value.trim()) status.textContent = "Not recognized yet. Examples: 48.8582, 2.2945 · 48°51′29″N 2°17′40″E · 31U DQ 48251 11935 · 8FW4V75V+8Q";
   });
   // Tap the map to convert that point.
   app.onMapClick = (e) => { const [lon, lat] = e.lngLat; input.value = formatLatLon(lat, lon, 6); show({ lat, lon }, "map point"); return true; };
@@ -164,7 +164,7 @@ export function coordsView(params, query, isCurrent) {
     h("p.muted.small", "All open standards. Plus Codes are Open Location Codes (Apache 2.0). UTM and MGRS use WGS84; polar regions (UPS) aren't supported."));
   input.value = formatLatLon(start.lat, start.lon, 6);
   show(start, null);
-  status.textContent = query.lat ? "" : "Showing the map centre.";
+  status.textContent = query.lat ? "" : "Showing the map center.";
   setTimeout(() => { if (!device.touch) input.focus(); }, 50);
   return node;
 }

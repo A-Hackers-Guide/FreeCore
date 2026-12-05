@@ -17,7 +17,7 @@ export const store = {
 export const db = openDB("freemaps", ["places", "lists", "tracks", "state"]);
 
 export const DEFAULT_LISTS = [
-  { id: "favourites", name: "Favourites", icon: "star", color: "#e8a317", builtin: true },
+  { id: "favourites", name: "Favorites", icon: "star", color: "#e8a317", builtin: true },
   { id: "want", name: "Want to go", icon: "flag", color: "#1f9d6b", builtin: true },
 ];
 export const LIST_ICONS = ["star", "flag", "bookmark", "heart", "restaurant", "cafe", "hotel", "home", "work", "cart", "place", "route"];
@@ -33,6 +33,10 @@ export async function getLists() {
   const stored = (await db.all("lists")).map(cleanList).filter(Boolean);
   const map = new Map(DEFAULT_LISTS.map((l) => [l.id, { ...l }]));
   for (const l of stored) map.set(l.id, { ...(map.get(l.id) || {}), ...l, builtin: (map.get(l.id) || {}).builtin });
+  // The built-in list used to be called "Favourites" (UK spelling); a stored
+  // copy (after changing its icon or color) shows the US name unless renamed.
+  const fav = map.get("favourites");
+  if (fav && fav.name === "Favourites") fav.name = "Favorites";
   return [...map.values()].sort((a, b) => (b.builtin ? 1 : 0) - (a.builtin ? 1 : 0) || (a.created || 0) - (b.created || 0));
 }
 export async function saveList(list) {

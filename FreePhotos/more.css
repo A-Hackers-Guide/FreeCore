@@ -92,3 +92,14 @@ a.sb-row:hover, a.sb-row:focus-visible { background: var(--panel-2); }
 :root[data-form="tv"] .sb-row:focus-visible, :root[data-form="tv"] .reel-card:focus-visible, :root[data-form="tv"] .sim-thumb:focus-visible { outline: 4px solid var(--accent); outline-offset: 3px; }
 :root[data-form="tv"] .reel-shelf { grid-auto-columns: 200px; }
 :root[data-form="tv"] .sim-thumb { width: 140px; height: 140px; }
+
+/* First-run tour (core onboarding): its own top-level, composited layer above
+   every FreePhotos surface (header tools, the horizontally scrolling chips,
+   the scrubber, the action bar, viewer/editor overlays). The library header's
+   tool row sits exactly where the tour card's text goes on phones; with the
+   card only z-ordered (not on its own layer) the composited scroller and its
+   icons could be painted over the card's text. The ring (the highlight) stays
+   under the card. */
+.fc-tour-layer { z-index: 2147483000; isolation: isolate; transform: translateZ(0); }
+.fc-tour-ring { z-index: 0; }
+.fc-tour { z-index: 1; will-change: transform; background: var(--panel); }

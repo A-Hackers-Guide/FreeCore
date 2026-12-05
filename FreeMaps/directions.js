@@ -24,6 +24,7 @@ import { optimizeOrder, orderChanged, tourLength, isRoundTrip, stopEtas } from "
 import { costLine } from "./tripcost.js";
 import { printDirections } from "./printdir.js";
 import { pointAlong, snapToLine } from "./geo.js";
+import { knownBox } from "./viewlogic.js";
 
 const MAX_STOPS = 8;
 const me = () => ({ me: true, label: "Your location" });
@@ -33,7 +34,7 @@ const isSet = (pt) => pt && (pt.me || (isFinite(pt.lat) && isFinite(pt.lon)));
 const isMobile = () => matchMedia("(max-width: 760px)").matches;
 
 export const D = {
-  mode: null, points: [me(), empty()], routes: [], its: [], sel: 0, error: null, retryable: true, loading: false, key: null, ctl: null, active: false,
+  mode: null, points: [me(), empty()], routes: [], its: [], sel: 0, error: null, locError: null, retryable: true, loading: false, key: null, ctl: null, active: false,
   avoid: null, when: { kind: "now", time: null }, along: null, elev: new WeakMap(), fixed: null, // elevation profiles per route object (weak: old routes can be freed)
   exclude: [], // [[lon, lat]] spots the route must keep away from ("avoid the road here")
 };
@@ -517,12 +518,13 @@ export function directionsView(params, query, isCurrent) {
     clear(results);
     showRouteMarks();
     if (D.loading) { results.append(loadingBox(D.loading === "locating" ? "Finding your location…" : M().transit ? "Finding connections…" : "Planning your route…")); return; }
+    if (D.locError) { results.append(locNotice(D.locError, () => { D.key = null; sync(); }, focusStart)); return; }
     if (D.error) { results.append(errorBox(D.error, D.retryable ? () => { D.key = null; sync(); } : null)); return; }
     if (!D.points.every(isSet)) { results.append(h("p.muted.fm-hint", D.points.filter((p) => !isSet(p)).length === D.points.length ? "Choose where you're going." : "Choose a start and a destination.")); return; }
     if (M().transit) return renderTransit();
     if (!D.routes.length) return;
     const r = D.routes[D.sel];
-    if (r.fallback) results.append(h("p.fm-note-warn.small", ico("info"), h("span", r.ignoredAvoid ? "The main router is unavailable, so this backup route can't avoid tolls, motorways or ferries." : "Using the backup router (OSRM).")));
+    if (r.fallback) results.append(h("p.fm-note-warn.small", ico("info"), h("span", r.ignoredAvoid ? "The main router is unavailable, so this backup route can't avoid tolls, highways or ferries." : "Using the backup router (OSRM).")));
     results.append(h("div.fm-alts", D.routes.map((rt, i) => h("button.fm-alt" + (i === D.sel ? ".on" : ""), {
       type: "button", "aria-pressed": i === D.sel ? "true" : "false",
       onclick: () => selectAlt(i),
@@ -703,7 +705,7 @@ export function directionsView(params, query, isCurrent) {
         h("b", l.from + (l.fromTrack ? ` · platform ${l.fromTrack}` : "")),
         l.walk ? h("div.muted.small", `Walk ${durText(l.duration)}${l.distance ? " · " + distText(l.distance) : ""}`)
           : h("div.row.small", lineBadge(l), h("span", `${l.label}${l.headsign ? " towards " + l.headsign : ""}`)),
-        !l.walk ? h("div.muted.small", `${l.stops ? l.stops + " stops · " : ""}${durText(l.duration)}${l.agency ? " · " + l.agency : ""}${l.realTime ? " · live" : ""}${l.cancelled ? " · CANCELLED" : ""}`) : null)))),
+        !l.walk ? h("div.muted.small", `${l.stops ? l.stops + " stops · " : ""}${durText(l.duration)}${l.agency ? " · " + l.agency : ""}${l.realTime ? " · live" : ""}${l.cancelled ? " · CANCELED" : ""}`) : null)))),
     h("div.fm-tldest", h("span.fm-tltime", fmt.clock(it.end)), h("b", D.points.at(-1).label || "Destination")),
     h("p.muted.small.fm-credit", "Timetables from ", h("a", { href: "https://transitous.org", target: "_blank", rel: "noopener" }, "Transitous"), " (community-run, open data). Check with the operator before you travel."));
   };
@@ -723,21 +725,44 @@ export function directionsView(params, query, isCurrent) {
     startNavigation({ route: r, waypoints, mode: D.mode, destName: D.points.at(-1).me ? "" : D.points.at(-1).label, simulate, avoid: modeAvoid(), exclude: D.exclude.slice() });
   };
 
+  // Puts the "Your location" field (or the first one) in focus so the user
+  // can type a starting point instead.
+  const focusStart = () => {
+    const i = Math.max(0, D.points.findIndex((p) => p.me));
+    const inp = wps.querySelectorAll("input")[i];
+    if (!inp) return;
+    inp.focus();
+  };
+  // Shows the points we already know (destination, typed stops) while there's
+  // no route yet: without location permission the map used to stay on the
+  // whole world. Leaves the camera alone when the only point is already in
+  // comfortable view at street level (e.g. coming from its place sheet).
+  const showKnown = () => {
+    const box = knownBox(D.points, Loc.last);
+    if (!box) return;
+    const single = box[0] === box[2] && box[1] === box[3];
+    if (single && app.map.zoom >= 14 && app.inView(box[0], box[1])) return;
+    app.fitBounds(box, 16);
+  };
+
   /* ---- routing */
   const sync = async () => {
     app.setHash("/directions?" + toQuery());
     renderMarkers();
-    if (!D.points.every(isSet)) { D.routes = []; D.its = []; D.error = null; D.loading = false; renderResults(); app.map.redraw(); return; }
+    D.locError = null;
+    if (!D.points.every(isSet)) { D.routes = []; D.its = []; D.error = null; D.loading = false; renderResults(); app.map.redraw(); showKnown(); return; }
     // A route opened from "saved offline": keep it as long as nothing changed.
     if (D.fixed && D.fixed === toQuery() && D.routes.length) { D.loading = false; D.error = null; renderResults(); app.map.redraw(); app.fitBounds(D.routes[0].bbox, 17); return; }
     if (D.points.some((p) => p.me)) {
       const fresh = Loc.last && Date.now() - Loc.last.timestamp < 60000;
       if (!fresh) {
         D.loading = "locating"; D.error = null; renderResults();
+        showKnown();
         try { await app.locate({ quiet: true }); }
         catch (e) {
           if (!isCurrent()) return;
-          D.loading = false; D.error = e.message + " You can also type a starting point."; D.retryable = true; D.routes = []; D.its = []; renderResults(); app.map.redraw();
+          D.loading = false; D.error = null; D.locError = e; D.routes = []; D.its = []; renderResults(); app.map.redraw();
+          showKnown();
           return;
         }
         if (!isCurrent()) return;
@@ -795,6 +820,18 @@ export function directionsView(params, query, isCurrent) {
     if (i >= 0 && !matchMedia("(pointer: coarse)").matches) wps.querySelectorAll("input")[i]?.focus();
   }, 50);
   return node;
+}
+
+// Compact notice when "Your location" can't be found: what happened, plus
+// "Type a starting point" (focuses the start field) and "Try again".
+export function locNotice(err, onRetry, onType) {
+  const msg = err && err.denied ? "Location is off for this site, so directions can't start from where you are." : (err && err.message) || "Can't find your location.";
+  return h("div.fm-locnote", { role: "status" },
+    ico("myLocation"),
+    h("div.grow", h("p.small", msg),
+      h("div.row.wrap.fm-locnote-btns",
+        h("button.btn.sm.primary", { type: "button", onclick: onType }, ico("search"), "Type a starting point"),
+        onRetry ? h("button.btn.sm.ghost", { type: "button", onclick: onRetry }, "Try again") : null)));
 }
 
 const AVOID_ICON = { tolls: "atm", highways: "car", ferries: "directions", unpaved: "terrain" };

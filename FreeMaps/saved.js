@@ -188,7 +188,7 @@ export async function saveDialog(place, existing = []) {
   if (v !== "save") return;
   let list = sel.value;
   if (list === "__new") {
-    const n = await promptDialog("New list", { label: "List name", placeholder: "e.g. Holiday 2027", okLabel: "Create" });
+    const n = await promptDialog("New list", { label: "List name", placeholder: "e.g. Vacation 2027", okLabel: "Create" });
     if (!n) return;
     list = (await data.saveList({ name: n.trim().slice(0, 60) })).id;
   }
@@ -299,12 +299,12 @@ export function savedListView(params, query, isCurrent) {
     const me = Loc.last ? [Loc.last.lon, Loc.last.lat] : null;
     const listMenu = (e) => menu(e, [
       { label: "Rename list", icon: "edit", onclick: async () => { const n = await promptDialog("Rename list", { value: l.name }); if (n && n.trim()) data.saveList({ ...l, name: n.trim().slice(0, 60) }); } },
-      { label: "Change icon and colour", icon: "star", onclick: () => styleList(l) },
+      { label: "Change icon and color", icon: "star", onclick: () => styleList(l) },
       { label: "Share list as a link", icon: "share", onclick: () => shareListLink(l, items) },
       { label: "Share list as a file (GeoJSON)", icon: "file", onclick: () => shareListFile(l, items, lists) },
       { label: "Export this list…", icon: "download", onclick: (ev) => exportMenu(ev || e, l.id) },
       l.builtin ? null : { label: "Delete list", icon: "delete", danger: true, onclick: async () => {
-        if (await confirmDialog("Delete list?", `“${l.name}” will be deleted. Its places move to Favourites.`, "Delete", true)) { await data.deleteList(l.id); app.go("/saved"); }
+        if (await confirmDialog("Delete list?", `“${l.name}” will be deleted. Its places move to Favorites.`, "Delete", true)) { await data.deleteList(l.id); app.go("/saved"); }
       } },
     ]);
     clear(node).append(
@@ -394,9 +394,9 @@ async function styleList(l) {
   let icon = l.icon, color = l.color;
   const icons = h("div.fm-swatches", data.LIST_ICONS.map((ic) => h("button.icon-btn" + (ic === icon ? ".on" : ""), { type: "button", "aria-label": ic, onclick: (e) => {
     icon = ic; icons.querySelectorAll(".icon-btn").forEach((b) => b.classList.toggle("on", b === e.currentTarget)); } }, ico(ic))));
-  const colors = h("div.fm-swatches", data.LIST_COLORS.map((c) => h("button.fm-swatch" + (c === color ? ".on" : ""), { type: "button", "aria-label": "Colour " + c, style: { background: c }, onclick: (e) => {
+  const colors = h("div.fm-swatches", data.LIST_COLORS.map((c) => h("button.fm-swatch" + (c === color ? ".on" : ""), { type: "button", "aria-label": "Color " + c, style: { background: c }, onclick: (e) => {
     color = c; colors.querySelectorAll(".fm-swatch").forEach((b) => b.classList.toggle("on", b === e.currentTarget)); } })));
-  const v = await dialog({ title: "Icon and colour", body: h("div.stack", icons, colors), actions: [{ label: "Cancel", value: false }, { label: "Save", value: true, primary: true }] });
+  const v = await dialog({ title: "Icon and color", body: h("div.stack", icons, colors), actions: [{ label: "Cancel", value: false }, { label: "Save", value: true, primary: true }] });
   if (v) data.saveList({ ...l, icon, color });
 }
 
@@ -453,7 +453,7 @@ export function placesView(params, query, isCurrent) {
     const L = Object.fromEntries(lists.map((l) => [l.id, l]));
     subEl.textContent = `${shown.length} of ${all.filter((p) => !p.kind).length} place${all.length === 1 ? "" : "s"}`;
     const sortSel = h("select.input.sm", { "aria-label": "Sort", onchange: () => { F.sort = sortSel.value; app.store.set("placesSort", F.sort); render(); } },
-      [["new", "Newest first"], ["name", "A to Z"], ["near", me ? "Nearest to me" : "Nearest to map centre"]].map(([v, t]) => h("option", { value: v, selected: F.sort === v }, t)));
+      [["new", "Newest first"], ["name", "A to Z"], ["near", me ? "Nearest to me" : "Nearest to map center"]].map(([v, t]) => h("option", { value: v, selected: F.sort === v }, t)));
     const listSel = h("select.input.sm", { "aria-label": "List", onchange: () => { F.list = listSel.value || null; sync(); render(); } },
       h("option", { value: "" }, "All lists"), lists.map((l) => h("option", { value: l.id, selected: F.list === l.id }, l.name)));
     clear(filters).append(

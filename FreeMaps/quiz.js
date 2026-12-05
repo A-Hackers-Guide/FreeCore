@@ -69,7 +69,7 @@ export function quizView(params, query, isCurrent) {
       clear(body).append(progress,
         h("div.fm-quizq", h("span.muted.small", "Where is"), h("h3", q.capital), h("span.muted", `the capital of ${q.name} ${flag(q.code)}`)),
         h("p.muted.small.fm-hint", ico("info"), h("span", device.form === "tv" || device.input === "gamepad" ? "Press “Move the map”, use the arrows to put the cross on the spot, then OK." : M.hint + ". Zoom in for more precision.")),
-        h("div.fm-actions", h("button.btn", { type: "button", onclick: () => { const [lon, lat] = map.getCenter(); answerWhere(lon, lat); } }, ico("myLocation"), h("span", "Guess at the map centre")),
+        h("div.fm-actions", h("button.btn", { type: "button", onclick: () => { const [lon, lat] = map.getCenter(); answerWhere(lon, lat); } }, ico("myLocation"), h("span", "Guess at the map center")),
           h("button.btn.ghost", { type: "button", onclick: () => answerWhere(null) }, h("span", "Skip"))));
       return;
     }

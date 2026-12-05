@@ -665,31 +665,51 @@ export class MapView {
   _endGesture() { if (this._gesture) { this._gesture = false; this._moved = true; this.redraw(); } }
 }
 
-// Recolour a tile on a canvas. "dark" flips lightness but keeps hue (water
-// stays blue, parks green), then dims; "light" is a pale, muted grey.
+// Recolour one pixel (pure, so tests can check label contrast). "dark" flips
+// lightness but keeps hue (water stays blue, parks green), then dims; "light"
+// is a pale, muted grey. Labels: the light style used to lift every tone by
+// the same 30 %, which washed street and place names (dark grey, thin and
+// anti-aliased) into the pale background so they were barely visible. Now
+// only the light tones (land, roads, buildings) are lifted; dark tones (text,
+// outlines, icons) keep their darkness, so names stay readable. The dark
+// style keeps dark tones (inverted label halos) dark and pushes the inverted
+// text a little brighter for the same reason.
+const setOut = (out, x, y, z) => { out[0] = x; out[1] = y; out[2] = z; return out; };
+export function recolorPixel(r, gr, b, mode, out = [0, 0, 0]) {
+  if (mode === "contrast") {
+    const y = 0.3 * r + 0.59 * gr + 0.11 * b, mx = Math.max(r, gr, b), mn = Math.min(r, gr, b), sat = mx - mn;
+    if (sat > 28) { // coloured areas (water, parks, major roads): deepen and saturate
+      const k = 1.6; return setOut(out, (r - y) * k + y * 0.78, (gr - y) * k + y * 0.78, (b - y) * k + y * 0.78);
+    }
+    if (y > 200) return setOut(out, 255, 255, 255); // background → white
+    const v = Math.max(0, (y - 70) * 1.9), o = v > 190 ? 235 : v; // lines + text → near black
+    return setOut(out, o, o, o);
+  }
+  if (mode === "dark") {
+    const shift = 255 - Math.max(r, gr, b) - Math.min(r, gr, b); // HSL lightness inversion
+    const x = (r + shift) * 0.82 + 8, y = (gr + shift) * 0.82 + 10, z = (b + shift) * 0.82 + 16;
+    const l = 0.3 * x + 0.59 * y + 0.11 * z;
+    const k = l > 120 ? Math.min(1.12, 1 + (l - 120) / 800) : 1; // brighten inverted text
+    return setOut(out, Math.min(255, x * k), Math.min(255, y * k), Math.min(255, z * k));
+  }
+  const y = 0.3 * r + 0.59 * gr + 0.11 * b;
+  // Muted colour, then lift factor: 0.7 for light tones (y >= 190), easing to 1 (unchanged) for dark ones (y <= 120).
+  const keep = Math.max(0, Math.min(1, (190 - y) / 70));
+  const k = 0.7 + 0.3 * keep;
+  return setOut(out, 255 - (255 - (y * 0.75 + r * 0.25)) * k, 255 - (255 - (y * 0.75 + gr * 0.25)) * k, 255 - (255 - (y * 0.75 + b * 0.25)) * k);
+}
+
+// Recolour a tile on a canvas (see recolorPixel).
 export function recolorTile(img, mode) {
   try {
     const c = document.createElement("canvas");
     c.width = img.naturalWidth || TILE; c.height = img.naturalHeight || TILE;
     const g = c.getContext("2d", { willReadFrequently: true });
     g.drawImage(img, 0, 0);
-    const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+    const d = g.getImageData(0, 0, c.width, c.height), p = d.data, o = [0, 0, 0];
     for (let i = 0; i < p.length; i += 4) {
-      let r = p[i], gr = p[i + 1], b = p[i + 2];
-      if (mode === "contrast") {
-        const y = 0.3 * r + 0.59 * gr + 0.11 * b, mx = Math.max(r, gr, b), mn = Math.min(r, gr, b), sat = mx - mn;
-        if (sat > 28) { // coloured areas (water, parks, major roads): deepen and saturate
-          const k = 1.6; r = (r - y) * k + y * 0.78; gr = (gr - y) * k + y * 0.78; b = (b - y) * k + y * 0.78;
-        } else if (y > 200) { r = gr = b = 255; } // background → white
-        else { const v = Math.max(0, (y - 70) * 1.9); r = gr = b = v > 190 ? 235 : v; } // lines + text → near black
-      } else if (mode === "dark") {
-        const shift = 255 - Math.max(r, gr, b) - Math.min(r, gr, b); // HSL lightness inversion
-        r = (r + shift) * 0.82 + 8; gr = (gr + shift) * 0.82 + 10; b = (b + shift) * 0.82 + 16;
-      } else {
-        const y = 0.3 * r + 0.59 * gr + 0.11 * b;
-        r = 255 - (255 - (y * 0.75 + r * 0.25)) * 0.7; gr = 255 - (255 - (y * 0.75 + gr * 0.25)) * 0.7; b = 255 - (255 - (y * 0.75 + b * 0.25)) * 0.7;
-      }
-      p[i] = r; p[i + 1] = gr; p[i + 2] = b;
+      recolorPixel(p[i], p[i + 1], p[i + 2], mode, o);
+      p[i] = o[0]; p[i + 1] = o[1]; p[i + 2] = o[2];
     }
     g.putImageData(d, 0, 0);
     return c;

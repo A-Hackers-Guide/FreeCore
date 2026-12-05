@@ -98,7 +98,7 @@ async function photos(box, p) {
     if (!list.length) { box.append(h("p.muted.small", "No freely licensed photos taken here yet.")); return; }
     box.append(h("div.fm-photos", list.filter((ph) => ph.url && ph.thumb).map((ph) => h("a.fm-photo", { href: ph.url, target: "_blank", rel: "noopener", title: `${ph.title}${ph.artist ? " · " + ph.artist : ""}${ph.license ? " · " + ph.license : ""}` },
       h("img", { src: ph.thumb, alt: ph.title, loading: "lazy", referrerpolicy: "no-referrer" })))),
-    h("p.muted.small", "Photos from Wikimedia Commons. Tap one for the author and licence."));
+    h("p.muted.small", "Photos from Wikimedia Commons. Tap one for the author and license."));
   } catch (e) { clear(box).append(errorBox(e.message, () => { clear(box); photos(box, p); })); }
 }
 

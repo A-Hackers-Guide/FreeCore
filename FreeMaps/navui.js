@@ -101,7 +101,7 @@ function buildDom(simulate) {
   const bottom = h("div.fm-navbottom", h("div.fm-nstats", time, sub), h("div.fm-narrbox", h("span", "Arrive"), arriveAt), voiceBtn, driveBtn, overviewBtn, stepsBtn, moreBtn, exitBtn);
   const speed = h("div.fm-speed", { "aria-label": "Current speed" }, h("b", "–"), h("span", settings.get("units") === "imperial" ? "mph" : "km/h"));
   const limit = h("div.fm-limit", { hidden: true, role: "img" });
-  const recenter = h("button.btn.fm-recenter", { type: "button", hidden: true, onclick: () => { app.follow = "nav"; app.updateLocateBtn(); recenter.hidden = true; app.map.redraw(); } }, ico("navigation"), "Re-centre");
+  const recenter = h("button.btn.fm-recenter", { type: "button", hidden: true, onclick: () => { app.follow = "nav"; app.updateLocateBtn(); recenter.hidden = true; app.map.redraw(); } }, ico("navigation"), "Re-center");
   const status = h("div.fm-navstatus", { hidden: true, role: "alert" });
   let simbar = null;
   if (simulate) {

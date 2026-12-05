@@ -15,5 +15,27 @@ export function makeView({ name, center, zoom, bearing = 0, layer = "osm", overl
     created: now,
   };
 }
+// Pure: padding for fitting a route/area into the visible part of the map.
+// `p` is the area covered by the panel, sheet and top bar (app.padding()).
+// On top of that it leaves room for the markers drawn at the ends (pins
+// stand ~40 px above their point, the start dot is ~12 px wide), and on
+// phones for the column of map buttons on the right, so the whole route plus
+// its markers sits in the visible area with a margin instead of touching the
+// top edge.
+export function fitPadding(p, { mobile = false } = {}) {
+  const n = (v) => (isFinite(v) ? Math.max(0, +v) : 0);
+  return { top: n(p.top) + 48, right: n(p.right) + (mobile ? 44 : 16), bottom: n(p.bottom) + 16, left: n(p.left) + 16 };
+}
+// Pure: bounding box [w, s, e, n] of the directions points that have
+// coordinates ("Your location" counts only when there's a fix in `last`), or
+// null when none do. Directions shows this area while there's no route yet
+// (e.g. location permission denied), instead of leaving the whole world on screen.
+export function knownBox(points, last) {
+  const ll = (points || []).map((p) => !p ? null : p.me ? (last && isFinite(last.lon) && isFinite(last.lat) ? [+last.lon, +last.lat] : null)
+    : p.lat != null && p.lon != null && p.lat !== "" && p.lon !== "" && isFinite(p.lat) && isFinite(p.lon) ? [+p.lon, +p.lat] : null).filter(Boolean);
+  if (!ll.length) return null;
+  const lons = ll.map((c) => c[0]), lats = ll.map((c) => c[1]);
+  return [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
+}
 // Hash for a view ("#/@lat,lon,zoomz,bearingb") so it can also be shared as a link.
 export const viewHash = (v) => `/@${v.lat.toFixed(5)},${v.lon.toFixed(5)},${v.zoom}z${v.bearing ? "," + v.bearing + "b" : ""}`;

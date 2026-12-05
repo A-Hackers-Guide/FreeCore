@@ -344,7 +344,7 @@ export function offlineView(params, query, isCurrent) {
       const a = await downloadArea({ id: existing && existing.id, name, bbox }, ({ text, frac }) => { bar.value = frac; txt.textContent = text; }, ctl.signal);
       toast(`“${a.name}” is ready for offline use`);
     } catch (e) {
-      if (e.name === "AbortError") toast("Download cancelled");
+      if (e.name === "AbortError") toast("Download canceled");
       else clear(progress).append(errorBox(e.message, () => startDownload(existing)));
       if (e.name === "AbortError") progress.hidden = true;
       return;

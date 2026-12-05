@@ -41,6 +41,7 @@ import { etaView, camerasWanted } from "./navextra.js";
 import { ohWeek } from "./oh.js";
 import { sunMinutes } from "./geo.js";
 import { parseAnyCoord } from "./coords.js";
+import { fitPadding } from "./viewlogic.js";
 import { filterPlaces, plugsIn, evSummary, evInfo } from "./filters.js";
 import { initTrails, toggleTrails, trailsOn, trailChips, trailFacts } from "./trails.js";
 import { initWikiLayer, toggleWiki, wikiOn } from "./wikilayer.js";
@@ -226,7 +227,7 @@ app.fitBounds = (bbox, maxZoom = 17) => {
   endFollow();
   const [w, s, e, n] = bbox;
   if (Math.abs(e - w) < 1e-6 && Math.abs(n - s) < 1e-6) { app.focus(w, s, Math.min(maxZoom, 17)); return; }
-  map.fitBounds(bbox, { padding: app.padding(), maxZoom });
+  map.fitBounds(bbox, { padding: fitPadding(app.padding(), { mobile: isMobile() }), maxZoom });
 };
 // Centres a point in the visible part of the map.
 app.focus = (lon, lat, zoom, opts = {}) => {
@@ -847,7 +848,7 @@ function searchView(params, query, isCurrent) {
       if (!isCurrent()) return;
       clear(list);
       if (!res.length) {
-        list.append(savedSection(local), h("div.empty", ico("search"), h("h3", area ? "Nothing found in this area" : "Nothing found"), h("p", area ? "Zoom out or move the map, or search everywhere." : "Check the spelling, or try a nearby town or postcode."),
+        list.append(savedSection(local), h("div.empty", ico("search"), h("h3", area ? "Nothing found in this area" : "Nothing found"), h("p", area ? "Zoom out or move the map, or search everywhere." : "Check the spelling, or try a nearby town or ZIP code."),
           area ? h("button.btn.sm", { type: "button", onclick: () => app.replace("/search?q=" + enc(q)) }, "Search everywhere") : null));
         return;
       }
@@ -1015,7 +1016,7 @@ function renderPlace(p, state, rerender) {
   const facts = [];
   if (t.cuisine) facts.push(["Cuisine", t.cuisine.replace(/_/g, " ").replace(/;/g, ", ")]);
   if (t.wheelchair) row("accessible", h("span", { class: t.wheelchair === "yes" ? "ok-text" : t.wheelchair === "no" ? "danger-text" : "" }, "Wheelchair: " + ({ yes: "accessible", no: "not accessible", limited: "limited access" }[t.wheelchair] || t.wheelchair)));
-  if (t["toilets:wheelchair"] === "yes") facts.push(["Toilets", "Wheelchair accessible"]);
+  if (t["toilets:wheelchair"] === "yes") facts.push(["Restrooms", "Wheelchair accessible"]);
   if (t.operator) facts.push(["Operator", t.operator]);
   if (t.brand && t.brand !== p.name) facts.push(["Brand", t.brand]);
   if (t.fee) facts.push(["Fee", t.fee === "yes" ? "Yes" : t.fee === "no" ? "Free" : t.fee]);
@@ -1135,7 +1136,7 @@ function categoryView(params, query, isCurrent) {
     if (map.zoom < 12) {
       const dLat = 0.06, dLon = 0.06 / Math.cos(clat * Math.PI / 180);
       b = [clon - dLon, clat - dLat, clon + dLon, clat + dLat];
-      note = "Near the map centre";
+      note = "Near the map center";
     }
     lastCenter = [clon, clat];
     const key = cat.id + ":" + b.map((x) => x.toFixed(3)).join(",");
@@ -1236,7 +1237,7 @@ function mapMenu(at, lon, lat) {
     { label: "Copy coordinates  " + formatLatLon(lat, lon), icon: "copy", onclick: () => copyText(formatLatLon(lat, lon), "Coordinates copied") },
     { label: "Copy Plus Code  " + olcEncode(lat, lon), icon: "copy", onclick: () => copyText(olcEncode(lat, lon), "Plus Code copied") },
     { label: "Save parking spot here", icon: "parking", onclick: () => saveParking([lon, lat]) },
-    { label: "Centre map here", icon: "myLocation", onclick: () => map.easeTo({ center: [lon, lat] }) },
+    { label: "Center map here", icon: "myLocation", onclick: () => map.easeTo({ center: [lon, lat] }) },
   ]);
 }
 map.on("longpress", (e) => {
@@ -1348,7 +1349,7 @@ function toggleOverlay(id) {
 }
 // Colour key for the slope overlay (avalanche-style bands).
 function slopeLegend() {
-  return h("div.fm-slopelegend", { "aria-label": "Slope colours" }, h("span.small.muted", "Slope:"),
+  return h("div.fm-slopelegend", { "aria-label": "Slope colors" }, h("span.small.muted", "Slope:"),
     SLOPE_BANDS.map(([, c, label]) => h("span.fm-slopeband", h("i", { style: { background: `rgba(${c[0]},${c[1]},${c[2]},${(c[3] / 255).toFixed(2)})` } }), h("span.small", label))));
 }
 function layersDialog() {
@@ -1430,7 +1431,7 @@ extraSettings.maps = () => {
     sw("autoRecord", "Record trips while navigating", "Starts the trip recorder with live navigation; you choose whether to save it at the end"),
     h("div.row.wrap.fm-gap", h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); costDialog(); } }, ico("fuel"), "Trip cost (fuel or charging)…"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => { closeTopDialog(); remindersDialog(); } }, ico("bell"), "Nearby reminders…")),
-    sw("nightAuto", "Night colours after sunset", "Darker map and navigation screen when it's dark outside"),
+    sw("nightAuto", "Night colors after sunset", "Darker map and navigation screen when it's dark outside"),
     h("label.field", h("span", "Driving mode (big display while navigating)"), sel("driveMode", [["auto", "Automatic (phones, landscape tablets)"], ["on", "Always"], ["off", "Never"]])),
     sw("northLock", "Keep north up", "Turns off map rotation"),
     sw("bigLabels", "Large map labels", "Draws the map one zoom level lower, so street names are twice as big"),
@@ -1496,25 +1497,25 @@ shortcut("r", "Start or stop recording a trip", () => recorderMenuItem().onclick
 shortcut("w", "Weather here", () => openWeatherHere());
 shortcut("h", "How far can I get from here", () => openReachHere());
 shortcut("p", "Find my parked car (or save the spot)", () => (app.parking() ? openParking() : saveParking()));
-shortcut("i", "What's at the map centre", () => { const [lon, lat] = map.getCenter(); whatsHere(lon, lat); });
-shortcut("c", "Copy the map centre's coordinates", () => { const [lon, lat] = map.getCenter(); copyText(formatLatLon(lat, lon), "Coordinates copied"); });
+shortcut("i", "What's at the map center", () => { const [lon, lat] = map.getCenter(); whatsHere(lon, lat); });
+shortcut("c", "Copy the map center's coordinates", () => { const [lon, lat] = map.getCenter(); copyText(formatLatLon(lat, lon), "Coordinates copied"); });
 shortcut("v", "Map layers", () => layersDialog());
 shortcut("shift+l", "List what's on the map", () => openMapList());
-shortcut("k", "Map menu at the centre", () => { const [lon, lat] = map.getCenter(); const r = mapEl.getBoundingClientRect(); mapMenu({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }, lon, lat); });
+shortcut("k", "Map menu at the center", () => { const [lon, lat] = map.getCenter(); const r = mapEl.getBoundingClientRect(); mapMenu({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }, lon, lat); });
 shortcut("g", "Focus the map (arrows pan, Enter: what's here)", () => focusMap());
 if (SR) shortcut("ctrl+m", "Search by voice", () => voiceSearch());
 shortcut("shift+r", "Rain radar on/off", () => toggleRadar());
 shortcut("e", "Natural events (earthquakes, fires, storms)", () => app.go("/events"));
 shortcut("b", "Bike share stations", () => app.go("/bikes"));
 shortcut("x", "Draw & annotate", () => app.go("/draw"));
-shortcut("u", "Sun & moon at the map centre", () => openAtCentre("/sky"));
+shortcut("u", "Sun & moon at the map center", () => openAtCentre("/sky"));
 shortcut("q", "Geo quiz", () => app.go("/quiz"));
 shortcut("shift+h", "Plan a hike", () => app.go("/hike"));
 shortcut("shift+i", "Space station", () => app.go("/iss"));
-shortcut("shift+g", "Travel guide for the map centre", () => openAtCentre("/guide"));
+shortcut("shift+g", "Travel guide for the map center", () => openAtCentre("/guide"));
 shortcut("shift+s", "Share my location", () => shareMyLocation());
 shortcut("shift+p", "Save the map as an image", () => exportPNG());
-shortcut("shift+a", "Read the map centre aloud", () => describeCentre());
+shortcut("shift+a", "Read the map center aloud", () => describeCentre());
 shortcut("shift+o", "Offline maps", () => app.go("/offline"));
 shortcut("j", "Compass & altitude", () => app.go("/compass"));
 shortcut("shift+d", "Free drive (speedometer, no route)", () => app.go("/drive"));
@@ -1544,8 +1545,8 @@ function registerCommands() {
   c("dirwork", "Directions to work", "work", () => goHome("work"), { keywords: ["route", "navigate", "commute"] });
   c("commute", "Commute: travel time & leave-by reminders", "work", () => app.go("/commute"), { keywords: ["eta", "leave", "reminder", "home", "work"] });
   c("locate", "Show my location", "myLocation", () => locateCycle(), { key: "L", keywords: ["gps", "where am i"] });
-  c("whatshere", "What's at the map centre?", "info", () => { const [lon, lat] = map.getCenter(); whatsHere(lon, lat); }, { key: "I" });
-  c("saved", "Saved places", "bookmark", () => app.go("/saved"), { key: "S", keywords: ["favourites", "lists"] });
+  c("whatshere", "What's at the map center?", "info", () => { const [lon, lat] = map.getCenter(); whatsHere(lon, lat); }, { key: "I" });
+  c("saved", "Saved places", "bookmark", () => app.go("/saved"), { key: "S", keywords: ["favorites", "favourites", "lists"] });
   c("tracks", "Trips and tracks", "route", () => app.go("/tracks"), { key: "T", keywords: ["gpx", "recordings"] });
   c("record", "Start or stop recording a trip", "record", () => recorderMenuItem().onclick(), { key: "R", keywords: ["track", "gps log"] });
   c("measure", "Measure distance and area", "straighten", () => app.go("/measure"), { key: "M", keywords: ["ruler", "area"] });
@@ -1563,7 +1564,7 @@ function registerCommands() {
     c("x-" + id.replace(":", "-"), label, icon, () => { const a = app.currentPlace && placeActions(app.currentPlace).find((x) => x.id === id); if (a) a.run(); },
       { keywords: ["forecast", "calendar", "event", "notes", "weather"], when: () => root.dataset.view === "place" && !!app.currentPlace });
   }
-  c("meet-here", () => (isPicking() ? "Meet at the map centre: send to chat" : "Meet at the map centre: send in FreeMessenger"), "chat",
+  c("meet-here", () => (isPicking() ? "Meet at the map center: send to chat" : "Meet at the map center: send in FreeMessenger"), "chat",
     () => { const [lon, lat] = map.getCenter(); app.sendCard(meetCard({ lat, lon, z: cardZoom() })); }, { keywords: ["messenger", "meet here", "meeting point", "chat"] });
   c("live-share", () => app.shareLiveLabel(), "myLocation", () => app.shareLive(),
     { keywords: ["live location", "messenger", "chat", "share location", "where are you", "track me"] });
@@ -1585,11 +1586,11 @@ function registerCommands() {
   c("draw", "Draw & annotate: markers, lines, areas, labels", "edit", () => app.go("/draw"), { key: "X", keywords: ["sketch", "polygon", "annotate", "geojson"] });
   c("png", "Save the map view as an image (PNG)", "image", () => exportPNG(), { key: "Shift+P", keywords: ["print", "export", "screenshot"] });
   c("guide", "Travel guide, local time & country info", "guide", () => openAtCentre("/guide"), { key: "Shift+G", keywords: ["wikivoyage", "currency", "time zone", "language"] });
-  c("speak", "Read the map centre aloud", "volume", () => describeCentre(), { key: "Shift+A", keywords: ["screen reader", "speech", "accessibility"] });
+  c("speak", "Read the map center aloud", "volume", () => describeCentre(), { key: "Shift+A", keywords: ["screen reader", "speech", "accessibility"] });
   c("wheelchair", "Step-free directions (wheelchair)", "accessible", () => { setDirections({ mode: "wheelchair" }); }, { keywords: ["accessible", "accessibility", "steps"] });
   c("quiz", "Geo quiz: countries and capitals", "quiz", () => app.go("/quiz"), { key: "Q", keywords: ["game", "learn", "geography"] });
   c("north", "Reset map to north", "compass", () => { if (app.follow === "heading") app.follow = "follow"; map.resetNorth(); updateLocateBtn(); }, { key: "N" });
-  c("copycoords", "Copy the map centre's coordinates", "copy", () => { const [lon, lat] = map.getCenter(); copyText(formatLatLon(lat, lon), "Coordinates copied"); }, { key: "C" });
+  c("copycoords", "Copy the map center's coordinates", "copy", () => { const [lon, lat] = map.getCenter(); copyText(formatLatLon(lat, lon), "Coordinates copied"); }, { key: "C" });
   c("mapsettings", "FreeMaps settings", "settings", () => openSettings("maps"));
   // Round 4: offline, terrain, compass, coordinates, notes, fitness, history, navigation extras.
   c("offline", "Offline maps: download an area", "offline", () => app.go("/offline"), { key: "Shift+O", keywords: ["download", "no internet", "save area", "airplane"] });
@@ -1611,10 +1612,10 @@ function registerCommands() {
   c("trails-mtb", "Show/hide mountain-bike trail difficulty", "bike", () => toggleTrails("mtb"), { keywords: ["mtb", "singletrail", "grade", "difficulty", "layer"] });
   c("wiki", "Show/hide Wikipedia articles on the map", "article", () => toggleWiki(), { keywords: ["explore", "history", "landmarks", "nearby", "layer"] });
   // Round 6: saved places power, indoor floors, route comparison, GBFS bike share.
-  c("places", "All saved places (search, labels, lists)", "bookmark", () => app.go("/places"), { keywords: ["favourites", "labels", "tags", "folders", "filter"] });
+  c("places", "All saved places (search, labels, lists)", "bookmark", () => app.go("/places"), { keywords: ["favorites", "favourites", "labels", "tags", "folders", "filter"] });
   c("import-takeout", "Import Google Maps saved places (Takeout)…", "upload", async () => importPlacesFlow(await pickFiles({ accept: ".json,.csv,.geojson,application/json,text/csv", multiple: true })), { keywords: ["google", "takeout", "saved places", "starred", "csv", "migrate"] });
   c("import-waypoints", "Import waypoints from GPX or KML…", "upload", async () => importPlacesFlow(await pickFiles({ accept: ".gpx,.kml,application/gpx+xml,application/vnd.google-earth.kml+xml", multiple: true })), { keywords: ["gpx", "kml", "waypoints", "my maps", "earth"] });
-  c("indoor", "Floors & entrances at the map centre (indoor maps)", "floors", () => { const [lon, lat] = map.getCenter(); openIndoor({ lat, lon, name: "", pin: true }); }, { keywords: ["indoor", "level", "mall", "station", "airport", "entrance", "floor plan"] });
+  c("indoor", "Floors & entrances at the map center (indoor maps)", "floors", () => { const [lon, lat] = map.getCenter(); openIndoor({ lat, lon, name: "", pin: true }); }, { keywords: ["indoor", "level", "mall", "station", "airport", "entrance", "floor plan"] });
   c("buildings3d", "3D buildings on/off (in Floors & entrances)", "building", () => { store.set("buildings3d", !store.get("buildings3d", false)); toast(store.get("buildings3d", false) ? "3D buildings on (shown in Floors & entrances)" : "3D buildings off"); }, { keywords: ["2.5d", "extrude", "height", "skyline"] });
   c("compare", "Compare routes: time, climb, tolls, CO₂", "compare", () => { const d = document.querySelector(".fm-cmpdetails"); if (d) { d.open = true; d.scrollIntoView({ block: "nearest" }); } else app.go("/directions"); }, { keywords: ["alternatives", "co2", "emissions", "carbon", "tolls", "ferry"] });
   // Round 7: route planning, voice, driving and on-device extras.
@@ -1635,10 +1636,10 @@ function registerCommands() {
   c("view-save", "Save this map view", "star", () => saveCurrentView(), { keywords: ["bookmark", "zoom", "layer", "remember"] });
   c("views", "Saved map views", "star", () => viewsDialog(), { keywords: ["bookmarks", "jump", "go to"] });
   c("reminders", "Nearby reminders", "bell", () => remindersDialog(), { keywords: ["geofence", "location reminder", "when I'm near", "errand"] });
-  c("reminder-here", "Remind me when I'm near the map centre", "bell", () => { const [lon, lat] = map.getCenter(); addReminder({ name: "Map centre " + formatLatLon(lat, lon, 4), lat, lon }); }, { keywords: ["geofence", "location reminder"] });
+  c("reminder-here", "Remind me when I'm near the map center", "bell", () => { const [lon, lat] = map.getCenter(); addReminder({ name: "Map center " + formatLatLon(lat, lon, 4), lat, lon }); }, { keywords: ["geofence", "location reminder"] });
   c("stop-lines", "Lines at the nearest transit stop", "bus", () => app.go("/category/transit"), { keywords: ["bus", "tram", "routes", "which lines", "stop"] });
   c("search-area", "Search in this map area…", "search", (q) => app.go("/search?q=" + enc(q) + "&area=1"), { input: true, label: (q) => `Search “${q}” in this map area`, keywords: ["bounded", "here"] });
-  for (const cat of api.CATEGORIES) c("cat-" + cat.id, "Find " + cat.label.toLowerCase() + " nearby", cat.icon, () => app.go("/category/" + cat.id), { keywords: ["nearby", "near me"] });
+  for (const cat of api.CATEGORIES) c("cat-" + cat.id, "Find " + cat.label.toLowerCase() + " nearby", cat.icon, () => app.go("/category/" + cat.id), { keywords: ["nearby", "near me", cat.id] });
 }
 
 /* ================================================================ controllers */

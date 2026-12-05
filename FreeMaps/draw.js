@@ -299,15 +299,15 @@ export function drawView(params, query, isCurrent) {
     const name = h("input.input", { value: f.type === "text" ? f.props.text || "" : f.props.name || "", placeholder: f.type === "text" ? "Label text" : "Name", "aria-label": f.type === "text" ? "Text" : "Name" });
     const note = h("textarea.input", { rows: 3, placeholder: "Note (optional)", "aria-label": "Note" }, f.props.note || "");
     let col = f.props.color || color, icn = f.props.icon || "place", size = f.props.size || 16;
-    const swatches = h("div.fm-swatches", { role: "radiogroup", "aria-label": "Colour" });
-    const drawSw = () => clear(swatches).append(...COLORS.map((c) => h("button.fm-swatch" + (c === col ? ".on" : ""), { type: "button", role: "radio", "aria-checked": String(c === col), "aria-label": "Colour " + c, style: { background: c }, onclick: () => { col = c; drawSw(); } })));
+    const swatches = h("div.fm-swatches", { role: "radiogroup", "aria-label": "Color" });
+    const drawSw = () => clear(swatches).append(...COLORS.map((c) => h("button.fm-swatch" + (c === col ? ".on" : ""), { type: "button", role: "radio", "aria-checked": String(c === col), "aria-label": "Color " + c, style: { background: c }, onclick: () => { col = c; drawSw(); } })));
     drawSw();
     const icons = h("div.fm-iconpick", { role: "radiogroup", "aria-label": "Icon" });
     const drawIc = () => clear(icons).append(...ICONS.map((n) => h("button.icon-btn.sm" + (n === icn ? ".on" : ""), { type: "button", role: "radio", "aria-checked": String(n === icn), "aria-label": n, html: mi(n), onclick: () => { icn = n; drawIc(); } })));
     drawIc();
     const sizeSel = h("select.input", { "aria-label": "Text size", onchange: () => { size = +sizeSel.value; } }, [12, 16, 22, 30].map((s) => h("option", { value: s, selected: s === size }, { 12: "Small", 16: "Normal", 22: "Large", 30: "Huge" }[s])));
     const layerSel = h("select.input", { "aria-label": "Layer" }, DR.doc.layers.map((l) => h("option", { value: l.id, selected: l.id === f.layer }, l.name)));
-    const body = h("div.stack", name, f.type !== "text" ? note : null, h("div.fm-sec", "Colour"), swatches,
+    const body = h("div.stack", name, f.type !== "text" ? note : null, h("div.fm-sec", "Color"), swatches,
       f.type === "marker" ? [h("div.fm-sec", "Icon"), icons] : null, f.type === "text" ? h("label.field", h("span", "Size"), sizeSel) : null,
       DR.doc.layers.length > 1 ? h("label.field", h("span", "Layer"), layerSel) : null,
       h("p.muted.small", featInfo(f)));

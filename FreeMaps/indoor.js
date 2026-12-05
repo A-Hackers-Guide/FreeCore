@@ -202,7 +202,7 @@ export function indoorView(params, q, isCurrent) {
     const onThis = I.level == null ? [] : feats.filter((f) => f.kind !== "building" && f.kind !== "part" && f.kind !== "entrance" && onLevel(f, I.level) && (f.name || f.kind === "toilets" || f.kind === "elevator" || f.kind === "stairs"));
     const by = (k) => onThis.filter((f) => f.kind === k);
     const named = onThis.filter((f) => f.name && !["toilets", "elevator", "stairs"].includes(f.kind)).sort((a, b) => a.name.localeCompare(b.name));
-    const facilities = [["toilets", "wc", "Toilets"], ["elevator", "accessible", "Lift"], ["stairs", "floors", "Stairs"]].map(([k, icon, label]) => [by(k), icon, label]).filter(([l]) => l.length);
+    const facilities = [["toilets", "wc", "Restrooms"], ["elevator", "accessible", "Elevators"], ["stairs", "floors", "Stairs"]].map(([k, icon, label]) => [by(k), icon, label]).filter(([l]) => l.length);
     const three = h("input", { type: "checkbox", checked: I.three, onchange: () => { I.three = three.checked; app.store.set("buildings3d", I.three); if (I.three && app.map.zoom < 16.5) app.focus(lon, lat, 17); app.map.redraw(); } });
     const fRow = (f, icon, sub) => h("button.item", { type: "button", dataset: { fid: f.id }, "aria-current": f.id === I.sel ? "true" : null,
       onclick: () => { I.sel = f.id; app.focus(f.center[0], f.center[1], Math.max(18, app.map.zoom)); app.map.redraw(); render(); } },

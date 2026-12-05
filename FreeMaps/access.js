@@ -75,7 +75,7 @@ export async function describeCentre() {
   const [lon, lat] = app.map.getCenter();
   try {
     const r = await api.reverse(lat, lon, { zoom: 17 });
-    speak(r ? `The map is centred on ${r.name}${r.address ? ", " + r.address : ""}. Zoom level ${Math.round(app.map.zoom)}.` : "The map centre has no address.");
+    speak(r ? `The map is centered on ${r.name}${r.address ? ", " + r.address : ""}. Zoom level ${Math.round(app.map.zoom)}.` : "The map center has no address.");
   } catch (e) { toast(e.message); }
 }
 void fmt; void durText;

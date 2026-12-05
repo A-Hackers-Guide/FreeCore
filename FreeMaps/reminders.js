@@ -59,14 +59,14 @@ export function remindersDialog() {
   const render = () => {
     const l = list();
     clear(body);
-    if (!l.length) { body.append(h("div.empty", ico("bell"), h("h3", "No nearby reminders"), h("p", "Open a place and choose “Remind me nearby”, or add one at the map centre."))); }
+    if (!l.length) { body.append(h("div.empty", ico("bell"), h("h3", "No nearby reminders"), h("p", "Open a place and choose “Remind me nearby”, or add one at the map center."))); }
     else body.append(h("div.list", l.map((r) => h("div.item",
       h("span.thumb", ico("bell")),
       h("span.meta", h("span.title", r.name), h("span.sub", [`within ${distText(r.radius)}`, r.note, r.once ? "once" : "repeats", r.off ? "paused" : null].filter(Boolean).join(" · "))),
       ibtn(r.off ? "play" : "pause", r.off ? "Resume reminder" : "Pause reminder", () => { save(list().map((x) => x.id === r.id ? { ...x, off: !x.off } : x)); render(); }, "sm"),
       ibtn("edit", "Edit note", async () => { const n = await promptDialog("Reminder note", { value: r.note || "" }); if (n != null) { save(list().map((x) => x.id === r.id ? { ...x, note: n.trim().slice(0, 140) } : x)); render(); } }, "sm"),
       ibtn("delete", "Delete reminder", async () => { if (await confirmDialog("Delete reminder?", r.name, "Delete", true)) { save(list().filter((x) => x.id !== r.id)); render(); } }, "sm")))));
-    body.append(h("button.btn.ghost.sm", { type: "button", onclick: () => { const [lon, lat] = app.map.getCenter(); addReminder({ name: "Map centre " + formatLatLon(lat, lon, 4), lat, lon }).then(render); } }, ico("add"), "Add one at the map centre"));
+    body.append(h("button.btn.ghost.sm", { type: "button", onclick: () => { const [lon, lat] = app.map.getCenter(); addReminder({ name: "Map center " + formatLatLon(lat, lon, 4), lat, lon }).then(render); } }, ico("add"), "Add one at the map center"));
   };
   render();
   dialog({ title: "Nearby reminders", body });

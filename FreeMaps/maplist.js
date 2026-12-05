@@ -24,10 +24,10 @@ export async function mapListDialog() {
 
   const saved = (await data.getPlaces().catch(() => [])).filter((p) => isFinite(p.lat) && inView(p.lon, p.lat))
     .map((p) => ({ p, d: haversine(c, [p.lon, p.lat]) })).sort((x, y) => x.d - y.d);
-  parts.push(section("Saved places", saved.map(({ p, d }) => row(p.icon || "star", p.name, [p.address, distText(d) + " from the centre"].filter(Boolean).join(" · "),
+  parts.push(section("Saved places", saved.map(({ p, d }) => row(p.icon || "star", p.name, [p.address, distText(d) + " from the center"].filter(Boolean).join(" · "),
     () => app.openPlace({ id: p.osm ? "osm:" + p.osm : `pt:${(+p.lat).toFixed(6)},${(+p.lon).toFixed(6)}`, name: p.name, lat: p.lat, lon: p.lon, osm: p.osm, address: p.address, icon: p.icon || "place", tags: {} }))), "No saved places in this view."));
 
-  if (wikiOn()) parts.push(section("Wikipedia articles", wikiList(b, c).map((a) => row("article", a.title, [a.desc, distText(a.dist) + " from the centre"].filter(Boolean).join(" · "), () => openWiki(a))),
+  if (wikiOn()) parts.push(section("Wikipedia articles", wikiList(b, c).map((a) => row("article", a.title, [a.desc, distText(a.dist) + " from the center"].filter(Boolean).join(" · "), () => openWiki(a))),
     app.map.zoom < 12 ? "Zoom in to load articles." : "No articles here yet."));
   if (trailsOn()) parts.push(section("Graded trails", trailList(b).map((t) => row("hike", t.name, `${t.grade.code} ${t.grade.label} · ${distText(t.length)}`, () => showTrail(t.way))),
     app.map.zoom < 13 ? "Zoom in to load trail grades." : "No graded trails in this view."));
