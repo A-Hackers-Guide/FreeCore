@@ -46,6 +46,7 @@ export function homePage() {
       h("a.card.collection", { href: "#/concerts" }, h("span.disc-ic", { html: icon("record") }), h("h3", "Live concerts"), h("p.muted.small", "Thousands of soundboard and audience recordings of trading-friendly bands.")),
       h("a.card.collection", { href: "#/classical" }, h("span.disc-ic", { html: icon("album") }), h("h3", "Classical"), h("p.muted.small", "Public-domain recordings by period and composer, with biographies.")),
       h("a.card.collection", { href: "#/sounds" }, h("span.disc-ic", { html: icon("sleep") }), h("h3", "Sleep & focus"), h("p.muted.small", "Rain, ocean, noise and binaural beats made on your device, plus a focus timer.")),
+      h("a.card.collection", { href: "#/studymix" }, h("span.disc-ic", { html: icon("book") }), h("h3", "Study Mix"), h("p.muted.small", "A natural voice reads your textbooks over rain or your own songs. Calm, passive studying.")),
       h("a.card.collection", { href: "#/dj" }, h("span.disc-ic", { html: icon("equalizer") }), h("h3", "Party mode"), h("p.muted.small", "Two decks, a crossfader and auto-mix for parties and the big screen.")),
       h("a.card.collection", { href: "#/tools" }, h("span.disc-ic", { html: icon("mic") }), h("h3", "Musician tools"), h("p.muted.small", "Tuner, metronome and the tempo of any song.")),
       h("a.card.collection", { href: "#/car" }, h("span.disc-ic", { html: icon("car") }), h("h3", "Car mode"), h("p.muted.small", "Giant buttons, big text and voice search for the road.")))),

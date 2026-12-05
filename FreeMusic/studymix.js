@@ -7,7 +7,10 @@
 // IndexedDB (core/books-api.js), voices come from core/voice.js, nothing is uploaded.
 import { h, icon, iconBtn, clear, toast, fmt, rangeFill } from "../core/core.js";
 import { createReader, splitIntoSegments, resolveVoice, openVoicePicker, listVoices } from "../core/voice.js";
-import { listBooks, getChapters, getChapterText } from "../core/books-api.js";
+import { listBooks, getChapters as apiChapters, getChapterText as apiText } from "../core/books-api.js";
+import { SAMPLE_ID, SAMPLE_BOOK, sampleChapters, sampleText } from "./studymix-sample.js";
+const getChapters = async (id) => id === SAMPLE_ID ? sampleChapters() : apiChapters(id);
+const getChapterText = async (id, ch) => id === SAMPLE_ID ? sampleText(ch) : apiText(id, ch);
 import { cleanIf, hideAdult } from "../core/clean.js";
 import * as P from "./player.js";
 import { store, liked } from "./store.js";
@@ -283,15 +286,17 @@ export async function studyMixPage() {
     clear(bookList);
     if (!books) { bookList.append(h("p.muted", "Looking for your books…")); return; }
     const list = books.filter((b) => filter === "all" || (filter === "scanned" ? b.scanned : !b.scanned));
+    if (filter === "all") list.push(SAMPLE_BOOK);
     if (!list.length) {
       bookList.append(emptyState("book", books.length ? "Nothing in this group" : "No books on this device yet", books.length ? "Try another group above." : "Add a book or scan a textbook in FreeBooks, then come back.",
         h("a.btn.primary", { href: "../FreeBooks/" }, "Open FreeBooks")));
       return;
     }
+    if (!books.length && filter === "all") bookList.append(h("p.muted.small", "Try the sample now, or add your own books and scanned textbooks in ", h("a", { href: "../FreeBooks/" }, "FreeBooks"), "."));
     bookList.append(h("div.list", list.map((b) => {
       const pos = getPosition(store, b.id);
       return h("button.item.clickable.sm-book-row", { type: "button", "data-id": b.id, onclick: async () => { if (S.reader && S.active) stop(); if (await openBook(b)) { refresh(); } } },
-        h("div.meta", h("div.title", cleanIf(b.title)), h("div.sub", [b.author && cleanIf(b.author), b.scanned ? "Scanned textbook" : "", b.chapters ? b.chapters + " chapters" : "", pos ? "continue at chapter " + (pos.ch + 1) : ""].filter(Boolean).join(" · "))));
+        h("div.meta", h("div.title", cleanIf(b.title)), h("div.sub", [b.author && cleanIf(b.author), b.scanned ? "Scanned textbook" : "", b.sample ? "Built-in sample, try it now" : "", b.chapters ? b.chapters + " chapters" : "", pos ? "continue at chapter " + (pos.ch + 1) : ""].filter(Boolean).join(" · "))));
     })));
   }
   function refresh() {
