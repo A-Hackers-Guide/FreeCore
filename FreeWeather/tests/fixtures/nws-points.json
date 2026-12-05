@@ -1,0 +1,14 @@
+{
+ "geometry": {
+  "type": "Point",
+  "coordinates": [
+   -97.0892,
+   39.7456
+  ]
+ },
+ "properties": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/TOP/32,81/forecast/hourly",
+  "timeZone": "America/Chicago",
+  "gridId": "TOP"
+ }
+}

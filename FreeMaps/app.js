@@ -192,6 +192,7 @@ map.on("moveend", () => {
     if (root.dataset.view === "home") history.replaceState(history.state, "", "#" + homePath());
   }, 250);
 });
+map.on("failover", ({ to }) => toast(`The map server isn't answering. Switched to the backup server (${/openstreetmap\.de/.test(to.url) ? "OSM Germany" : "OpenStreetMap"}).`, { id: "tile-failover" }));
 let tileErrShown = 0;
 map.on("tileerror", () => {
   if (navigator.onLine === false || Date.now() - tileErrShown < 60000) return;
@@ -1376,7 +1377,7 @@ function layersDialog() {
   const liveBtn = (label, icon, isOn, toggle) => h("button.chip" + (isOn() ? ".on" : ""), { type: "button", "aria-pressed": String(isOn()),
     onclick: async (e) => { const b = e.currentTarget; await toggle(); b.classList.toggle("on", isOn()); b.setAttribute("aria-pressed", String(isOn())); } }, ico(icon), label);
   dialog({ title: "Map layers", body: h("div.stack",
-    h("div.fm-layergrid", opt("osm", "map"), opt("topo", "terrain"), opt("satellite", "satellite"), opt("cycle", "bike"), opt("transit", "bus"), opt("dark", "moon"), opt("light", "sun"), opt("contrast", "contrast")),
+    h("div.fm-layergrid", opt("osm", "map"), opt("topo", "terrain"), opt("satellite", "satellite"), opt("cycle", "bike"), opt("transit", "bus"), opt("dark", "moon"), opt("light", "sun"), opt("contrast", "contrast"), opt("osmde", "map"), opt("hot", "map")),
     h("div.fm-sec", "On top"),
     h("div.chips.wrap", ovBtn("hillshade", "terrain"), ovBtn("hiking", "hike"), ovBtn("cycling", "bike"), ovBtn("rail", "train")),
     h("div.fm-sec", "Terrain (drawn on this device)"),
@@ -1575,7 +1576,7 @@ function registerCommands() {
   c("layers", "Map layers", "layers", () => layersDialog(), { key: "V", keywords: ["style", "satellite", "base map"] });
   c("maplist", "List what's on the map", "listView", () => openMapList(), { key: "Shift+L", keywords: ["accessible", "screen reader", "text", "nearby", "pins"] });
   c("tour", "Show the FreeMaps tour", "info", () => openTour(true), { keywords: ["help", "intro", "welcome", "how to", "onboarding"] });
-  for (const [id, icon] of [["osm", "map"], ["topo", "terrain"], ["satellite", "satellite"], ["cycle", "bike"], ["transit", "bus"], ["dark", "moon"], ["light", "sun"], ["contrast", "contrast"]])
+  for (const [id, icon] of [["osm", "map"], ["topo", "terrain"], ["satellite", "satellite"], ["cycle", "bike"], ["transit", "bus"], ["dark", "moon"], ["light", "sun"], ["contrast", "contrast"], ["osmde", "map"], ["hot", "map"]])
     c("layer-" + id, "Map style: " + LAYERS[id].name, icon, () => { store.set("layer", id); toast(LAYERS[id].name + " map"); }, { keywords: ["layer", "base map"] });
   for (const [id, icon] of [["hillshade", "terrain"], ["hiking", "hike"], ["cycling", "bike"], ["rail", "train"]])
     c("overlay-" + id, "Show/hide " + OVERLAYS[id].name.toLowerCase(), icon, () => { const l = pref("overlays"); const on = !l.includes(id); store.set("overlays", on ? l.concat(id) : l.filter((x) => x !== id)); toast(OVERLAYS[id].name + (on ? " on" : " off")); }, { keywords: ["overlay", "layer"] });

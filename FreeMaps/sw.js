@@ -17,7 +17,7 @@
 importScripts("../core/sw-lib.js");
 freecoreSW({
   name: "freemaps",
-  version: 16,
+  version: 17,
   shell: ["./", "index.html", "msgcard.js", "liveloc.js", "app.js", "style.css", "map.js", "geo.js", "api.js", "services.js", "data.js", "location.js", "nav.js", "navui.js",
     "ui.js", "icons.js", "directions.js", "saved.js", "tracks.js", "measure.js", "weather.js", "reach.js", "placeinfo.js",
     "radar.js", "events.js", "bikes.js", "hike.js", "sky.js", "iss.js", "draw.js", "qr.js", "share.js", "travel.js", "access.js", "quiz.js", "commute.js", "countries.js",
@@ -27,10 +27,12 @@ freecoreSW({
     "routeflags.js", "placename.js", "cleanview.js", "compare.js", "gbfs.js", "placesio.js", "levels.js", "indoor.js",
     "gpsfilter.js", "stoporder.js", "tripcost.js", "printdir.js", "cluster.js", "reminders.js", "freedrive.js", "mapviews.js", "stoplines.js",
     "tripcalc.js", "transitlines.js", "remindlogic.js", "odometer.js", "viewlogic.js",
-    "routemodel.js", "netpolicy.js", "tour.js", "maplist.js", "safe.js", "xmlscan.js",
+    "routemodel.js", "netpolicy.js", "geochain.js", "tour.js", "maplist.js", "safe.js", "xmlscan.js",
     "manifest.webmanifest", "icon.svg", "icon-192.png"],
   runtime: [
     /^https:\/\/tile\.openstreetmap\.org\//,
+    /^https:\/\/tile\.openstreetmap\.de\//,
+    /^https:\/\/[abc]\.tile\.openstreetmap\.fr\//,
     /^https:\/\/[abc]\.tile\.opentopomap\.org\//,
     /^https:\/\/server\.arcgisonline\.com\/ArcGIS\/rest\/services\//,
     /^https:\/\/[abcd]\.basemaps\.cartocdn\.com\//,

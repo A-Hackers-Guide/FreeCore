@@ -1,5 +1,7 @@
 // Small shared UI pieces for FreeWeather screens.
 import { h, icon, iconBtn, fmt } from "../core/core.js";
+import { cleanIf } from "../core/clean.js";
+import { sourceLabel } from "./providers.js";
 import { iconSVG, dirName, W, tempColor, T, P, S, tTime, tDay, units } from "./wx.js";
 import * as places from "./places.js";
 
@@ -57,7 +59,8 @@ export function updated(t, st) {
   const s = typeof st === "object" && st ? st : { stale: !!st };
   const off = s.offline || navigator.onLine === false;
   const label = s.stale ? (off ? "Offline · saved " : "Couldn't update · saved ") : s.pending ? (off ? "Offline · saved " : "Saved ") : "Updated ";
-  return h("span.small.updated" + (s.stale ? ".is-stale" : ".muted"), label, fmt.ago(t), s.pending && !s.stale && !off ? " · updating…" : "");
+  return h("span.small.updated" + (s.stale ? ".is-stale" : ".muted"), label, fmt.ago(t), s.pending && !s.stale && !off ? " · updating…" : "",
+    s.fc ? h("span.src", { title: s.fc.fellBackFrom?.length ? "The usual source didn't answer, so this one was used." : "Where this forecast comes from." }, " · ", cleanIf(sourceLabel(s.fc))) : null);
 }
 // A line for secondary screens that show a saved copy (rec from api.js load()).
 export function staleNote(rec) {

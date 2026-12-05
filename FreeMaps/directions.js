@@ -525,7 +525,7 @@ export function directionsView(params, query, isCurrent) {
     if (M().transit) return renderTransit();
     if (!D.routes.length) return;
     const r = D.routes[D.sel];
-    if (r.fallback) results.append(h("p.fm-note-warn.small", ico("info"), h("span", r.ignoredAvoid ? "The main router is unavailable, so this backup route can't avoid tolls, highways or ferries." : "Using the backup router (OSRM).")));
+    if (r.fallback) results.append(h("p.fm-note-warn.small", ico("info"), h("span", r.ignoredAvoid ? "The main router is unavailable, so this backup route can't avoid tolls, highways or ferries." : r.source === "osrm-demo" ? "Using the backup router (OSRM demo server)." : "Using the backup router (OSRM).")));
     results.append(h("div.fm-alts", D.routes.map((rt, i) => h("button.fm-alt" + (i === D.sel ? ".on" : ""), {
       type: "button", "aria-pressed": i === D.sel ? "true" : "false",
       onclick: () => selectAlt(i),

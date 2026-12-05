@@ -2,26 +2,35 @@
 // Web Mercator, fractional zoom, rotation, inertia, pinch/rotate, tile
 // pyramid fallback, retina tiles, an LRU tile cache, canvas overlays and
 // DOM markers. No libraries.
+import { makeTileWatch } from "./geochain.js";
 import { project, unproject, TILE, metersPerPixel, niceScale, clampLat, normDeg, angleDiff } from "./geo.js";
 
 const D2R = Math.PI / 180;
+// Backup tile servers: the standard map fails over to OSM Germany (FOSSGIS) and the other way round
+// when the first one clearly isn't answering (see makeTileWatch). Light interactive use only, with credit.
+const OSMDE = { url: "https://tile.openstreetmap.de/{z}/{x}/{y}.png", maxZoom: 18, credit: 'Tiles: <a href="https://tile.openstreetmap.de" target="_blank" rel="noopener">OpenStreetMap Deutschland</a>' };
+const OSMORG = { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "" };
 const OSM_CREDIT = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
 
 export const LAYERS = {
-  osm: { id: "osm", name: "Standard", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "" },
+  osm: { id: "osm", name: "Standard", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "", backup: OSMDE },
+  // A second standard-style server (OpenStreetMap Deutschland, FOSSGIS) and the Humanitarian style (HOT, hosted by OSM France).
+  osmde: { id: "osmde", name: "Standard (OSM Germany)", url: OSMDE.url, maxZoom: OSMDE.maxZoom, credit: OSMDE.credit, backup: OSMORG },
+  hot: { id: "hot", name: "Humanitarian", url: "https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png", subdomains: "abc", maxZoom: 19, backup: OSMORG,
+    credit: 'Map style: <a href="https://www.hotosm.org" target="_blank" rel="noopener">Humanitarian OSM Team</a>, hosted by <a href="https://openstreetmap.fr" target="_blank" rel="noopener">OSM France</a>' },
   topo: { id: "topo", name: "Topographic", url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", subdomains: "abc", maxZoom: 17,
     credit: 'Map style: © <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC-BY-SA</a>), SRTM' },
   satellite: { id: "satellite", name: "Satellite", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", maxZoom: 19,
     credit: 'Tiles © <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a>, Maxar, Earthstar Geographics' , dark: true },
   // CARTO's basemaps now need an API key, so Dark and Light are OSM tiles
   // recoloured on the device (see recolorTile) — keyless and always in sync.
-  dark: { id: "dark", name: "Dark", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "", dark: true, recolor: "dark" },
-  light: { id: "light", name: "Light", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "", recolor: "light" },
+  dark: { id: "dark", name: "Dark", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "", dark: true, recolor: "dark", backup: OSMDE },
+  light: { id: "light", name: "Light", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "", recolor: "light", backup: OSMDE },
   // Label-free relief map, used by the geo quiz (hidden from the layer pickers).
   physical: { id: "physical", name: "Relief (no labels)", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}", maxZoom: 8, hidden: true,
     credit: 'Relief © <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a>, US National Park Service' },
   // Low-vision style: OSM tiles pushed to strong contrast on the device (dark roads/labels on white, saturated water and parks).
-  contrast: { id: "contrast", name: "High contrast", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "", recolor: "contrast" },
+  contrast: { id: "contrast", name: "High contrast", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, credit: "", recolor: "contrast", backup: OSMDE },
   // CyclOSM (OSM France): bike lanes, surfaces, parking. Normal interactive use is allowed with credit.
   cycle: { id: "cycle", name: "Cycling", url: "https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png", subdomains: "abc", maxZoom: 20,
     credit: 'Map style: <a href="https://www.cyclosm.org" target="_blank" rel="noopener">CyclOSM</a>, hosted by <a href="https://openstreetmap.fr" target="_blank" rel="noopener">OSM France</a>' },
@@ -41,7 +50,7 @@ export const OVERLAYS = {
     credit: '<a href="https://www.openrailwaymap.org" target="_blank" rel="noopener">OpenRailwayMap</a> (CC-BY-SA)' },
 };
 // Tile hosts the service worker may cache (only tiles you actually viewed).
-export const TILE_PATTERNS = [/^https:\/\/tile\.openstreetmap\.org\//, /^https:\/\/[abc]\.tile\.opentopomap\.org\//,
+export const TILE_PATTERNS = [/^https:\/\/tile\.openstreetmap\.org\//, /^https:\/\/tile\.openstreetmap\.de\//, /^https:\/\/[abc]\.tile\.openstreetmap\.fr\//, /^https:\/\/[abc]\.tile\.opentopomap\.org\//,
   /^https:\/\/server\.arcgisonline\.com\/ArcGIS\/rest\/services\//, /^https:\/\/[abcd]\.basemaps\.cartocdn\.com\//,
   /^https:\/\/[abc]\.tile-cyclosm\.openstreetmap\.fr\//, /^https:\/\/tileserver\.memomaps\.de\//, /^https:\/\/tile\.waymarkedtrails\.org\//,
   /^https:\/\/[abc]\.tiles\.openrailwaymap\.org\//];
@@ -88,6 +97,7 @@ export class MapView {
     this.extraTiles = []; // app-managed tile layers on top (rain radar frames...): { id, url, maxZoom, opacity, overlay: true }
     this.lowEnd = false;  // no tile fades, lower resolution canvas
     this.bigLabels = false; // draw the base map one zoom level lower, scaled up: labels twice as big
+    this.tileWatch = makeTileWatch();
     this.setLayer(layer);
     this._bind();
     this.resize();
@@ -105,10 +115,20 @@ export class MapView {
   getCenter() { const c = unproject(this.x, this.y); return [c.lon, c.lat]; }
   get worldSize() { return TILE * 2 ** this.zoom; }
   setLayer(id) {
+    this.primaryLayer = null; this.tileWatch.reset();
     this.layer = Object.prototype.hasOwnProperty.call(LAYERS, id) ? LAYERS[id] : LAYERS.osm; // a restored setting can't pick "constructor"
     this.updateAttribution();
     this.redraw();
     this.emit("layer", { layer: this.layer });
+  }
+  // The base map's server isn't answering: carry on with the layer's backup server (same style, other host).
+  _failover() {
+    const L = this.layer;
+    if (!L.backup || this.primaryLayer) return;
+    this.primaryLayer = L;
+    this.layer = { ...L, ...L.backup, id: L.id + "~b", backup: null, subdomains: undefined };
+    this.updateAttribution(); this.redraw();
+    this.emit("failover", { from: L, to: this.layer });
   }
   // Turns transparent overlays on/off: setOverlays(["hiking", "hillshade"]).
   setOverlays(ids) {
@@ -261,8 +281,8 @@ export class MapView {
     img.referrerPolicy = "strict-origin-when-cross-origin";
     img.decoding = "async";
     t.img = img; t.tries++;
-    img.onload = () => { if (t.img !== img) return; if (t.recolor) t.img = recolorTile(img, t.recolor); t.loaded = true; t.loadedAt = performance.now(); this.redraw(); };
-    img.onerror = () => { if (t.img !== img) return; t.error = true; t.retryAt = performance.now() + 4000 * t.tries; if (!t.overlay) this.emit("tileerror", { tile: t }); };
+    img.onload = () => { if (t.img !== img) return; if (!t.overlay) this.tileWatch.ok(); if (t.recolor) t.img = recolorTile(img, t.recolor); t.loaded = true; t.loadedAt = performance.now(); this.redraw(); };
+    img.onerror = () => { if (t.img !== img) return; t.error = true; t.retryAt = performance.now() + 4000 * t.tries; if (!t.overlay) { if (navigator.onLine !== false && this.layer.backup && this.tileWatch.error()) this._failover(); this.emit("tileerror", { tile: t }); } };
     img.src = t.url;
   }
   _evict() {

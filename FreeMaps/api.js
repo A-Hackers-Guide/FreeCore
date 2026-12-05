@@ -13,8 +13,10 @@ import { haversine, sampleLine } from "./geo.js";
 import { unpavedFromEdges } from "./routeflags.js";
 import { normalizeRoute } from "./routemodel.js";
 import { nameFromTags, kindKey } from "./placename.js";
+import { placeFromOpenMeteo, inViewbox, fallbackChain, routeIsFinal, OPEN_METEO_GEOCODE, OSRM_DEMO } from "./geochain.js";
 
 export const PHOTON = "https://photon.komoot.io/api/";
+const PHOTON_REVERSE = "https://photon.komoot.io/reverse";
 export const NOMINATIM = "https://nominatim.openstreetmap.org";
 // Public Overpass instances listed on the OSM wiki (keyless, CORS). private.coffee is the
 // last resort: its data can lag a few months behind, but it answers when the others are full.
@@ -134,21 +136,42 @@ export function placeFromOverpass(el) {
 // waiting one through its signal), with answers cached for 15 minutes.
 const photonGate = makeGate(1000);
 const photonCache = makeCache(120, 15 * 60000);
+const photonLang = () => { const l = (typeof navigator !== "undefined" && navigator.language || "en").slice(0, 2); return ["en", "de", "fr", "it"].includes(l) ? l : null; };
+async function photonSearch(q, { lat, lon, signal, limit, bbox } = {}) {
+  const u = new URL(PHOTON);
+  u.searchParams.set("q", q);
+  u.searchParams.set("limit", limit);
+  if (isFinite(lat) && isFinite(lon)) { u.searchParams.set("lat", (+lat).toFixed(4)); u.searchParams.set("lon", (+lon).toFixed(4)); }
+  if (bbox) u.searchParams.set("bbox", bbox.join(","));
+  const lang = photonLang();
+  if (lang) u.searchParams.set("lang", lang);
+  const j = await photonGate.run(() => fetchJSON(u.href, { signal, timeout: 10000, retries: 0, ...REFERRER }), signal);
+  return (j.features || []).map(placeFromPhoton);
+}
+// Open-Meteo's keyless geocoder: place names only (cities, regions, countries), no street addresses.
+async function openMeteoSearch(q, { signal, limit = 8 } = {}) {
+  const u = new URL(OPEN_METEO_GEOCODE);
+  u.searchParams.set("name", q);
+  u.searchParams.set("count", Math.min(20, limit));
+  u.searchParams.set("language", (typeof navigator !== "undefined" && navigator.language || "en").slice(0, 2));
+  u.searchParams.set("format", "json");
+  const j = await fetchJSON(u.href, { signal, timeout: 10000, retries: 0, ...REFERRER });
+  return (Array.isArray(j && j.results) ? j.results : []).map(placeFromOpenMeteo).filter(Boolean);
+}
+// Suggestions while typing: Photon, then Open-Meteo for city names. (Never Nominatim:
+// its usage policy forbids search-as-you-type.) Whichever answers last is in places[].source.
 export async function suggest(q, { lat, lon, signal, limit = 8 } = {}) {
   q = String(q || "").trim();
   if (q.length < 2) return [];
   const key = queryKey(q, lat, lon) + "|" + limit;
   const hit = photonCache.get(key);
   if (hit) return hit;
-  const u = new URL(PHOTON);
-  u.searchParams.set("q", q);
-  u.searchParams.set("limit", limit);
-  if (isFinite(lat) && isFinite(lon)) { u.searchParams.set("lat", (+lat).toFixed(4)); u.searchParams.set("lon", (+lon).toFixed(4)); }
-  const lang = (typeof navigator !== "undefined" && navigator.language || "en").slice(0, 2);
-  if (["en", "de", "fr", "it"].includes(lang)) u.searchParams.set("lang", lang);
   try {
-    const j = await photonGate.run(() => fetchJSON(u.href, { signal, timeout: 10000, retries: 0, ...REFERRER }), signal);
-    return photonCache.set(key, (j.features || []).map(placeFromPhoton));
+    const { value } = await fallbackChain([
+      { id: "photon", run: () => photonSearch(q, { lat, lon, signal, limit }) },
+      { id: "openmeteo", run: () => openMeteoSearch(q, { signal, limit }) },
+    ]);
+    return photonCache.set(key, value);
   } catch (e) { throw explain(e, "search"); }
 }
 
@@ -168,20 +191,41 @@ async function nominatim(path, params, signal) {
 }
 
 // bounded: only results inside viewbox ("search this area").
+// Nominatim first (street addresses, details); Photon, then Open-Meteo (city names) if it
+// is down. Nominatim only ever gets explicit searches, at most one a second.
 export async function search(q, { viewbox, bounded = false, signal } = {}) {
   q = String(q || "").trim();
   if (!q) return [];
+  const area = bounded && viewbox ? viewbox : null;
   try {
-    const j = await nominatim("/search", { format: "jsonv2", q, limit: 15, addressdetails: 1, extratags: 1, viewbox: viewbox ? viewbox.join(",") : null, bounded: bounded && viewbox ? 1 : null }, signal);
-    return j.map(placeFromNominatim);
+    const { value } = await fallbackChain([
+      { id: "nominatim", run: async () => (await nominatim("/search", { format: "jsonv2", q, limit: 15, addressdetails: 1, extratags: 1, viewbox: viewbox ? viewbox.join(",") : null, bounded: area ? 1 : null }, signal)).map(placeFromNominatim) },
+      { id: "photon", run: async () => {
+        const [x1, y1, x2, y2] = area || [];
+        return photonSearch(q, { signal, limit: 15, bbox: area ? [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)] : null });
+      } },
+      { id: "openmeteo", run: async () => inViewbox(await openMeteoSearch(q, { signal, limit: 15 }), area) },
+    ]);
+    return value;
   } catch (e) { throw explain(e, "search"); }
 }
 
 export async function reverse(lat, lon, { signal, zoom = 18 } = {}) {
   try {
-    const j = await nominatim("/reverse", { format: "jsonv2", lat: (+lat).toFixed(6), lon: (+lon).toFixed(6), zoom, addressdetails: 1, extratags: 1 }, signal);
-    if (j.error) return null;
-    return placeFromNominatim(j);
+    const { value } = await fallbackChain([
+      { id: "nominatim", run: async () => {
+        const j = await nominatim("/reverse", { format: "jsonv2", lat: (+lat).toFixed(6), lon: (+lon).toFixed(6), zoom, addressdetails: 1, extratags: 1 }, signal);
+        return j.error ? null : placeFromNominatim(j);
+      } },
+      { id: "photon", run: async () => {
+        const u = new URL(PHOTON_REVERSE);
+        u.searchParams.set("lat", (+lat).toFixed(6)); u.searchParams.set("lon", (+lon).toFixed(6));
+        const lang = photonLang(); if (lang) u.searchParams.set("lang", lang);
+        const j = await photonGate.run(() => fetchJSON(u.href, { signal, timeout: 10000, retries: 0, ...REFERRER }), signal);
+        return j.features && j.features[0] ? placeFromPhoton(j.features[0]) : null;
+      } },
+    ]);
+    return value;
   } catch (e) { throw explain(e, "address lookup"); }
 }
 
@@ -380,17 +424,15 @@ async function routerJSON(url, init = {}, signal) {
 }
 export async function route(mode, points, { alternatives = true, bearing = null, avoid = [], exclude = [], signal } = {}) {
   const M = MODES[mode] || MODES.car;
-  try {
-    return await valhallaRoute(M, points, { alternatives, bearing, avoid, exclude, signal });
-  } catch (e) {
-    if (e.name === "AbortError") throw e;
-    if (e.final || !M.osrm) throw e; // a real "no route" answer: don't hide it behind the fallback
-    const routes = await osrmRoute(M.osrm, points, { alternatives, bearing, signal });
-    routes.forEach((r) => { r.mode = mode; r.fallback = true; r.ignoredAvoid = avoid.length > 0 || exclude.length > 0; });
-    return routes;
-  }
+  const steps = [{ id: "valhalla", run: () => valhallaRoute(M, points, { alternatives, bearing, avoid, exclude, signal }) }];
+  if (M.osrm) steps.push({ id: "osrm", run: () => osrmRoute(M.osrm, points, { alternatives, bearing, signal }) });
+  // The OSRM demo server only drives: a last resort for the car-like modes.
+  if (M.osrm === "car") steps.push({ id: "osrm-demo", run: () => osrmRoute("car", points, { alternatives, bearing, signal, base: OSRM_DEMO, source: "osrm-demo" }) });
+  // A real "no route" answer isn't hidden behind a fallback (Valhalla's own limits are: OSRM has none).
+  const { value: routes, id } = await fallbackChain(steps, { isFinal: routeIsFinal });
+  if (id !== "valhalla") routes.forEach((r) => { r.mode = mode; r.fallback = true; r.ignoredAvoid = avoid.length > 0 || exclude.length > 0; });
+  return routes;
 }
-
 function valhallaCosting(M, avoid) {
   const o = { ...(M.costing || {}) };
   if (avoid.includes("tolls")) o.use_tolls = 0;
@@ -432,9 +474,9 @@ async function valhallaRoute(M, points, { alternatives, bearing, avoid, exclude 
   throw new ApiError(msg || `The routing service couldn't plan this route (HTTP ${status}).`, { retryable: status >= 500 || status === 429 });
 }
 
-async function osrmRoute(profile, points, { alternatives = true, bearing = null, signal } = {}) {
+async function osrmRoute(profile, points, { alternatives = true, bearing = null, signal, base: baseUrl = null, source = "osrm" } = {}) {
   const mode = profile;
-  const base = OSRM[profile] || OSRM.car;
+  const base = baseUrl || OSRM[profile] || OSRM.car;
   const coords = points.map((p) => `${(+p[0]).toFixed(6)},${(+p[1]).toFixed(6)}`).join(";");
   const u = new URL(base + coords);
   u.searchParams.set("overview", "full");
@@ -455,7 +497,7 @@ async function osrmRoute(profile, points, { alternatives = true, bearing = null,
     }[j.code] || j.message || "The routing service couldn't plan this route.";
     throw new ApiError(msg, { retryable: !["NoRoute", "NoSegment", "TooBig", "InvalidValue"].includes(j.code) });
   }
-  return j.routes.map((r) => Object.assign(normalizeRoute(r, mode), { source: "osrm" }));
+  return j.routes.map((r) => Object.assign(normalizeRoute(r, mode), { source }));
 }
 
 // Metres of unpaved road along a Valhalla route (trace_attributes with

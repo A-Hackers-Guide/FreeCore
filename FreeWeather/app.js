@@ -7,6 +7,7 @@ import { store, UNIT_OPTS, units } from "./wx.js";
 import * as places from "./places.js";
 import * as data from "./data.js";
 import { clearCache, searchPlaces } from "./api.js";
+import { ORDER, PROVIDERS } from "./providers.js";
 import { homePage, dayPage, share, placeUrl, sendWeather, sendLabel, mapAction, planAction } from "./home.js";
 import { placesPage, chartsPage, airPage, marinePage, skiPage, climatePage, comparePage, activitiesPage, alertsPage } from "./pages.js";
 import { shareText } from "./model.js";
@@ -591,6 +592,9 @@ extraSettings.weather = () => {
     h("summary", h("span", { html: icon("cloud"), style: "display:contents" }), h("span.grow", "FreeWeather")),
     h("div.stack",
       h("p.small.muted", "Units follow the suite setting above unless you choose here."),
+      h("label.field.grow", h("span", "Forecast source"), h("select.input", { "aria-label": "Forecast source", onchange: (e) => { store.set("provider", e.target.value); const p = places.current(); if (p) data.load(p, { force: true }).catch(() => {}); router.render(); } },
+        [["auto", "Auto (Open-Meteo, then MET Norway, then US NWS)"], ...ORDER.map((id) => [id, PROVIDERS[id].pick])].map(([v, l]) => h("option", { value: v, selected: store.get("provider", "auto") === v }, l))),
+        h("span.small.muted", "Auto tries them in order and switches by itself when one is down. A source you pick is tried first, with the others as backup.")),
       h("div.row.wrap", sel("temp", "Temperature"), sel("wind", "Wind")),
       h("div.row.wrap", sel("precip", "Rain & snow"), sel("pressure", "Pressure"), sel("dist", "Distance")),
       sw("Animated weather scenes", "Off automatically on low-end devices and with reduced motion.", () => store.get("scene", true), (v) => { store.set("scene", v); router.render(); }),
@@ -606,6 +610,7 @@ extraSettings.weather = () => {
         h("strong", "Data & credits"),
         h("p", { html: 'Weather, air quality, pollen, marine, history and geocoding by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>, licensed <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (models from national weather services; air quality from <a href="https://atmosphere.copernicus.eu/" target="_blank" rel="noopener">CAMS / Copernicus</a>).' }),
         h("p", { html: 'Rain radar by <a href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a>. Map tiles © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors; place names for "my location" by <a href="https://nominatim.org/" target="_blank" rel="noopener">Nominatim</a> (ODbL).' }),
+        h("p", { html: 'Backup forecasts: <a href="https://api.met.no/" target="_blank" rel="noopener">MET Norway</a> (CC BY 4.0, data from the Norwegian Meteorological Institute) and, in the US, the <a href="https://www.weather.gov/" target="_blank" rel="noopener">National Weather Service</a> (public domain). Values a backup does not give (rain chance, gusts, UV...) are estimated or left out, and the source is named under the forecast.' }),
         h("p", { html: 'US official alerts from the <a href="https://www.weather.gov/" target="_blank" rel="noopener">National Weather Service</a>. FreeWeather\'s own alerts are computed hints, not official warnings.' }),
         h("p", { html: 'Model comparison, ensembles (also the "how sure?" dots), previous runs (the forecast check), the seasonal outlook and river flow (<a href="https://www.globalfloods.eu/" target="_blank" rel="noopener">GloFAS</a>, Copernicus) also via Open-Meteo.' }),
         h("p", { html: 'Satellite imagery from <a href="https://earthdata.nasa.gov/gibs" target="_blank" rel="noopener">NASA GIBS</a>. Kp index and aurora nowcast from <a href="https://www.swpc.noaa.gov/" target="_blank" rel="noopener">NOAA SWPC</a>. Tropical cyclones from <a href="https://www.gdacs.org/" target="_blank" rel="noopener">GDACS</a>.' }),

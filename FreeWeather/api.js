@@ -1,7 +1,8 @@
 // FreeWeather network layer. Every source is free, keyless and CORS-enabled
 // (checked with real requests):
 //   Open-Meteo forecast / geocoding / air quality / marine / archive / elevation (CC BY 4.0)
-//   NWS api.weather.gov official alerts (US only, public domain)
+//   MET Norway Locationforecast (forecast fallback, CC BY 4.0)
+//   NWS api.weather.gov official alerts and the US forecast fallback (public domain)
 //   RainViewer radar index + tiles
 //   Nominatim reverse geocoding for "my location" names (OSM, ODbL)
 // Responses are kept in IndexedDB so the last forecast works offline.
@@ -9,6 +10,7 @@ import { openDB } from "../core/core.js";
 import { levelKeys } from "./mountain.js";
 import { retryDelay, parseRetryAfter, retryable, makeCooldown } from "./net.js";
 import { normLon, dayIndexAt } from "./tz.js";
+import { providerOrder, runChain, fromMetNo, fromNws, inUS as coordsInUS } from "./providers.js";
 import { latLon, cleanNwsAlerts, cleanSearchHit, cleanReverse, cleanRadarIndex, cleanStorm, RADAR_HOST, RADAR_PATH } from "./safe.js";
 
 // Forecast + 30-year history caches are rebuildable, so they live in
@@ -129,11 +131,35 @@ const DAILY = ["weather_code", "temperature_2m_max", "temperature_2m_min", "appa
   "daylight_duration", "sunshine_duration", "uv_index_max", "precipitation_sum", "rain_sum", "snowfall_sum", "precipitation_hours",
   "precipitation_probability_max", "wind_speed_10m_max", "wind_gusts_10m_max", "wind_direction_10m_dominant"];
 
+// The forecast comes from the first provider that answers (providers.js):
+// Open-Meteo, then MET Norway, then (US only) the National Weather Service, or
+// the one picked in Settings first. Every answer is mapped into the Open-Meteo
+// shape the screens use, with fc.source saying who it was.
+export const providerPref = () => { try { const v = JSON.parse(localStorage.getItem("freeweather.provider")); return typeof v === "string" ? v : "auto"; } catch { return "auto"; } };
+const omForecast = (place) => wxFetch("https://api.open-meteo.com/v1/forecast?" + qs({
+  ...ll(place), current: CURRENT, hourly: HOURLY, daily: DAILY, minutely_15: ["precipitation", "weather_code"],
+  forecast_days: 16, past_days: 1, timezone: "auto", timeformat: "unixtime", forecast_minutely_15: 12, past_minutely_15: 2,
+}), { timeout: 12000, retries: 1 });
+const metnoForecast = async (place) => {
+  const c = ll(place);
+  return fromMetNo(await wxFetch(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${c.latitude}&lon=${c.longitude}`, { timeout: 12000, retries: 1 }), place);
+};
+const nwsPoints = new Map();
+const nwsForecast = async (place) => {
+  const c = ll(place), headers = { Accept: "application/geo+json" }, k = c.latitude + "," + c.longitude;
+  let pts = nwsPoints.get(k);
+  if (!pts) { pts = await wxFetch(`https://api.weather.gov/points/${k}`, { headers, timeout: 10000, retries: 1 }); nwsPoints.set(k, pts); }
+  const url = pts?.properties?.forecastHourly;
+  // Only follow the link NWS itself sent, to its own host.
+  if (typeof url !== "string" || !url.startsWith("https://api.weather.gov/gridpoints/")) throw new Error("NWS has no hourly forecast here");
+  return fromNws(pts, await wxFetch(url, { headers, timeout: 12000, retries: 1 }), place);
+};
 export function forecast(place, opts) {
-  return load("fc", place, 10 * 60e3, () => wxFetch("https://api.open-meteo.com/v1/forecast?" + qs({
-    ...ll(place), current: CURRENT, hourly: HOURLY, daily: DAILY, minutely_15: ["precipitation", "weather_code"],
-    forecast_days: 16, past_days: 1, timezone: "auto", timeformat: "unixtime", forecast_minutely_15: 12, past_minutely_15: 2,
-  }), { timeout: 20000, retries: 2 }), opts);
+  return load("fc", place, 10 * 60e3, async () => {
+    const order = providerOrder(providerPref(), okPlace(place) && coordsInUS(+place.lat, normLon(+place.lon)));
+    const { fc } = await runChain(order, { openmeteo: () => omForecast(place), metno: () => metnoForecast(place), nws: () => nwsForecast(place) }, { timeoutMs: 40000 });
+    return fc;
+  }, opts);
 }
 // Light request for many places at once (compare / places list).
 const BRIEF_CUR = ["temperature_2m", "weather_code", "is_day", "apparent_temperature", "relative_humidity_2m", "wind_speed_10m", "wind_direction_10m", "uv_index", "precipitation"];
