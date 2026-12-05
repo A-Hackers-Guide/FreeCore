@@ -27,7 +27,8 @@ import { attachHls, isHlsURL, canNativeHls, hasMSE } from "./hlsplay.js";
 import { EQ_PRESETS, presetOf } from "./extras.js";
 import { heatCurve, heatBin, HEAT_BINS } from "./state.js";
 import { CAPTION_PRESETS, SUB_FONTS, SUB_EDGES, captionPresetOf, nextCueChoices, tapSyncDelay } from "./a11y.js";
-import { SPEED_PRESETS } from "./learn.js";
+import { SPEED_PRESETS, transcriptLines } from "./learn.js";
+import { shadowStep } from "./studytools.js";
 import { pickDefaultSub, timeAnnouncement } from "./a11y.js";
 import { cueNav, abAfterPass, abNudge, endsAt, nextTimeMode, silenceStep, silenceSaved, AB_COUNTS, AB_GAPS } from "./study.js";
 import { parseChapterFile, chaptersToVtt } from "./chapfile.js";
@@ -67,6 +68,7 @@ export class Player {
     this.cues = [];
     this.subIndex = -1;
     this.subDelay = 0;
+    this.shadow = null;        // { st } while shadowing (pause after each caption line)
     this.tried = new Set();
     this.destroyed = false;
     this.timeMode = this.prefs.get("timeMode") || "elapsed";
@@ -820,9 +822,43 @@ export class Player {
     this.skipBtn.hidden = true;
   }
 
+  // A-B loop from code (the Study tab): a = start, b = end or null; markLoop("a" | "b") uses the current time.
+  setLoop(a, b = null) { this.ab = a == null ? null : { a, b }; this.abPasses = 0; clearTimeout(this._abGapT); this.drawTicks(); this.el.dispatchEvent(new CustomEvent("vp:loop")); }
+  markLoop(which) {
+    const t = this.time, ab = this.ab;
+    if (which === "a") this.setLoop(t, ab && ab.b > t ? ab.b : null);
+    else if (!ab || ab.a == null || t <= ab.a) { this.flash("warning", "Set A first, then B later in the video.", 2000); return false; }
+    else this.setLoop(ab.a, t);
+    return true;
+  }
+  // Shadowing (language learning): pause when a caption line ends, resume after a pause as long as the line.
+  setShadow(on, quiet = false) {
+    this.shadow = on ? { st: {} } : null;
+    clearTimeout(this._shT);
+    this.el.classList.toggle("shadowing", !!on);
+    this.el.dispatchEvent(new CustomEvent("vp:shadow"));
+    // Captions drive it: turn the first track on if one exists but isn't showing.
+    if (on && this.subIndex < 0 && this.media && this.media.subs && this.media.subs.length) this.toggleSubs();
+    if (on && !this.cues.length && !(this.media && this.media.subs && this.media.subs.length)) { if (!quiet) this.flash("warning", "Shadowing needs captions: load a subtitle file first.", 3500); }
+    else if (!quiet) this.flash("subtitles", on ? "Shadowing on: pauses after each line" : "Shadowing off", 1600);
+  }
+  tickShadow(t) {
+    if (this._shCues !== this.cues) { this._shCues = this.cues; this._shLines = transcriptLines(this.cues); this.shadow.st = {}; }
+    const r = shadowStep(this._shLines, t - this.subDelay, this.shadow.st);
+    this.shadow.st = r.st;
+    if (r.pause == null) return;
+    this.pause();
+    if (r.seek != null) this.seekTo(Math.max(0, r.seek + this.subDelay - 0.02));
+    clearTimeout(this._shT);
+    const sh = this.shadow;
+    this.flash("subtitles", "Your turn…", Math.min(1500, r.pause * 1000));
+    this._shT = setTimeout(() => { if (!this.destroyed && this.shadow === sh && this.v.paused) this.play(); }, r.pause * 1000);
+  }
+
   // Called on every timeupdate: A-B loop, intro, sleep timer, chapter label, watch time.
   tickExtras() {
     const t = this.time;
+    if (this.shadow && !this.v.paused && !this.v.seeking && this.cues.length) this.tickShadow(t);
     const back = abLoopTarget(this.ab, t);
     if (back != null && !this.v.paused) {
       if (t >= this.ab.b) {
@@ -1936,7 +1972,7 @@ export class Player {
     if (this._afterMeta) { this.v.removeEventListener("loadedmetadata", this._afterMeta); this._afterMeta = null; }
     if (this.media && this.v.getAttribute("src")) this.o.onProgress && this.o.onProgress(this.time, this.duration, true, true);
     clearInterval(this._countT); clearTimeout(this._idleT); clearTimeout(this._osdT); cancelAnimationFrame(this._raf); clearInterval(this._sleepFade);
-    clearTimeout(this._abGapT); if (this.silence) clearInterval(this.silence.timer);
+    clearTimeout(this._abGapT); clearTimeout(this._shT); if (this.silence) clearInterval(this.silence.timer);
     if (this._speedSaveT) { clearTimeout(this._speedSaveT); if (this.media && this.prefs.get("rememberSpeed") && this.o.onSpeed) this.o.onSpeed(this.media, this.baseRate, +this.prefs.get("speed") || 1); }
     document.removeEventListener("fullscreenchange", this.onFs);
     document.removeEventListener("webkitfullscreenchange", this.onFs);
